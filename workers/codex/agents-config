@@ -15,13 +15,21 @@
 # instructions inside the file, in developer_instructions. Blank lines and lines whose first word starts with # in the
 # models file are ignored, and the last line for the worker and kind wins. The copy goes
 # stale whenever kinds/rules.md or kinds/<kind>/rules.md changes, so run ./install.sh
-# after editing kinds/. It also carries a marker naming its source file, and remove
-# deletes only regular files whose marker points into this directory's agents/.
+# after editing kinds/.
+#
+# install also writes haring.config.toml in $CODEX_HOME when it is set and ~/.codex
+# otherwise. The manager starts Codex with `codex -p haring` to read it, which keeps the
+# sandbox on while turning on network access and making OpenCode's own folders writable.
+# Both generated files carry a marker naming their source, and remove deletes only
+# regular files that carry it: the agent copies whose marker points into this
+# directory's agents/, and the profile whose marker is this script.
 set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 HARING=$(CDPATH= cd -- "$HERE/../.." && pwd)
+CODEX_DIR=${CODEX_HOME:-$HOME/.codex}
 AGENTS=$HOME/.codex/agents
+PROFILE=$CODEX_DIR/haring.config.toml
 
 tmp=""; prompt_tmp=""
 trap '[ -n "$tmp" ] && rm -f "$tmp"; [ -n "$prompt_tmp" ] && rm -f "$prompt_tmp"' 0
@@ -101,6 +109,33 @@ render() {  # render <source> <destination>
   printf "'''\n\n[features]\napps = false\n" >> "$r_dest"
 }
 
+do_install_profile() {
+  mkdir -p "$CODEX_DIR"
+  if [ -L "$PROFILE" ]; then rm -f "$PROFILE"; fi
+  if [ -e "$PROFILE" ] && { [ ! -f "$PROFILE" ] || [ "$(marker_source "$PROFILE")" != "$HERE/agents-config" ]; }; then
+    printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$PROFILE" >&2
+    return 1
+  fi
+  tmp=$(mktemp "${TMPDIR:-/tmp}/haring-codex.XXXXXX")
+  {
+    printf '# haring source: %s\n\n' "$HERE/agents-config"
+    printf 'sandbox_mode = "workspace-write"\n\n'
+    printf '[sandbox_workspace_write]\n'
+    printf 'network_access = true\n'
+    printf 'writable_roots = ["%s/.local/share/opencode", "%s/.local/state/opencode", "%s/.cache/opencode", "%s/.config/opencode"]\n' \
+      "$HOME" "$HOME" "$HOME" "$HOME"
+  } > "$tmp"
+  if [ -f "$PROFILE" ] && cmp -s "$tmp" "$PROFILE"; then
+    printf '  same    %s\n' "$PROFILE"
+  else
+    existed=0
+    [ -e "$PROFILE" ] && existed=1
+    cp "$tmp" "$PROFILE"
+    if [ "$existed" = 1 ]; then printf '  updated %s\n' "$PROFILE"; else printf '  new     %s\n' "$PROFILE"; fi
+  fi
+  rm -f "$tmp"; tmp=""
+}
+
 do_install() {
   mkdir -p "$AGENTS"
   failed=0
@@ -125,6 +160,7 @@ do_install() {
     fi
     rm -f "$tmp"; tmp=""
   done
+  do_install_profile || failed=1
   if ! command -v codex >/dev/null 2>&1; then
     echo "warning: codex is not on your PATH. The manager starts these agents from" >&2
     echo "  Codex CLI; install it, then sign in." >&2
@@ -140,6 +176,10 @@ do_remove() {
       "$HERE"/agents/*) rm -f "$name"; printf '  removed %s\n' "$name" ;;
     esac
   done
+  if [ -f "$PROFILE" ] && [ ! -L "$PROFILE" ] &&
+     [ "$(marker_source "$PROFILE")" = "$HERE/agents-config" ]; then
+    rm -f "$PROFILE"; printf '  removed %s\n' "$PROFILE"
+  fi
 }
 
 do_check() {  # do_check <kind>

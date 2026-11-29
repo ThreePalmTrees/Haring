@@ -662,10 +662,8 @@ started with the Agent tool in "Run a Claude Code agent".
 When the kind's driver is `opencode`, start `haring-agent`, then follow the run through
 the pulse alone: read the pulse session with `write_stdin` at `yield_time_ms: 300000`,
 and the read in progress returns when the pulse prints the run's `ended` line. Start no
-separate wait command. Under Codex's `workspace-write` sandbox this route does not work:
-the sandbox stops haring's liveness checks, which run `kill -0` and `ps` on a process
-another shell call started, and stops OpenCode writing its own files. Run haring's
-commands outside the sandbox.
+separate wait command. When an OpenCode worker fails because it cannot write its own
+files or reach the network, tell the client to restart Codex with `codex -p haring`.
 
 ```
 haring-agent <kind> <workdir> <prompt-file> [--effort L]

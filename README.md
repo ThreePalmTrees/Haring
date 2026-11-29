@@ -28,7 +28,7 @@ default, or OpenCode workers (see
 
 This branch runs haring with Codex CLI as the manager and every kind's driver. The
 default driver for every kind is `codex`, subagents the manager starts with `spawn_agent`
-(`agent_type: "haring-<kind>"`). The OpenCode worker is the other choice. A codex agent
+(`agent_type: "haring-<kind>"`). A codex agent
 with no saved model takes the manager's model; `haring-model --worker codex --kind <kind>
 --model <model>` saves one and reinstalls the agent. Every Codex subagent holds a shell
 and `apply_patch`, so qa is read only by its agent's instructions,
@@ -39,6 +39,12 @@ under `~/.codex/sessions`; Codex encrypts the manager's task in that file, so th
 transcripts, so under a Codex manager it reports nothing. Run `./install.sh` again after
 editing kinds/, because the subagent copies carry the rules and schema. The Claude Code
 subagents stay in the repository, but only a Claude Code manager can start them.
+
+To use OpenCode workers under this Codex manager, start Codex with `codex -p haring`.
+The profile keeps the sandbox on; it only turns on network access, because OpenCode's
+model is remote, and lets OpenCode write its own folders.
+`workers/codex/agents-config install` writes the profile. Running Codex subagents needs
+plain `codex`.
 </details>
 
 ## Why Haring
@@ -162,13 +168,13 @@ Claude Code manager.
 
 **Running OpenCode workers under a Codex manager.** Switch with
 `haring-agent-driver --driver opencode`, or `--kind <kind>` for one kind. That route
-runs `haring-agent` and `opencode` from the Codex manager's shell, and
-they need to run outside Codex's sandbox: under the default `workspace-write` sandbox the
-macOS sandbox refuses haring's liveness checks — `kill -0` and `ps` on a process another
-shell call started — and `opencode`'s writes to its own files. The one setting known to
-work is starting the manager with `codex --sandbox danger-full-access`, which is how
-Claude Code and Copilot CLI managers already run, with no OS sandbox. Choosing it is your
-security decision.
+runs `haring-agent` and `opencode` from the Codex manager's shell, so start the manager
+with `codex -p haring`. The sandbox stays on: the profile only turns on network access,
+because OpenCode's model is remote, and lets OpenCode write its own folders under your
+home. `workers/codex/agents-config install` writes the profile to
+`~/.codex/haring.config.toml`, or `$CODEX_HOME/haring.config.toml` when `CODEX_HOME` is
+set; `agents-config remove` deletes it when it carries the profile's marker. Running
+Codex subagents needs plain `codex`.
 
 Another worker harness is added with the `haring-add-worker` skill and `workers/README.md`.
 Another manager harness is added with the `haring-add-manager` skill.
@@ -242,7 +248,7 @@ It removes that worker's agent links and leaves every other link in place.
 | | `agents-config` | install, remove and check the Claude Code agent links |
 | | `agents/<kind>.md` | one Claude Code agent per kind; its `model:` line is the kind's default model |
 | `workers/codex/` | `events.py` | reads a Codex CLI subagent's rollout file and turns it into haring's entries and summary |
-| | `agents-config` | install, remove and check the generated Codex subagent copies, with the rules and schema inlined |
+| | `agents-config` | install, remove and check the generated Codex subagent copies, with the rules and schema inlined, and write or remove the `haring` Codex profile |
 | | `agents/<kind>.md` | one Codex subagent per kind; its `model: auto` line is left out of the copy, so the subagent takes the manager's model unless `haring-model` saved one |
 | `workers/opencode/` | `events.py` | reads OpenCode's event stream and turns it into haring's entries and summary |
 | | `start` | run one worker turn and write the event stream |
