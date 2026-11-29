@@ -600,7 +600,10 @@ def adopt_codex_subagents():
         except OSError:
             shutil.rmtree(run, ignore_errors=True)
             continue
-        taken.add(run)
+        # As in adopt_subagents: a subagent already finished when adopted is a record,
+        # not a worker this pulse follows.
+        if haring_events.run_alive(run):
+            taken.add(run)
         known.add(agent_id)
         codex_judged.add(transcript)
 
