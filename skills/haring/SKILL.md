@@ -243,6 +243,25 @@ One line: which project, and what this prompt is for. "The studio site. This tas
 why the deploy stalls." It is information, not a request: never ask the worker to confirm
 it, and never ask permission to carry on.
 
+### Every task is a file
+
+**When:** every task you hand out, fresh or continued.
+**Why:** one way to give a task on every driver, and every task kept in one place. A
+command-line worker already takes a file. A subagent cannot take one, so it gets a pointer
+to the file and reads the file first. Measured: a Claude Code and a Codex `haring-errand`
+subagent, each given only the pointer, read the file as their first step and restated its
+task in `task_as_i_read_it`.
+
+Write the task to `.haring/tasks/<name>.md` in the project, with a name not used before in
+this project. Pass that path to `haring-worker`. For a subagent, the prompt is only the
+pointer:
+
+```
+Your task is in <absolute path>. Read that file first; it is the whole task.
+```
+
+A steering message is not a task: it stays a message.
+
 ### Say the goal and what is never acceptable. Do not say the steps
 
 **When:** every delegation.
@@ -573,9 +592,10 @@ qa: `codex` by default.
   `subagent_type: "haring-qa"`. Pass no `model` parameter unless the client asks for a
   different model on that one pass; then pass the Agent tool's `model` parameter. The
   saved model `haring-model` prints is installed in `haring-qa`. The agent reads the QA
-  rules and the report schema itself; your prompt is the task alone, written as you
-  would write any worker's, with the base and head commits and the project path. Its
-  final message is the report, as JSON. Run it in the background and carry on. The pulse
+  rules and the report schema itself; your prompt is the pointer to the task file, as
+  "Every task is a file" says, and the file is written as you would write any worker's,
+  with the base and head commits and the project path. Its final message is the report,
+  as JSON. Run it in the background and carry on. The pulse
   records the subagent as a run too, so `haring-wait` and the same commands follow its
   run folder.
 - **`opencode`** — start it with `haring-worker qa <workdir> <prompt-file>`, and follow
@@ -642,9 +662,9 @@ subagent into a run. Then start it with the Agent tool as
 `subagent_type: "haring-<kind>"`. Pass no `model` parameter unless the client asks for
 one; then pass the Agent tool's `model` parameter for that run, or for every launch in
 the session when the client says so. The saved model is the one `haring-model` prints,
-installed in the agent. Your prompt is the task alone. Steer it with SendMessage to its
-agent id, and stop it with TaskStop. Its run folder is read with the same haring
-commands as any other run.
+installed in the agent. Your prompt is the pointer to the task file, as "Every task is a
+file" says. Steer it with SendMessage to its agent id, and stop it with TaskStop. Its run
+folder is read with the same haring commands as any other run.
 
 A `haring-worker` launch of this worker is refused: it has no `start` program, because
 the manager starts it with the Agent tool.
