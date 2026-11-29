@@ -248,7 +248,7 @@ it, and never ask permission to carry on.
 **When:** every task you hand out, fresh or continued.
 **Why:** one way to give a task on every driver, and every task kept in one place. A
 command-line worker already takes a file. A subagent cannot take one, so it gets a pointer
-to the file and reads the file first. Measured: a Claude Code and a Codex `haring-worker`
+to the file and reads the file first. Measured: a Claude Code and a Codex `haring-errand`
 subagent, each given only the pointer, read the file as their first step and restated its
 task in `task_as_i_read_it`.
 

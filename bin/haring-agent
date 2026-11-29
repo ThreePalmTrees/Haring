@@ -233,7 +233,9 @@ fi
 # anything else is created.
 if [ ! -x "$HARING/workers/$worker/start" ]; then
   echo "haring-agent: the $worker worker has no start program: $HARING/workers/$worker/start" >&2
-  if [ "$kind" = qa ]; then
+  if [ "$worker" = copilot-cli ]; then
+    echo "  Start it with the task tool (agent_type haring-$kind)." >&2
+  elif [ "$kind" = qa ]; then
     echo "  Start it with the Agent tool (subagent_type haring-qa)." >&2
   else
     echo "  This worker is started by the manager with the Agent tool." >&2
