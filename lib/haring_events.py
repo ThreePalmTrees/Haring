@@ -99,7 +99,7 @@ def run_started(run, meta=None):
     """The moment a run began, as epoch seconds: the meta started= value when it names
     one, and the meta file's own time otherwise.
 
-    haring-worker writes meta as it launches, so its file time is the worker's start.
+    haring-agent writes meta as it launches, so its file time is the worker's start.
     A run adopted from a transcript that was already writing has a start earlier than
     its meta file, so the pulse records it in started= and every reader that measures
     elapsed time uses that number instead.

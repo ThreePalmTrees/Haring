@@ -4,7 +4,7 @@
     haring-meta [project-dir]
 
 project-dir defaults to the current directory, resolved to its git top level the
-same way haring-worker resolves a workdir. The block hands a worker what it would
+same way haring-agent resolves a workdir. The block hands a worker what it would
 otherwise spend turns finding out: the project's own name, the date and time with
 timezone, the operating system, whether the project is in git, each kind's driver and
 model, and a listing of the files and directories under the limits the block itself
@@ -72,7 +72,7 @@ if not os.path.isdir(project_arg):
     die(f"not a directory: {project_arg}", 2)
 
 # The project is the git top level of the given directory when there is one, else the
-# directory itself — the same resolution haring-worker uses, so a meta block asked for
+# directory itself — the same resolution haring-agent uses, so a meta block asked for
 # from any subdirectory of a project describes the same project the worker works in.
 top = subprocess.run(["git", "-C", os.path.abspath(project_arg), "rev-parse", "--show-toplevel"],
                      capture_output=True, text=True).stdout.strip()
@@ -102,7 +102,7 @@ def ignored(root, path, git):
 
 
 # The kinds in the order the drivers and models line names them.
-KINDS = ("check", "errand", "implement", "qa")
+KINDS = ("worker", "qa")
 
 
 def default_driver(kind):

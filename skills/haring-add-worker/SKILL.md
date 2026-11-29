@@ -46,10 +46,9 @@ Find these facts.
 - Preset session id. Whether the harness accepts a session id chosen before it starts.
   haring can use one to reach the session before the first event, but the session file is
   optional.
-- Per-run permissions. How to run one turn with no edits, and one with no shell. The
-  four kinds are `check`, `implement`, `errand` and `qa`. `check` and `qa` are read
-  only. `errand` has no shell. Enforce this in the harness's own configuration or
-  flags, not in the prompt.
+- Per-run permissions. How to run one turn with no edits. The two kinds are `worker` and
+  `qa`. `qa` is read only. Enforce this in the harness's own configuration or flags, not
+  in the prompt.
 - Steering and stop. The command or API that sends a message into a running session,
   and the one that interrupts it. Find what each returns on success and on failure.
 - Login without a terminal. How the user signs in before a run. A worker has no
@@ -77,7 +76,7 @@ Use these files:
 Add helper modules only if the harness needs them.
 
 `agents/<kind>.md` names the kind's model on its `model:` line. That line is the only
-place a model is named, and `haring-worker` reads it before a fresh launch and passes it
+place a model is named, and `haring-agent` reads it before a fresh launch and passes it
 to `start` with `--model`; a missing file or line stops the launch. The same file sets
 the kind's tools and limits.
 
@@ -145,12 +144,12 @@ Use a small scratch project under `/tmp`. Do not test in the user's project.
 
 1. Run `./install.sh` in the haring root, or run the new
    `workers/<name>/agents-config install`. This installs the per-kind files.
-2. Set the project's errand driver with
-   `haring-worker-driver --kind errand --driver <name> --project`, which writes
+2. Set the project's worker driver with
+   `haring-agent-driver --kind worker --driver <name> --project`, which writes
    `<project>/.haring/drivers`, the project drivers file from `workers/README.md`
    section 6.
-3. Start a small errand with `haring-worker`. Use a prompt that asks for one fact from
-   one file. `haring-worker` prints the run folder. Watch it with `haring-pulse`, or
+3. Start a small question task with `haring-agent`. Use a prompt that asks for one fact
+   from one file. `haring-agent` prints the run folder. Watch it with `haring-pulse`, or
    pass `--no-pulse` for one test run.
 4. Read the run with `haring-transcript <run-folder>`. Check that the tool calls, the
    speech and the thinking the stream carries appear in the order they happened.

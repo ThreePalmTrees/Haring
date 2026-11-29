@@ -145,15 +145,15 @@ do_remove() {
 do_check() {  # do_check <kind>
   kind=$1
   command -v codex >/dev/null 2>&1 || {
-    echo "haring-worker: codex is not on PATH. Install Codex CLI, then run ./install.sh again." >&2; exit 1; }
+    echo "haring-agent: codex is not on PATH. Install Codex CLI, then run ./install.sh again." >&2; exit 1; }
   src=$HERE/agents/$kind.md
   [ -f "$src" ] || {
-    echo "haring-worker: there is no Codex subagent source for $kind at $src." >&2; exit 1; }
+    echo "haring-agent: there is no Codex subagent source for $kind at $src." >&2; exit 1; }
   dest=$AGENTS/haring-$kind.toml
   tmp=$(mktemp "${TMPDIR:-/tmp}/haring-codex.XXXXXX")
   render "$src" "$tmp"
   if [ -L "$dest" ] || [ ! -f "$dest" ] || ! cmp -s "$tmp" "$dest"; then
-    echo "haring-worker: the haring-$kind Codex subagent is not installed or is out of date in ~/.codex/agents." >&2
+    echo "haring-agent: the haring-$kind Codex subagent is not installed or is out of date in ~/.codex/agents." >&2
     echo "  Run $HERE/agents-config install." >&2
     exit 1
   fi

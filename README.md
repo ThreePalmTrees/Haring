@@ -31,7 +31,7 @@ default driver for every kind is `codex`, subagents the manager starts with `spa
 (`agent_type: "haring-<kind>"`). The OpenCode worker is the other choice. A codex agent
 with no saved model takes the manager's model; `haring-model --worker codex --kind <kind>
 --model <model>` saves one and reinstalls the agent. Every Codex subagent holds a shell
-and `apply_patch`, so check, errand and qa are read only by their agent's instructions,
+and `apply_patch`, so the worker and qa are read only by their agent's instructions,
 not by the harness. While a worker runs, the manager follows it with the pulse, steers it with `send_message`, continues it with `followup_task` and stops it with
 `interrupt_agent`. `haring-pulse` adopts the subagent as a run from its rollout file
 under `~/.codex/sessions`; Codex encrypts the manager's task in that file, so the run's
@@ -85,7 +85,7 @@ Just mention `/haring` in your prompt
       events.jsonl   // the run's events, from the worker's own stream
       stats.txt      // model, tokens, cache reads, turns, seconds
       meta           // what the run was, so it can be continued
-      PROGRESS.md    // the worker's progress, for a kind that keeps one
+      PROGRESS.md    // the worker's progress
       stderr.txt     // only when something went wrong
 
     .haring/FACTS.md // short list of learned facts about the project
@@ -119,12 +119,12 @@ of holding the task.
 <details>
 <summary>Read how to choose a driver or a model (optional)</summary>
 
-- `haring-worker-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
-  sets one; `--driver <driver>` sets all four. `--project` writes the choice for the
+- `haring-agent-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
+  sets one; `--driver <driver>` sets both. `--project` writes the choice for the
   current project only.
 - The default driver for every kind is `codex`, a Codex CLI subagent the manager starts
   with `spawn_agent`. `opencode` chooses the OpenCode worker, started with
-  `haring-worker`; `claude` chooses the Claude Code subagent driver, which only a
+  `haring-agent`; `claude` chooses the Claude Code subagent driver, which only a
   Claude Code manager can start.
 - `haring-model` prints each kind's driver and model and where the model comes from.
   `--worker <name> --kind <kind> --model <model>` writes a saved model; `--clear` in
@@ -132,8 +132,8 @@ of holding the task.
 
 A worker runs one of two ways. One harness is both manager and workers: a Codex CLI
 manager starts `codex` subagents by default, and a Claude Code manager starts its own
-subagents. Or a manager runs another harness's command-line workers: a Codex CLI manager
-can run OpenCode workers through `haring-worker`.
+subagents. Or a manager runs another harness's command-line workers: a Codex CLI or
+Claude Code manager runs OpenCode workers through `haring-agent`.
 
 Each kind's driver is the folder under `workers/` that runs it: `codex`, `opencode` or
 `claude`. It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then
@@ -145,24 +145,24 @@ the `model:` line of `workers/<driver>/agents/<kind>.md`. A codex agent with no 
 model takes the manager's model; `haring-model --worker codex --kind <kind> --model
 <model>` saves one and reinstalls the agent. For the Claude driver, `haring-model`
 reinstalls the agent as a generated copy carrying that model. The OpenCode driver runs
-every kind on `opencode-go/deepseek-v4.1-flash`; the Claude driver runs check, errand and
-implement on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
+every kind on `opencode-go/deepseek-v4.1-flash`; the Claude driver runs the worker on
+`claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
 
 A model for one run, or for the rest of the session, is passed at launch: `spawn_agent`'s
 `model` for a codex subagent, the Agent tool's `model` parameter for the Claude driver,
-and `--model` on `haring-worker` otherwise; it is not a settings change, and a session
+and `--model` on `haring-agent` otherwise; it is not a settings change, and a session
 request holds for every launch in that session.
 A fresh run settles each kind's driver from
 `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: `codex` for
 every kind. A continue keeps the driver recorded in the run's `meta`. A QA pass runs only
 when you ask for one, and its kind settles like every other: a codex QA pass is the
-subagent route, an OpenCode qa run uses `haring-worker qa`, and a Claude qa run needs a
+subagent route, an OpenCode qa run uses `haring-agent qa`, and a Claude qa run needs a
 Claude Code manager.
 `workers/README.md` section 6 gives the full rule.
 
 **Running OpenCode workers under a Codex manager.** Switch with
-`haring-worker-driver --driver opencode`, or `--kind <kind>` for one kind. That route
-runs `haring-worker`, `haring-wait` and `opencode` from the Codex manager's shell, and
+`haring-agent-driver --driver opencode`, or `--kind <kind>` for one kind. That route
+runs `haring-agent`, `haring-wait` and `opencode` from the Codex manager's shell, and
 they need to run outside Codex's sandbox: under the default `workspace-write` sandbox the
 macOS sandbox refuses haring's liveness checks — `kill -0` and `ps` on a process another
 shell call started — and `opencode`'s writes to its own files. The one setting known to
@@ -213,8 +213,8 @@ It removes that worker's agent links and leaves every other link in place.
 |---|---|---|
 | `installed-links` | | the record of links `install.sh` made, which `uninstall.sh` reads |
 | `uninstall.sh` | | remove the links that `install.sh` made |
-| `bin/` | `haring-worker` | start a worker, or continue one |
-| | `haring-worker-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, and `--project` writes the project's choice |
+| `bin/` | `haring-agent` | start a worker, or continue one |
+| | `haring-agent-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, and `--project` writes the project's choice |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
 | | `haring-wait` | follow a run, then print its report |
 | | `haring-pulse` | the workers' stream since the last pass, fast then at a pace you can retune |
@@ -250,9 +250,7 @@ It removes that worker's agent links and leaves every other link in place.
 | | `stop` | interrupt a live session |
 | | `agents-config` | install, remove and check the OpenCode agent links |
 | | `api.py` | one request to the OpenCode server, used by `steer` and `stop` |
-| | `workers/opencode/agents/check.md` | the read-only OpenCode agent for check runs |
-| | `workers/opencode/agents/errand.md` | the OpenCode agent for errands; it has no shell |
-| | `workers/opencode/agents/implement.md` | the OpenCode agent for implement runs |
+| | `workers/opencode/agents/worker.md` | the OpenCode agent for worker runs |
 | | `workers/opencode/agents/qa.md` | the read-only OpenCode agent for QA runs |
 
 Everything is linked, not copied, so editing a file here takes effect at once, with two

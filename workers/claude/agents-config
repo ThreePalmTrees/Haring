@@ -137,9 +137,9 @@ do_remove() {
 do_check() {  # do_check <kind>
   kind=$1
   command -v claude >/dev/null 2>&1 || {
-    echo "haring-worker: claude is not on PATH. Install Claude Code, then run ./install.sh again." >&2; exit 1; }
+    echo "haring-agent: claude is not on PATH. Install Claude Code, then run ./install.sh again." >&2; exit 1; }
   [ -e "$AGENTS/haring-$kind.md" ] || {
-    echo "haring-worker: the haring-$kind agent is not installed in ~/.claude/agents." >&2
+    echo "haring-agent: the haring-$kind agent is not installed in ~/.claude/agents." >&2
     echo "  Run ./install.sh in $HARING, which links it there." >&2; exit 1; }
 }
 

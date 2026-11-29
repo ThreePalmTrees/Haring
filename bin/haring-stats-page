@@ -71,7 +71,7 @@ def parse_args(argv):
 def stamp_from_name(run, name):
     """The start a run folder's name records, as epoch seconds, or its file time.
 
-    A folder made by haring-worker begins YYYY-MM-DD-HHMMSS-kind-... . A run whose meta
+    A folder made by haring-agent begins YYYY-MM-DD-HHMMSS-kind-... . A run whose meta
     is gone still has that name, so its start is known without guessing from a modified
     file time.
     """

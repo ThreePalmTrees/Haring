@@ -78,7 +78,7 @@ def print_evidence(calls):
 
     One numbered line per call: the tool, then its arguments as the reader rendered
     them — a Read's file and line range, a Grep's pattern and the file it searched,
-    a Bash call's command. The 120 is a guard against an implement run that made
+    a Bash call's command. The 120 is a guard against a worker run that made
     hundreds of calls, and nothing more.
     """
     for i, (tool, arg) in enumerate(calls[:120], 1):
@@ -141,7 +141,7 @@ def resolve_run(arg):
 
 
 # Every haring command that acts on a run takes the run folder, and only the run
-# folder. A run folder is known by its meta file, the same marker `haring-worker
+# folder. A run folder is known by its meta file, the same marker `haring-agent
 # continue` uses; the argument may also be a bare run name under the current project.
 run = resolve_run(sys.argv[1])
 path = os.path.join(run, "report.json")

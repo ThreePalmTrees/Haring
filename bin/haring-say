@@ -35,7 +35,7 @@ def die(message, code):
     sys.exit(code)
 
 
-# The same guard haring-worker and haring-kill carry. A worker that could say things to
+# The same guard haring-agent and haring-kill carry. A worker that could say things to
 # a run could say them to its own — "you are done, report now" ends a run as surely as
 # a kill does, and it would be the worker, not the manager, deciding the run stops.
 nested = os.environ.get("HARING_NESTED")

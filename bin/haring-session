@@ -7,7 +7,7 @@
 Reads Claude Code transcripts and reports API calls, tokens and where they went.
 Use it to tell whether a change to haring actually helped.
 
-Worker transcripts are skipped by name: haring-worker mints each worker a session id,
+Worker transcripts are skipped by name: haring-agent mints each worker a session id,
 writes it in the run's meta and hands it to claude, so a worker is known as a worker
 before it has done anything. Transcripts that carry a StructuredOutput tool call are
 skipped as well, which catches any worker whose id is not in a run's meta.
@@ -89,7 +89,10 @@ def read(f):
                     continue
                 if b.get("name") == "StructuredOutput":
                     n["worker"] = True
-                if "haring-worker" in str((b.get("input") or {}).get("command", "")):
+                # Transcripts made before haring-worker became haring-agent name the
+                # old command, so both names count.
+                command = str((b.get("input") or {}).get("command", ""))
+                if "haring-agent" in command or "haring-worker" in command:
                     n["launches"] += 1
                     if n["first_launch"] is None:
                         n["first_launch"] = n["calls"]
