@@ -3,36 +3,37 @@
 
     haring-kill <run-folder>
 
-Signals the worker's whole process group: the runner python, the shell running the
-run's run.sh, and the harness client inside it — then asks the worker's own stop program
-to interrupt the session, because the session lives in a server and goes on working
-after its client dies. The "x" on the Monitor task that runs haring-pulse does none of
-this — it stops only the pulse, and the worker survives it, because haring-agent
-deliberately detached the worker into its own session so that it outlives whatever
-started it. That same detachment is why an ordinary kill cannot reach the worker, and
-why this command signals the group rather than a single pid.
+Writes a stop request, <run>/stopped, which the run's own runner checks every second in
+the same loop that touches <run>/alive. On seeing it, the runner asks the worker's stop
+program to interrupt the session — the session lives in a server and goes on working
+after its client dies — and then ends its own process group. The runner started the
+worker, so this is the one place a signal is allowed; a file in the run folder is what
+reaches it from any sandbox, where a signal or ps against another shell call's process is
+refused.
 
-It writes a `stopped` file into the run folder, so a deliberate stop reads as one:
-haring-pulse sees it and reports a stop on purpose instead of a worker that vanished,
-which is otherwise indistinguishable from a crash.
+haring-kill also asks the worker's stop program itself for a clean interrupt and waits up
+to fifteen seconds for the run's alive file to go stale. The marker is what haring-pulse
+reads to report a stop on purpose instead of a worker that vanished, which is otherwise
+indistinguishable from a crash.
 
 What it stopped is said on standard error. Standard output carries nothing, like every
 other haring command.
 
 Exits 2 when called wrongly: no argument, a path that is not a haring run folder, or a
 call from inside a worker, which may not stop a run.
-Exits 1 when called rightly but unable to finish — no worker is running for that run,
-the run has already finished and reported, or the worker would not die. Exits 0 when the
-worker is dead, including when a previous haring-kill had already stopped it.
+Exits 1 when called rightly but unable to finish — no worker is running for that run, the
+run has already finished and reported, or the worker is still alive after fifteen seconds
+with the request in place. Exits 0 when the run stopped, including when a previous
+haring-kill had already stopped it.
 """
-import sys, os, time, signal, subprocess
+import sys, os, time, subprocess
 
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
-import haring_events
+import haring_events, haring_live
 
 USAGE = "usage: haring-kill <run-folder>"
-GRACE = 5   # seconds a group is given to die of SIGTERM before it is SIGKILLed
+STOP_WAIT = 15   # seconds a requested stop is given for the run to read as not alive
 
 
 def die(message, code):
@@ -85,113 +86,44 @@ run = resolve_run(sys.argv[1])
 meta = dict(l.strip().split("=", 1) for l in open(os.path.join(run, "meta")) if "=" in l)
 marker = os.path.join(run, "stopped")
 
-if os.path.exists(marker):
+
+def already_stopped():
     rec = dict(l.strip().split("=", 1) for l in open(marker) if "=" in l)
     print(f"already stopped on purpose at {rec.get('at', '?')} by {rec.get('user', '?')}.",
           file=sys.stderr)
     sys.exit(0)
 
-# A worker with no stop program cannot be interrupted by haring, and the manager needs
-# the route that does work rather than a process-group search that cannot find a run
-# haring never started as a process.
+
+# A worker with no stop program is a subagent the manager started, and haring cannot
+# interrupt its session. It keeps the answer it has always had: there is no runner of
+# haring's to act on a stop request.
 worker_dir = haring_events.worker_dir(run)
 stop = os.path.join(worker_dir, "stop")
 if not (os.path.isfile(stop) and os.access(stop, os.X_OK)):
+    if os.path.exists(marker):
+        already_stopped()
     agent = meta.get("agent_id") or ""
     die("this worker has no stop program; the manager stops it with its own tools"
         + (f" (agent {agent})" if agent else ""), 1)
 
-# The pid in meta belongs to the shell, and is not trusted on its own: pids are reused,
-# and a stale one can name a process with nothing to do with this run, whose process
-# group is not ours to signal. Both spellings of the folder are matched, because a
-# process carries the path the worker was handed and realpath resolves symlinks — on
-# macOS /tmp is a link to /private/tmp, so the realpath of a run started under /tmp
-# matches nothing on any command line.
-here = os.path.realpath(run)
-named = os.path.abspath(run)
-tail = os.path.basename(run)
-session = haring_events.live_session(run)
-
-
-def names_run(command):
-    return here in command or named in command or tail in command or (
-        bool(session) and session in command)
-
-
-def rows():
-    """Every live process as (pid, pgid, command).
-
-    Zombies are left out: a dead process still answers a signal for as long as it is
-    unreaped, and counting one would make a finished stop look unfinished.
-    """
-    out = subprocess.run(["ps", "-axo", "pid=,pgid=,stat=,command="],
-                         capture_output=True, text=True).stdout
-    found = []
-    for line in out.splitlines():
-        parts = line.strip().split(None, 3)
-        if len(parts) < 4 or "Z" in parts[2]:
-            continue
-        found.append((int(parts[0]), int(parts[1]), parts[3]))
-    return found
-
-
-def worker_group():
-    """The process group the worker itself runs in, or None when it is not running.
-
-    The anchor is the shell meta names, then a live process whose command line carries
-    the run's session id. A command the manager runs that mentions the run folder names
-    it on its own command line; taking one of those for the worker would signal its
-    group instead and leave the worker alive.
-    """
-    live = rows()
-    by_pid = {p: (p, g, c) for p, g, c in live}
-    pid = meta.get("pid", "")
-    if pid.isdigit() and int(pid) in by_pid:
-        _, pgid, command = by_pid[int(pid)]
-        if names_run(command):
-            return pgid
-    for _, pgid, command in live:
-        if session and session in command:
-            return pgid
-    return None
-
-
-# One group holds the whole run: haring-agent's setsid made it, and nothing the run
-# starts afterwards leaves it. Signalling the group is what reaches the harness client —
-# the pid in meta is its shell, and killing that alone would orphan the client mid-run.
-group = worker_group()
-if group is None:
+# Liveness is the run's alive file, the same test haring-pulse uses: a run whose runner
+# has stopped touching the file has nothing to stop. Each of the two reasons says itself,
+# as before.
+if not haring_events.run_alive(run, meta):
+    if os.path.exists(marker):
+        already_stopped()
     report = os.path.join(run, "report.json")
     if os.path.exists(report) and os.path.getsize(report):
         die("this run already finished and reported. There is no worker to stop.", 1)
     die(f"no worker is running for {run}", 1)
 
-
-def still_there():
-    return sorted(pid for pid, pgid, _ in rows() if pgid == group)
-
-
-live = rows()
-members = sorted(p for p, g, _ in live if g == group)
-client = sorted(p for p, g, c in live if g == group and session and session in c)
-
-for sig in (signal.SIGTERM, signal.SIGKILL):
-    try:
-        os.killpg(group, sig)
-    except ProcessLookupError:
-        break
-    end = time.time() + GRACE
-    while time.time() < end and still_there():
-        time.sleep(0.2)
-    if not still_there():
-        break
-
-left = still_there()
-if left:
-    die(f"the worker in process group {group} is still alive after SIGKILL: {left}", 1)
+session = haring_events.live_session(run)
+haring_live.request_stop(run)
 
 # The client is gone and the session is not: measured, a session whose client was killed
 # is still running in the server three seconds later, and only an interrupt stops it.
+# This is the worker's own stop program, the same one the runner asks; whichever call
+# reaches the session first interrupts it.
 if session:
     try:
         stopped = subprocess.run([stop, session], capture_output=True, text=True)
@@ -201,19 +133,23 @@ if session:
 else:
     interrupted, answer = False, "no session id in the stream, the session file or meta"
 
-now = time.strftime("%Y-%m-%dT%H:%M:%S")
-with open(marker, "w") as f:
-    f.write(f"at={now}\n")
-    f.write(f"user={os.environ.get('USER') or '?'}\n")
-    f.write(f"pgid={group}\n")
-    f.write(f"pids={' '.join(str(p) for p in members)}\n")
-    f.write(f"session={session}\n")
+alive = haring_events.run_alive(run, meta)
+deadline = time.time() + STOP_WAIT
+while alive and time.time() < deadline:
+    time.sleep(0.2)
+    alive = haring_events.run_alive(run, meta)
 
 kind = meta.get("kind", "?")
-inside = f", the harness client was pid {', '.join(str(p) for p in client)}" if client else ""
-print(f"stopped {kind} run {os.path.basename(run)}", file=sys.stderr)
-print(f"  process group {group}: pids {' '.join(str(p) for p in members)}{inside}",
-      file=sys.stderr)
+name = os.path.basename(run)
+if alive:
+    print(f"{kind} run {name} is still alive after {STOP_WAIT} seconds; "
+          f"the stop request is in {marker}", file=sys.stderr)
+    if not interrupted:
+        print(f"  !! the session {session or '?'} was not interrupted: {answer[:300]}",
+              file=sys.stderr)
+        print(f"     stop it with: {stop} {session}", file=sys.stderr)
+    sys.exit(1)
+print(f"stopped {kind} run {name}", file=sys.stderr)
 print(f"  recorded in {marker}", file=sys.stderr)
 if interrupted:
     print(f"  the session {session} was interrupted", file=sys.stderr)

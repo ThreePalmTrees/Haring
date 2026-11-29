@@ -125,14 +125,13 @@ exits 1 saying this worker has no steer program and the manager steers it with i
 tools, or write one that exits 1 and says the harness cannot steer. The run itself still
 works. Only `haring-say` is unavailable.
 
-No stop. `haring-kill` can still kill the run's process group, but it cannot interrupt
-the session inside the harness. The session may keep working with nobody reading it.
-The watchdog has the same limit. Do not write a `stop` that exits 0 without
-interrupting. Either leave `stop` out, so `haring-kill` exits 1 saying this worker has
-no stop program and the manager stops it with its own tools, or write one that exits 1
-with the reason the harness cannot stop. A `stop` that runs is called after the process
-group is signalled, so the group is killed and the `stopped` marker written; a missing
-program exits before either.
+No stop. `haring-kill` cannot interrupt the session inside the harness, and the run's
+runner cannot ask a stop program that does not exist. `haring-kill` exits 1 saying this
+worker has no stop program and the manager stops it with its own tools, and writes no
+stop request. Do not write a `stop` that exits 0 without interrupting. Either leave
+`stop` out, or write one that exits 1 with the reason the harness cannot stop. A `stop`
+that runs is called by `haring-kill` and by the run's runner when the request appears;
+the runner then ends the process group, and the `stopped` marker stands.
 
 No machine-readable event stream. Stop. haring has nothing to read, so `events.py`
 cannot be built and the run cannot report. Tell the user this harness cannot be a

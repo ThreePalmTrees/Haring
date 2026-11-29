@@ -17,6 +17,15 @@ provide and what the core does with it today. `workers/opencode/` is the worked
 example for a worker with its own programs; `workers/claude/` is the worked
 example for one the manager starts.
 
+## The file boundary
+
+haring talks to a process outside its own shell only through files in the run folder. A
+run is alive while `<run>/alive` is fresh, read with `lib/haring_live.fresh`; a stop is
+the `<run>/stopped` request, written with `lib/haring_live.request_stop`. No command
+sends a signal to, or runs `ps` against, a process another shell call started, because a
+Codex manager's sandbox refuses those signals. The one exception is the runner ending
+the worker it started, after it sees the request.
+
 ## 1. What a worker folder is
 
 A worker folder lives at `workers/<name>/` under the haring root. A fresh run settles
@@ -194,9 +203,11 @@ true` once the subagent has ended. The module also reads a transcript that has n
 written for fifteen minutes as ended, because a Claude Code session that dies
 mid-subagent never writes that flag.
 
-The core's one liveness function is `run_alive` in `lib/haring_events.py`. It uses
-`run_pid_alive` when `meta` has a pid, and calls the module's `alive(run, meta)` when it
-has none.
+The core's one liveness function is `run_alive` in `lib/haring_events.py`. When `meta`
+has a pid it asks `run_pid_alive`, which reads the age of `<run>/alive`: the runner
+touches that file every second, and a run that never wrote one reads as not alive. The
+pid in `meta` is information about the process, not a test. When `meta` has no pid it
+calls the module's `alive(run, meta)`.
 
 ### started=
 
@@ -360,9 +371,12 @@ not 0. The core passes no input on standard input.
 Exit 0 means the session was interrupted. Exit 1 means it was not, with the reason on
 standard error. Exit 2 means the call was wrong, with a usage line on standard error.
 
-`haring-kill` calls `stop` after it signals the run's process group. The stall watchdog
-inside the run calls `stop` when the event stream has been silent for the stall limit.
-The watchdog ignores both output and exit code.
+`haring-kill` writes the run's stop request and calls `stop` for a clean interrupt. The
+run's runner calls `stop` too when it sees the request, then ends the run's process
+group. The stall watchdog inside the run calls `stop` when the event stream has been
+silent for the stall limit. The watchdog ignores both output and exit code. The request
+is a file, so `haring-kill` itself sends no signal; the runner is the one exception and
+ends the worker it started.
 
 ### A worker the manager starts
 
@@ -481,9 +495,9 @@ program; the manager starts it with the Agent tool instead.
 A missing `steer` makes `haring-say` exit 1 before waiting, with the line that says this
 worker has no steer program and the manager steers it with its own tools, followed by
 the run's `agent_id` from `meta` when there is one. A missing `stop` makes `haring-kill`
-exit 1 before it signals anything, with the same line for stop; it writes no `stopped`
-marker. The watchdog ignores a missing `stop`'s output and exit code and still kills the
-run's process group.
+exit 1 before it writes a stop request, with the same line for stop; it writes no
+`stopped` marker. The watchdog ignores a missing `stop`'s output and exit code and still
+kills the run's process group.
 
 A missing or unusable `agents-config` stops a fresh launch with exit 1. `install.sh`
 and `uninstall.sh` skip a worker folder that has no `agents-config`; `uninstall.sh
