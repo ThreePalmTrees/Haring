@@ -12,6 +12,10 @@ sandbox, while a signal to a process another shell call started is refused by so
 
 As a command it exits 0 when the file is fresh and 1 when it is not, so a shell caller
 tests the exit status. A missing file is not fresh.
+
+The same module writes the stop request: request_stop(run) creates <run>/stopped with at=
+and user=, and the run's own runner acts on that file. Writing a file works from any
+sandbox, where a signal to a process another shell call started is refused.
 """
 import os, sys, time
 
@@ -24,6 +28,23 @@ def fresh(path, limit=HEARTBEAT_LIMIT):
         return time.time() - os.path.getmtime(path) < limit
     except OSError:
         return False
+
+
+def request_stop(run):
+    """Ask a run's runner to end it by writing <run>/stopped.
+
+    The marker carries at= and user=, the two lines haring-pulse reads to report a stop
+    on purpose. It is created exclusively, so a request against a run already asked to
+    stop writes nothing and leaves the first time and user standing.
+    """
+    path = os.path.join(run, "stopped")
+    try:
+        marker = open(path, "x")
+    except FileExistsError:
+        return
+    with marker:
+        marker.write(f"at={time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
+        marker.write(f"user={os.environ.get('USER') or '?'}\n")
 
 
 if __name__ == "__main__":

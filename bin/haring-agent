@@ -523,27 +523,36 @@ schema="$HARING/kinds/$kind/schema.json"
 # written before the group is signalled, because the watchdog is in that group.
 # The runner's own heartbeat is a background loop that touches <run>/alive every second.
 # Every liveness test reads that file's age, so a run is alive from the moment it is
-# launched and not alive once the loop stops. The loop starts before the worker so the
-# file is already fresh when the meta pid appears, and it is stopped with the runner and
-# with the runner's process group.
+# launched and not alive once the loop stops. The same loop checks <run>/stopped every
+# second: haring-kill writes that file, and the runner — which started the worker — asks
+# the worker's stop program to interrupt the session and then ends its own process group,
+# exactly as the stall watchdog below does. The loop starts before the worker so the file
+# is already fresh when the meta pid appears, and it is stopped with the runner and with
+# the runner's process group.
 REPORT_RETRIES=2
 stall_limit=${HARING_STALL_SECONDS:-900}
 cat > "$run/run.sh" <<RUNNER
 #!/bin/sh
 cd "$workdir" || exit 1
+live_session() {
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_events
+print(haring_events.live_session(sys.argv[2]))' "$HARING/lib" "$run" 2>/dev/null
+}
 (
   while :; do
     touch "$run/alive"
+    if [ -f "$run/stopped" ]; then
+      sid=\$(live_session)
+      [ -n "\$sid" ] || sid=$resume_id
+      [ -z "\$sid" ] || "$HARING/workers/$worker/stop" "\$sid" </dev/null >/dev/null 2>&1
+      kill -9 0
+    fi
     sleep 1
   done
 ) &
 heartbeat=\$!
 echo "pid=\$\$" >> "$run/meta"
 : > "$run/report.json"
-live_session() {
-  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_events
-print(haring_events.live_session(sys.argv[2]))' "$HARING/lib" "$run" 2>/dev/null
-}
 (
   limit=$stall_limit
   while :; do
