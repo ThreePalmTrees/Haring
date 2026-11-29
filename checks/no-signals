@@ -1,0 +1,92 @@
+#!/bin/sh
+# checks/no-signals — fail when haring reaches another process with a signal or ps.
+#
+#     checks/no-signals [--root DIR]
+#
+# Scans bin/, lib/ and workers/ under this checkout, or under DIR when --root names
+# another tree. A line that matches kill -0, os.kill(, killpg, "ps", ps -p or ps -axo is
+# a failure, with its file and line. Two places are allowed: the runner text inside
+# bin/haring-agent's run.sh heredoc, because the runner started the worker it ends, and a
+# command's own signal handler, because that is not a signal to another process.
+#
+# When codex is on PATH, it also proves a file crosses the sandbox: a stand-in heartbeat
+# is touched outside the sandbox and codex sandbox reads the run as live through
+# haring-stats and through haring_live.py fresh. workspace-write is how a Codex manager
+# runs; bare codex sandbox is read-only and refuses every write.
+set -u
+
+usage() {
+  echo "usage: checks/no-signals [--root DIR]" >&2
+  exit 2
+}
+
+case $# in
+  0) root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2 ;;
+  2) [ "$1" = "--root" ] || usage
+     root=$(CDPATH= cd "$2" && pwd) || { echo "not a directory: $2" >&2; exit 2; } ;;
+  *) usage ;;
+esac
+
+found=$(
+  for dir in bin lib workers; do
+    [ -d "$root/$dir" ] || continue
+    find "$root/$dir" -type f
+  done | sort | while IFS= read -r file; do
+    awk '
+      BEGIN { inrunner = 0 }
+      !inrunner && index($0, "cat > \"$run/run.sh\" <<RUNNER") { inrunner = 1; next }
+      inrunner && $0 == "RUNNER" { inrunner = 0; next }
+      inrunner { next }
+      index($0, "signal.signal(") { next }
+      /kill -0|os\.kill\(|killpg|"ps"|ps -p|ps -axo/ {
+        printf "%s:%d:%s\n", FILENAME, FNR, $0
+      }
+    ' "$file"
+  done
+)
+
+if [ -n "$found" ]; then
+  printf '%s\n' "$found" >&2
+  echo "checks/no-signals: a signal or ps reaches another process; use the run folder's heartbeat or stop request" >&2
+  exit 1
+fi
+
+if command -v codex >/dev/null 2>&1; then
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-no-signals.XXXXXX") || exit 2
+  run="$scratch/project/.haring/runs/stand-in"
+  mkdir -p "$run" || exit 2
+  printf 'kind=worker\nworker=opencode\npid=1\n' > "$run/meta"
+  : > "$run/report.json"
+  ( while :; do touch "$run/alive"; sleep 1; done ) &
+  beat=$!
+  cleanup() {
+    kill "$beat" 2>/dev/null
+    wait "$beat" 2>/dev/null
+    rm -rf "$scratch"
+  }
+  trap cleanup EXIT HUP INT TERM
+  sleep 1
+
+  out=$(codex sandbox -c 'sandbox_mode="workspace-write"' \
+        -- "$root/bin/haring-stats" "$run" 2>&1)
+  rc=$?
+  if [ "$rc" -ne 3 ] || ! printf '%s\n' "$out" | grep -q "still running"; then
+    echo "codex sandbox did not see the stand-in run as live through haring-stats" \
+         "(exit $rc):" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+
+  out=$(codex sandbox -c 'sandbox_mode="workspace-write"' \
+        -- python3 "$root/lib/haring_live.py" fresh "$run/alive" 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "codex sandbox did not see the stand-in heartbeat as fresh (exit $rc):" >&2
+    printf '%s\n' "$out" >&2
+    exit 1
+  fi
+else
+  echo "codex is not on PATH: skipped the codex sandbox liveness check"
+fi
+
+echo "no signals"

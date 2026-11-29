@@ -17,6 +17,15 @@ provide and what the core does with it today. `workers/opencode/` is the worked
 example for a worker with its own programs; `workers/claude/` is the worked
 example for one the manager starts.
 
+## The file boundary
+
+haring talks to a process outside its own shell only through files in the run folder. A
+run is alive while `<run>/alive` is fresh, read with `lib/haring_live.fresh`; a stop is
+the `<run>/stopped` request, written with `lib/haring_live.request_stop`. No command
+sends a signal to, or runs `ps` against, a process another shell call started, because a
+Codex manager's sandbox refuses those signals. The one exception is the runner ending
+the worker it started, after it sees the request.
+
 ## 1. What a worker folder is
 
 A worker folder lives at `workers/<name>/` under the haring root. A fresh run settles
@@ -365,7 +374,9 @@ standard error. Exit 2 means the call was wrong, with a usage line on standard e
 `haring-kill` writes the run's stop request and calls `stop` for a clean interrupt. The
 run's runner calls `stop` too when it sees the request, then ends the run's process
 group. The stall watchdog inside the run calls `stop` when the event stream has been
-silent for the stall limit. The watchdog ignores both output and exit code.
+silent for the stall limit. The watchdog ignores both output and exit code. The request
+is a file, so `haring-kill` itself sends no signal; the runner is the one exception and
+ends the worker it started.
 
 ### A worker the manager starts
 
