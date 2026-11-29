@@ -128,14 +128,16 @@ and starts it again each time the end of that command wakes it while a run is li
 worker gone wrong only when the command ends. A harness whose notices arrive only when a
 command ends falls in this case.
 
-A harness may have no wake-up for a shell command but a wait on a subagent that returns
-when the subagent finishes or at a timeout (Codex `wait_agent`, up to an hour). Then keep
-one `haring-pulse` running and never end it; after each wait returns, read that shell
-session's output once, then wait again. Loop the wait at the pulse's pace, 300 seconds.
-No one-pass pulse is needed: this cost about two model requests per five-minute pass.
-Measure the longest a single shell-read call can hold, because that sets how long a pass
-may go unread (Codex: `exec_command` returned after 30 seconds at most; `write_stdin`
-held 170 seconds, to the command's end).
+A harness may have no wake-up for a shell command at all, but a shell-read call that
+waits for more output (Codex `write_stdin`). Then keep one `haring-pulse` running and loop
+one long read of its session, as long as the pulse's pace, 300 seconds. The pulse exits
+when the last worker ends, so the read in progress returns at once with the end of the
+run. No one-pass pulse is needed. Measured on Codex: one model request per pass. A wait
+on a subagent that returns when it finishes (Codex `wait_agent`) costs more, because it
+also returns each time the subagent sends the manager a message: 3.3 requests per pass.
+Measure the longest a single shell-read call can hold (Codex: `exec_command` returned
+after 30 seconds at most; one `write_stdin`, with the code cell's wait also set to 300
+seconds, held 275 seconds, until the command ended).
 
 **e. The manager's session id, visible to its shell commands.** Claude Code uses
 `CLAUDE_CODE_SESSION_ID`. Adoption needs it in item l. Fallback: none for the subagent
@@ -180,8 +182,8 @@ manager's model; a named model written by the user stays. `haring-worker` needs 
 **i. Starting a subagent in the background, and being told when it ends.** Claude Code
 uses the Agent tool run in the background. Put the harness's form in
 `skills/haring/SKILL.md`, in the section on running a manager-started agent. A wait that
-returns when the subagent finishes or at a timeout is also the pulse's clock: loop it and
-read the pulse's shell session after each return, as item d says. Fallback:
+returns when the subagent finishes is not needed to follow it: the pulse carries the end
+of the run too, as item d says. Fallback:
 a subagent that blocks the manager still works, but nothing can be steered or watched
 while it runs.
 
