@@ -194,9 +194,11 @@ true` once the subagent has ended. The module also reads a transcript that has n
 written for fifteen minutes as ended, because a Claude Code session that dies
 mid-subagent never writes that flag.
 
-The core's one liveness function is `run_alive` in `lib/haring_events.py`. It uses
-`run_pid_alive` when `meta` has a pid, and calls the module's `alive(run, meta)` when it
-has none.
+The core's one liveness function is `run_alive` in `lib/haring_events.py`. When `meta`
+has a pid it asks `run_pid_alive`, which reads the age of `<run>/alive`: the runner
+touches that file every second, and a run that never wrote one reads as not alive. The
+pid in `meta` is information about the process, not a test. When `meta` has no pid it
+calls the module's `alive(run, meta)`.
 
 ### started=
 

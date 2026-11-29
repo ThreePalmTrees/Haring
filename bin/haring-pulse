@@ -24,21 +24,21 @@ interval again. Each adoption, limit, clearing and refusal is printed on stdout 
 line starting `cadence`, once each when it happens, so a reader of this stream never
 has to guess why the pace moved or failed to.
 
-While it lives, this process's own pid is written to <project>/.haring/pulse, and the
-file is removed on every way out — each exit above, a Ctrl-C, a kill — but only while it
-still names this process. The cadence file is removed with it under the same condition.
-One pulse watches a project. A second one reads the file before writing its own, and
-when what it names is alive and is a haring-pulse it refuses: one line on standard error
-naming that pid, and the pass interval in force when <project>/.haring/cadence holds a
-positive number, named after limiting, then exit 1 with the file untouched. Every other
-case takes the file over and runs — the file missing, unreadable, empty, the pid dead,
-the pid alive without being a haring-pulse.
-A pulse killed with SIGKILL leaves the file behind, because SIGKILL is the one death
-nothing can be done on the way out of, which is why the reader checks the pid and the
-command and not just the file: what it names being dead, or being no pulse, is no pulse.
-The file naming a live haring-pulse is what a pulse watching means, and haring-agent
-refuses to start a run into a project without it, which is what turns starting a pulse
-from a rule the manager has to remember into something that answers back.
+While it lives, this process's own pid is written to <project>/.haring/pulse and the file
+is touched on every one-second look and every pass, so it stays fresh while the pulse is
+watching. The file is removed on every way out — each exit above, a Ctrl-C, a kill — but
+only while it still names this process. The cadence file is removed with it under the same
+condition. One pulse watches a project. A second one reads the file before writing its
+own, and when it is fresh it refuses: one line on standard error naming the pid in it, and
+the pass interval in force when <project>/.haring/cadence holds a positive number, named
+after limiting, then exit 1 with the file untouched. Every other case takes the file over
+and runs — the file missing, unreadable, empty, or not touched within the last
+HEARTBEAT_LIMIT seconds. A pulse killed with SIGKILL leaves the file behind, but a file
+nothing has touched for longer than HEARTBEAT_LIMIT seconds is no pulse, so the reader
+tests the file's age and not the process: freshness is what a pulse watching means, and
+haring-agent refuses to start a run into a project without it, which is what turns
+starting a pulse from a rule the manager has to remember into something that answers
+back.
 
 Meant to run under a tool that turns each stdout line into an event, where lines
 printed within 200 milliseconds of each other arrive as one notification — so a whole
@@ -146,7 +146,7 @@ KINDS = ("worker", "qa")
 # Turning the event stream into lines lives in lib/, shared with the other commands
 # that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events
+import haring_events, haring_live
 
 
 def die(message, code):
@@ -219,34 +219,22 @@ def elapsed(since):
     return f"{s // 60}m{s % 60:02d}s"
 
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
-
-
-# Whether a pulse pid file names a pulse that is watching: the pid in it alive and its
-# command a haring-pulse. A missing, unreadable or empty file, a dead pid, a live pid
-# that is not a pulse — none of them is a pulse, and the caller takes the file over.
-# Liveness is checked because SIGKILL leaves the file standing, and the command because
-# the pid a dead pulse once held can be given to a different process.
+# Whether a pulse pid file names a pulse that is watching: the file was written less than
+# HEARTBEAT_LIMIT seconds ago, which is what the pulse keeps true by touching it every
+# second. A missing, unreadable, empty or stale file is no pulse, and the caller takes the
+# file over. Age is the test rather than the pid or its command because a file's age can be
+# read from any sandbox, while a signal or ps against another shell's process is refused
+# under a manager's sandbox; a pid a dead pulse once held may also be given to another
+# process. A file left behind by a pulse killed with SIGKILL goes stale within
+# HEARTBEAT_LIMIT seconds and is taken over.
 def live_pulse_pid(path):
+    if not haring_live.fresh(path):
+        return None
     try:
         text = open(path).read().strip()
     except OSError:
         return None
-    if not text.isdigit() or not alive(int(text)):
-        return None
-    try:
-        out = subprocess.run(["ps", "-p", text, "-o", "command="],
-                             capture_output=True, text=True)
-    except OSError:
-        return None
-    if out.returncode != 0 or "haring-pulse" not in out.stdout:
-        return None
-    return text
+    return text if text.isdigit() else None
 
 
 def landed(run):
@@ -716,19 +704,19 @@ def take_cadence():
 
 
 # The pid file is the other side of haring-agent's refusal to start a run nobody is
-# watching: while it names this process, a run may start, and once it does not, none may.
-# It goes down after every check above has passed, so a call refused for a bad flag or a
-# missing project leaves no file behind. A second pulse refused here leaves it standing
-# too: the refusal happens before anything is written, so the first pulse's claim on the
-# file is exactly what the second one read. The refusal names the cadence number only
-# when the file holds a positive number, named after limiting to the floor and ceiling —
-# anything else is not the interval in force and is not claimed. The removal
-# sits in a finally, so every exit in the loop below lands there; the handler turns a
-# kill into an exit so a killed pulse reaches it as well, since the default action for
-# SIGTERM stops the process without unwinding. The removal reads the file first, so it
-# takes down only a file that names this process. SIGKILL is the one death nothing can
-# be done on the way out of, which is why the reader of this file is made to check the
-# pid and the command, not just the file.
+# watching: while it is fresh, a run may start, and once it goes stale, none may. The
+# heartbeat loop below touches it every second. It goes down after every check above has
+# passed, so a call refused for a bad flag or a missing project leaves no file behind. A
+# second pulse refused here leaves it standing too: the refusal happens before anything is
+# written, so the first pulse's claim on the file is exactly what the second one read. The
+# refusal names the cadence number only when the file holds a positive number, named after
+# limiting to the floor and ceiling — anything else is not the interval in force and is not
+# claimed. The removal sits in a finally, so every exit in the loop below lands there; the
+# handler turns a kill into an exit so a killed pulse reaches it as well, since the default
+# action for SIGTERM stops the process without unwinding. The removal reads the file first,
+# so it takes down only a file that names this process. SIGKILL is the one death nothing
+# can be done on the way out of, which is why the reader of this file tests its age: a file
+# nothing has touched for HEARTBEAT_LIMIT seconds is no pulse.
 os.makedirs(os.path.join(project, ".haring"), exist_ok=True)
 pulse_file = os.path.join(project, ".haring", PULSE_FILE)
 holder = live_pulse_pid(pulse_file)
@@ -744,6 +732,15 @@ if holder:
     die(message, 1)
 with open(pulse_file, "w") as f:
     f.write(f"{os.getpid()}\n")
+
+
+def beat():
+    """Keep the pid file fresh: the pulse is watching for as long as it is touched."""
+    try:
+        os.utime(pulse_file, None)
+    except OSError:
+        pass
+
 
 # The cadence belongs to the pulse that reads it. A file left by an earlier pulse is
 # removed now, once the pid file is ours, and said on stdout so its number is not
@@ -796,6 +793,7 @@ try:
     # The file may shorten the opening look but never lengthen it.
     reported = False
     while True:
+        beat()
         live, ended, reported_runs = scan_runs()
         adopt_subagents()
         finish_subagents(ended)
@@ -865,6 +863,7 @@ try:
         deadline = time.time() + gap
         while time.time() < deadline:
             time.sleep(1)
+            beat()
             live, ended, reported_runs = scan_runs()
             adopt_subagents()
             finish_subagents(ended)
