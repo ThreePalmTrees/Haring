@@ -1,5 +1,5 @@
 ---
-description: haring check worker — started by haring-worker, not for direct use
+description: haring check worker — started by haring-agent, not for direct use
 mode: primary
 hidden: true
 model: opencode-go/deepseek-v4.1-flash

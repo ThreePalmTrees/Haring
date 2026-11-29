@@ -28,14 +28,14 @@ changes. The way of working does not.
 A worker runs on its kind's driver. By default check, errand and implement are OpenCode
 sessions, started with `opencode run`, and qa is a Claude Code subagent. When a kind's
 driver is `claude`, it is a Claude Code subagent started with the Agent tool — see "Run a
-Claude Code agent". Otherwise a worker is started with `haring-worker`, never with the
+Claude Code agent". Otherwise a worker is started with `haring-agent`, never with the
 Agent tool.
 
 Each kind's driver is the folder under `workers/` that runs it: `opencode` or `claude`.
 It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the
 default: qa is `claude`, every other kind `opencode`. Set it per kind with
-`haring-worker-driver --kind <kind> --driver <driver>`, or for all kinds with
-`haring-worker-driver --driver <driver>`; `--project` writes the project's choice.
+`haring-agent-driver --kind <kind> --driver <driver>`, or for all kinds with
+`haring-agent-driver --driver <driver>`; `--project` writes the project's choice.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with
 `haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear`
 in place of `--model`, so changing it leaves the repo untouched; without one, it is the
@@ -46,7 +46,7 @@ check, errand and implement on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
 choice of model is the client's. `haring-meta` prints each kind's driver and model, so
 you have them before you ask. A model for one run, or for the rest of the session, is
 not a settings change: pass it at launch, with the Agent tool's `model` parameter when
-the kind's driver is `claude` and `--model` on `haring-worker` otherwise; a session
+the kind's driver is `claude` and `--model` on `haring-agent` otherwise; a session
 request holds for every launch in that session. Without such a request you pass no
 model. `haring-model` with no argument prints each kind's driver and model.
 
@@ -117,7 +117,7 @@ one script did in one command. The 343 seconds is turns being counted, not comma
 When you write a task that needs several facts gathered, say so, and let the worker gather
 them in one pass rather than one command per fact.
 
-This is about looking things up. It is not about starting workers. Each `haring-worker` call
+This is about looking things up. It is not about starting workers. Each `haring-agent` call
 is its own command, on its own, so that you get the run folder back and can see what
 happened. Never start workers from inside a script.
 
@@ -247,7 +247,7 @@ subagent, each given only the pointer, read the file as their first step and res
 task in `task_as_i_read_it`.
 
 Write the task to `.haring/tasks/<name>.md` in the project, with a name not used before in
-this project. Pass that path to `haring-worker`. For a subagent, the prompt is only the
+this project. Pass that path to `haring-agent`. For a subagent, the prompt is only the
 pointer:
 
 ```
@@ -396,7 +396,7 @@ spends more to learn less, and you cannot read three reports as carefully as you
 
 Sequential is right about ninety-five times in a hundred. Start with one small request,
 let the answer change what you ask next, and keep going. One worker runs in a project at
-a time: `haring-worker` refuses a second while one is live, naming the run that is going
+a time: `haring-agent` refuses a second while one is live, naming the run that is going
 and the `haring-kill` line that stops it.
 
 Two is the ceiling, not a habit. Before a second launch, ask one question: if this worker came
@@ -405,11 +405,11 @@ If the answer is yes, they were never independent, whatever they look like, and 
 after the other. The reason is that the cost of a correction grows with how many workers are in
 flight: one contradicting report forces steering to the others, and their replies force more
 steering. Set `HARING_ALLOW_PARALLEL` for the second launch only; the lift is taken off the
-worker's own environment, so it carries no lift of its own, and `haring-worker` refuses a third
+worker's own environment, so it carries no lift of its own, and `haring-agent` refuses a third
 even with the lift set — the plan allows two requests in flight, and a third is a rate-limit
 failure in every worker already going.
 
-The ceiling is the setting `MAX_PARALLEL_WORKERS` in `bin/haring-worker`, and it is 2.
+The ceiling is the setting `MAX_PARALLEL_WORKERS` in `bin/haring-agent`, and it is 2.
 Measured: two errands run together finished in 25 seconds where one alone took 22.
 
 ### Continue a worker rather than starting a new one
@@ -586,11 +586,11 @@ qa: `claude` by default.
   as JSON. Run it in the background and carry on. The pulse
   records the subagent as a run too, so `haring-wait` and the same commands follow its
   run folder.
-- **`opencode`** — start it with `haring-worker qa <workdir> <prompt-file>`, and follow
+- **`opencode`** — start it with `haring-agent qa <workdir> <prompt-file>`, and follow
   it like any other run.
 
 A model the client names for the pass ("QA it with sonnet") is passed at launch, not
-saved: the Agent tool's `model` parameter for `claude`, `--model` on `haring-worker` for
+saved: the Agent tool's `model` parameter for `claude`, `--model` on `haring-agent` for
 `opencode`. A request for the session holds for every launch in it.
 
 Findings come back through you. Each is checked at the place it names, and the agreed
@@ -605,7 +605,7 @@ no reason is known, say that too.
 ### Run a Claude Code agent
 
 When the kind's driver is `claude`, a task of any kind is a Claude Code subagent, not a
-`haring-worker` run. Start `haring-pulse` first, as for any worker: the pulse turns the
+`haring-agent` run. Start `haring-pulse` first, as for any worker: the pulse turns the
 subagent into a run. Then start it with the Agent tool as
 `subagent_type: "haring-<kind>"`. Pass no `model` parameter unless the client asks for
 one; then pass the Agent tool's `model` parameter for that run, or for every launch in
@@ -614,7 +614,7 @@ installed in the agent. Your prompt is the pointer to the task file, as "Every t
 file" says. Steer it with SendMessage to its agent id, and stop it with TaskStop. Its run
 folder is read with the same haring commands as any other run.
 
-A `haring-worker` launch of this worker is refused: it has no `start` program, because
+A `haring-agent` launch of this worker is refused: it has no `start` program, because
 the manager starts it with the Agent tool.
 
 ---
@@ -622,8 +622,8 @@ the manager starts it with the Agent tool.
 ## Starting and watching a worker
 
 ```
-haring-worker <kind> <workdir> <prompt-file> [--effort L]
-haring-worker continue <kind> <previous-run-folder> <prompt-file>
+haring-agent <kind> <workdir> <prompt-file> [--effort L]
+haring-agent continue <kind> <previous-run-folder> <prompt-file>
 ```
 
 It prints a run folder and returns at once. A worker runs in its own session, so it
@@ -631,7 +631,7 @@ outlives whatever started it: if your wait is cut short, or you stop it, or you 
 something else, the worker keeps working and its report still lands. Come back with
 `haring-wait` or `haring-stats` and nothing is lost.
 
-`haring-worker` puts `Quick: ` at the front of every prompt it hands over, fresh or
+`haring-agent` puts `Quick: ` at the front of every prompt it hands over, fresh or
 continued. You do not write it — typing it as well makes the prompt open `Quick: Quick:`.
 It also prepends the `haring-meta` block to a fresh worker's prompt, and to nothing
 else: a continue already has one from the run it continues. You never paste the block
@@ -647,7 +647,7 @@ the default answered in full, and one real errand at low effort returned an empt
 having made no tool call at all. Low is for one fact from one file, and for nothing with
 several numbered questions.
 
-One worker runs in a project at a time. A second `haring-worker` in the same project is
+One worker runs in a project at a time. A second `haring-agent` in the same project is
 refused before anything is created, and names the run still going and the `haring-kill`
 line that stops it. That is the rule above made to answer back. `HARING_ALLOW_PARALLEL`
 lifts it for one launch, and only up to two: the plan's concurrency ceiling, which holds
@@ -677,7 +677,7 @@ haring-stats-page [dir]         every run of the project on one page,
 haring-kill <run-folder>        stop a running worker on purpose
 haring-say <run-folder>         say a word to a running worker
 haring-meta [dir]               project name, date, OS, git state, the drivers and models and a listing of the project
-haring-worker-driver [--kind <kind>] --driver <driver> [--project]
+haring-agent-driver [--kind <kind>] --driver <driver> [--project]
                                 with no argument, each kind's driver.
                                 --driver sets all kinds, --kind one,
                                 and --project writes the project's file
@@ -714,7 +714,7 @@ their list of background tasks, and a run path in it is noise. One wait read as
 `haring-wait 2026-09-09-032301-implement-10209` was the same wait. The client had asked
 for the short form, the commands take it, and the manager still typed the path.
 
-**Start `haring-pulse` under the Monitor tool before you launch the first worker.** `haring-worker`
+**Start `haring-pulse` under the Monitor tool before you launch the first worker.** `haring-agent`
 refuses to start a run while no pulse is watching the project. The
 pulse exists so you can act on a worker that has gone sideways, and that is its first purpose;
 the client seeing progress without opening anything is the second. Each pass prints everything
@@ -808,7 +808,7 @@ of them exits 2 with a usage line on standard error; called correctly but unable
 finish, exit 1.
 Two add a 3 of their own: `haring-wait` when the worker vanished without a report, and
 `haring-stats` when the worker is still alive and has not reported yet, which is an answer
-rather than a failure. Standard output carries only what a caller reads, so `haring-worker`
+rather than a failure. Standard output carries only what a caller reads, so `haring-agent`
 prints the run folder and nothing else.
 
 **Stopping a worker is `haring-kill <run-folder>`.** The "x" on a background task is not
@@ -881,7 +881,7 @@ has no way to write one. A killed worker still leaves the question, the progress
 events it got to. One stopped with `haring-kill` also leaves `stopped`, which is what tells it
 apart from a crash.
 
-A worker cannot start a worker of its own, or stop a run: `haring-worker` and
+A worker cannot start a worker of its own, or stop a run: `haring-agent` and
 `haring-kill` refuse when a worker calls them. It should not need to, and almost never
 does — a worker that stops at that refusal has done the right thing.
 

@@ -35,7 +35,7 @@ Read these files in `$ROOT`:
 A manager has two ways to run a worker.
 
 A command-line worker is a folder at `workers/<name>/` with a `start` program.
-`haring-worker` starts it as a process of its own. `workers/opencode/` is the example.
+`haring-agent` starts it as a process of its own. `workers/opencode/` is the example.
 Any manager can use it, so a manager of one harness can run another harness's
 command-line workers.
 
@@ -46,8 +46,8 @@ the worker are the same harness.
 
 Choose a kind's driver with:
 
-    haring-worker-driver --kind <kind> --driver <driver>
-    haring-worker-driver --driver <driver>
+    haring-agent-driver --kind <kind> --driver <driver>
+    haring-agent-driver --driver <driver>
 
 Add `--project` to write the choice for one project only. With no argument it prints
 each kind's driver.
@@ -117,7 +117,7 @@ while the worker is alive, at the pulse's pace. Say in the file that each poll c
 turn.
 
 **d. A wake-up on each output line of a running command.** Claude Code uses the Monitor
-tool, and that is how `haring-pulse` reaches the manager mid-run. `haring-worker` refuses
+tool, and that is how `haring-pulse` reaches the manager mid-run. `haring-agent` refuses
 to launch while no pulse watches the project, so the pulse must run anyway. Fallback:
 add a one-pass mode to `haring-pulse`, such as `--once`. It waits for a first worker as a
 normal pulse does, exits after the first pass that printed something, and saves each
@@ -176,7 +176,7 @@ automatic choice; then say so to the user and record it. A model the plan refuse
 the subagent fail as it starts. A harness may turn an automatic-model value written in
 an agent file into a named model, which a plan that refuses named models then rejects.
 In that case leave the model line out of the installed copy, so the subagent runs on the
-manager's model; a named model written by the user stays. `haring-worker` needs a
+manager's model; a named model written by the user stays. `haring-agent` needs a
 `model:` line in every agent file before a command-line launch.
 
 **i. Starting a subagent in the background, and being told when it ends.** Claude Code
@@ -215,7 +215,7 @@ every pass, because a manager's log grows for the whole session and the pulse lo
 every second.
 
 **m. Nesting.** A subagent must never start haring workers, and nothing marks it as
-nested: `HARING_NESTED` is set only by `haring-worker`. Every agent file must say so, as
+nested: `HARING_NESTED` is set only by `haring-agent`. Every agent file must say so, as
 `workers/claude/agents/*.md` do.
 
 **n. Manager cost.** `bin/haring-session` reads Claude Code transcripts under
@@ -223,12 +223,12 @@ nested: `HARING_NESTED` is set only by `haring-worker`. Every agent file must sa
 reader, or leave `haring-session` as Claude Code only and tell the user.
 
 **o. The default qa driver.** It is `claude` in `bin/haring-meta`, `bin/haring-model`,
-`bin/haring-worker` and `bin/haring-worker-driver`. A fork either changes that default
-or sets the qa kind's driver with `haring-worker-driver --kind qa --driver <name>`.
+`bin/haring-agent` and `bin/haring-agent-driver`. A fork either changes that default
+or sets the qa kind's driver with `haring-agent-driver --kind qa --driver <name>`.
 
 **p. A sandbox around the manager's shell.** An OS sandbox may refuse signals and `ps` on
 a process another shell call started (Codex `workspace-write` on macOS: `kill -0` and
-`ps` fail with "Operation not permitted"). `haring-worker`'s pulse guard, `haring-wait`,
+`ps` fail with "Operation not permitted"). `haring-agent`'s pulse guard, `haring-wait`,
 `haring-stats` and `haring-kill` find a live worker by its pid, so the command-line
 worker route needs haring's commands outside that sandbox. Measure it with the harness's
 own sandbox runner (Codex: `codex sandbox -- sh -c 'kill -0 <pid of a process started

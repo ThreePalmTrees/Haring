@@ -77,7 +77,7 @@ Use these files:
 Add helper modules only if the harness needs them.
 
 `agents/<kind>.md` names the kind's model on its `model:` line. That line is the only
-place a model is named, and `haring-worker` reads it before a fresh launch and passes it
+place a model is named, and `haring-agent` reads it before a fresh launch and passes it
 to `start` with `--model`; a missing file or line stops the launch. The same file sets
 the kind's tools and limits.
 
@@ -146,11 +146,11 @@ Use a small scratch project under `/tmp`. Do not test in the user's project.
 1. Run `./install.sh` in the haring root, or run the new
    `workers/<name>/agents-config install`. This installs the per-kind files.
 2. Set the project's errand driver with
-   `haring-worker-driver --kind errand --driver <name> --project`, which writes
+   `haring-agent-driver --kind errand --driver <name> --project`, which writes
    `<project>/.haring/drivers`, the project drivers file from `workers/README.md`
    section 6.
-3. Start a small errand with `haring-worker`. Use a prompt that asks for one fact from
-   one file. `haring-worker` prints the run folder. Watch it with `haring-pulse`, or
+3. Start a small errand with `haring-agent`. Use a prompt that asks for one fact from
+   one file. `haring-agent` prints the run folder. Watch it with `haring-pulse`, or
    pass `--no-pulse` for one test run.
 4. Read the run with `haring-transcript <run-folder>`. Check that the tool calls, the
    speech and the thinking the stream carries appear in the order they happened.

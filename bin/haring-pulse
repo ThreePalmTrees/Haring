@@ -5,7 +5,7 @@ then at a pace the manager can retune while it runs.
     haring-pulse [project-dir] [--every SECONDS] [--first SECONDS]
 
 project-dir defaults to the current directory, resolved to its git top level the same
-way haring-worker resolves a workdir. --every is the gap between passes once something
+way haring-agent resolves a workdir. --every is the gap between passes once something
 has been reported, and defaults to 300. --first is the gap before that first report,
 counted from the pass that first saw the worker, and defaults to 180: a worker that is
 implementing a spec the manager has already written needs longer than that before what
@@ -36,7 +36,7 @@ the pid alive without being a haring-pulse.
 A pulse killed with SIGKILL leaves the file behind, because SIGKILL is the one death
 nothing can be done on the way out of, which is why the reader checks the pid and the
 command and not just the file: what it names being dead, or being no pulse, is no pulse.
-The file naming a live haring-pulse is what a pulse watching means, and haring-worker
+The file naming a live haring-pulse is what a pulse watching means, and haring-agent
 refuses to start a run into a project without it, which is what turns starting a pulse
 from a rule the manager has to remember into something that answers back.
 
@@ -71,7 +71,7 @@ must not read as one that has died. If the file has gone unwritten for longer
 than SILENT_AFTER seconds, the line changes its words instead: the stream has been
 silent that long. It does not say the worker died: a thought is written only when it
 ends, so a worker in one long thought writes nothing until then. The watchdog in
-haring-worker stops a run after fifteen minutes of real silence. A run with nothing new for less than QUIET_AFTER is silent on that pass, which is
+haring-agent stops a run after fifteen minutes of real silence. A run with nothing new for less than QUIET_AFTER is silent on that pass, which is
 correct output here, not a fault.
 
 A pass carrying more than MAX_CHARS characters of one run's stream prints the most
@@ -116,7 +116,7 @@ QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says
 # has not been written for this long has stopped generating rather than thinking — a
 # worker generating a thought writes to the file as it goes — though a worker running a
 # long command also generates nothing while it waits, and one verification command
-# alone ran 120 seconds tonight. The run's own stall guard in bin/haring-worker stops
+# alone ran 120 seconds tonight. The run's own stall guard in bin/haring-agent stops
 # it after 900 seconds of silence, so this line exists to give the manager about
 # twelve minutes of warning before the run stops itself.
 SILENT_AFTER = 180
@@ -199,7 +199,7 @@ if not os.path.isdir(project_arg):
     die(f"not a directory: {project_arg}", 2)
 
 # The project is the git top level of the given directory when there is one, else the
-# directory itself — the same resolution haring-worker uses, so a pulse pointed at any
+# directory itself — the same resolution haring-agent uses, so a pulse pointed at any
 # subdirectory of a project finds the same .haring/runs/ a worker started there wrote to.
 top = subprocess.run(["git", "-C", os.path.abspath(project_arg), "rev-parse", "--show-toplevel"],
                      capture_output=True, text=True).stdout.strip()
@@ -337,7 +337,7 @@ def agent_kind(agent_type):
 # found within a second.
 known_runs = {}
 settled = set()
-PID_GRACE = 60   # seconds a fresh haring-worker meta may go without its pid= line
+PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
 
@@ -378,7 +378,7 @@ def scan_runs():
         if landed(run):
             settled.add(run)
             continue
-        # haring-worker writes the meta first and the runner adds pid= a moment later.
+        # haring-agent writes the meta first and the runner adds pid= a moment later.
         # A run caught in that gap would read as ended and be settled for good, so its
         # meta is not kept and it is looked at again next pass. A meta with no pid after
         # PID_GRACE seconds belongs to a launch that died before it ran, and is ended.
@@ -602,7 +602,7 @@ def take_cadence():
             print(f"{said}, --every said {every}s, using {pace}s", flush=True)
 
 
-# The pid file is the other side of haring-worker's refusal to start a run nobody is
+# The pid file is the other side of haring-agent's refusal to start a run nobody is
 # watching: while it names this process, a run may start, and once it does not, none may.
 # It goes down after every check above has passed, so a call refused for a bad flag or a
 # missing project leaves no file behind. A second pulse refused here leaves it standing

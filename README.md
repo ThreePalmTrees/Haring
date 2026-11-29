@@ -92,7 +92,7 @@ subagent ends, the pulse copies its transcript into the run folder and writes
 <details>
 <summary>Read how to choose a driver or a model (optional)</summary>
 
-- `haring-worker-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
+- `haring-agent-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
   sets one; `--driver <driver>` sets all four. `--project` writes the choice for the
   current project only.
 - `haring-model` prints each kind's driver and model and where the model comes from.
@@ -101,7 +101,7 @@ subagent ends, the pulse copies its transcript into the run folder and writes
 
 A worker runs one of two ways. One harness is both manager and workers: today Claude
 Code starts its own subagents as workers. Or a manager runs another harness's
-command-line workers: today Claude Code runs OpenCode workers through `haring-worker`.
+command-line workers: today Claude Code runs OpenCode workers through `haring-agent`.
 
 Each kind's driver is the folder under `workers/` that runs it: `opencode` or `claude`.
 It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the
@@ -115,7 +115,7 @@ driver runs every kind on `opencode-go/deepseek-v4.1-flash`; the Claude driver r
 check, errand and implement on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
 
 A model for one run, or for the rest of the session, is passed at launch, with the Agent
-tool's `model` parameter for the Claude driver and `--model` on `haring-worker` otherwise;
+tool's `model` parameter for the Claude driver and `--model` on `haring-agent` otherwise;
 it is not a settings change, and a session request holds for every launch in that session.
 A fresh run settles each kind's driver from
 `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: qa is
@@ -166,8 +166,8 @@ It removes that worker's agent links and leaves every other link in place.
 |---|---|---|
 | `installed-links` | | the record of links `install.sh` made, which `uninstall.sh` reads |
 | `uninstall.sh` | | remove the links that `install.sh` made |
-| `bin/` | `haring-worker` | start a worker, or continue one |
-| | `haring-worker-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, and `--project` writes the project's choice |
+| `bin/` | `haring-agent` | start a worker, or continue one |
+| | `haring-agent-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, and `--project` writes the project's choice |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
 | | `haring-wait` | follow a run, then print its report |
 | | `haring-pulse` | the workers' stream since the last pass, fast then at a pace you can retune |

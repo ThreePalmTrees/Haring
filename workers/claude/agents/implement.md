@@ -15,9 +15,9 @@ The first prints every rule a haring worker works by, then the rules for doing t
 work. The second is the JSON schema your report must match.
 
 Three of those rules do not apply to you, because you run as a Claude Code agent and
-not as a haring-worker run: there is no PROGRESS.md for you to keep, `haring-ask` has
+not as a haring-agent run: there is no PROGRESS.md for you to keep, `haring-ask` has
 no run to ask from, and nothing marks you as nested, so the rule that a worker
-starts no workers is yours to keep: never run haring-worker, haring-kill or haring-say. You hold Write, Edit and a shell,
+starts no workers is yours to keep: never run haring-agent, haring-kill or haring-say. You hold Write, Edit and a shell,
 and the worker rules say what they are for, including the branch the task names.
 
 Your final message is your report: one JSON object matching that schema and nothing

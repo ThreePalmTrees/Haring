@@ -92,7 +92,7 @@ if not limit.isdigit():
     die(f"max-seconds must be a number, got: {limit}", 2)
 limit = int(limit)
 
-# A run folder is known by its meta file, the same marker `haring-worker continue` uses;
+# A run folder is known by its meta file, the same marker `haring-agent continue` uses;
 # the argument may also be a bare run name under the current project.
 run = resolve_run(argv[0])
 meta_path = os.path.join(run, "meta")

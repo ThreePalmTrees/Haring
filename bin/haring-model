@@ -25,7 +25,7 @@
 # name, one of the four kinds, and one of --model <model> or --clear.
 #
 # project is the git top level of the current directory, resolved the same way
-# bin/haring-worker resolves a workdir.
+# bin/haring-agent resolves a workdir.
 #
 # Exits 2 when called wrongly: an unknown option or kind, a bare word, --model with
 # --clear, a missing worker name or kind, or a name with no worker folder. Exits 1 when
@@ -44,7 +44,7 @@ usage() {
 }
 
 # Resolve our own real location, following symlinks, so this keeps working when
-# it is linked onto PATH by install.sh — the same resolution bin/haring-worker uses.
+# it is linked onto PATH by install.sh — the same resolution bin/haring-agent uses.
 self=$0
 while [ -L "$self" ]; do
   link=$(readlink "$self")
@@ -56,7 +56,7 @@ done
 HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd) || { echo "haring-model: could not find haring's own directory" >&2; exit 1; }
 
 # The project is the git top level of the current directory, resolved the same way
-# bin/haring-worker resolves a workdir.
+# bin/haring-agent resolves a workdir.
 project=$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null || pwd)
 
 # The default driver for a kind.
@@ -252,7 +252,7 @@ else
 fi
 driver_of "$kind_flag"
 if [ "$driver" != "$worker_write" ]; then
-  echo "note: $kind_flag runs on $driver, not $worker_write; set the driver with haring-worker-driver"
+  echo "note: $kind_flag runs on $driver, not $worker_write; set the driver with haring-agent-driver"
 fi
 agents_config="$HARING/workers/$worker_write/agents-config"
 if [ -f "$agents_config" ]; then

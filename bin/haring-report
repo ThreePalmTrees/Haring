@@ -141,7 +141,7 @@ def resolve_run(arg):
 
 
 # Every haring command that acts on a run takes the run folder, and only the run
-# folder. A run folder is known by its meta file, the same marker `haring-worker
+# folder. A run folder is known by its meta file, the same marker `haring-agent
 # continue` uses; the argument may also be a bare run name under the current project.
 run = resolve_run(sys.argv[1])
 path = os.path.join(run, "report.json")

@@ -1,10 +1,10 @@
 #!/bin/sh
-# haring-worker — start one worker, or continue one you already started.
+# haring-agent — start one worker, or continue one you already started.
 # Always in the background; prints the run folder, and on standard error the pulse
 # that follows it.
 #
-#   haring-worker <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]
-#   haring-worker continue <kind> <previous-run-folder> <prompt-file>
+#   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]
+#   haring-agent continue <kind> <previous-run-folder> <prompt-file>
 #
 # kind is one of: check implement errand qa
 #
@@ -60,7 +60,7 @@ MAX_NESTED_WORKERS=0
 # that started it, so at 0 there is nothing to stop a worker starting workers starting
 # workers.
 #
-# The check is the marker HARING_NESTED, which the haring-worker that started this worker
+# The check is the marker HARING_NESTED, which the haring-agent that started this worker
 # put in its environment, below. It travels from there through run.sh into opencode, which
 # hands its environment to the session in the OpenCode server, and so into
 # every shell command the worker runs, so there is no route round it: calling the script
@@ -70,7 +70,7 @@ MAX_NESTED_WORKERS=0
 # count the number then needs: the live runs whose meta records this run under started_by,
 # refused when they reach MAX_NESTED_WORKERS. None of that is built while the number is 0.
 if [ -n "$HARING_NESTED" ] && [ "$MAX_NESTED_WORKERS" -eq 0 ]; then
-  echo "haring-worker: refused — you are inside a worker ($HARING_NESTED), and workers do" >&2
+  echo "haring-agent: refused — you are inside a worker ($HARING_NESTED), and workers do" >&2
   echo "  not start workers. Only the manager decides to spend on another run." >&2
   echo "  Instead: say in your report that verification needs one, name the exact command" >&2
   echo "  you would have run, and put every claim that depends on it in the did_not_check" >&2
@@ -79,8 +79,8 @@ if [ -n "$HARING_NESTED" ] && [ "$MAX_NESTED_WORKERS" -eq 0 ]; then
 fi
 
 usage() {
-  echo "usage: haring-worker <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]" >&2
-  echo "       haring-worker continue <kind> <previous-run-folder> <prompt-file>" >&2
+  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]" >&2
+  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file>" >&2
   exit 2
 }
 
@@ -146,18 +146,18 @@ effort=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; shift 2
-             echo "haring-worker: WARNING — model overridden to '$model'." >&2
+             echo "haring-agent: WARNING — model overridden to '$model'." >&2
              echo "  The manager must not do this on its own. Only do it when the person" >&2
              echo "  who asked for the work asked for it." >&2 ;;
     --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; shift 2
              case "$effort" in
                low|high|max) ;;
-               *) echo "haring-worker: unknown effort level: $effort" >&2
+               *) echo "haring-agent: unknown effort level: $effort" >&2
                   echo "  The worker models take: low, high, max." >&2
                   usage ;;
              esac ;;
     --no-pulse) no_pulse=1; shift ;;
-    *) echo "haring-worker: unknown argument: $1" >&2; usage ;;
+    *) echo "haring-agent: unknown argument: $1" >&2; usage ;;
   esac
 done
 
@@ -220,7 +220,7 @@ if [ ! -d "$HARING/workers/$worker" ]; then
     name=${worker_dir%/}
     worker_names="$worker_names ${name##*/}"
   done
-  echo "haring-worker: unknown worker: $worker" >&2
+  echo "haring-agent: unknown worker: $worker" >&2
   echo "  (from $worker_source)" >&2
   echo "  the worker folders are:${worker_names}" >&2
   exit 2
@@ -231,7 +231,7 @@ fi
 # only reads the transcript the subagent writes. Refused before the run folder or
 # anything else is created.
 if [ ! -x "$HARING/workers/$worker/start" ]; then
-  echo "haring-worker: the $worker worker has no start program: $HARING/workers/$worker/start" >&2
+  echo "haring-agent: the $worker worker has no start program: $HARING/workers/$worker/start" >&2
   if [ "$kind" = qa ]; then
     echo "  Start it with the Agent tool (subagent_type haring-qa)." >&2
   else
@@ -269,7 +269,7 @@ if [ -z "$model" ]; then
     model=$(sed -n 's/^model:[[:space:]]*//p' "$agent_file" | sed -n 1p | tr -d '[:space:]')
   fi
   if [ -z "$model" ]; then
-    echo "haring-worker: the $kind kind has no model: $models_file has no $worker $kind line and $agent_file is missing or has no model: line." >&2
+    echo "haring-agent: the $kind kind has no model: $models_file has no $worker $kind line and $agent_file is missing or has no model: line." >&2
     exit 2
   fi
 fi
@@ -332,7 +332,7 @@ if [ -z "$no_pulse" ]; then
     esac
   fi
   if [ -n "$why" ]; then
-    echo "haring-worker: refused — nobody is watching this run. haring-pulse prints one" >&2
+    echo "haring-agent: refused — nobody is watching this run. haring-pulse prints one" >&2
     echo "  line per live worker, and a run started without one runs in silence until" >&2
     echo "  someone asks what is happening." >&2
     echo "  $why" >&2
@@ -369,7 +369,7 @@ for meta in "$project"/.haring/runs/*/meta; do
 $run_dir"
 done
 if [ -n "$live" ] && [ -z "$HARING_ALLOW_PARALLEL" ]; then
-  echo "haring-worker: refused — another worker is already going in this project, and" >&2
+  echo "haring-agent: refused — another worker is already going in this project, and" >&2
   echo "  only one runs at a time." >&2
   printf '%s\n' "$live" | sed '/^$/d' | while IFS= read -r other; do
     echo "  $other" >&2
@@ -380,7 +380,7 @@ if [ -n "$live" ] && [ -z "$HARING_ALLOW_PARALLEL" ]; then
   exit 2
 fi
 if [ "$live_count" -ge "$MAX_PARALLEL_WORKERS" ]; then
-  echo "haring-worker: refused — HARING_ALLOW_PARALLEL is set, and the ceiling still" >&2
+  echo "haring-agent: refused — HARING_ALLOW_PARALLEL is set, and the ceiling still" >&2
   echo "  holds: $MAX_PARALLEL_WORKERS workers at once is what the plan allows, and" >&2
   echo "  $live_count are already going in this project." >&2
   printf '%s\n' "$live" | sed '/^$/d' | while IFS= read -r other; do
@@ -460,7 +460,7 @@ fi
   esac
 } > "$run/prompt.md"
 
-# Every worker this script starts is marked, so that haring-worker and haring-kill refuse
+# Every worker this script starts is marked, so that haring-agent and haring-kill refuse
 # if it tries to start or stop a run of its own. HARING_ALLOW_NESTING lifts that for one
 # launch: the manager sets it on the way in, and this worker alone is left unmarked and so
 # may start workers. The lift is consumed rather than passed on — it is taken off the
@@ -503,7 +503,7 @@ schema="$HARING/kinds/$kind/schema.json"
 #
 # The three redirections on the python call below are load-bearing. A detached grandchild
 # inherits whatever descriptors it is handed, and if it keeps the caller's stdout then
-# `run=$(haring-worker ...)` never returns: command substitution waits for that pipe to
+# `run=$(haring-agent ...)` never returns: command substitution waits for that pipe to
 # close and the pipe stays open until the worker finishes.
 #
 # opencode reads a /dev/null of its own and nothing else. When its input is not a
