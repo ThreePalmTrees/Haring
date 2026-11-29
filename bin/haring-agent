@@ -313,30 +313,17 @@ effort_arg=""
 # one line per live worker, and starting it is the rule the manager was told to follow
 # and forgot, six runs running, one of them over half an hour in silence. So the pulse is
 # required here rather than remembered, before anything is created. The pulse writes its
-# own pid into <project>/.haring/pulse while it lives and removes it on the way out, so
-# the test is the pid the file names being alive: a file left by a pulse killed hard is
-# not a pulse, and the refusal says so rather than taking the file as the guarantee.
-# --no-pulse lifts the check for one launch, as HARING_ALLOW_PARALLEL does; it is
-# consumed here and never reaches the worker or its environment.
+# own pid into <project>/.haring/pulse and touches it every second while it lives, so the
+# test is whether that file is fresh. A file left by a pulse killed hard goes stale within
+# HEARTBEAT_LIMIT seconds and is not a pulse, and the refusal says so rather than taking
+# the file as the guarantee. --no-pulse lifts the check for one launch, as
+# HARING_ALLOW_PARALLEL does; it is consumed here and never reaches the worker or its
+# environment.
 if [ -z "$no_pulse" ]; then
   pulse_file="$project/.haring/pulse"
   why=""
-  if [ ! -f "$pulse_file" ]; then
-    why="no haring-pulse is watching this project: there is no $pulse_file"
-  else
-    pulse_pid=$(cat "$pulse_file" 2>/dev/null) || true
-    case "$pulse_pid" in
-      '') why="$pulse_file gave no process id" ;;
-      *[!0-9]*) why="$pulse_file holds '$pulse_pid', which is not a process id" ;;
-      *) if ! kill -0 "$pulse_pid" 2>/dev/null; then
-           why="the pulse that wrote $pulse_file is gone: pid $pulse_pid is not alive — a pulse killed hard is not a pulse"
-         else
-           case "$(ps -p "$pulse_pid" -o command= 2>/dev/null)" in
-             *haring-pulse*) ;;
-             *) why="the pulse that wrote $pulse_file is gone: pid $pulse_pid now belongs to another process" ;;
-           esac
-         fi ;;
-    esac
+  if ! python3 "$HARING/lib/haring_live.py" fresh "$pulse_file"; then
+    why="no haring-pulse is watching this project: $pulse_file is missing or no pulse has touched it recently"
   fi
   if [ -n "$why" ]; then
     echo "haring-agent: refused — nobody is watching this run. haring-pulse prints one" >&2
@@ -350,12 +337,13 @@ fi
 
 # One worker at a time in a project. The manager's own rules say this and broke it anyway,
 # so the limit lives here, next to the nesting guard above, where a rule becomes something
-# that answers back. Live is decided exactly as haring-pulse decides it: a run whose meta
-# names a pid that is still alive, whose command names this run's folder, and whose
-# report.json is still empty. The command matters because a freed pid is handed to
-# whatever starts next, and a dead run read as live refuses a worker that should start.
-# Sitting here the test reads only runs already on disk, and refuses before the .gitignore
-# below or the run folder below that is written, so a refused start leaves nothing behind.
+# that answers back. Live is decided exactly as haring-pulse decides it: a run whose alive
+# file is fresh and whose report.json is still empty. The pid in meta is information about
+# the process and is not a test, because a signal to a process another shell call started
+# is refused under a manager's sandbox; a run that never wrote an alive file reads as not
+# alive. Sitting here the test reads only runs already on disk, and refuses before the
+# .gitignore below or the run folder below that is written, so a refused start leaves
+# nothing behind.
 #
 # HARING_ALLOW_PARALLEL lifts it for one launch, as HARING_ALLOW_NESTING does, up to
 # MAX_PARALLEL_WORKERS: the plan's concurrency limit, which holds even under the lift. It
@@ -367,10 +355,11 @@ for meta in "$project"/.haring/runs/*/meta; do
   run_dir=${meta%/meta}
   pid=$(sed -n 's/^pid=//p' "$meta")
   case "$pid" in ''|*[!0-9]*) continue ;; esac
-  kill -0 "$pid" 2>/dev/null || continue
-  cmd=$(ps -p "$pid" -o command= 2>/dev/null) || continue
-  case "$cmd" in *"${run_dir##*/}"*) ;; *) continue ;; esac
+  # A run that reported, or never wrote an alive file, is not live; checking those first
+  # keeps the python call below to the few runs that could be.
   [ -s "$run_dir/report.json" ] && continue
+  [ -f "$run_dir/alive" ] || continue
+  python3 "$HARING/lib/haring_live.py" fresh "$run_dir/alive" || continue
   live_count=$((live_count + 1))
   live="$live
 $run_dir"
@@ -539,17 +528,38 @@ schema="$HARING/kinds/$kind/schema.json"
 # not enough on its own: the session lives in the OpenCode server and goes on working
 # with nobody reading it, so it is interrupted there first. The `stalled` file is
 # written before the group is signalled, because the watchdog is in that group.
+# The runner's own heartbeat is a background loop that touches <run>/alive every second.
+# Every liveness test reads that file's age, so a run is alive from the moment it is
+# launched and not alive once the loop stops. The same loop checks <run>/stopped every
+# second: haring-kill writes that file, and the runner — which started the worker — asks
+# the worker's stop program to interrupt the session and then ends its own process group,
+# exactly as the stall watchdog below does. The loop starts before the worker so the file
+# is already fresh when the meta pid appears, and it is stopped with the runner and with
+# the runner's process group.
 REPORT_RETRIES=2
 stall_limit=${HARING_STALL_SECONDS:-900}
 cat > "$run/run.sh" <<RUNNER
 #!/bin/sh
-echo "pid=\$\$" >> "$run/meta"
 cd "$workdir" || exit 1
-: > "$run/report.json"
 live_session() {
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_events
 print(haring_events.live_session(sys.argv[2]))' "$HARING/lib" "$run" 2>/dev/null
 }
+(
+  while :; do
+    touch "$run/alive"
+    if [ -f "$run/stopped" ]; then
+      sid=\$(live_session)
+      [ -n "\$sid" ] || sid=$resume_id
+      [ -z "\$sid" ] || "$HARING/workers/$worker/stop" "\$sid" </dev/null >/dev/null 2>&1
+      kill -9 0
+    fi
+    sleep 1
+  done
+) &
+heartbeat=\$!
+echo "pid=\$\$" >> "$run/meta"
+: > "$run/report.json"
 (
   limit=$stall_limit
   while :; do
@@ -592,6 +602,7 @@ while :; do
   rm -f "$run/retry.tmp"
 done
 kill \$watchdog 2>/dev/null
+kill \$heartbeat 2>/dev/null
 [ -s "$run/stderr.txt" ] || rm -f "$run/stderr.txt"
 "$HARING/bin/haring-stats" "$run" > "$run/stats.txt" 2>/dev/null || true
 rm -f "$run/message.tmp" "$run/run.sh"

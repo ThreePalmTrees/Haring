@@ -21,10 +21,12 @@ evidence, so every reader gets the stream whole and a caller that wants to trim 
 that after read() returns.
 
 More than one command also asks whether a run's worker is still going, and the answer
-takes the pid's command as well as the signal, so that test lives here too.
+is the age of the run's alive file, so that test lives here too.
 """
-import importlib.util, json, os, subprocess, time
+import importlib.util, json, os, time
 from datetime import datetime
+
+import haring_live
 
 HARING_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 WORKERS = {}   # events module path -> the loaded module
@@ -65,32 +67,15 @@ def worker_events(run):
 
 
 def run_pid_alive(run, pid):
-    """Whether a run's worker is still going: its pid answering signal 0, and the
-    command that pid carries naming the run's folder.
+    """Whether a run's worker is still going: whether the run's alive file is fresh.
 
-    A pid alone is not the worker. A freed pid is handed to whatever starts next, so a
-    dead run whose pid now belongs to an unrelated process reads as live and a worker
-    refuses to start beside it; the runner shell is started as /bin/sh <run>/run.sh, so
-    its command always contains the run folder's basename, and a command without that
-    basename is some other process. The basename is matched rather than the whole path
-    because a process carries the path it was handed and realpath resolves symlinks —
-    on macOS /tmp is a link to /private/tmp, so the realpath of a run under /tmp matches
-    no command line.
+    The runner touches <run>/alive every second while it lives, and nothing writes that
+    file once it has stopped, so the file's age answers the question from any sandbox.
+    The pid in meta stays as information about the process; it is not a test, because a
+    signal to a process another shell call started is refused under a manager's sandbox.
+    A run that never wrote an alive file reads as not alive.
     """
-    try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return False
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    try:
-        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
-                             capture_output=True, text=True)
-    except OSError:
-        return False
-    return out.returncode == 0 and os.path.basename(run.rstrip("/")) in out.stdout
+    return haring_live.fresh(os.path.join(run, "alive"))
 
 
 def run_started(run, meta=None):

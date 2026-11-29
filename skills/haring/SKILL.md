@@ -863,16 +863,18 @@ reported yet, which is an answer rather than a failure. Standard output carries 
 a caller reads, so `haring-agent` prints the run folder and nothing else.
 
 **Stopping a worker is `haring-kill <run-folder>`.** Stopping the pulse is not it:
-closing the Monitor task, or ending the pulse session, kills only the pulse, and the
+closing the Monitor task, or ending the pulse session, stops only the pulse, and the
 worker keeps working — and keeps spending — with nothing on screen to say so. The worker
 runs in its own session so that it survives the death of whatever started it, which is
-also why a signal aimed at one process cannot reach it. `haring-kill` signals the worker's
-whole process group, says what it stopped, and writes a `stopped` file into the run
-folder. A stopped run and a crashed one leave the same empty report, so that file is the
-only thing that says the stop was yours: `haring-pulse` reads it and reports a stop on
-purpose instead of a worker that vanished. A codex subagent is stopped with
-`interrupt_agent`, which ends its current turn; `haring-kill` exits 1 for it, naming the
-thread id.
+also why a signal aimed at one process cannot reach it. `haring-kill` writes a stop request
+into the run folder, which the run's own runner checks every second: the runner interrupts
+the session through the worker's stop program and then ends the run's process group, and
+`haring-kill` says what it stopped. A file in the run folder reaches the worker from any
+sandbox, where a signal aimed at another shell's process is refused. The `stopped` marker
+is also what says the stop was yours: a stopped run and a crashed one leave the same empty
+report, so `haring-pulse` reads the marker and reports a stop on purpose instead of a
+worker that vanished. A codex subagent is stopped with `interrupt_agent`, which ends its
+current turn; `haring-kill` exits 1 for it, naming the thread id.
 
 **Saying something to a worker that is running is `haring-say <run-folder> "<message>"`.**
 It is for a correction the worker can act on without starting over. The message is queued

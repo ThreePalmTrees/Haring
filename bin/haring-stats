@@ -16,7 +16,7 @@ import sys, json, os, time, subprocess
 
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
-import haring_events, haring_run
+import haring_events, haring_live, haring_run
 
 USAGE = "usage: haring-stats <run-folder>"
 
@@ -61,9 +61,9 @@ def resolve_run(arg):
 # folder. A run folder is known by its meta file, the same marker `haring-agent
 # continue` uses; the argument may also be a bare run name under the current project.
 run = resolve_run(sys.argv[1])
-# The shared liveness test, from the run's meta: a run whose meta names a pid is tested
-# by the pid answering signal 0 and its command naming this run's folder, because a pid
-# handed to an unrelated process is not a worker still going. A run with no pid lets its
+# The shared liveness test: a run whose meta names a pid is alive while its alive file is
+# fresh, because the runner touches that file every second; a run that never wrote one
+# reads as not alive. The pid in meta stays as information. A run with no pid lets its
 # worker module say whether it is still alive. The report file alone cannot tell a run in
 # flight from a dead one — a run that was killed leaves the same empty file a running one
 # has not filled yet.
@@ -76,30 +76,20 @@ def live_worker(run):
 
 
 # The pulse is the one watcher a still-running answer can name without guessing: it
-# leaves its pid in <project>/.haring/pulse, and .haring sits two levels above the run
-# folder, so the same call resolves the same project from any working directory. Every
-# clause is checked — the file read, the pid alive, the command a haring-pulse — and
-# anything that cannot be checked is omitted rather than said.
+# touches its pid file <project>/.haring/pulse every second, and .haring sits two levels
+# above the run folder, so the same call resolves the same project from any working
+# directory. The file's age is the test — a fresh file means a pulse is watching from any
+# sandbox, while a signal or ps against another shell's process may be refused there. A
+# missing or stale file is omitted rather than guessed at.
 def watching_pulse(run):
     pulse_file = os.path.join(os.path.dirname(os.path.dirname(run)), "pulse")
+    if not haring_live.fresh(pulse_file):
+        return None
     try:
         text = open(pulse_file).read().strip()
     except OSError:
         return None
-    if not text.isdigit():
-        return None
-    try:
-        os.kill(int(text), 0)
-    except OSError:
-        return None
-    try:
-        out = subprocess.run(["ps", "-p", text, "-o", "command="],
-                             capture_output=True, text=True)
-    except OSError:
-        return None
-    if out.returncode != 0 or "haring-pulse" not in out.stdout:
-        return None
-    return text
+    return text if text.isdigit() else None
 
 
 path = os.path.join(run, "report.json")
@@ -111,7 +101,7 @@ if not landed:
         # begins, so its mtime is that moment.
         secs = max(0, int(time.time() - os.path.getmtime(os.path.join(run, "meta"))))
         pid = str(worker.get("pid") or "").strip()
-        state = f"pid {pid} alive" if pid else "the worker reports itself alive"
+        state = f"pid {pid} recorded, alive file fresh" if pid else "the worker reports itself alive"
         # Standard output carries the numbers and nothing else, so this goes to standard
         # error and gets an exit of its own. A caller that captured this on stdout with a
         # success code would read a sentence where it expected `model=... in=...`, and a
