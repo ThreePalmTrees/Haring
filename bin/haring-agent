@@ -348,8 +348,11 @@ for meta in "$project"/.haring/runs/*/meta; do
   run_dir=${meta%/meta}
   pid=$(sed -n 's/^pid=//p' "$meta")
   case "$pid" in ''|*[!0-9]*) continue ;; esac
-  python3 "$HARING/lib/haring_live.py" fresh "$run_dir/alive" || continue
+  # A run that reported, or never wrote an alive file, is not live; checking those first
+  # keeps the python call below to the few runs that could be.
   [ -s "$run_dir/report.json" ] && continue
+  [ -f "$run_dir/alive" ] || continue
+  python3 "$HARING/lib/haring_live.py" fresh "$run_dir/alive" || continue
   live_count=$((live_count + 1))
   live="$live
 $run_dir"
