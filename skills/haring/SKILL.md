@@ -625,9 +625,9 @@ no reason is known, say that too.
 6. `interrupt_agent` stops the subagent's current turn, and `followup_task` gives it a
    next task, which is how a worker is continued. `haring-say` and `haring-kill` do not
    reach a subagent: both exit 1, naming the thread id.
-7. When the subagent finishes, the pulse writes `report.json` and exits, so the read in
-   progress returns at once with the last pass. Then `haring-report <run>` reads the
-   report.
+7. When the subagent finishes, the pulse writes `report.json`, prints the run's `ended`
+   line and exits, so the read in progress returns at once with the last pass. Then
+   `haring-report <run>` reads the report.
 
 The run's `prompt.md` says Codex keeps the manager's task encrypted in its session log.
 `haring-report`, `haring-transcript` and `haring-stats` read the run like any other. A
