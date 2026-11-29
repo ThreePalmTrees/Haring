@@ -147,15 +147,14 @@ route; use command-line workers.
 frontmatter keys for name, description, tools and model. Put one file per kind at
 `workers/<harness>/agents/<kind>.md`, with an `agents-config` shaped like
 `workers/claude/agents-config`; `install.sh` walks every `workers/*/agents-config`.
-Each kind's limits must be enforced by the harness where the harness can: `check` and
-`qa` are read only, and `errand` has no shell. Test each kind's limit with a real write
+Each kind's limits must be enforced by the harness where the harness can: `qa` is read
+only, and the worker holds a shell and an edit tool. Test the `qa` limit with a real write
 from a real subagent, not by reading the documentation: a harness may ignore a sandbox or
 tool key in an agent file without saying so (Codex ignored `sandbox_mode = "read-only"`,
 and the subagent kept the parent's sandbox and wrote a file), and an unknown key may make
 the whole agent file fail to load. Where the harness cannot enforce a limit, write the
 limit in the agent's instructions and say in the fork's documentation that the harness
-does not enforce it. A harness whose only read tool is the shell cannot give `errand` a
-shell-less agent. Subagent agent files and command-line worker
+does not enforce it. Subagent agent files and command-line worker
 agent files usually live in the same agent folder of the harness, so give them different
 names: for example `haring-<kind>` for the subagents and `haring-cli-<kind>` for the
 command-line worker. Fallback: no custom agents means no subagent
@@ -235,7 +234,7 @@ own sandbox runner (Codex: `codex sandbox -- sh -c 'kill -0 <pid of a process st
 outside>'`). The subagent route does not need it. Whether to lift the sandbox is the
 user's security decision.
 
-**q. Private paths.** `kinds/check/rules.md` and `kinds/qa/rules.md` list `~/.claude/`,
+**q. Private paths.** `kinds/worker/rules.md` and `kinds/qa/rules.md` list `~/.claude/`,
 and `workers/opencode/agents/*.md` deny shell commands on `*/.claude`. Add the new
 harness's own folder, with its sessions and credentials, to the rules and, where the
 harness has permission rules, to its agent files.
@@ -267,7 +266,7 @@ Use a small scratch project under `/tmp`. Do not test in the user's project.
    enough.
 3. Run `haring-meta`.
 4. Start `haring-pulse`, or its one-pass mode when the harness has no wake-up per line.
-5. Send one small errand through each route the harness supports.
+5. Send one small question task through each route the harness supports.
 6. Follow each with `haring-wait`.
 7. Follow one subagent worker end to end: `haring-pulse` adopts it, the pulse or the
    one-pass poll shows it, `haring-wait` follows it, and `report.json` is a valid report

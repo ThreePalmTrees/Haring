@@ -1,6 +1,6 @@
 ---
 name: haring
-description: Run a job by managing a team of workers instead of doing the work yourself. Use when asked to build, fix, investigate or analyse something in a codebase and the work should be delegated. Also use when the user types /haring. Covers planning, the four kinds of delegation, how to review what comes back, and how to hand the job over.
+description: Run a job by managing a team of workers instead of doing the work yourself. Use when asked to build, fix, investigate or analyse something in a codebase and the work should be delegated. Also use when the user types /haring. Covers planning, the two kinds of delegation, how to review what comes back, and how to hand the job over.
 ---
 
 IMPORTANT: Run `haring-meta` once at the start of a job and read what it prints. In one
@@ -25,8 +25,8 @@ job.
 A job can be a whole project, one feature, a bug fix, or a piece of analysis. The size
 changes. The way of working does not.
 
-A worker runs on its kind's driver. By default check, errand and implement are OpenCode
-sessions, started with `opencode run`, and qa is a Claude Code subagent. When a kind's
+A worker runs on its kind's driver. By default the worker is an OpenCode
+session, started with `opencode run`, and qa is a Claude Code subagent. When a kind's
 driver is `claude`, it is a Claude Code subagent started with the Agent tool — see "Run a
 Claude Code agent". Otherwise a worker is started with `haring-agent`, never with the
 Agent tool.
@@ -42,7 +42,7 @@ in place of `--model`, so changing it leaves the repo untouched; without one, it
 `model:` line of `workers/<driver>/agents/<kind>.md`. For the Claude driver,
 `haring-model` reinstalls the agent as a generated copy carrying the model. The OpenCode
 driver runs every kind on `opencode-go/deepseek-v4.1-flash`. The Claude driver runs
-check, errand and implement on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The
+the worker on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The
 choice of model is the client's. `haring-meta` prints each kind's driver and model, so
 you have them before you ask. A model for one run, or for the rest of the session, is
 not a settings change: pass it at launch, with the Agent tool's `model` parameter when
@@ -62,7 +62,7 @@ model. `haring-model` with no argument prints each kind's driver and model.
    concrete, that is a gap in what you know, not a plan you should hand out.
 4. **Test the plan before anyone builds it.** State the plan as claims and check each one
    against the code you have read. "This function takes those two arguments. Nothing else
-   reads this setting. There is no test covering this." Keep a check worker for a claim
+   reads this setting. There is no test covering this." Keep a worker on a claim
    that needs many commands or a long run. A claim that comes back false is a plan you
    did not have to build and throw away.
 5. **If a claim contradicts you, go back to step 2.** More reading, then the plan again.
@@ -94,7 +94,7 @@ over the whole task.
 
 Measured again on a real job where every piece of reading was sent to a worker: four
 worker runs took 343, 101, 293 and 202 seconds, which is 15 minutes 39 seconds, or 68
-per cent of the job. The manager held the other 7 minutes 24. The first errand is the
+per cent of the job. The manager held the other 7 minutes 24. The first of them is the
 number that decides the rule: 343 seconds over six turns and three Read calls, 16,680
 output tokens, about 49 tokens a second, which is the whole of the 343. Its task asked
 for five numbered items and told it to paste the rules exactly in four of them, so its
@@ -104,8 +104,8 @@ manager ran `sed` over the same lines and read them in under a second.
 
 The fastest run of the four was the one that changed code: 202 seconds over 20 turns, on
 a prompt that named the exact change and the exact commands that would show it was done,
-against a median of 678 seconds for implement runs. The reading, not the building, is
-where a handed-out job's time goes.
+against a median of 678 seconds for runs that changed code. The reading, not the building,
+is where a handed-out job's time goes.
 
 ### Answer several questions with one script, not one command each
 
@@ -200,8 +200,8 @@ arrangement holds any of that.
 
 Write it yourself, naming real files and real functions you have read. If you cannot make
 it concrete and actionable, you do not have a planning problem, you have a gap in what you
-know. Name the gap and read the code until it closes. Send a check only when closing it
-needs many commands or a long run.
+know. Name the gap and read the code until it closes. Send a worker to check only when
+closing it needs many commands or a long run.
 Then write the plan.
 
 A worker will sometimes tell you the plan cannot be right, because it is working in the
@@ -242,7 +242,7 @@ it, and never ask permission to carry on.
 **When:** every task you hand out, fresh or continued.
 **Why:** one way to give a task on every driver, and every task kept in one place. A
 command-line worker already takes a file. A subagent cannot take one, so it gets a pointer
-to the file and reads the file first. Measured: a Claude Code and a Codex `haring-errand`
+to the file and reads the file first. Measured: a Claude Code and a Codex `haring-worker`
 subagent, each given only the pointer, read the file as their first step and restated its
 task in `task_as_i_read_it`.
 
@@ -410,7 +410,7 @@ even with the lift set — the plan allows two requests in flight, and a third i
 failure in every worker already going.
 
 The ceiling is the setting `MAX_PARALLEL_WORKERS` in `bin/haring-agent`, and it is 2.
-Measured: two errands run together finished in 25 seconds where one alone took 22.
+Measured: two question tasks run together finished in 25 seconds where one alone took 22.
 
 ### Continue a worker rather than starting a new one
 
@@ -425,20 +425,20 @@ you so that a fresh worker could hold them. A continued worker already holds the
 the task that follows can be a few lines. The worker's side is the smaller number and
 true as well: a continued worker read 180 fresh input tokens where a new one read 12,527.
 
-The kind can change. A worker that checked can be continued as one that implements, and it
-keeps what it found, including the parts it did not think to report. Do that when the work
-follows directly from what it just looked at.
+The task can change shape. A worker that checked a claim can be continued with one that
+changes code, and it keeps what it found, including the parts it did not think to report.
+Do that when the work follows directly from what it just looked at.
 
 Start fresh when the subject has genuinely changed, when the worker has gone wrong and
 you want it to forget, or when its context has grown so large that it is losing detail.
 
 ### Do the thinking before you hand the work out
 
-**When:** every implement task.
+**When:** every task that changes code.
 **Why:** a worker doing the work spends most of its time thinking, and the thinking is not
 care. It is the worker deciding what you did not decide: which file, which shape, what
-counts as finished. Measured over twenty-five implement runs the median is 678 seconds. The
-four where the manager named the exact change and named the exact commands that show it is
+counts as finished. Measured over twenty-five runs that changed code the median is 678
+seconds. The four where the manager named the exact change and named the exact commands that show it is
 done ran 153, 152, 161 and 252 seconds, at 13 to 26 turns.
 
 Name the change. Name the commands that show it is done. A worker left to work out what you
@@ -450,50 +450,26 @@ task is a decision bought at the wrong price.
 
 ---
 
-## The four kinds of delegation
+## The two kinds of delegation
 
 Pick the kind first. It sets the tools and the shape of the report.
 
-- **errand** — names, line numbers and counts; read only, no shell.
-- **check** — one claim, answered true, false, partly or could_not_check, with evidence.
-- **implement** — do the work, on a branch.
+- **worker** — does any task: answers a question, checks a claim, or changes code on a
+  branch. It holds a shell and an edit tool on every driver.
 - **qa** — break what the diff changed, after the manager is satisfied; report only
   what is wrong. Only when the client asks for it, and it runs on the qa kind's driver,
   `claude` by default — see "Run the QA".
 
-### Pick the kind by whether the question needs a shell
+When a question needs a command, write the command out in the task. Measured: six
+questions sent with the commands written out took 170 seconds; sent without a shell they
+never finished.
 
-**When:** before every delegation, before you write a word of the task.
-**Why:** an errand holds Read, Glob and Grep and no shell. Given a question a command
-would answer, it cannot run the command, and it will keep asking for a shell it does not
-have. Measured: six such questions as an errand made seventy tool calls, sixty-nine of
-them for a tool it did not hold, and ran over half an hour without finishing; the same
-six as a check, with the commands written out, took a hundred and seventy seconds.
+### Ask a question
 
-An errand answers what Read, Glob and Grep can answer about a tree: which files exist,
-which of them mention a thing, where the lines matching it are. A count is an errand
-answer when one Grep prints it, and a check when it needs a pipe to arrive at. The moment
-a question needs a pipe, a length, a sort, or a comparison between two lines, it is a
-check, and you write the command out rather than describing it.
-
-The choice also sets how long the job takes, and whether an answer comes back at all.
-Measured on one task — list the files under two directories, give each markdown file's
-first heading, and count the lines mentioning one word — sent as an errand it ran 331
-seconds one way and 494 another, and twice more it came back wrong or empty. Sent as a
-check that gathered everything in one script it took 68 seconds and was correct. The cost
-of choosing wrong is five times the time and the answer as well.
-
-The choice comes up far less often than it did, because the reading that used to be handed
-to an errand is reading you do yourself. What is left for an errand is a tree you cannot
-navigate yet, and what is left for a check is a claim that needs many commands or a long
-run.
-
-### Run an errand
-
-An errand searches a tree you cannot navigate yet: which files exist, which of them
-mention a thing, how many. It returns names, line numbers and counts, and never the text
-of the lines. Read only, no shell, and still the cheapest worker there is: a median of
-about a minute against ten minutes or more for anything else.
+A question asks about a tree you cannot navigate yet: which files exist, which of them
+mention a thing, how many. It wants names, line numbers and counts, never the text of the
+lines, and it is the cheapest task there is: a median of about a minute against ten
+minutes or more for anything else.
 
 Never send one to read for you. A worker writes its report at about 49 tokens a second,
 so a report that hands back the contents of a file is the most expensive way there is to
@@ -508,8 +484,8 @@ Extraction only. Do not interpret, do not comment, do not suggest anything.
 ### Check one thing
 
 One claim, or one expectation, answered true, false, partly or could_not_check, with
-evidence. It has Read and a shell, for reading only. Also the dry run: state the plan
-as claims and have them read against the code before anything is built.
+evidence. The worker reads and runs commands, and changes nothing. Also the dry run:
+state the plan as claims and have them read against the code before anything is built.
 
 Use it when one claim decides what you do next: one in your plan, one in a report you
 are about to act on, one that closes a gap you have named.
@@ -535,8 +511,8 @@ Any idea ?
 The work, on a branch. Name the change, and name the commands that show it is done.
 Create the branch first.
 
-A review of a worker's own change is an implement task: the review is the task, and
-`kinds/implement/rules.md` tells the worker how to read one.
+A review of a worker's own change is a worker task: the review is the task, and
+`kinds/worker/rules.md` tells the worker how to read one.
 
 ```
 Objective: <what must be true at the end>.
@@ -643,8 +619,8 @@ describes that model, not necessarily another one.
 Measured on a single-fact extraction, low was correct all three times and twice as fast:
 9, 12 and 9 seconds against 18, 14 and 26. Measured on a task with several numbered
 questions, low and medium each came back with a non-answer of about 180 characters where
-the default answered in full, and one real errand at low effort returned an empty report
-having made no tool call at all. Low is for one fact from one file, and for nothing with
+the default answered in full, and one real question task at low effort returned an empty
+report having made no tool call at all. Low is for one fact from one file, and for nothing with
 several numbered questions.
 
 One worker runs in a project at a time. A second `haring-agent` in the same project is
@@ -711,7 +687,7 @@ saying it makes a running job look like a finished one.
 **Start the wait with the bare run name.** The whole command is what the client reads in
 their list of background tasks, and a run path in it is noise. One wait read as
 `haring-wait` followed by the whole run folder, where
-`haring-wait 2026-09-09-032301-implement-10209` was the same wait. The client had asked
+`haring-wait 2026-09-09-032301-worker-10209` was the same wait. The client had asked
 for the short form, the commands take it, and the manager still typed the path.
 
 **Start `haring-pulse` under the Monitor tool before you launch the first worker.** `haring-agent`
@@ -781,7 +757,7 @@ extra timers on top of it, never the pulse.
 its speech while the run goes, and that stream is the only thing they can open. One
 manager pointed the Monitor tool at a run's report file instead and watched for the
 file to appear. The client opened their list of background tasks and found two monitors
-and no wait — one named "haring pulse", one named "errand 3 report landing" — and when
+and no wait — one named "haring pulse", one named "worker 3 report landing" — and when
 the task finished they had no way to see any of it, because no wait had ever been
 started.
 
@@ -830,19 +806,18 @@ and there is no worker left to say it to, and 2 when called wrongly. A worker ca
 it, the same as `haring-kill`.
 
 Naming the kind on a continue is how you set the tools for that continuation. It does not
-have to be the kind the run started as. A worker that checked can be continued as one that
-implements, and it keeps everything it learned while looking. A continued run gets its own
-run folder and forks the session, so the run it came from stays whole and can be
-continued again. A start program that cannot fork resumes the same session, and the two
-runs share that transcript.
+have to be the kind the run started as. A worker that checked a claim can be continued to
+change the code that follows from it, and it keeps everything it learned while looking. A
+continued run gets its own run folder and forks the session, so the run it came from stays
+whole and can be continued again. A start program that cannot fork resumes the same
+session, and the two runs share that transcript.
 
 Every kind runs in the project itself, as its own OpenCode agent,
 `workers/opencode/agents/<kind>.md`, and a kind's limits are that agent's deny rules: a
-denied tool is not in the session at all. `check` gets `Read`, `Glob`, `Grep` and a shell
-as well — reading a codebase needs one — and has no write or edit tool, so a check cannot
-change a file by ignoring its rules. `errand` gets the same three without the shell. A
-`qa` worker gets what `check` gets, since a QA that could write could fix what it should
-only report. Every kind is denied `question`, `subagent`, `skill`, `webfetch` and
+denied tool is not in the session at all. A `worker` gets `Read`, `Glob`, `Grep`, a shell
+and the edit tools, because one task may need any of them. A `qa` worker gets `Read`,
+`Glob`, `Grep` and a shell, and no edit tool, since a QA that could write could fix what
+it should only report. Every kind is denied `question`, `subagent`, `skill`, `webfetch` and
 `websearch`. What every kind is held to besides is the client's private paths outside the
 project — `~/.claude/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history`,
 `~/.bash_history`: the read and edit tools are refused them by the global OpenCode
@@ -852,9 +827,9 @@ file are all refused, and a command that builds the path while it runs would not
 stops the worker that wanders there, which is what happens; it does not stop one that sets
 out to get round it, and no rule inside the process could. Nothing else outside the project
 is walled: haring's own source, a sibling repository and `/tmp` are all open to every tool,
-so a worker sent elsewhere is kept out of haring's source by its rules alone. `implement` works on
-a branch. Write down which branch the project is on, because that is where the work goes back
-to, then create yours:
+so a worker sent elsewhere is kept out of haring's source by its rules alone. A worker that
+changes code works on a branch. Write down which branch the project is on, because that is
+where the work goes back to, then create yours:
 
 ```
 git -C <project> rev-parse --abbrev-ref HEAD
@@ -869,15 +844,14 @@ The first time haring writes a run into a repository it adds `.haring/` to that 
 `.gitignore` and says so. Run records are haring's, not the project's.
 
 A run leaves `prompt.md`, `report.json`, `stats.txt`, `stderr.txt`, `meta`,
-`events.jsonl` with the run's events, OpenCode's own stream as they happen, and for every kind but `errand` a
+`events.jsonl` with the run's events, OpenCode's own stream as they happen, and a
 `PROGRESS.md` the worker appends to as it goes. A run whose worker asked you a question also
 leaves `ask.jsonl`, one line per question with the moment it was asked. A run whose manager
 said something to its worker also leaves `said.jsonl`, one line per message with the moment
 the worker got it. The prompt names that
 file and says its
 first line must be the method the worker means to use, so the plan is on disk before
-anything else happens; an `errand` gets neither the file nor the instruction, because it
-has no way to write one. A killed worker still leaves the question, the progress, and the
+anything else happens. A killed worker still leaves the question, the progress, and the
 events it got to. One stopped with `haring-kill` also leaves `stopped`, which is what tells it
 apart from a crash.
 
@@ -1022,7 +996,7 @@ every tool call with its arguments, every thought and every line of speech, read
 file or the command that would support the claim is named nowhere. It is not for reading
 every run.
 
-An errand was asked whether a file mentioned five identifiers and answered that a grep over
+A worker was asked whether a file mentioned five identifiers and answered that a grep over
 the file returned nothing. It ran no grep, and neither it nor the run it continued had ever
 opened the file. The answer happened to be right, and only running the grep itself showed
 even that.

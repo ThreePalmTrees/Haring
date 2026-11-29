@@ -59,8 +59,8 @@ The OpenCode example has this shape.
 - `workers/opencode/agents-config` links `agents/<kind>.md` into
   `~/.config/opencode/agents` as `haring-<kind>.md` and asks OpenCode to reload its
   configuration.
-- `workers/opencode/agents/check.md`, `errand.md`, `implement.md` and `qa.md` are the
-  four OpenCode agents, one for each kind.
+- `workers/opencode/agents/worker.md` and `qa.md` are the two OpenCode agents, one for
+  each kind.
 - `workers/opencode/api.py` builds the one `opencode api` request used by `steer` and
   `stop`.
 
@@ -71,8 +71,8 @@ tool, and haring reads the transcript the subagent writes.
   assistant turns into haring's entries and summary.
 - `workers/claude/agents-config` links `agents/<kind>.md` into `~/.claude/agents`
   as `haring-<kind>.md`.
-- `workers/claude/agents/check.md`, `errand.md`, `implement.md` and `qa.md` are
-  the four Claude Code agents, one for each kind.
+- `workers/claude/agents/worker.md` and `qa.md` are
+  the two Claude Code agents, one for each kind.
 - It has no `start`, `steer` or `stop`. The manager starts the subagent with the Agent
   tool, steers it with SendMessage and stops it with TaskStop. `haring-pulse` adopts
   the subagent as a run, and the run has no pid, so its liveness comes from the
@@ -210,7 +210,8 @@ duration in `report.json` measure from `run_started`.
 ### Real examples
 
 These examples come from the OpenCode run
-`2026-10-30-121033-errand-14554` in the reference run folder.
+`2026-10-30-121033-errand-14554` in the reference run folder. The run was recorded when
+haring had more than two kinds, so its own names are left as the stream wrote them.
 
 The event below is shortened to the fields the functions read. Its real values are
 unchanged.
@@ -514,7 +515,7 @@ model is its line in `<haring-root>/models`, else the `model:` line of
 models: ...`, with every kind's driver and model.
 
 `haring-agent-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
-sets one kind and `--driver <driver>` sets all four; `--project` writes
+sets one kind and `--driver <driver>` sets both; `--project` writes
 `<project>/.haring/drivers` instead of `<haring-root>/drivers`. A name with no folder
 under `workers/` is refused.
 

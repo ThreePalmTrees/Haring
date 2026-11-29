@@ -64,7 +64,7 @@ Just mention `/haring` in your prompt
       events.jsonl   // the run's events, from the worker's own stream
       stats.txt      // model, tokens, cache reads, turns, seconds
       meta           // what the run was, so it can be continued
-      PROGRESS.md    // the worker's progress, for a kind that keeps one
+      PROGRESS.md    // the worker's progress
       stderr.txt     // only when something went wrong
 
     .haring/FACTS.md // short list of learned facts about the project
@@ -93,7 +93,7 @@ subagent ends, the pulse copies its transcript into the run folder and writes
 <summary>Read how to choose a driver or a model (optional)</summary>
 
 - `haring-agent-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
-  sets one; `--driver <driver>` sets all four. `--project` writes the choice for the
+  sets one; `--driver <driver>` sets both. `--project` writes the choice for the
   current project only.
 - `haring-model` prints each kind's driver and model and where the model comes from.
   `--worker <name> --kind <kind> --model <model>` writes a saved model; `--clear` in
@@ -111,8 +111,8 @@ untracked `<haring-root>/models`, written with
 in place of `--model`, so changing it leaves the repo untouched; without a line, it is
 the `model:` line of `workers/<driver>/agents/<kind>.md`. For the Claude driver,
 `haring-model` reinstalls the agent as a generated copy carrying that model. The OpenCode
-driver runs every kind on `opencode-go/deepseek-v4.1-flash`; the Claude driver runs
-check, errand and implement on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
+driver runs every kind on `opencode-go/deepseek-v4.1-flash`; the Claude driver runs the
+worker on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
 
 A model for one run, or for the rest of the session, is passed at launch, with the Agent
 tool's `model` parameter for the Claude driver and `--model` on `haring-agent` otherwise;
@@ -200,9 +200,7 @@ It removes that worker's agent links and leaves every other link in place.
 | | `stop` | interrupt a live session |
 | | `agents-config` | install, remove and check the OpenCode agent links |
 | | `api.py` | one request to the OpenCode server, used by `steer` and `stop` |
-| | `workers/opencode/agents/check.md` | the read-only OpenCode agent for check runs |
-| | `workers/opencode/agents/errand.md` | the OpenCode agent for errands; it has no shell |
-| | `workers/opencode/agents/implement.md` | the OpenCode agent for implement runs |
+| | `workers/opencode/agents/worker.md` | the OpenCode agent for worker runs |
 | | `workers/opencode/agents/qa.md` | the read-only OpenCode agent for QA runs |
 
 Everything is linked, not copied, so editing a file here takes effect at once — except an
