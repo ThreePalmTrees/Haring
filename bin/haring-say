@@ -129,5 +129,5 @@ with open(os.path.join(run, "said.jsonl"), "a") as f:
 kind = meta.get("kind", "?")
 print(f"delivered to the {kind} run {os.path.basename(run)}.", file=sys.stderr)
 print(f"  It takes this at its next step and answers it before its run ends; watch", file=sys.stderr)
-print(f"  with haring-wait or haring-pulse.", file=sys.stderr)
+print(f"  with haring-pulse.", file=sys.stderr)
 sys.exit(0)

@@ -5,8 +5,8 @@
 
 Prints the run's event stream as lines: one per tool call with its arguments
 rendered, one per line of the worker's thinking and its speech, labelled in the
-column the tool name sits in — the layout haring-wait prints live, so a
-transcript line and a wait line for the same moment read alike. A message the
+column the tool name sits in — the layout haring-pulse prints live, so a
+transcript line and a pulse line for the same moment read alike. A message the
 manager said to the worker prints where it landed, labelled manager. There is
 no transcript file in the run folder: everything here is read from the run's
 own records at the moment you ask — events.jsonl, the one record haring owns,
@@ -24,8 +24,7 @@ import sys, os, json, subprocess
 
 USAGE = "usage: haring-transcript <run-folder>"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-# The same clip haring-wait applies, set for the same reason: a line that wraps
-# costs a second row to itself.
+# A line that wraps costs a second row to itself.
 WIDTH = 500
 
 # Turning the event stream into entries lives in lib/, shared with every command
@@ -70,15 +69,15 @@ if len(sys.argv) != 2:
     sys.exit(2)
 
 run = resolve_run(sys.argv[1])
-# Time is measured from the worker, not from this reading, the way haring-wait
-# measures it: a run records its own start in meta started= when it was already going
-# before haring knew of it, and the meta file's time is the start otherwise.
+# Time is measured from the worker, not from this reading: a run records its own start
+# in meta started= when it was already going before haring knew of it, and the meta
+# file's time is the start otherwise.
 started = haring_events.run_started(run)
 
 events = os.path.join(run, "events.jsonl")
 try:
     with open(events) as f:
-        entries = haring_events.RunReader(when_ts=started).read(events)
+        entries = haring_events.RunReader().read(events)
 except OSError as e:
     die(f"unreadable events stream at {events}: {e}", 1)
 
@@ -103,9 +102,8 @@ if os.path.exists(said):
     # fall.
     entries = sorted(entries + manager, key=lambda e: haring_events.ts_value(e[2]))
 
-# Every line carries the run's identity, built the way haring-wait builds it, so
-# the kept lines are self-labelling wherever they are read:
-# 2026-09-06-150947-worker-10407 becomes worker-10407.
+# Every line carries the run's identity, so the kept lines are self-labelling wherever
+# they are read: 2026-09-06-150947-worker-10407 becomes worker-10407.
 parts = os.path.basename(run).split("-")
 rid = "-".join(parts[4:]) if len(parts) > 5 else os.path.basename(run)
 
@@ -122,5 +120,5 @@ for label, text, ts in entries:
     # never printed still names itself, so its line is the label alone.
     for line in text.splitlines() or [""]:
         head = f"{rid} {event_elapsed(ts)} {label:<12s} "
-        # Clipped here rather than left to the terminal, as haring-wait clips.
+        # Clipped here rather than left to the terminal: a line that wraps costs a row.
         print((head + line)[:WIDTH].rstrip())
