@@ -407,6 +407,13 @@ the `"finished"` flag in the sidecar meta file beside the transcript. A transcri
 written for fifteen minutes also reads as ended, so a session that dies mid-subagent does
 not leave a run live for ever; such a run is finished as any other ended run is.
 
+`workers/codex/` is the same shape for Codex CLI. Its `events.py` reads a rollout file
+under the Codex sessions root. `haring-pulse` adopts the subagents named by
+`CODEX_SESSION_ID`, under `HARING_CODEX_SESSIONS`, `CODEX_HOME/sessions` or
+`~/.codex/sessions`. Codex encrypts the manager's task in the rollout, so an adopted
+run's `prompt.md` says so rather than holding the task. The run has no pid, and `alive()`
+reads the last `task_started` and the file's age, because Codex writes no sidecar.
+
 ### agents-config
 
 The core calls:
