@@ -5,7 +5,7 @@
 OpenCode has no flag that holds a run to a schema, so the worker is told the schema in
 its first message, and its final message is the report. This reads that message back,
 parses it as JSON and checks it against the schema. The report.json it writes has the
-shape haring-report, haring-wait, haring-stats and haring-kill read: structured_output,
+shape haring-report, haring-stats and haring-kill read: structured_output,
 result, session_id, is_error, num_turns, duration_ms, modelUsage.
 
 A schema of `-`, or no schema at all, is the no-schema mode: the final text is a
@@ -19,7 +19,7 @@ given — the launcher sends the problem back to the same session and asks again
 with is_error set, so the manager reads the raw text rather than nothing. Exits 2,
 writing nothing, when the stream holds no answer at all — a run that never started, or
 one stopped before it said anything — which leaves report.json empty, the signal
-haring-wait and haring-kill already read as "no report". --no-answer writes that report
+haring-kill and haring-pulse already read as "no report". --no-answer writes that report
 instead, with is_error set and an empty result, so a caller that must not retry gets one.
 The no-schema mode writes the same no-answer report rather than exiting 2.
 """

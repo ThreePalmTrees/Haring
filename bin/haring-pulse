@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""haring-pulse — each live worker's stream since the last pass, opening fast and
-then at a pace the manager can retune while it runs.
+"""haring-pulse — each live worker's stream since the last pass, then how each run it
+took on ended, opening fast and then at a pace the manager can retune while it runs.
 
     haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once]
 
@@ -84,7 +84,11 @@ only the seconds since the pass before.
 The workers it takes on are every worker live while it watches, whenever it started, so
 a job that runs its independent work two at a time is covered from the first worker to
 the last. It looks for them between passes rather than only when one is due, so it ends
-within a second or two of the last one instead of at the next report.
+within a second or two of the last one instead of at the next report. When one of them
+stops being live, the pulse first prints whatever its stream added since the last print,
+then one line saying how the run ended: that it reported, was stopped on purpose with
+haring-kill, stopped itself for silence, or is gone with no report. Each run is
+reported ended once.
 
 When the environment names a Claude Code session in CLAUDE_CODE_SESSION_ID, every
 subagent of that session under <CLAUDE_CODE projects root>/*/<session>/subagents/ is
@@ -111,7 +115,10 @@ report from lib/haring_report.py and stats.txt, with no copy of the transcript.
 With --once the pulse is a poll. It exits 0 after the first pass that printed anything,
 and as a plain pulse does when no worker it would take on is live. It writes each live run's
 reader byte position to <run>/pulse.pos on exit, and a later --once starts its reader
-there, so a restarted poll prints only what is new. Without --once nothing about cadence,
+there, so a restarted poll prints only what is new. A run folder holding a pulse.pos is a
+run an earlier poll took on, so it is followed to its ended line even when it ended before
+this poll began; the poll that prints that line writes <run>/pulse.ended, and a later poll
+reading the marker does not print that ending again. Without --once nothing about cadence,
 output or exit changes.
 
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no
@@ -368,6 +375,8 @@ def agent_kind(agent_type):
 # found within a second.
 known_runs = {}
 settled = set()
+taken = set()          # runs this pulse has taken on: seen live, or adopted
+reported_ended = set() # runs whose ending this pulse has already printed
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
@@ -449,7 +458,7 @@ def agent_line_count(path):
 def mirror_copilot_run(run, meta):
     """Append this agent's log lines that the run's events.jsonl does not hold yet.
 
-    The file only grows, because haring-wait reads it by byte position. Counting its
+    The file only grows, because the pulse reads it by byte position. Counting its
     lines on the first look at a run is how a pulse that arrives after an earlier one
     skips what that pulse wrote.
     """
@@ -541,6 +550,7 @@ def adopt_copilot_subagents():
         except OSError:
             shutil.rmtree(run, ignore_errors=True)
             continue
+        taken.add(run)
         known_agents.add(agent_id)
 
 
@@ -552,15 +562,18 @@ def warn_unloadable(run):
 
 
 def scan_runs():
-    """The one look at the runs folder each pass, shared by the three readers below.
+    """The one look at the runs folder each pass, shared by the readers below.
 
-    Returns (live, ended): every run whose worker is still going, and every run whose
-    worker is gone and which has no report. The report check comes before run_alive, so
-    a run that has already reported never loads its worker module. A run whose worker
-    module cannot be loaded is warned about once and then ignored, so one unreadable
-    run cannot end the pulse and hide the other runs.
+    Returns (live, ended, reported): every run whose worker is still going, every run
+    whose worker is gone and which has no report, and every run this pulse took on whose
+    report has landed since the look before. The report check comes before run_alive, so
+    a run that has already reported never loads its worker module. A reported run is
+    handed back only after this pulse took it on; an old run that finished before this
+    pulse began is settled in silence. A run whose worker module cannot be loaded is
+    warned about once and then ignored, so one unreadable run cannot end the pulse and
+    hide the other runs.
     """
-    live, ended = [], []
+    live, ended, reported = [], [], []
     for meta_path in sorted(glob.glob(os.path.join(project, ".haring", "runs", "*", "meta"))):
         run = os.path.dirname(meta_path)
         if run in settled:
@@ -579,6 +592,8 @@ def scan_runs():
         meta, meta_path = info
         if landed(run):
             settled.add(run)
+            if run in taken:
+                reported.append((run, meta, meta_path))
             continue
         # haring-agent writes the meta first and the runner adds pid= a moment later.
         # A run caught in that gap would read as ended and be settled for good, so its
@@ -605,7 +620,7 @@ def scan_runs():
             settled.add(run)
             continue
         (live if going else ended).append((run, meta, meta_path))
-    return live, ended
+    return live, ended, reported
 
 
 def adopt_claude_subagents():
@@ -658,6 +673,7 @@ def adopt_claude_subagents():
         except OSError:
             shutil.rmtree(run, ignore_errors=True)
             continue
+        taken.add(run)
         known.add(agent_id)
 
 
@@ -727,12 +743,16 @@ def live_runs(live):
 readers = {}
 
 
-def new_reader(run, started):
+POLL_POS = "pulse.pos"      # <run>/pulse.pos, the poll's reader position
+POLL_ENDED = "pulse.ended"  # <run>/pulse.ended, the poll's printed ending
+
+
+def new_reader(run):
     """A reader for one run, starting at its saved poll position under --once."""
-    reader = haring_events.RunReader(when_ts=started)
+    reader = haring_events.RunReader()
     if once:
         try:
-            with open(os.path.join(run, "pulse.pos")) as f:
+            with open(os.path.join(run, POLL_POS)) as f:
                 saved = int(f.read().strip())
         except (OSError, ValueError):
             saved = 0
@@ -747,10 +767,136 @@ def save_positions():
         return
     for run, reader in readers.items():
         try:
-            with open(os.path.join(run, "pulse.pos"), "w") as f:
+            with open(os.path.join(run, POLL_POS), "w") as f:
                 f.write(f"{reader.pos}\n")
         except OSError:
             pass
+
+
+def seed_polls():
+    """Under --once, read the state an earlier poll left in each run folder.
+
+    Each poll is a new process, so a run an earlier poll took on is known here only by
+    the pulse.pos it left, and an ending it printed is known by pulse.ended. Seeding
+    both is what follows a run across polls: a run that ended between two polls still
+    gets its one ended line, and never a second.
+    """
+    if not once:
+        return
+    for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "meta")):
+        run = os.path.dirname(meta_path)
+        if os.path.exists(os.path.join(run, POLL_POS)):
+            taken.add(run)
+        if os.path.exists(os.path.join(run, POLL_ENDED)):
+            taken.add(run)
+            reported_ended.add(run)
+
+
+def take_reader(run):
+    """This pulse's reader for a run, made at the run's own start when it is new."""
+    reader = readers.get(run)
+    if reader is None:
+        reader = new_reader(run)
+        readers[run] = reader
+    return reader
+
+
+def read_stream(run, meta):
+    """The run's reader, its events path and the entries added since the last print."""
+    reader = take_reader(run)
+    events = os.path.join(run, "events.jsonl")
+    lines = reader.read(events) if os.path.exists(events) else []
+    return reader, events, lines
+
+
+def print_stream(run, meta, lines):
+    """Print one run's entries in the pulse's line format; True when it printed any."""
+    prefix = (f"{meta.get('kind', '?')} {os.path.basename(run)} "
+              f"{elapsed(haring_events.run_started(run, meta))} ")
+    # The characters counted are the stream's own, not the prefixed rows printed around
+    # them — the same measure the largest whole run was taken with.
+    total = sum(len(text) for _, text, _ in lines)
+    said = False
+    if total > MAX_CHARS:
+        kept, held = [], 0
+        for entry in reversed(lines):
+            if held + len(entry[1]) > MAX_CHARS:
+                break
+            kept.append(entry)
+            held += len(entry[1])
+        kept.reverse()
+        print(f"{prefix}{total - held} earlier characters dropped", flush=True)
+        said = True
+    else:
+        kept = lines
+    for label, text, _ in kept:
+        # A block arrives as one entry carrying the whole block, its lines joined with
+        # newlines; the pass prints one line per line of it. An entry with no text at all
+        # — a report handover names its tool and nothing else — still prints its one line.
+        for row in (text.splitlines() or [""]):
+            print(f"{prefix}{label} {row}", flush=True)
+            said = True
+    return said
+
+
+def marker_value(path):
+    """The key=value lines of a stopped or stalled marker."""
+    try:
+        with open(path) as f:
+            return dict(l.strip().split("=", 1) for l in f if "=" in l)
+    except OSError:
+        return {}
+
+
+def end_suffix(run):
+    """How a run that is no longer live ended."""
+    name = os.path.basename(run)
+    if landed(run):
+        return f"ended, reported: haring-report {name}"
+    stopped = os.path.join(run, "stopped")
+    if os.path.exists(stopped):
+        rec = marker_value(stopped)
+        return (f"ended, stopped on purpose with haring-kill at {rec.get('at', '?')} "
+                f"by {rec.get('user', '?')}; no report; read {name}/PROGRESS.md and its "
+                f"events before building on it")
+    stalled = os.path.join(run, "stalled")
+    if os.path.exists(stalled):
+        rec = marker_value(stalled)
+        return (f"ended, stopped itself after {rec.get('silent', '?')}s of silence; "
+                f"no report; read {name}/PROGRESS.md before building on it")
+    return (f"ended, gone without a report; read {name}/PROGRESS.md and the tree before "
+            f"believing anything about it")
+
+
+def report_ended(runs):
+    """Print each taken run's new stream, then how it ended; once for each run.
+
+    True when an ending was printed, which tells the main loop that a run it took on
+    has ended even if no pass ever found it live.
+    """
+    said = False
+    for run, meta, _ in runs:
+        if run not in taken or run in reported_ended:
+            continue
+        # A poll that printed this ending is gone, so its memory of doing it is the
+        # marker it left in the run folder.
+        if once and os.path.exists(os.path.join(run, POLL_ENDED)):
+            reported_ended.add(run)
+            continue
+        _, _, lines = read_stream(run, meta)
+        print_stream(run, meta, lines)
+        prefix = (f"{meta.get('kind', '?')} {os.path.basename(run)} "
+                  f"{elapsed(haring_events.run_started(run, meta))} ")
+        print(f"{prefix}{end_suffix(run)}", flush=True)
+        reported_ended.add(run)
+        if once:
+            try:
+                with open(os.path.join(run, POLL_ENDED), "w") as f:
+                    f.write(f"at={int(time.time())}\n")
+            except OSError:
+                pass
+        said = True
+    return said
 
 
 # How far into each live run's ask.jsonl this pulse has read. A question is surfaced
@@ -913,61 +1059,38 @@ signal.signal(signal.SIGTERM, leave)
 
 try:
     start = time.time()
-    ever_live = False
     # Nothing has been reported yet, so the opening interval still governs: a worker found
     # here has a stream already going, and waiting a whole long gap to read it is what
     # makes the first words arrive after the route they name has already been paid for.
     # The file may shorten the opening look but never lengthen it.
     reported = False
+    ever_live = False
+    seed_polls()
     while True:
         copilot_log.look()
         adopt_copilot_subagents()
         mirror_copilot_runs()
-        live, ended = scan_runs()
+        live, ended, reported_runs = scan_runs()
         adopt_claude_subagents()
         finish_subagents(ended)
+        if report_ended(ended + reported_runs):
+            ever_live = True
+            if once:
+                reported = True
         runs = live_runs(live)
         if runs:
             ever_live = True
+            taken.update(run for run, _, _ in runs)
             # Every worker live on a pass is taken on, whenever it started, so a job
             # that runs its independent work two at a time is covered to the last one.
             # The exit checks against the live set below follow from that: this ends
             # when nothing it would have taken on is left.
             for run, meta, meta_path in runs:
-                reader = readers.get(run)
-                started = haring_events.run_started(run, meta)
-                if reader is None:
-                    reader = new_reader(run, started)
-                    readers[run] = reader
-                events = os.path.join(run, "events.jsonl")
-                lines = reader.read(events) if os.path.exists(events) else []
-                prefix = (f"{meta.get('kind', '?')} {os.path.basename(run)} "
-                          f"{elapsed(started)} ")
-                # The characters counted are the stream's own, not the prefixed rows
-                # printed around them — the same measure the largest whole run was
-                # taken with.
-                total = sum(len(text) for _, text, _ in lines)
-                if total > MAX_CHARS:
-                    kept, held = [], 0
-                    for entry in reversed(lines):
-                        if held + len(entry[1]) > MAX_CHARS:
-                            break
-                        kept.append(entry)
-                        held += len(entry[1])
-                    kept.reverse()
-                    print(f"{prefix}{total - held} earlier characters dropped",
-                          flush=True)
+                reader, events, lines = read_stream(run, meta)
+                if print_stream(run, meta, lines):
                     reported = True
-                else:
-                    kept = lines
-                for label, text, _ in kept:
-                    # A block arrives as one entry carrying the whole block, its lines
-                    # joined with newlines; the pass prints one line per line of it. An
-                    # entry with no text at all — a report handover names its tool and
-                    # nothing else — still prints its one line.
-                    for row in (text.splitlines() or [""]):
-                        print(f"{prefix}{label} {row}", flush=True)
-                        reported = True
+                prefix = (f"{meta.get('kind', '?')} {os.path.basename(run)} "
+                          f"{elapsed(haring_events.run_started(run, meta))} ")
                 if not lines and time.time() - reader.when >= QUIET_AFTER:
                     # Nothing new is not the same as nothing to say: a worker deep in a
                     # long thought looks, from here, like a dead one, and this is what
@@ -1023,10 +1146,14 @@ try:
             copilot_log.look()
             adopt_copilot_subagents()
             mirror_copilot_runs()
-            live, ended = scan_runs()
+            live, ended, reported_runs = scan_runs()
             adopt_claude_subagents()
             finish_subagents(ended)
+            printed = report_ended(ended + reported_runs)
+            if once and printed:
+                reported = True
             now_live = live_runs(live)
+            taken.update(run for run, _, _ in now_live)
             if surface_asks(now_live):
                 reported = True
             if once and reported:

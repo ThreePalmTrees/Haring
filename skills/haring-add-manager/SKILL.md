@@ -110,11 +110,9 @@ so `haring-*` resolves through the user's `PATH`, which points at whichever bran
 `./install.sh` last linked. When measuring a fork before it is installed, name the fork's
 commands by full path; otherwise the probe silently runs the live branch's commands.
 
-**c. A background command that says when it ends.** Claude Code uses the Bash tool's
-`run_in_background`. Put the harness's form in `skills/haring/SKILL.md`, where the
-manager starts `haring-wait`. Fallback: poll with `haring-stats <run>`, which exits 3
-while the worker is alive, at the pulse's pace. Say in the file that each poll costs a
-turn.
+**c. Following a run is the pulse.** No background command that returns when a run ends
+is needed: `haring-pulse` from item d prints the stream while the run goes and an
+`ended` line naming `haring-report <run>` when it stops.
 
 **d. A wake-up on each output line of a running command.** Claude Code uses the Monitor
 tool, and that is how `haring-pulse` reaches the manager mid-run. `haring-agent` refuses
@@ -179,11 +177,10 @@ manager's model; a named model written by the user stays. `haring-agent` needs a
 
 **i. Starting a subagent in the background, and being told when it ends.** Claude Code
 uses the Agent tool run in the background. Put the harness's form in
-`skills/haring/SKILL.md`, in the section on running a manager-started agent. A wait that
-returns when the subagent finishes is not needed to follow it: the pulse carries the end
-of the run too, as item d says. Fallback:
-a subagent that blocks the manager still works, but nothing can be steered or watched
-while it runs.
+`skills/haring/SKILL.md`, in the section on running a manager-started agent. A separate
+command that returns when the subagent finishes is not needed to follow it: the pulse
+carries the end of the run too, as item d says. Fallback: a subagent that blocks the
+manager still works, but nothing can be steered or watched while it runs.
 
 **j. Sending a message to a running subagent.** Claude Code uses SendMessage.
 `haring-say` already exits 1 for a manager-started worker and tells the manager to use
@@ -226,9 +223,9 @@ or sets the qa kind's driver with `haring-agent-driver --kind qa --driver <name>
 
 **p. A sandbox around the manager's shell.** An OS sandbox may refuse signals and `ps` on
 a process another shell call started (Codex `workspace-write` on macOS: `kill -0` and
-`ps` fail with "Operation not permitted"). `haring-agent`'s pulse guard, `haring-wait`,
-`haring-stats` and `haring-kill` find a live worker by its pid, so the command-line
-worker route needs haring's commands outside that sandbox. Measure it with the harness's
+`ps` fail with "Operation not permitted"). `haring-agent`'s pulse guard, `haring-stats`
+and `haring-kill` find a live worker by its pid, so the command-line worker route needs
+haring's commands outside that sandbox. Measure it with the harness's
 own sandbox runner (Codex: `codex sandbox -- sh -c 'kill -0 <pid of a process started
 outside>'`). The subagent route does not need it. Whether to lift the sandbox is the
 user's security decision.
@@ -266,10 +263,10 @@ Use a small scratch project under `/tmp`. Do not test in the user's project.
 3. Run `haring-meta`.
 4. Start `haring-pulse`, or its one-pass mode when the harness has no wake-up per line.
 5. Send one small question task through each route the harness supports.
-6. Follow each with `haring-wait`.
+6. Read each run with the pulse's `ended` line and `haring-report <run>`.
 7. Follow one subagent worker end to end: `haring-pulse` adopts it, the pulse or the
-   one-pass poll shows it, `haring-wait` follows it, and `report.json` is a valid report
-   of the kind's schema.
+   one-pass poll shows it, its `ended` line names `haring-report <run>`, and
+   `report.json` is a valid report of the kind's schema.
 8. Check that the run folder has `report.json`, that `haring-transcript` reads the run
    in order, and that `haring-stats` shows it.
 

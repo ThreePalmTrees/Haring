@@ -1,9 +1,9 @@
 """Turn a run's events.jsonl into the entries haring's readers show.
 
 A run's event stream is the one record haring owns, and more than one command reads
-it: haring-wait renders the whole stream live, and anything that wants a single
-detail out of a run reads the same file. This module holds what they share — how one
-tool call's arguments become a line of text, the clock a step is timed by, and how the
+it: haring-pulse shows the whole stream live, and anything that wants a single detail
+out of a run reads the same file. This module holds what they share — how one tool
+call's arguments become a line of text, the clock a step is timed by, and how the
 stream becomes labelled entries: one per tool call, one per thinking or speech block
 carrying the whole block, one per message the manager sent into a running worker, and the
 reasoning tokens a step spent.
@@ -16,11 +16,9 @@ steer, stop — so nothing in bin/ or here runs a harness command itself. That s
 keeps these files the same whatever harness wrote the stream.
 
 The throwing-away stays out of here: folding a run of one tool drops the calls it
-counts, and keeping the tail of a thought drops the rest of the thought; both lose
-evidence, and the only reader that wants them is the display with a row budget. So
-haring-wait applies them after read() returns, and every other reader gets the stream
-whole. BLOCK_LINES and BLOCK_LINES_WORKING stay here, because haring-wait needs both
-numbers and this module is where the shared numbers live.
+counts, and keeping the tail of a thought drops the rest of the thought. Both lose
+evidence, so every reader gets the stream whole and a caller that wants to trim it does
+that after read() returns.
 
 More than one command also asks whether a run's worker is still going, and the answer
 takes the pid's command as well as the signal, so that test lives here too.
@@ -183,11 +181,6 @@ SKIP_ARGS = ("content", "oldString", "newString", "patchText")
 # the file `path` or `filePath`.
 MAIN_ARGS = ("command", "filePath", "path", "pattern")
 
-BLOCK_LINES = 10  # how much of a finished thought is worth reading
-BLOCK_LINES_WORKING = 3  # while the worker acts, the steps need the rest of the panel
-IDLE_AFTER = 60   # seconds without a printed step before a reader speaks up
-
-
 def render_args(args):
     """One tool call's arguments as a single line of text.
 
@@ -246,16 +239,9 @@ class RunReader:
     What one event means is its worker module's to say; this class owns the file
     position, the seen set, the clock and the retry count.
 
-    Four attributes a caller reads to know how the worker is doing:
+    Three attributes a caller reads to know how the worker is doing:
       when     the last time a step was seen, on the caller's own clock, which is what
                "the worker has done nothing" is measured from
-      when_ts  the same moment on the events' own clock. It advances with every tool
-               call and every retry line, in the order the entries come back, so a
-               caller walking the list rebuilds it in step — which is how haring-wait
-               judges a block's length against the silence before it
-      seen_at  the last time the stream produced anything at all, thinking included,
-               which separates a worker that is generating from one that is silent
-      last     whether the latest progress was a "step" or a "retry"
       thinking_tokens  the reasoning tokens the stream has accumulated, summed from the
                        counts its worker's finished steps hand back, which carry the
                        count without producing an entry — the cost of a long thought
@@ -264,18 +250,15 @@ class RunReader:
                    or a thinking_tokens count above 0
     """
 
-    def __init__(self, when_ts=0.0):
+    def __init__(self):
         self.pos = 0        # where this reader stopped in the file last time
         self.seen = set()   # tool-call ids already reported
         self.worker = None  # the run's worker module, loaded on the first read
-        self.retries = 0    # haring-wait's api_retry line reads these two
+        self.retries = 0    # the api_retry line reads these two
         self.retry_next = 1
         self.thinking_tokens = 0
         self.has_thought = False
         self.when = time.time()
-        self.when_ts = when_ts
-        self.seen_at = 0.0
-        self.last = None
 
     def read(self, path):
         """Every entry the stream has added since the last read, oldest first."""
@@ -289,7 +272,6 @@ class RunReader:
                     d = json.loads(line)
                 except ValueError:
                     continue
-                self.seen_at = time.time()
                 for e in self.worker.entries(d, self.seen):
                     entry = self.entry(e)
                     if entry is not None:
@@ -314,8 +296,6 @@ class RunReader:
                 arg = (arg + " — refused: "
                        + " ".join(str(e.get("error") or "").split()))[:ARGS_LIMIT]
             self.when = time.time()
-            self.when_ts = ts_value(ts)
-            self.last = "step"
             return (e.get("name", "?"), arg, ts)
         if kind in ("thinking", "says", "manager"):
             if kind == "thinking":
@@ -325,9 +305,7 @@ class RunReader:
             return (kind, "\n".join(rows), ts) if rows else None
         if kind == "retry":
             self.retries += 1
-            self.last = "retry"
             self.when = time.time()
-            self.when_ts = ts_value(ts)
             if self.retries >= self.retry_next:
                 self.retry_next = self.retries * 2
                 return ("api_retry", f"x{self.retries} waiting on the endpoint", ts)
