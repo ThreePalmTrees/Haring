@@ -80,7 +80,9 @@ def entries(event, seen):
     Only an own item_completed line carries a step. The id is the item's own id, with the
     block's place in it for an AgentMessage and the path for a FileChange, because one
     item can carry several of those. Reasoning often has an empty summary_text, because
-    Codex encrypts the thought itself; an empty summary adds no line.
+    Codex encrypts the thought itself; an empty summary adds no line. A SubAgentActivity
+    item of kind "interacted" is the message a subagent sent the manager, whose text
+    Codex encrypts, so the step names its recipient rather than its words.
     """
     if event.get("type") != "event_msg":
         return []
@@ -143,6 +145,13 @@ def entries(event, seen):
         if isinstance(receivers, list) and receivers:
             args["receiver"] = ", ".join(str(r) for r in receivers)
         return [{"kind": "tool", "name": "Collab", "args": args, "ts": ts}]
+    if itype == "SubAgentActivity":
+        agent = item.get("agent_path") or "?"
+        if item.get("kind") == "interacted":
+            return [{"kind": "tool", "name": "Message",
+                     "args": {"to": agent, "text": "encrypted by Codex"}, "ts": ts}]
+        return [{"kind": "tool", "name": "Subagent",
+                 "args": {"kind": item.get("kind") or "?", "agent": agent}, "ts": ts}]
     return [{"kind": "tool", "name": itype or "?", "args": {}, "ts": ts}]
 
 
