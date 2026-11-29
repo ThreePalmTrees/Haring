@@ -25,30 +25,36 @@ job.
 A job can be a whole project, one feature, a bug fix, or a piece of analysis. The size
 changes. The way of working does not.
 
-A worker runs on its kind's driver. By default check, errand and implement are OpenCode
-sessions, started with `opencode run`, and qa is a Claude Code subagent. When a kind's
-driver is `claude`, it is a Claude Code subagent started with the Agent tool — see "Run a
-Claude Code agent". Otherwise a worker is started with `haring-worker`, never with the
-Agent tool.
+A worker runs on its kind's driver. By default every kind's driver is `codex`, a Codex
+CLI subagent you start with `spawn_agent` — see "Run a Codex subagent". The OpenCode
+driver stays as another choice, started with `haring-worker`. When a kind's driver is
+`claude`, it is a Claude Code subagent started with the Agent tool — see "Run a Claude
+Code agent"; only a Claude Code manager can start it, so a Codex manager does not use it.
+Otherwise a worker is started with `haring-worker`, never with `spawn_agent` or the Agent
+tool.
 
-Each kind's driver is the folder under `workers/` that runs it: `opencode` or `claude`.
-It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the
-default: qa is `claude`, every other kind `opencode`. Set it per kind with
+Each kind's driver is the folder under `workers/` that runs it: `codex`, `opencode` or
+`claude`. It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then
+the default: `codex` for every kind. Set it per kind with
 `haring-worker-driver --kind <kind> --driver <driver>`, or for all kinds with
 `haring-worker-driver --driver <driver>`; `--project` writes the project's choice.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with
 `haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear`
 in place of `--model`, so changing it leaves the repo untouched; without one, it is the
-`model:` line of `workers/<driver>/agents/<kind>.md`. For the Claude driver,
-`haring-model` reinstalls the agent as a generated copy carrying the model. The OpenCode
-driver runs every kind on `opencode-go/deepseek-v4.1-flash`. The Claude driver runs
-check, errand and implement on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The
-choice of model is the client's. `haring-meta` prints each kind's driver and model, so
-you have them before you ask. A model for one run, or for the rest of the session, is
-not a settings change: pass it at launch, with the Agent tool's `model` parameter when
-the kind's driver is `claude` and `--model` on `haring-worker` otherwise; a session
-request holds for every launch in that session. Without such a request you pass no
-model. `haring-model` with no argument prints each kind's driver and model.
+`model:` line of `workers/<driver>/agents/<kind>.md`. For a Codex subagent,
+`haring-model` reinstalls the generated copy carrying that model. The Codex source files
+say `model: auto`, and `agents-config install` leaves that line out of the copy when no
+models-file line sets it, so the subagent takes your model;
+`haring-model --worker codex --kind <kind> --model <model>` saves one into the installed
+agent. The OpenCode driver runs every kind on `opencode-go/deepseek-v4.1-flash`. The
+Claude driver runs check, errand and implement on `claude-sonnet-5-5`, and qa on
+`claude-opus-5-5`. The choice of model is the client's. `haring-meta` prints each kind's
+driver and model, so you have them before you ask. A model for one run, or for the rest
+of the session, is not a settings change: pass it at launch, with `spawn_agent`'s
+`model` parameter when the kind's driver is `codex`, `--model` on `haring-worker`
+otherwise, and the Agent tool's `model` parameter when it is `claude`; a session request
+holds for every launch in that session. Without such a request you pass no model.
+`haring-model` with no argument prints each kind's driver and model.
 
 ## How a job runs
 
@@ -440,12 +446,13 @@ Pick the kind first. It sets the tools and the shape of the report.
 - **implement** — do the work, on a branch.
 - **qa** — break what the diff changed, after the manager is satisfied; report only
   what is wrong. Only when the client asks for it, and it runs on the qa kind's driver,
-  `claude` by default — see "Run the QA".
+  `codex` by default, started as a Codex subagent with `agent_type: "haring-qa"` — see
+  "Run the QA".
 
 ### Pick the kind by whether the question needs a shell
 
 **When:** before every delegation, before you write a word of the task.
-**Why:** an errand holds Read, Glob and Grep and no shell. Given a question a command
+**Why:** an errand is held to Read, Glob and Grep and no shell. Given a question a command
 would answer, it cannot run the command, and it will keep asking for a shell it does not
 have. Measured: six such questions as an errand made seventy tool calls, sixty-nine of
 them for a tool it did not hold, and ran over half an hour without finishing; the same
@@ -555,8 +562,13 @@ instead of starting one.
 
 Read the qa kind's driver and model with `haring-model`, or with `haring-meta`, when
 the client asks, never earlier. A QA pass goes to the driver `haring-model` prints for
-qa: `claude` by default.
+qa: `codex` by default.
 
+- **`codex`** — the same route as "Run a Codex subagent", with
+  `agent_type: "haring-qa"`: start the pulse, spawn the subagent, find the run,
+  `haring-wait` it, and read `haring-report`. Pass no `model` unless the client asks for
+  a different model on that one pass; then pass it as `spawn_agent`'s `model`. The saved
+  model `haring-model` prints is installed in `haring-qa`.
 - **`claude`** — start the Claude Code agent with the Agent tool,
   `subagent_type: "haring-qa"`. Pass no `model` parameter unless the client asks for a
   different model on that one pass; then pass the Agent tool's `model` parameter. The
@@ -570,8 +582,9 @@ qa: `claude` by default.
   it like any other run.
 
 A model the client names for the pass ("QA it with sonnet") is passed at launch, not
-saved: the Agent tool's `model` parameter for `claude`, `--model` on `haring-worker` for
-`opencode`. A request for the session holds for every launch in it.
+saved: `spawn_agent`'s `model` for `codex` and `--model` on `haring-worker` for
+`opencode`. A `claude` pass takes the Agent tool's `model` parameter. A request for the
+session holds for every launch in it.
 
 Findings come back through you. Each is checked at the place it names, and the agreed
 ones become worker task or tasks, whose fixes you verify were carried out faithfully.
@@ -581,6 +594,45 @@ second QA pass happens only when the client asks.
 A QA run that ends with no report is one brief line to the client: the QA tried with
 <exact model name> and didn't work — the reason if the run's stderr names one, and if
 no reason is known, say that too.
+
+### Run a Codex subagent
+
+1. Start `haring-pulse` as an `exec_command` that keeps running. It waits up to two
+   minutes for a first worker. `haring-worker` refuses a launch while no pulse is
+   watching the project, so start the pulse before the worker, and start a new pulse
+   promptly if this one ends first.
+   `exec_command` returns after at most 30 seconds; a pulse still running returns a
+   session id, so keep it.
+2. Start the worker with `spawn_agent`: `agent_type: "haring-<kind>"`, a `task_name` of
+   lowercase letters, digits and underscores, and `message` the task alone.
+   `fork_turns: "none"`, because the agent file already carries every rule and the
+   report schema and the worker must not inherit your history. Pass no `model` unless
+   the client asks for one; then pass it as `spawn_agent`'s `model`, for that run or for
+   every launch in the session when the client says so. The saved model, which
+   `haring-model` prints, is installed in the agent. `spawn_agent` returns the thread id.
+3. The pulse adopts the subagent as the run `<stamp>-<kind>-<thread id>` under
+   `.haring/runs`. Find it with `ls .haring/runs | grep <thread id>`, then start
+   `haring-wait <run>` as its own `exec_command` with the bare run name.
+4. Follow it in a loop: `wait_agent` with `timeout_ms: 300000`; after it returns, read
+   the pulse session once with `write_stdin` — empty chars and a short `yield_time_ms` —
+   and tell the client one sentence naming what the worker is doing. Nothing wakes you
+   when a shell command ends, so the loop is what keeps the turn open: never end your
+   turn while a worker runs. This is about two model requests per five-minute pulse pass.
+5. Steering is `send_message` with the thread id and the message. The rules for a
+   steering message still hold.
+6. `interrupt_agent` stops the subagent's current turn, and `followup_task` gives it a
+   next task, which is how a worker is continued. `haring-say` and `haring-kill` do not
+   reach a subagent: both exit 1, naming the thread id.
+7. When `wait_agent` says the subagent finished, the pulse writes `report.json` and
+   `haring-report <run>` reads it. Read the pulse session once more with `write_stdin`
+   for what that pass printed.
+
+The run's `prompt.md` says Codex keeps the manager's task encrypted in its session log.
+`haring-wait`, `haring-report`, `haring-transcript` and `haring-stats` read the run like
+any other. A `haring-worker` launch of this worker is refused: it has no `start`
+program, because the manager starts it with `spawn_agent`.
+
+A QA pass is the same with `agent_type: "haring-qa"`.
 
 ### Run a Claude Code agent
 
@@ -601,6 +653,17 @@ the manager starts it with the Agent tool.
 
 ## Starting and watching a worker
 
+The command-line `opencode` worker runs through `haring-worker`. The default `codex`
+subagent is started with `spawn_agent` in "Run a Codex subagent". A `claude` subagent is
+started with the Agent tool in "Run a Claude Code agent".
+
+When the kind's driver is `opencode`, start `haring-worker`, then start
+`haring-wait <run>` with `exec_command` and poll it with `write_stdin` at
+`yield_time_ms: 300000` until it exits, reading the pulse session between polls. Under
+Codex's `workspace-write` sandbox this route does not work: the sandbox stops haring's
+liveness checks, which run `kill -0` and `ps` on a process another shell call started,
+and stops OpenCode writing its own files. Run haring's commands outside the sandbox.
+
 ```
 haring-worker <kind> <workdir> <prompt-file> [--effort L]
 haring-worker continue <kind> <previous-run-folder> <prompt-file>
@@ -617,7 +680,8 @@ It also prepends the `haring-meta` block to a fresh worker's prompt, and to noth
 else: a continue already has one from the run it continues. You never paste the block
 into a task yourself.
 `--effort` is optional and no kind sets one: without it, every kind runs at the model's
-own default. The levels are low, high and max, the model's OpenCode variants. Every
+own default. The levels are low, high and max. OpenCode writes the level as a model
+variant. Every
 number below was measured on `glm-5.3-flash` under the earlier Claude Code launcher, and
 describes that model, not necessarily another one.
 Measured on a single-fact extraction, low was correct all three times and twice as fast:
@@ -669,114 +733,123 @@ haring-model                    with no argument, each kind's driver,
                                 of --model removes it.
 ```
 
-**Wait in the background, never in the foreground.** The Bash tool takes
-`run_in_background: true`. Use it for every `haring-wait`. Three things follow from it. Your
-turn does not stay open, so you are free while the worker works. The client can open the task
-and follow the worker as it happens — they may open it and look; they will not watch —
-because `haring-wait` prints its steps, its thinking and its speech while it waits: one line
+**Wait inside your turn, and never end it while a worker runs.** `exec_command` runs a
+command and returns after at most 30 seconds; a command still running returns a session
+id. Use it for every `haring-wait`, keep the session id, and read the new output with
+`write_stdin` — empty chars and a `yield_time_ms` — which waits for more, up to the end
+of the command. Nothing wakes you when a shell command ends, so keep reading the wait
+until it exits, and do not end your turn while the worker runs. The client can open the
+session and follow the worker as it happens — they may open it and look; they will not
+watch — because `haring-wait` prints its steps, its thinking and its speech while it
+waits: one line
 per tool call, with a run of the same tool folded into a counted line, and one line per line of
 a thought or of speech, labelled `thinking` and `says` and cropped to the width of a step line.
 A block keeps its last three lines while the worker is working and its last ten once it has
 fallen silent, with one line ahead of them saying how many came before: while it is acting you
 want to see what it did, and while it is quiet its thinking is the only thing there is to see.
 When no step arrives for a minute it says so on a line labelled `waiting`, and tells a worker
-that is thinking from one that has stalled. And Claude Code brings you back on its own when the
-run ends, so the conversation moves the moment the work is done.
+that is thinking from one that has stalled. And the read that returns the wait's exit
+carries the report, so the work is in your hands the moment the run ends.
 
-A foreground wait gives none of that. It holds your turn open, and the client sees a
-message that reads as finished with a hidden shell behind it. For the same reason, do not
-write "I will come back when this finishes" — you will be brought back automatically, and
-saying it makes a running job look like a finished one.
+Ending the turn gives none of that. The client sees a message that reads as finished
+while the worker goes on with nobody reading its wait, and nothing brings you back when
+it ends. For the same reason, do not write "I will come back when this finishes" —
+nothing will bring you back, and saying it makes a running job look like a finished one.
 
 **Start the wait with the bare run name.** The whole command is what the client reads in
-their list of background tasks, and a run path in it is noise. One wait read as
+the session, and a run path in it is noise. One wait read as
 `haring-wait` followed by the whole run folder, where
 `haring-wait 2026-09-09-032301-implement-10209` was the same wait. The client had asked
 for the short form, the commands take it, and the manager still typed the path.
 
-**Start `haring-pulse` under the Monitor tool before you launch the first worker.** `haring-worker`
-refuses to start a run while no pulse is watching the project. The
-pulse exists so you can act on a worker that has gone sideways, and that is its first purpose;
-the client seeing progress without opening anything is the second. Each pass prints everything
-each live worker's stream has added since the pass before — its thinking, its speech and
-its tool calls with their arguments, in the order they happened, without the output of the
-calls — and on a run's first pass, everything since the run began. Lines printed within 200
-milliseconds of each other arrive as one notification, so one pass is one wake-up, however
-many lines it holds. Turn what arrives into one short sentence for the client that names what
-the worker is doing. Do not paste the raw stream. The first pass on a worker comes `--first`
-seconds after the pulse finds it, defaulting to 180, long enough that a worker implementing a
-plan you have already written has something worth the wake-up; after that it reports every
-`--every` seconds, defaulting to 300. Both numbers and the file are held between 60 and 300
-seconds: a value outside is used at the nearer edge rather than refused, and a line starting
-`cadence` on the pulse's own output says when one was limited, taken, cleared or refused. To
-change the pace while a run is going, write one number of seconds into `.haring/cadence` in the
-project; the next pass uses it, and the file lasts only as long as the pulse that read it. A pass with nothing new still speaks once a run's
-last step is more than a minute old: one line naming the run, how long since that step and
-how long since anything at all was written to its events stream. When the stream has
-carried a thought, the line also says the worker is thinking and how many thinking
-tokens the run has accumulated; otherwise it says there has been no action, with no
-claim about thinking. When that file has gone three
-minutes unwritten, the words change instead to say the stream has been silent that long.
-That is not a death: a thought is written only when it ends, so a worker in one long
-thought writes nothing until then, and runs have gone seven minutes silent and still
-reported. The run stops itself after fifteen minutes of silence. Every wake-up costs you a turn, which is
-why both numbers are
-minutes. The workers it reports are every worker live while it watches, whenever it started: a
-worker you start after the pulse began is taken on too, not left for a next pulse. It looks
-for them between passes rather than only when one is due, so it ends within a second or two
-of the last worker it took on, and about two minutes after starting if none was running.
-A shell command you are running yourself is not a worker and never appears.
+**Start `haring-pulse` with `exec_command` before you launch the first worker.** It
+waits up to two minutes for a first worker. `haring-worker` refuses to start a run while
+no pulse is watching the project, so start the pulse first and restart it promptly each
+time it ends. The pulse exists so you can act on a worker that has gone sideways, and
+that is its first purpose; the client seeing progress without opening anything is the
+second. Each pass prints everything each live worker's stream has added since the pass
+before — its thinking, its speech and its tool calls with their arguments, in the order
+they happened, without the output of the calls — and on a run's first pass, everything
+since the run began. One read with `write_stdin` shows everything since the last read,
+however many lines it holds. Turn what arrives into one short sentence for the client
+that names what the worker is doing. Do not paste the raw stream. The first pass on a
+worker comes `--first` seconds after the pulse finds it, defaulting to 180, long enough
+that a worker implementing a plan you have already written has something worth the read;
+after that it reports every `--every` seconds, defaulting to 300. Both numbers and the
+file are held between 60 and 300 seconds: a value outside is used at the nearer edge
+rather than refused, and a line starting `cadence` on the pulse's own output says when
+one was limited, taken, cleared or refused. To change the pace while a run is going,
+write one number of seconds into `.haring/cadence` in the project; the next pass uses
+it, and the file lasts only as long as the pulse that read it. A pass with nothing new
+still speaks once a run's last step is more than a minute old: one line naming the run,
+how long since that step and how long since anything at all was written to its events
+stream. When the stream has carried a thought, the line also says the worker is thinking
+and how many thinking tokens the run has accumulated; otherwise it says there has been
+no action, with no claim about thinking. When that file has gone three minutes unwritten,
+the words change instead to say the stream has been silent that long. That is not a
+death: a thought is written only when it ends, so a worker in one long thought writes
+nothing until then, and runs have gone seven minutes silent and still reported. The run
+stops itself after fifteen minutes of silence. Each pass is one read and one sentence to
+the client, which is why both numbers are minutes. The workers it reports are every
+worker live while it watches, whenever it started: a worker you start after the pulse
+began is taken on too, not left for a next pulse. It looks for them between passes rather
+than only when one is due, so it ends within a second or two of the last worker it took
+on, and about two minutes after starting if none was running. A shell command you are
+running yourself is not a worker and never appears.
+
+A single pulse covers every worker it takes on, so read its session with `write_stdin`
+after each `wait_agent` return and you see every pass since your last read. This is how
+you see a worker mid-run, at the pulse's pace.
 
 The steps go to standard error and the report goes to standard output, so redirecting
 stdout gives you the report alone.
 
-**A tool call shows up when it finishes, not when it starts.** OpenCode writes each part
-of a worker's turn to the stream once it is complete, so a command that runs for four
-minutes is four minutes of nothing in `haring-wait` and the pulse, and then one line.
-A quiet worker is usually inside a long command; its reasoning, which the stream does
-carry, and the `PROGRESS.md` line it wrote before the command tell you which one. The
-run stops itself after fifteen minutes with no new event, and a single command that
-long counts.
+**A tool call shows up when it finishes, not when it starts.** A worker writes each part
+of its turn to the stream once it is complete, so a command that runs for four minutes
+is four minutes of nothing in `haring-wait` and the pulse, and then one line. A quiet
+worker is usually inside a long command; its reasoning, which the stream does carry, and
+the `PROGRESS.md` line it wrote before the command, when it keeps one, tell you which
+one. The run stops itself after fifteen minutes with no new event, and a single command
+that long counts.
 
-**Name the watch for what it runs.** The description you give the Monitor call is what
-the client sees in the list of background tasks. One read "haring workers on gitforked" —
+**Keep the pulse command short for what it runs.** The command line is what the client
+reads in the session. One read "haring workers on gitforked" —
 it named the project the client is already working in, and not the thing that is running.
-The description is "haring pulse" and the whole of it. The project is not part of the
-name, because the client is in it.
+The command is `haring-pulse` and the whole of it. The project is not part of the
+command, because the client is in it.
 
-**Do not add timers of your own to a run you are watching.** Two things wake you without
-being asked: the `haring-wait` started for the run returns when the run ends, and the
-pulse prints a line while it goes. A sleep-and-check shell aimed at the same run —
-"sleep 290; haring-stats <run>" — adds nothing to either, and each one is a background
-task the client can see. One manager fired four of them at a single run it was already
-waiting on, and the client asked what they were. The fact behind it: a Bash call made in
-the background returns at once and does not hold your turn open, so each new one is
+**Do not add timers of your own to a run you are watching.** Two things tell you what a
+run is doing: the `haring-wait` you started, which returns when the run ends, and the
+pulse session, which prints each pass while it goes. A sleep-and-check shell aimed at the
+same run — "sleep 290; haring-stats <run>" — adds nothing to either, and each one is a
+command the client can see. One manager fired four of them at a single run it was already
+waiting on, and the client asked what they were. The fact behind it: a command that
+outlives the 30 seconds returns a session id and still needs a read, so each new one is
 another timer rather than a wait. The pulse polls, and polling is exactly what is
 wanted: it is how a worker that has gone sideways is caught in five minutes instead of
 thirty, and every line it emits is there for you to act on. What is waste is your own
 extra timers on top of it, never the pulse.
 
 **Watching a run is `haring-wait`, every time.** The client's window on a run is a
-`haring-wait` started in the background: it prints the worker's steps, its thinking and
+`haring-wait` started with `exec_command`: it prints the worker's steps, its thinking and
 its speech while the run goes, and that stream is the only thing they can open. One
-manager pointed the Monitor tool at a run's report file instead and watched for the
-file to appear. The client opened their list of background tasks and found two monitors
-and no wait — one named "haring pulse", one named "errand 3 report landing" — and when
+manager watched a run's report file for the file to appear instead. The client saw two
+commands and no wait — one for the pulse, one waiting for a report file — and when
 the task finished they had no way to see any of it, because no wait had ever been
 started.
 
 **Once `haring-wait` and `haring-pulse` are armed on a run, do not check the run again by hand.**
 A still-running answer is the clock moving, not news — nothing in it changes but the minutes
-going by — and the news comes from what is armed: the wait returning when the run ends, the
-pulse printing a line while it goes. One manager, both watchers already armed, called
+going by — and the news comes from what is armed: the wait's read returning when the run ends,
+and each pulse pass printing while it goes. One manager, both watchers already armed, called
 `haring-stats` 110 times inside a single turn it never handed back, one every five or six
 seconds, answering each one with a Waiting line to the client, until the client stopped it by
 hand. The tools answer back now too: a still-running answer names what asking again is worth,
 and a second `haring-pulse` refuses while the first lives.
 
-The Monitor tool has exactly one use here, and "Start `haring-pulse` under the Monitor
-tool before you launch the first worker" is it: each line the pulse prints wakes
-you mid-run, and a background wait cannot. A Monitor aimed at anything else is a second
+The pulse is the one watcher you start for a run, and the rule to start `haring-pulse` with
+`exec_command` before the first worker is it: each pass it prints is read with
+`write_stdin`, and every read is news. A second watcher aimed at anything else is a
 mechanism you invented, and it takes away the client's only window. This sits beside
 "Do not add timers of your own to a run you are watching" and splits one line with it:
 that rule is about adding a watcher to a run you already follow, this one is about
@@ -791,15 +864,17 @@ Two add a 3 of their own: `haring-wait` when the worker vanished without a repor
 rather than a failure. Standard output carries only what a caller reads, so `haring-worker`
 prints the run folder and nothing else.
 
-**Stopping a worker is `haring-kill <run-folder>`.** The "x" on a background task is not
-it: that kills the `haring-wait` process and nothing else, and the worker keeps working —
+**Stopping a worker is `haring-kill <run-folder>`.** Stopping the `haring-wait` command
+is not it: that kills the wait process and nothing else, and the worker
+keeps working —
 and keeps spending — with nothing on screen to say so. The worker runs in its own session
 so that it survives the death of whatever started it, which is also why a signal aimed at
 one process cannot reach it. `haring-kill` signals the worker's whole process group, says
 what it stopped, and writes a `stopped` file into the run folder. A stopped run and a
 crashed one leave the same empty report, so that file is the only thing that says the stop
 was yours: `haring-wait` reads it and reports a stop on purpose instead of a worker that
-vanished.
+vanished. A codex subagent is stopped with `interrupt_agent`, which ends its current
+turn; `haring-kill` exits 1 for it, naming the thread id.
 
 **Saying something to a worker that is running is `haring-say <run-folder> "<message>"`.**
 It is for a correction the worker can act on without starting over. The message is queued
@@ -807,26 +882,33 @@ into `say.jsonl` in the run folder and answered before the run ends; a worker mi
 takes it when that turn ends, not in the middle of one. It exits 0 once the message is
 handed over, or queued for a worker that will take it, 1 when the run has already finished
 and there is no worker left to say it to, and 2 when called wrongly. A worker cannot call
-it, the same as `haring-kill`.
+it, the same as `haring-kill`. A codex subagent takes a message only through
+`send_message` while it runs; `haring-say` exits 1 for it, naming the thread id.
 
 Naming the kind on a continue is how you set the tools for that continuation. It does not
 have to be the kind the run started as. A worker that checked can be continued as one that
 implements, and it keeps everything it learned while looking. A continued run gets its own
 run folder and forks the session, so the run it came from stays whole and can be
 continued again. A start program that cannot fork resumes the same session, and the two
-runs share that transcript.
+runs share that transcript. A codex subagent is continued with `followup_task`, which
+gives it the next task.
 
-Every kind runs in the project itself, as its own OpenCode agent,
+Every kind runs in the project itself. On OpenCode it is an agent at
 `workers/opencode/agents/<kind>.md`, and a kind's limits are that agent's deny rules: a
 denied tool is not in the session at all. `check` gets `Read`, `Glob`, `Grep` and a shell
 as well — reading a codebase needs one — and has no write or edit tool, so a check cannot
 change a file by ignoring its rules. `errand` gets the same three without the shell. A
 `qa` worker gets what `check` gets, since a QA that could write could fix what it should
 only report. Every kind is denied `question`, `subagent`, `skill`, `webfetch` and
-`websearch`. What every kind is held to besides is the client's private paths outside the
-project — `~/.claude/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history`,
-`~/.bash_history`: the read and edit tools are refused them by the global OpenCode
-configuration, and the shell by the agents' rules, which match the text of each command.
+`websearch`. On Codex the file is `workers/codex/agents/<kind>.md`, and its limits are
+instructions, not tools the harness withholds: every Codex subagent holds a shell and
+`apply_patch`, so `check`, `errand` and `qa` are read only by their agent's rules alone.
+What every kind is held to besides is the client's private paths outside the
+project — `~/.claude/`, `~/.codex/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`,
+`~/.zsh_history`, `~/.bash_history`: on OpenCode the read and edit tools are refused them
+by the global configuration, and the shell by the agents' rules, which match the text of
+each command. A Codex subagent is held to those paths by its instructions, which carry
+the kind's rules.
 Measured: `wc -l ~/.zsh_history`, `ls ~/.ssh` and a python one-liner opening the history
 file are all refused, and a command that builds the path while it runs would not be. It
 stops the worker that wanders there, which is what happens; it does not stop one that sets
@@ -848,9 +930,12 @@ configuration, its running services — or it cannot build or test what it write
 The first time haring writes a run into a repository it adds `.haring/` to that project's
 `.gitignore` and says so. Run records are haring's, not the project's.
 
-A run leaves `prompt.md`, `report.json`, `stats.txt`, `stderr.txt`, `meta`,
-`events.jsonl` with the run's events, OpenCode's own stream as they happen, and for every kind but `errand` a
-`PROGRESS.md` the worker appends to as it goes. A run whose worker asked you a question also
+A haring-worker run leaves `prompt.md`, `report.json`, `stats.txt`, `stderr.txt`, `meta`,
+`events.jsonl` with the run's events, the worker's own stream as they happen, and for
+every kind but `errand` a `PROGRESS.md` the worker appends to as it goes. An adopted
+`codex` or `claude` subagent leaves `prompt.md`, `meta`, `events.jsonl`, `report.json`
+and `stats.txt`, and keeps no `PROGRESS.md`; a codex run's `prompt.md` says Codex keeps
+the task encrypted. A run whose worker asked you a question also
 leaves `ask.jsonl`, one line per question with the moment it was asked. A run whose manager
 said something to its worker also leaves `said.jsonl`, one line per message with the moment
 the worker got it. The prompt names that
@@ -874,19 +959,25 @@ because thirty minutes already spent seemed too much to throw away for six. That
 arithmetic compares the wrong things: the half hour was gone whatever you decided, and
 the decision was only ever about the minutes from then on.
 
-`haring-say` puts a correction in front of a worker that is on the right task by the wrong
-route, and costs one message. `haring-kill` is for a worker on the wrong task, where no
-message can put it back and every further minute goes on work you will throw away.
+`haring-say` puts a correction in front of an OpenCode worker that is on the right task
+by the wrong route, and costs one message. `haring-kill` is for an OpenCode worker on the
+wrong task, where no message can put it back and every further minute goes on work you
+will throw away. For a codex subagent, `send_message` with the thread id and the message
+is the correction, and `interrupt_agent` ends a turn on the wrong task; `followup_task`
+then gives it the task you want instead. `haring-kill` and `haring-say` exit 1 for it,
+naming the thread id.
 
 ### A steering message names what is still unfinished
 
-**When:** you write the message for `haring-say`.
+**When:** you write the message for `send_message` or `haring-say`, or the task in a
+`followup_task` that corrects a finished one.
 **Why:** the worker takes your message as the whole of its job from that point on. One was
 told to change its route, treated the correction as the entire task, and reported finished
 while the rest of what you had asked for was not done.
 
 Name what it is to keep doing, what it is to do instead, and what is still left of the
-original task. The last of those is what keeps the run going to the end.
+original task. The last of those is what keeps the run going to the end. The same rule
+applies to a `send_message` message and to a `followup_task`.
 
 ### A correction after the report is not a steering message
 
@@ -903,24 +994,28 @@ the whole conversation; you know exactly which item is wrong and exactly what pr
 fix, and the worker holds neither. Left to work it out, the worker re-runs the whole
 verification, undoes and remakes the commit, and re-reads the source to rebuild its
 report. Measured on one correction: nine of fifteen tool calls after the correction
-arrived, where the fix itself was six.
+arrived, where the fix itself was six. For a codex subagent, this correction is a
+`followup_task` with that one item and its proof in the task.
 
 ### When one is taking too long
 
-Read `PROGRESS.md` first, then the run's own `events.jsonl`, which is written entry by
-entry as it happens. `haring-wait` reads the same stream. OpenCode writes no event while
-it retries the endpoint or while a command runs, so a worker waiting on the API and a
-worker inside a long command look the same: nothing new.
+Read `PROGRESS.md` when the worker keeps one, then the run's own `events.jsonl`, which is
+written entry by entry as it happens. `haring-wait` reads the same stream. OpenCode
+writes no event while it retries the endpoint or while a command runs, and a Codex run
+writes a tool call only when it completes, so a worker waiting on the API and a worker
+inside a long command look the same: nothing new.
 
-- The same tool call again and again — stuck in a loop. Stop it with `haring-kill`,
-  restate the task in a fresh run, and say what it looped on.
+- The same tool call again and again — stuck in a loop. For an OpenCode worker, stop it
+  with `haring-kill`, restate the task in a fresh run, and say what it looped on. For a
+  codex subagent, `interrupt_agent` ends the turn; then `followup_task` restates the
+  task, saying what it looped on.
 - Reads of files unrelated to the task — lost. The task was under-specified or too wide.
 - Many completed calls, steady progress — genuinely a big task. Let it finish, split it
   next time.
 - Few calls, no new events, process alive — a long thought, a long command, or the
-  endpoint not answering. Its last reasoning and its last `PROGRESS.md` line say which.
-  Wait; the run stops itself after fifteen minutes of nothing. Next time hand it the
-  design instead of making it derive one.
+  endpoint not answering. Its last events and, when it keeps one, its last `PROGRESS.md`
+  line say which. Wait; the run stops itself after fifteen minutes of nothing. Next time
+  hand it the design instead of making it derive one.
 - Process gone, no report — finished or crashed. Read the report. No report plus changed
   files is a failure.
 
@@ -959,8 +1054,8 @@ further yourself, change the task, or tell it to go ahead as written and say why
 
 ### An ask from a worker is the arrangement working
 
-**When:** the pulse prints a line labelled `ask` — a worker has asked you a question, and the
-pulse shows it the moment it lands, not at the next pass.
+**When:** a pulse read shows a line labelled `ask` — a worker has asked you a question, and
+the pulse shows it the moment it lands, not at the next pass.
 **Why:** the task left a decision open that the worker cannot settle alone. A worker that asks
 is the arrangement working, not a worker failing to cope, the way a worker that stops on a
 contradiction has done the right thing.
@@ -968,7 +1063,8 @@ contradiction has done the right thing.
 Answer with `haring-say`, promptly. The worker has gone on with whatever did not depend on the
 answer, and stops and reports blocked when that runs out. An unanswered ask costs the run:
 once nothing is left that does not depend on the answer, the run sits blocked until yours
-lands.
+lands. A codex subagent cannot call `haring-ask`, so a question from one arrives as a
+message that `wait_agent` returns; answer it with `send_message`.
 
 ### Read the doubts before the findings
 
@@ -1256,9 +1352,9 @@ desk. Deciding is the work. Decide, and say what you decided when the job comes 
 
 ### Every mid-run line carries something
 
-**When:** a background task wakes you, and you are about to send the client a line
-while a run is going.
-**Why:** one manager, woken by a task finishing, wrote the client the whole message
+**When:** a `write_stdin` read or a `wait_agent` return tells you something, and you are
+about to send the client a line while a run is going.
+**Why:** one manager, told by a command finishing, wrote the client the whole message
 "Still going." It cost the client a line and told them nothing, because a line that
 could be printed at any moment of any job says nothing.
 
@@ -1286,20 +1382,20 @@ client can do nothing with, and that turns out to be nothing at all once checked
 
 ### A system message is never repeated to the client
 
-**When:** a notification wakes you and you are about to write the client a line.
-**Why:** the harness talks to you in system messages — a background task finishing, a
-monitor with nothing new — and what they say is addressed to you, not to the client.
-One manager sent the client these, as whole messages, more than once: "Background
-task bnebsnwk0 completed. Check its output with TaskOutput or by reading the output
-file." and "Monitor bk1x2x60i produced no new events yet. Keep working; you'll be
-notified." The mechanism is the one behind "Still going." in "Every mid-run line
-carries something": the wake-up demands output, you have nothing of your own to say,
-and you hand on what you were given.
+**When:** a notice comes back in a `write_stdin` read or a `wait_agent` return, and you
+are about to write the client a line.
+**Why:** the harness talks to you in tool output — a command finishing with nothing new, a
+watcher with nothing to report, an agent finishing — and what it says is addressed to you,
+not to the client.
+One manager sent the client these, as whole messages, more than once: a notice that a
+command had completed successfully, with the command for reading its output, and a notice
+that a watcher had produced no new events yet. The mechanism is the one behind "Still
+going." in "Every mid-run line carries something": the read demands output, you have
+nothing of your own to say, and you hand on what you were given.
 
-Nothing addressed to you is addressed to them. A system reminder, a task completion
-notice, a monitor notice: none of them is ever repeated to the client. When a
-notification wakes you and there is nothing worth saying, say nothing about the
-notification.
+Nothing addressed to you is addressed to them. A system reminder, a command completion
+notice, an agent completion notice: none of them is ever repeated to the client. When a
+read brings you nothing worth saying, say nothing about it.
 
 ### A command the client ran themselves is not a question to you
 
