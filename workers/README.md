@@ -34,7 +34,7 @@ The core uses these files.
 - `steer` is optional. When present, it delivers a message into a live session.
 - `stop` is optional. When present, it interrupts a live session.
 - `agents-config` installs, removes and checks the worker's harness-side files.
-  `haring-worker` calls its `check` before a launch, and the installers call `install`
+  `haring-agent` calls its `check` before a launch, and the installers call `install`
   and `remove`. A worker the manager starts does not need it.
 - `agents/<kind>.md` is one file per kind. Its `model:` line is the kind's default
   model; a line for that worker and kind in `<haring-root>/models` wins, and the core
@@ -59,8 +59,8 @@ The OpenCode example has this shape.
 - `workers/opencode/agents-config` links `agents/<kind>.md` into
   `~/.config/opencode/agents` as `haring-<kind>.md` and asks OpenCode to reload its
   configuration.
-- `workers/opencode/agents/check.md`, `errand.md`, `implement.md` and `qa.md` are the
-  four OpenCode agents, one for each kind.
+- `workers/opencode/agents/worker.md` and `qa.md` are the two OpenCode agents, one for
+  each kind.
 - `workers/opencode/api.py` builds the one `opencode api` request used by `steer` and
   `stop`.
 
@@ -71,8 +71,8 @@ tool, and haring reads the transcript the subagent writes.
   assistant turns into haring's entries and summary.
 - `workers/claude/agents-config` links `agents/<kind>.md` into `~/.claude/agents`
   as `haring-<kind>.md`.
-- `workers/claude/agents/check.md`, `errand.md`, `implement.md` and `qa.md` are
-  the four Claude Code agents, one for each kind.
+- `workers/claude/agents/worker.md` and `qa.md` are
+  the two Claude Code agents, one for each kind.
 - It has no `start`, `steer` or `stop`. The manager starts the subagent with the Agent
   tool, steers it with SendMessage and stops it with TaskStop. `haring-pulse` adopts
   the subagent as a run, and the run has no pid, so its liveness comes from the
@@ -210,7 +210,8 @@ duration in `report.json` measure from `run_started`.
 ### Real examples
 
 These examples come from the OpenCode run
-`2026-10-30-121033-errand-14554` in the reference run folder.
+`2026-10-30-121033-errand-14554` in the reference run folder. The run was recorded when
+haring had more than two kinds, so its own names are left as the stream wrote them.
 
 The event below is shortened to the fields the functions read. Its real values are
 unchanged.
@@ -292,7 +293,7 @@ For a report retry:
 
 The arguments are:
 
-- `--kind`: one of `check`, `implement`, `errand` or `qa`.
+- `--kind`: one of `worker` or `qa`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line
   for the driver and kind, else the `model:` line of the driver's `agents/<kind>.md`, or
   the caller's one-run override.
@@ -369,7 +370,7 @@ Some harnesses run inside the manager's own session. The manager starts the work
 the harness's tool, and haring only reads the transcript. `workers/copilot-cli/` and
 `workers/claude/` are the examples.
 
-Such a worker leaves out `start`, `steer` and `stop`. `haring-worker` refuses to launch
+Such a worker leaves out `start`, `steer` and `stop`. `haring-agent` refuses to launch
 it: when the settled driver has no `start` program it exits 2, names the missing path,
 and creates no run folder. A Copilot CLI manager starts a `copilot-cli` with the `task`
 tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so
@@ -435,8 +436,8 @@ The core calls:
 
     workers/<name>/agents-config check <kind>
 
-`haring-worker` calls this before it creates a run folder. Exit 0 means this kind can
-start here. Any other exit code stops the launch, and `haring-worker` exits 1. The
+`haring-agent` calls this before it creates a run folder. Exit 0 means this kind can
+start here. Any other exit code stops the launch, and `haring-agent` exits 1. The
 program should print the reason to standard error.
 
 `install.sh` calls:
@@ -473,7 +474,7 @@ A module that exists but fails to import raises its own traceback. The core name
 a missing file. A module without `session`, `entries` or `summary` raises
 `AttributeError` when that function is called.
 
-A missing `start` stops a launch before the run folder exists: `haring-worker` exits 2
+A missing `start` stops a launch before the run folder exists: `haring-agent` exits 2
 and names the path. A worker the manager starts with its own tools has no `start`
 program; the manager starts it with the Agent tool instead.
 
@@ -493,7 +494,7 @@ has no line for the driver and kind and `agents/<kind>.md` is missing or has no 
 line. `haring-meta` prints `none` with the agent file path when it cannot find a kind's
 model.
 
-A missing worker folder makes `haring-worker` stop with exit 2 before it creates the
+A missing worker folder makes `haring-agent` stop with exit 2 before it creates the
 run folder. A run whose `meta` names a worker folder that has since been removed has no
 event module and no programs, so its readers fail on the missing `events.py`.
 
@@ -509,12 +510,12 @@ wins when it names the kind. A drivers file holds one `<kind> <driver>` per line
 lines and lines whose first word starts with # are ignored, and the last line for a kind
 wins. When neither file names the kind, the default is `copilot-cli` for every kind.
 
-The settled name must be a folder under `workers/`. When it is not, `haring-worker`
+The settled name must be a folder under `workers/`. When it is not, `haring-agent`
 stops before it creates the run folder. It exits 2, prints where the name came from,
 and lists the worker folders that exist. A default name with no folder is refused the
 same way.
 
-`haring-worker` writes the chosen name as `worker=<name>` in the run's `meta` file
+`haring-agent` writes the chosen name as `worker=<name>` in the run's `meta` file
 before it launches anything.
 
 A continued run uses the worker recorded in the run it continues. If that `meta` has
@@ -534,8 +535,8 @@ line in `<haring-root>/models`, else the `model:` line of
 `workers/<driver>/agents/<kind>.md`. `haring-meta` prints one line, `Drivers and
 models: ...`, with every kind's driver and model.
 
-`haring-worker-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
-sets one kind and `--driver <driver>` sets all four; `--project` writes
+`haring-agent-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
+sets one kind and `--driver <driver>` sets both; `--project` writes
 `<project>/.haring/drivers` instead of `<haring-root>/drivers`. A name with no folder
 under `workers/` is refused.
 
@@ -543,7 +544,7 @@ A fresh run's model is the line for its driver and kind in `<haring-root>/models
 the `model:` line of `workers/<driver>/agents/<kind>.md`. It is read after the driver
 settles and before the run folder is created. The models file is untracked, so changing
 a model there leaves the repo untouched. A missing model in both stops the launch with
-exit 2 and names the agent file. `haring-worker --model` is a one-run override, passed
+exit 2 and names the agent file. `haring-agent --model` is a one-run override, passed
 through unchecked, and a continue keeps the model recorded in the run it continues.
 
 `haring-model` with no argument prints each kind's driver, its model and where the model

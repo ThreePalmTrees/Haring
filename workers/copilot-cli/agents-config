@@ -121,15 +121,15 @@ do_remove() {
 do_check() {  # do_check <kind>
   kind=$1
   command -v copilot >/dev/null 2>&1 || {
-    echo "haring-worker: copilot is not on PATH. Install GitHub Copilot CLI, then run ./install.sh again." >&2; exit 1; }
+    echo "haring-agent: copilot is not on PATH. Install GitHub Copilot CLI, then run ./install.sh again." >&2; exit 1; }
   src=$HERE/agents/$kind.md
   [ -f "$src" ] || {
-    echo "haring-worker: there is no Copilot subagent source for $kind at $src." >&2; exit 1; }
+    echo "haring-agent: there is no Copilot subagent source for $kind at $src." >&2; exit 1; }
   dest=$AGENTS/haring-$kind.agent.md
   tmp=$(mktemp "${TMPDIR:-/tmp}/haring-copilot-cli.XXXXXX")
   render "$src" "$tmp"
   if [ -L "$dest" ] || [ ! -f "$dest" ] || ! cmp -s "$tmp" "$dest"; then
-    echo "haring-worker: the haring-$kind Copilot subagent is not installed or is out of date in ~/.copilot/agents." >&2
+    echo "haring-agent: the haring-$kind Copilot subagent is not installed or is out of date in ~/.copilot/agents." >&2
     echo "  Run $HERE/agents-config install." >&2
     exit 1
   fi

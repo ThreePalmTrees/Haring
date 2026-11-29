@@ -8,7 +8,7 @@ run's run.sh, and the harness client inside it — then asks the worker's own st
 to interrupt the session, because the session lives in a server and goes on working
 after its client dies. The chip's "x" on a background task does
 none of this — it kills the haring-wait watching the run, and the worker survives it,
-because haring-worker deliberately detached the worker into its own session so that it
+because haring-agent deliberately detached the worker into its own session so that it
 outlives whatever started it. That same detachment is why an ordinary kill cannot reach
 the worker, and why this command signals the group rather than a single pid.
 
@@ -42,8 +42,8 @@ def die(message, code):
     sys.exit(code)
 
 
-# The same guard haring-worker puts on starting a run is on stopping one. The marker came
-# from the haring-worker that started this worker and it is in the environment of every
+# The same guard haring-agent puts on starting a run is on stopping one. The marker came
+# from the haring-agent that started this worker and it is in the environment of every
 # shell command that worker runs, so there is no route to this code that does not carry
 # it. Only the manager decides a run stops: the work is on disk and the account of it is
 # not, and that trade is not a worker's to make.
@@ -79,7 +79,7 @@ def resolve_run(arg):
     return found
 
 
-# A run folder is known by its meta file, the same marker `haring-worker continue` uses;
+# A run folder is known by its meta file, the same marker `haring-agent continue` uses;
 # the argument may also be a bare run name under the current project.
 run = resolve_run(sys.argv[1])
 meta = dict(l.strip().split("=", 1) for l in open(os.path.join(run, "meta")) if "=" in l)
@@ -157,7 +157,7 @@ def worker_group():
     return None
 
 
-# One group holds the whole run: haring-worker's setsid made it, and nothing the run
+# One group holds the whole run: haring-agent's setsid made it, and nothing the run
 # starts afterwards leaves it. Signalling the group is what reaches the harness client —
 # the pid in meta is its shell, and killing that alone would orphan the client mid-run.
 group = worker_group()

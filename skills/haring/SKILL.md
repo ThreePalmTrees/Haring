@@ -1,6 +1,6 @@
 ---
 name: haring
-description: Run a job by managing a team of workers instead of doing the work yourself. Use when asked to build, fix, investigate or analyse something in a codebase and the work should be delegated. Also use when the user types /haring. Covers planning, the four kinds of delegation, how to review what comes back, and how to hand the job over.
+description: Run a job by managing a team of workers instead of doing the work yourself. Use when asked to build, fix, investigate or analyse something in a codebase and the work should be delegated. Also use when the user types /haring. Covers planning, the two kinds of delegation, how to review what comes back, and how to hand the job over.
 ---
 
 IMPORTANT: Run `haring-meta` once at the start of a job and read what it prints. In one
@@ -27,17 +27,17 @@ changes. The way of working does not.
 
 A worker runs on its kind's driver. By default every kind's driver is `copilot-cli`, a
 Copilot CLI subagent you start with your own `task` tool — see "Run a Copilot subagent".
-The OpenCode driver stays as another choice, started with `haring-worker`. When a kind's
+The OpenCode driver stays as another choice, started with `haring-agent`. When a kind's
 driver is `claude`, it is a Claude Code subagent started with the Agent tool — see "Run a
 Claude Code agent"; only a Claude Code manager can start it, so a Copilot manager does
-not use it. Otherwise a worker is started with `haring-worker`, never with the Agent
+not use it. Otherwise a worker is started with `haring-agent`, never with the Agent
 tool.
 
 Each kind's driver is the folder under `workers/` that runs it: `copilot-cli`,
 `opencode` or `claude`. It settles from `<project>/.haring/drivers`, then
 `<haring-root>/drivers`, then the default: `copilot-cli` for every kind. Set it per kind
-with `haring-worker-driver --kind <kind> --driver <driver>`, or for all kinds with
-`haring-worker-driver --driver <driver>`; `--project` writes the project's choice.
+with `haring-agent-driver --kind <kind> --driver <driver>`, or for all kinds with
+`haring-agent-driver --driver <driver>`; `--project` writes the project's choice.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with
 `haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear`
 in place of `--model`, so changing it leaves the repo untouched; without one, it is the
@@ -47,12 +47,12 @@ copilot-cli source files say `model: auto`, and `agents-config install` leaves t
 line out of the copy when no models-file line sets it, so the subagent takes your model;
 Copilot turns an agent-file `auto` into a named model, which an auto-only plan refuses.
 A named model line is kept, for a plan that allows it. The OpenCode driver runs every kind
-on `opencode-go/deepseek-v4.1-flash`. The Claude driver runs check, errand and implement on
+on `opencode-go/deepseek-v4.1-flash`. The Claude driver runs the worker on
 `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The choice of model is the client's. `haring-meta` prints each
 kind's driver and model, so you have them before you ask. A model for one run, or for the
 rest of the session, is not a settings change: pass it at launch, with `task`'s `model`
 parameter when the kind's driver is `copilot-cli`, the Agent tool's `model` parameter when
-it is `claude`, and `--model` on `haring-worker` otherwise; a session request holds for
+it is `claude`, and `--model` on `haring-agent` otherwise; a session request holds for
 every launch in that session. Without such a request you pass no model: you never choose
 a model on your own. `haring-model` with no argument prints each kind's driver and model.
 
@@ -68,7 +68,7 @@ a model on your own. `haring-model` with no argument prints each kind's driver a
    concrete, that is a gap in what you know, not a plan you should hand out.
 4. **Test the plan before anyone builds it.** State the plan as claims and check each one
    against the code you have read. "This function takes those two arguments. Nothing else
-   reads this setting. There is no test covering this." Keep a check worker for a claim
+   reads this setting. There is no test covering this." Keep a worker on a claim
    that needs many commands or a long run. A claim that comes back false is a plan you
    did not have to build and throw away.
 5. **If a claim contradicts you, go back to step 2.** More reading, then the plan again.
@@ -100,7 +100,7 @@ over the whole task.
 
 Measured again on a real job where every piece of reading was sent to a worker: four
 worker runs took 343, 101, 293 and 202 seconds, which is 15 minutes 39 seconds, or 68
-per cent of the job. The manager held the other 7 minutes 24. The first errand is the
+per cent of the job. The manager held the other 7 minutes 24. The first of them is the
 number that decides the rule: 343 seconds over six turns and three Read calls, 16,680
 output tokens, about 49 tokens a second, which is the whole of the 343. Its task asked
 for five numbered items and told it to paste the rules exactly in four of them, so its
@@ -110,8 +110,8 @@ manager ran `sed` over the same lines and read them in under a second.
 
 The fastest run of the four was the one that changed code: 202 seconds over 20 turns, on
 a prompt that named the exact change and the exact commands that would show it was done,
-against a median of 678 seconds for implement runs. The reading, not the building, is
-where a handed-out job's time goes.
+against a median of 678 seconds for runs that changed code. The reading, not the building,
+is where a handed-out job's time goes.
 
 ### Answer several questions with one script, not one command each
 
@@ -123,7 +123,7 @@ one script did in one command. The 343 seconds is turns being counted, not comma
 When you write a task that needs several facts gathered, say so, and let the worker gather
 them in one pass rather than one command per fact.
 
-This is about looking things up. It is not about starting workers. Each `haring-worker` call
+This is about looking things up. It is not about starting workers. Each `haring-agent` call
 is its own command, on its own, so that you get the run folder back and can see what
 happened. Never start workers from inside a script.
 
@@ -206,8 +206,8 @@ arrangement holds any of that.
 
 Write it yourself, naming real files and real functions you have read. If you cannot make
 it concrete and actionable, you do not have a planning problem, you have a gap in what you
-know. Name the gap and read the code until it closes. Send a check only when closing it
-needs many commands or a long run.
+know. Name the gap and read the code until it closes. Send a worker to check only when
+closing it needs many commands or a long run.
 Then write the plan.
 
 A worker will sometimes tell you the plan cannot be right, because it is working in the
@@ -242,6 +242,25 @@ and a worker pointed at the wrong project finds out late.
 One line: which project, and what this prompt is for. "The studio site. This task finds
 why the deploy stalls." It is information, not a request: never ask the worker to confirm
 it, and never ask permission to carry on.
+
+### Every task is a file
+
+**When:** every task you hand out, fresh or continued.
+**Why:** one way to give a task on every driver, and every task kept in one place. A
+command-line worker already takes a file. A subagent cannot take one, so it gets a pointer
+to the file and reads the file first. Measured: a Claude Code and a Codex `haring-worker`
+subagent, each given only the pointer, read the file as their first step and restated its
+task in `task_as_i_read_it`.
+
+Write the task to `.haring/tasks/<name>.md` in the project, with a name not used before in
+this project. Pass that path to `haring-agent`. For a subagent, the prompt is only the
+pointer:
+
+```
+Your task is in <absolute path>. Read that file first; it is the whole task.
+```
+
+A steering message is not a task: it stays a message.
 
 ### Say the goal and what is never acceptable. Do not say the steps
 
@@ -383,7 +402,7 @@ spends more to learn less, and you cannot read three reports as carefully as you
 
 Sequential is right about ninety-five times in a hundred. Start with one small request,
 let the answer change what you ask next, and keep going. One worker runs in a project at
-a time: `haring-worker` refuses a second while one is live, naming the run that is going
+a time: `haring-agent` refuses a second while one is live, naming the run that is going
 and the `haring-kill` line that stops it.
 
 Two is the ceiling, not a habit. Before a second launch, ask one question: if this worker came
@@ -392,12 +411,12 @@ If the answer is yes, they were never independent, whatever they look like, and 
 after the other. The reason is that the cost of a correction grows with how many workers are in
 flight: one contradicting report forces steering to the others, and their replies force more
 steering. Set `HARING_ALLOW_PARALLEL` for the second launch only; the lift is taken off the
-worker's own environment, so it carries no lift of its own, and `haring-worker` refuses a third
+worker's own environment, so it carries no lift of its own, and `haring-agent` refuses a third
 even with the lift set — the plan allows two requests in flight, and a third is a rate-limit
 failure in every worker already going.
 
-The ceiling is the setting `MAX_PARALLEL_WORKERS` in `bin/haring-worker`, and it is 2.
-Measured: two errands run together finished in 25 seconds where one alone took 22.
+The ceiling is the setting `MAX_PARALLEL_WORKERS` in `bin/haring-agent`, and it is 2.
+Measured: two question tasks run together finished in 25 seconds where one alone took 22.
 
 ### Continue a worker rather than starting a new one
 
@@ -412,22 +431,23 @@ you so that a fresh worker could hold them. A continued worker already holds the
 the task that follows can be a few lines. The worker's side is the smaller number and
 true as well: a continued worker read 180 fresh input tokens where a new one read 12,527.
 
-The kind can change. A worker that checked can be continued as one that implements, and it
-keeps what it found, including the parts it did not think to report. Do that when the work
-follows directly from what it just looked at. A copilot-cli subagent cannot be continued
-after it ends (`resumable: false`); the next task is a new subagent whose prompt carries
-what the old one found. While it is still running, `write_agent` is the continuation.
+The task can change shape. A worker that checked a claim can be continued with one that
+changes code, and it keeps what it found, including the parts it did not think to report.
+Do that when the work follows directly from what it just looked at. A copilot-cli subagent
+cannot be continued after it ends (`resumable: false`); the next task is a new subagent
+whose prompt carries what the old one found. While it is still running, `write_agent` is
+the continuation.
 
 Start fresh when the subject has genuinely changed, when the worker has gone wrong and
 you want it to forget, or when its context has grown so large that it is losing detail.
 
 ### Do the thinking before you hand the work out
 
-**When:** every implement task.
+**When:** every task that changes code.
 **Why:** a worker doing the work spends most of its time thinking, and the thinking is not
 care. It is the worker deciding what you did not decide: which file, which shape, what
-counts as finished. Measured over twenty-five implement runs the median is 678 seconds. The
-four where the manager named the exact change and named the exact commands that show it is
+counts as finished. Measured over twenty-five runs that changed code the median is 678
+seconds. The four where the manager named the exact change and named the exact commands that show it is
 done ran 153, 152, 161 and 252 seconds, at 13 to 26 turns.
 
 Name the change. Name the commands that show it is done. A worker left to work out what you
@@ -439,51 +459,27 @@ task is a decision bought at the wrong price.
 
 ---
 
-## The four kinds of delegation
+## The two kinds of delegation
 
 Pick the kind first. It sets the tools and the shape of the report.
 
-- **errand** — names, line numbers and counts; read only, no shell.
-- **check** — one claim, answered true, false, partly or could_not_check, with evidence.
-- **implement** — do the work, on a branch.
+- **worker** — does any task: answers a question, checks a claim, or changes code on a
+  branch. It holds a shell and an edit tool on every driver.
 - **qa** — break what the diff changed, after the manager is satisfied; report only
   what is wrong. Only when the client asks for it, and it runs on the qa kind's driver,
   `copilot-cli` by default, started as a Copilot subagent with `agent_type: "haring-qa"`
   — see "Run the QA".
 
-### Pick the kind by whether the question needs a shell
+When a question needs a command, write the command out in the task. Measured: six
+questions sent with the commands written out took 170 seconds; sent without a shell they
+never finished.
 
-**When:** before every delegation, before you write a word of the task.
-**Why:** an errand holds Read, Glob and Grep and no shell. Given a question a command
-would answer, it cannot run the command, and it will keep asking for a shell it does not
-have. Measured: six such questions as an errand made seventy tool calls, sixty-nine of
-them for a tool it did not hold, and ran over half an hour without finishing; the same
-six as a check, with the commands written out, took a hundred and seventy seconds.
+### Ask a question
 
-An errand answers what Read, Glob and Grep can answer about a tree: which files exist,
-which of them mention a thing, where the lines matching it are. A count is an errand
-answer when one Grep prints it, and a check when it needs a pipe to arrive at. The moment
-a question needs a pipe, a length, a sort, or a comparison between two lines, it is a
-check, and you write the command out rather than describing it.
-
-The choice also sets how long the job takes, and whether an answer comes back at all.
-Measured on one task — list the files under two directories, give each markdown file's
-first heading, and count the lines mentioning one word — sent as an errand it ran 331
-seconds one way and 494 another, and twice more it came back wrong or empty. Sent as a
-check that gathered everything in one script it took 68 seconds and was correct. The cost
-of choosing wrong is five times the time and the answer as well.
-
-The choice comes up far less often than it did, because the reading that used to be handed
-to an errand is reading you do yourself. What is left for an errand is a tree you cannot
-navigate yet, and what is left for a check is a claim that needs many commands or a long
-run.
-
-### Run an errand
-
-An errand searches a tree you cannot navigate yet: which files exist, which of them
-mention a thing, how many. It returns names, line numbers and counts, and never the text
-of the lines. Read only, no shell, and still the cheapest worker there is: a median of
-about a minute against ten minutes or more for anything else.
+A question asks about a tree you cannot navigate yet: which files exist, which of them
+mention a thing, how many. It wants names, line numbers and counts, never the text of the
+lines, and it is the cheapest task there is: a median of about a minute against ten
+minutes or more for anything else.
 
 Never send one to read for you. A worker writes its report at about 49 tokens a second,
 so a report that hands back the contents of a file is the most expensive way there is to
@@ -498,8 +494,8 @@ Extraction only. Do not interpret, do not comment, do not suggest anything.
 ### Check one thing
 
 One claim, or one expectation, answered true, false, partly or could_not_check, with
-evidence. It has Read and a shell, for reading only. Also the dry run: state the plan
-as claims and have them read against the code before anything is built.
+evidence. The worker reads and runs commands, and changes nothing. Also the dry run:
+state the plan as claims and have them read against the code before anything is built.
 
 Use it when one claim decides what you do next: one in your plan, one in a report you
 are about to act on, one that closes a gap you have named.
@@ -525,8 +521,8 @@ Any idea ?
 The work, on a branch. Name the change, and name the commands that show it is done.
 Create the branch first.
 
-A review of a worker's own change is an implement task: the review is the task, and
-`kinds/implement/rules.md` tells the worker how to read one.
+A review of a worker's own change is a worker task: the review is the task, and
+`kinds/worker/rules.md` tells the worker how to read one.
 
 ```
 Objective: <what must be true at the end>.
@@ -575,17 +571,18 @@ qa: `copilot-cli` by default.
   `subagent_type: "haring-qa"`. Pass no `model` parameter unless the client asks for a
   different model on that one pass; then pass the Agent tool's `model` parameter. The
   saved model `haring-model` prints is installed in `haring-qa`. The agent reads the QA
-  rules and the report schema itself; your prompt is the task alone, written as you
-  would write any worker's, with the base and head commits and the project path. Its
-  final message is the report, as JSON. Run it in the background and carry on. The pulse
+  rules and the report schema itself; your prompt is the pointer to the task file, as
+  "Every task is a file" says, and the file is written as you would write any worker's,
+  with the base and head commits and the project path. Its final message is the report,
+  as JSON. Run it in the background and carry on. The pulse
   records the subagent as a run too, so `haring-wait` and the same commands follow its
   run folder.
-- **`opencode`** — start it with `haring-worker qa <workdir> <prompt-file>`, and follow
+- **`opencode`** — start it with `haring-agent qa <workdir> <prompt-file>`, and follow
   it like any other run.
 
 A model the client names for the pass ("QA it with sonnet") is passed at launch, not
 saved: `task`'s `model` for `copilot-cli`, the Agent tool's `model` parameter for
-`claude`, `--model` on `haring-worker` for `opencode`. A request for the session holds
+`claude`, `--model` on `haring-agent` for `opencode`. A request for the session holds
 for every launch in it.
 
 Findings come back through you. Each is checked at the place it names, and the agreed
@@ -600,7 +597,7 @@ no reason is known, say that too.
 ### Run a Copilot subagent
 
 1. Start `haring-pulse --once` as an async `bash` command described as "haring pulse". It
-   waits up to two minutes for a first worker. `haring-worker` refuses a launch while no
+   waits up to two minutes for a first worker. `haring-agent` refuses a launch while no
    pulse is watching the project, so start the poll before the worker and restart it
    promptly.
 2. Start the worker with the `task` tool: `agent_type: "haring-<kind>"`,
@@ -637,28 +634,28 @@ A QA pass is the same with `agent_type: "haring-qa"`.
 ### Run a Claude Code agent
 
 When the kind's driver is `claude`, a task of any kind is a Claude Code subagent, not a
-`haring-worker` run. Start `haring-pulse` first, as for any worker: the pulse turns the
+`haring-agent` run. Start `haring-pulse` first, as for any worker: the pulse turns the
 subagent into a run. Then start it with the Agent tool as
 `subagent_type: "haring-<kind>"`. Pass no `model` parameter unless the client asks for
 one; then pass the Agent tool's `model` parameter for that run, or for every launch in
 the session when the client says so. The saved model is the one `haring-model` prints,
-installed in the agent. Your prompt is the task alone. Steer it with SendMessage to its
-agent id, and stop it with TaskStop. Its run folder is read with the same haring
-commands as any other run.
+installed in the agent. Your prompt is the pointer to the task file, as "Every task is a
+file" says. Steer it with SendMessage to its agent id, and stop it with TaskStop. Its run
+folder is read with the same haring commands as any other run.
 
-A `haring-worker` launch of this worker is refused: it has no `start` program, because
+A `haring-agent` launch of this worker is refused: it has no `start` program, because
 the manager starts it with the Agent tool.
 
 ---
 
 ## Starting and watching a worker
 
-The command-line `opencode` worker runs through `haring-worker`. The default
+The command-line `opencode` worker runs through `haring-agent`. The default
 `copilot-cli` subagent is started with `task` in "Run a Copilot subagent".
 
 ```
-haring-worker <kind> <workdir> <prompt-file> [--effort L]
-haring-worker continue <kind> <previous-run-folder> <prompt-file>
+haring-agent <kind> <workdir> <prompt-file> [--effort L]
+haring-agent continue <kind> <previous-run-folder> <prompt-file>
 ```
 
 It prints a run folder and returns at once. A worker runs in its own session, so it
@@ -666,7 +663,7 @@ outlives whatever started it: if your wait is cut short, or you stop it, or you 
 something else, the worker keeps working and its report still lands. Come back with
 `haring-wait` or `haring-stats` and nothing is lost.
 
-`haring-worker` puts `Quick: ` at the front of every prompt it hands over, fresh or
+`haring-agent` puts `Quick: ` at the front of every prompt it hands over, fresh or
 continued. You do not write it — typing it as well makes the prompt open `Quick: Quick:`.
 It also prepends the `haring-meta` block to a fresh worker's prompt, and to nothing
 else: a continue already has one from the run it continues. You never paste the block
@@ -679,11 +676,11 @@ necessarily another one.
 Measured on a single-fact extraction, low was correct all three times and twice as fast:
 9, 12 and 9 seconds against 18, 14 and 26. Measured on a task with several numbered
 questions, low and medium each came back with a non-answer of about 180 characters where
-the default answered in full, and one real errand at low effort returned an empty report
-having made no tool call at all. Low is for one fact from one file, and for nothing with
+the default answered in full, and one real question task at low effort returned an empty
+report having made no tool call at all. Low is for one fact from one file, and for nothing with
 several numbered questions.
 
-One worker runs in a project at a time. A second `haring-worker` in the same project is
+One worker runs in a project at a time. A second `haring-agent` in the same project is
 refused before anything is created, and names the run still going and the `haring-kill`
 line that stops it. That is the rule above made to answer back. `HARING_ALLOW_PARALLEL`
 lifts it for one launch, and only up to two: the plan's concurrency ceiling, which holds
@@ -715,7 +712,7 @@ haring-stats-page [dir]         every run of the project on one page,
 haring-kill <run-folder>        stop a running worker on purpose
 haring-say <run-folder>         say a word to a running worker
 haring-meta [dir]               project name, date, OS, git state, the drivers and models and a listing of the project
-haring-worker-driver [--kind <kind>] --driver <driver> [--project]
+haring-agent-driver [--kind <kind>] --driver <driver> [--project]
                                 with no argument, each kind's driver.
                                 --driver sets all kinds, --kind one,
                                 and --project writes the project's file
@@ -758,7 +755,7 @@ for the short form, the commands take it, and the manager still typed the path.
 
 **Start `haring-pulse --once` as an async `bash` command described as "haring pulse",
 before you start the first worker.** It waits up to two minutes for a first worker.
-`haring-worker` refuses to start a run while no pulse is watching the project, so start
+`haring-agent` refuses to start a run while no pulse is watching the project, so start
 the poll first and restart it promptly each time it exits. The pulse exists so you can act
 on a worker that has gone sideways, and that is its first purpose; the client seeing
 progress without opening anything is the second. Each pass prints everything each live
@@ -857,7 +854,7 @@ of them exits 2 with a usage line on standard error; called correctly but unable
 finish, exit 1.
 Two add a 3 of their own: `haring-wait` when the worker vanished without a report, and
 `haring-stats` when the worker is still alive and has not reported yet, which is an answer
-rather than a failure. Standard output carries only what a caller reads, so `haring-worker`
+rather than a failure. Standard output carries only what a caller reads, so `haring-agent`
 prints the run folder and nothing else.
 
 **Stopping a worker is `haring-kill <run-folder>`.** The stop control on a running
@@ -882,26 +879,25 @@ it, the same as `haring-kill`. A copilot-cli subagent takes a message only throu
 agent id.
 
 Naming the kind on a continue is how you set the tools for that continuation. It does not
-have to be the kind the run started as. A worker that checked can be continued as one that
-implements, and it keeps everything it learned while looking. A continued run gets its own
-run folder. OpenCode forks the session, so the run it came from stays whole and can be
-continued again. A start program that cannot fork resumes the same session, and the two
-runs share that transcript. A copilot-cli subagent is not
+have to be the kind the run started as. A worker that checked a claim can be continued to
+change the code that follows from it, and it keeps everything it learned while looking. A
+continued run gets its own run folder. OpenCode forks the session, so the run it came from
+stays whole and can be continued again. A start program that cannot fork resumes the same
+session, and the two runs share that transcript. A copilot-cli subagent is not
 continued: it cannot be resumed after it ends, so a correction after its report is a new
 subagent with the context in its prompt. While it runs, `write_agent` is the
 continuation.
 
 Every kind runs in the project itself. On OpenCode it is an agent at
 `workers/opencode/agents/<kind>.md`, and a kind's limits are that agent's deny rules: a
-denied tool is not in the session at all. `check` gets `Read`, `Glob`, `Grep` and a shell
-as well — reading a codebase needs one — and has no write or edit tool, so a check cannot
-change a file by ignoring its rules. `errand` gets the same three without the shell. A
-`qa` worker gets what `check` gets, since a QA that could write could fix what it should
-only report. Every kind is denied `question`, `subagent`, `skill`, `webfetch` and
+denied tool is not in the session at all. A `worker` gets `Read`, `Glob`, `Grep`, a shell
+and the edit tools, because one task may need any of them. A `qa` worker gets `Read`,
+`Glob`, `Grep` and a shell, and no edit tool, since a QA that could write could fix what
+it should only report. Every kind is denied `question`, `subagent`, `skill`, `webfetch` and
 `websearch`. On Copilot the limits are the `tools:` list of the worker's agent file —
-`workers/copilot-cli/agents/<kind>.md` — which Copilot enforces: `errand` gets `read` and
-`search`; `check` and `qa` add `shell`; `implement` adds `shell` and `edit`. What every
-kind is held to besides is the client's private paths outside the project — `~/.claude/`,
+`workers/copilot-cli/agents/<kind>.md` — which Copilot enforces: `worker` gets `read`,
+`search`, `shell` and `edit`; `qa` gets `read`, `search` and `shell`. What every kind is
+held to besides is the client's private paths outside the project — `~/.claude/`,
 `~/.copilot/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history`,
 `~/.bash_history`: on OpenCode the read and edit tools are refused them by the global
 configuration, and the shell by the agents' rules, which match the text of each command.
@@ -912,8 +908,8 @@ not be. It stops the worker that wanders there, which is what happens; it does n
 one that sets out to get round it, and no rule inside the process could. Nothing else
 outside the project is walled: haring's own source, a sibling repository and `/tmp` are
 all open to every tool, so a worker sent elsewhere is kept out of haring's source by its
-rules alone. `implement` works on a branch. Write down which branch the project is on, because that is where the work goes back
-to, then create yours:
+rules alone. A worker that changes code works on a branch. Write down which branch the
+project is on, because that is where the work goes back to, then create yours:
 
 ```
 git -C <project> rev-parse --abbrev-ref HEAD
@@ -927,9 +923,9 @@ configuration, its running services — or it cannot build or test what it write
 The first time haring writes a run into a repository it adds `.haring/` to that project's
 `.gitignore` and says so. Run records are haring's, not the project's.
 
-A haring-worker run leaves `prompt.md`, `report.json`, `stats.txt`, `stderr.txt`, `meta`,
-`events.jsonl` with the run's events, the worker's own stream as they happen, and for every
-kind but `errand` a `PROGRESS.md` the worker appends to as it goes. An adopted
+A haring-agent run leaves `prompt.md`, `report.json`, `stats.txt`, `stderr.txt`, `meta`,
+`events.jsonl` with the run's events, the worker's own stream as they happen, and a
+`PROGRESS.md` the worker appends to as it goes. An adopted
 `copilot-cli` or `claude` subagent leaves `prompt.md`, `meta`, `events.jsonl`,
 `report.json` and `stats.txt`, and keeps no `PROGRESS.md`. A run whose worker asked you a question also
 leaves `ask.jsonl`, one line per question with the moment it was asked. A run whose manager
@@ -937,12 +933,11 @@ said something to its worker also leaves `said.jsonl`, one line per message with
 the worker got it. The prompt names that
 file and says its
 first line must be the method the worker means to use, so the plan is on disk before
-anything else happens; an `errand` gets neither the file nor the instruction, because it
-has no way to write one. A killed worker still leaves the question, the progress, and the
+anything else happens. A killed worker still leaves the question, the progress, and the
 events it got to. One stopped with `haring-kill` also leaves `stopped`, which is what tells it
 apart from a crash.
 
-A worker cannot start a worker of its own, or stop a run: `haring-worker` and
+A worker cannot start a worker of its own, or stop a run: `haring-agent` and
 `haring-kill` refuse when a worker calls them. It should not need to, and almost never
 does — a worker that stops at that refusal has done the right thing.
 
@@ -1094,7 +1089,7 @@ every tool call with its arguments, every thought and every line of speech, read
 file or the command that would support the claim is named nowhere. It is not for reading
 every run.
 
-An errand was asked whether a file mentioned five identifiers and answered that a grep over
+A worker was asked whether a file mentioned five identifiers and answered that a grep over
 the file returned nothing. It ran no grep, and neither it nor the run it continued had ever
 opened the file. The answer happened to be right, and only running the grep itself showed
 even that.

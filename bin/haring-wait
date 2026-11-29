@@ -92,7 +92,7 @@ if not limit.isdigit():
     die(f"max-seconds must be a number, got: {limit}", 2)
 limit = int(limit)
 
-# A run folder is known by its meta file, the same marker `haring-worker continue` uses;
+# A run folder is known by its meta file, the same marker `haring-agent continue` uses;
 # the argument may also be a bare run name under the current project.
 run = resolve_run(argv[0])
 meta_path = os.path.join(run, "meta")
@@ -121,7 +121,7 @@ events = os.path.join(run, "events.jsonl")
 # Every line carries the run's identity, because a header at the top of the stream would
 # have scrolled away before the first step. The date
 # and time of the stamp are dropped and the kind and pid kept:
-# 2026-09-06-150947-implement-10407 becomes implement-10407.
+# 2026-09-06-150947-worker-10407 becomes worker-10407.
 parts = os.path.basename(run).split("-")
 rid = "-".join(parts[4:]) if len(parts) > 5 else os.path.basename(run)
 

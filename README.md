@@ -83,7 +83,7 @@ Just mention `/haring` in your prompt
       events.jsonl   // the run's events, from the worker's own stream
       stats.txt      // model, tokens, cache reads, turns, seconds
       meta           // what the run was, so it can be continued
-      PROGRESS.md    // the worker's progress, for a kind that keeps one
+      PROGRESS.md    // the worker's progress
       stderr.txt     // only when something went wrong
 
     .haring/FACTS.md // short list of learned facts about the project
@@ -116,12 +116,12 @@ running, the pulse records it as a run the same way, from
 <details>
 <summary>Read how to choose a driver or a model (optional)</summary>
 
-- `haring-worker-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
-  sets one; `--driver <driver>` sets all four. `--project` writes the choice for the
+- `haring-agent-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
+  sets one; `--driver <driver>` sets both. `--project` writes the choice for the
   current project only.
 - The default driver for every kind is `copilot-cli`, a Copilot CLI subagent the
   manager starts with its own `task` tool. `opencode` chooses the OpenCode worker, started
-  with `haring-worker`; `claude` chooses the Claude Code subagent driver, which only a
+  with `haring-agent`; `claude` chooses the Claude Code subagent driver, which only a
   Claude Code manager can start.
 - `haring-model` prints each kind's driver and model and where the model comes from.
   `--worker <name> --kind <kind> --model <model>` writes a saved model; `--clear` in
@@ -130,7 +130,7 @@ running, the pulse records it as a run the same way, from
 A worker runs one of two ways. One harness is both manager and workers: a Copilot CLI
 manager starts `copilot-cli` subagents by default, and a Claude Code manager starts its
 own subagents. Or a manager runs another harness's command-line workers: this branch's
-Copilot CLI manager can run OpenCode workers through `haring-worker`.
+Copilot CLI manager can run OpenCode workers through `haring-agent`.
 
 Each kind's driver is the folder under `workers/` that runs it: `copilot-cli`,
 `opencode` or `claude`. It settles from `<project>/.haring/drivers`, then
@@ -145,17 +145,17 @@ that line out so the subagent inherits the manager's model; a named model line i
 Copilot turns an agent-file `auto` into a named model, which an auto-only plan refuses.
 For the Claude driver, `haring-model` reinstalls the agent as a generated copy carrying
 that model. The OpenCode driver runs every kind on
-`opencode-go/deepseek-v4.1-flash`; the Claude driver runs check, errand and implement on
+`opencode-go/deepseek-v4.1-flash`; the Claude driver runs the worker on
 `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
 
 A model for one run, or for the rest of the session, is passed at launch, with the Agent
-tool's `model` parameter for the Claude driver and `--model` on `haring-worker` otherwise;
+tool's `model` parameter for the Claude driver and `--model` on `haring-agent` otherwise;
 it is not a settings change, and a session request holds for every launch in that session.
 A fresh run settles each kind's driver from
 `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default:
 `copilot-cli` for every kind. A continue keeps the driver recorded in the run's `meta`.
 A QA pass runs only when you ask for one, and its kind settles like every other: a
-copilot-cli QA pass is the subagent route, an OpenCode qa run uses `haring-worker qa`,
+copilot-cli QA pass is the subagent route, an OpenCode qa run uses `haring-agent qa`,
 and a Claude qa run needs a Claude Code manager.
 `workers/README.md` section 6 gives the full rule.
 
@@ -202,8 +202,8 @@ It removes that worker's agent links and leaves every other link in place.
 |---|---|---|
 | `installed-links` | | the record of links `install.sh` made, which `uninstall.sh` reads |
 | `uninstall.sh` | | remove the links that `install.sh` made |
-| `bin/` | `haring-worker` | start a worker, or continue one |
-| | `haring-worker-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, and `--project` writes the project's choice |
+| `bin/` | `haring-agent` | start a worker, or continue one |
+| | `haring-agent-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, and `--project` writes the project's choice |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
 | | `haring-wait` | follow a run, then print its report |
 | | `haring-pulse` | the workers' stream since the last pass, fast then at a pace you can retune |
@@ -239,9 +239,7 @@ It removes that worker's agent links and leaves every other link in place.
 | | `stop` | interrupt a live session |
 | | `agents-config` | install, remove and check the OpenCode agent links |
 | | `api.py` | one request to the OpenCode server, used by `steer` and `stop` |
-| | `workers/opencode/agents/check.md` | the read-only OpenCode agent for check runs |
-| | `workers/opencode/agents/errand.md` | the OpenCode agent for errands; it has no shell |
-| | `workers/opencode/agents/implement.md` | the OpenCode agent for implement runs |
+| | `workers/opencode/agents/worker.md` | the OpenCode agent for worker runs |
 | | `workers/opencode/agents/qa.md` | the read-only OpenCode agent for QA runs |
 
 Everything is linked, not copied, except the generated `workers/copilot-cli/` copies,
