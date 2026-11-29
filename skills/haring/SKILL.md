@@ -687,7 +687,7 @@ saying it makes a running job look like a finished one.
 **Start the wait with the bare run name.** The whole command is what the client reads in
 their list of background tasks, and a run path in it is noise. One wait read as
 `haring-wait` followed by the whole run folder, where
-`haring-wait 2026-09-09-032301-worker-10209` was the same wait. The client had asked
+`haring-wait 2026-09-09-032301-implement-10209` was the same wait. The client had asked
 for the short form, the commands take it, and the manager still typed the path.
 
 **Start `haring-pulse` under the Monitor tool before you launch the first worker.** `haring-agent`
@@ -757,7 +757,7 @@ extra timers on top of it, never the pulse.
 its speech while the run goes, and that stream is the only thing they can open. One
 manager pointed the Monitor tool at a run's report file instead and watched for the
 file to appear. The client opened their list of background tasks and found two monitors
-and no wait — one named "haring pulse", one named "worker 3 report landing" — and when
+and no wait — one named "haring pulse", one named "errand 3 report landing" — and when
 the task finished they had no way to see any of it, because no wait had ever been
 started.
 
