@@ -6,14 +6,14 @@
 Signals the worker's whole process group: the runner python, the shell running the
 run's run.sh, and the harness client inside it — then asks the worker's own stop program
 to interrupt the session, because the session lives in a server and goes on working
-after its client dies. The chip's "x" on a background task does
-none of this — it kills the haring-wait watching the run, and the worker survives it,
-because haring-agent deliberately detached the worker into its own session so that it
-outlives whatever started it. That same detachment is why an ordinary kill cannot reach
-the worker, and why this command signals the group rather than a single pid.
+after its client dies. The "x" on the Monitor task that runs haring-pulse does none of
+this — it stops only the pulse, and the worker survives it, because haring-agent
+deliberately detached the worker into its own session so that it outlives whatever
+started it. That same detachment is why an ordinary kill cannot reach the worker, and
+why this command signals the group rather than a single pid.
 
 It writes a `stopped` file into the run folder, so a deliberate stop reads as one:
-haring-wait sees it and reports a stop on purpose instead of a worker that vanished,
+haring-pulse sees it and reports a stop on purpose instead of a worker that vanished,
 which is otherwise indistinguishable from a crash.
 
 What it stopped is said on standard error. Standard output carries nothing, like every
@@ -139,10 +139,9 @@ def worker_group():
     """The process group the worker itself runs in, or None when it is not running.
 
     The anchor is the shell meta names, then a live process whose command line carries
-    the run's session id. A haring-wait watching this run names the run folder on its own
-    command line, and so does any command the manager runs that mentions the folder;
-    taking one of those for the worker would signal its group instead and leave the
-    worker alive.
+    the run's session id. A command the manager runs that mentions the run folder names
+    it on its own command line; taking one of those for the worker would signal its
+    group instead and leave the worker alive.
     """
     live = rows()
     by_pid = {p: (p, g, c) for p, g, c in live}

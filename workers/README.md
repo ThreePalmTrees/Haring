@@ -99,8 +99,8 @@ The core decides these from the worker folder's programs and from the run's even
 No file in the worker folder configures them.
 
 `thinking`: a reader claims the worker is thinking only when the stream has carried a
-thought — a `thinking` entry, or a reasoning-token count above 0. `haring-wait` and
-`haring-pulse` print their thinking line on that evidence alone. A worker whose stream
+thought — a `thinking` entry, or a reasoning-token count above 0. `haring-pulse`
+prints its thinking line on that evidence alone. A worker whose stream
 has not carried a thought yet gets the plain "nothing new" line instead, with no claim
 about thinking.
 
@@ -219,8 +219,8 @@ A run that haring starts as a process has no `started=` line in `meta`; its meta
 own time is its start. `haring-pulse` writes `started=` when it adopts a subagent whose
 transcript began earlier than the run folder. `run_started` in `lib/haring_events.py`
 reads that value when it is there, and falls back to the meta file's time when it is
-not. `haring-transcript`, `haring-wait`, `haring-pulse`, `haring-stats-page` and the
-duration in `report.json` measure from `run_started`.
+not. `haring-transcript`, `haring-pulse`, `haring-stats-page` and the duration in
+`report.json` measure from `run_started`.
 
 ### Real examples
 
@@ -465,8 +465,8 @@ A missing `events.py` stops every command that reads the run's stream. The core 
 
     haring: no events module for worker '<name>': <path> is missing
 
-The affected commands are `haring-wait`, `haring-pulse`, `haring-transcript`,
-`haring-report`, `haring-kill` and `haring-say`. `haring-stats` loads the module only for
+The affected commands are `haring-pulse`, `haring-transcript`, `haring-report`,
+`haring-kill` and `haring-say`. `haring-stats` loads the module only for
 a run with no pid and no report, because a pid-less live run is the one its worker has to
 answer for; a run with a pid is read without the module and still reports what it can. A missing module stops `haring-kill` before
 it signals anything. On a run, a worker with no `events.py` makes `lib/haring_report.py`

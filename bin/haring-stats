@@ -61,12 +61,12 @@ def resolve_run(arg):
 # folder. A run folder is known by its meta file, the same marker `haring-agent
 # continue` uses; the argument may also be a bare run name under the current project.
 run = resolve_run(sys.argv[1])
-# The same liveness test haring-wait uses, from the run's meta: a run whose meta names a
-# pid is tested by the pid answering signal 0 and its command naming this run's folder,
-# because a pid handed to an unrelated process is not a worker still going. A run with
-# no pid lets its worker module say whether it is still alive. The report file alone
-# cannot tell a run in flight from a dead one — a run that was killed leaves the same
-# empty file a running one has not filled yet.
+# The shared liveness test, from the run's meta: a run whose meta names a pid is tested
+# by the pid answering signal 0 and its command naming this run's folder, because a pid
+# handed to an unrelated process is not a worker still going. A run with no pid lets its
+# worker module say whether it is still alive. The report file alone cannot tell a run in
+# flight from a dead one — a run that was killed leaves the same empty file a running one
+# has not filled yet.
 def live_worker(run):
     try:
         meta = dict(l.strip().split("=", 1) for l in open(os.path.join(run, "meta")) if "=" in l)
@@ -107,8 +107,8 @@ landed = os.path.exists(path) and os.path.getsize(path) > 0
 if not landed:
     worker = live_worker(run)
     if worker:
-        # Elapsed is measured from the meta file, as haring-wait measures it: the meta
-        # file is last written when the worker begins, so its mtime is that moment.
+        # Elapsed is measured from the meta file: it is last written when the worker
+        # begins, so its mtime is that moment.
         secs = max(0, int(time.time() - os.path.getmtime(os.path.join(run, "meta"))))
         pid = str(worker.get("pid") or "").strip()
         state = f"pid {pid} alive" if pid else "the worker reports itself alive"
