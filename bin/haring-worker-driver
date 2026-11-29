@@ -15,7 +15,7 @@
 # that kind's line and keeps every other line.
 #
 # A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, then the
-# default: qa is claude, every other kind is opencode.
+# default: codex for every kind.
 #
 # A driver is a folder under workers/. A name with no folder is refused, so a typo
 # never becomes the driver.
@@ -54,10 +54,7 @@ project=$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null || pwd)
 
 # The default driver for a kind.
 default_driver() {  # default_driver <kind>
-  case "$1" in
-    qa) echo claude ;;
-    *)  echo opencode ;;
-  esac
+  echo codex
 }
 
 # A kind's driver is the last line for it in the project's drivers file, else the last

@@ -16,4 +16,6 @@ permissions:
   - { action: "shell", resource: "*/.config/gcloud*", effect: "deny" }
   - { action: "shell", resource: "*/.claude/*", effect: "deny" }
   - { action: "shell", resource: "*/.claude", effect: "deny" }
+  - { action: "shell", resource: "*/.codex/*", effect: "deny" }
+  - { action: "shell", resource: "*/.codex", effect: "deny" }
 ---

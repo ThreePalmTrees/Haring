@@ -106,7 +106,7 @@ KINDS = ("check", "errand", "implement", "qa")
 
 
 def default_driver(kind):
-    return "claude" if kind == "qa" else "opencode"
+    return "codex"
 
 
 def settle_driver(root, haring, kind):
