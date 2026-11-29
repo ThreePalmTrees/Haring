@@ -89,12 +89,10 @@ def read(f):
                     continue
                 if b.get("name") == "StructuredOutput":
                     n["worker"] = True
-                # Transcripts made before the rename name the script by its previous
-                # name, so both spellings count. The previous name is spelled in two
-                # parts to keep a plain search for it empty.
-                previous = "haring-" + "worker"
+                # Transcripts made before haring-worker became haring-agent name the
+                # old command, so both names count.
                 command = str((b.get("input") or {}).get("command", ""))
-                if "haring-agent" in command or previous in command:
+                if "haring-agent" in command or "haring-worker" in command:
                     n["launches"] += 1
                     if n["first_launch"] is None:
                         n["first_launch"] = n["calls"]
