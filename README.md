@@ -32,8 +32,7 @@ default driver for every kind is `codex`, subagents the manager starts with `spa
 with no saved model takes the manager's model; `haring-model --worker codex --kind <kind>
 --model <model>` saves one and reinstalls the agent. Every Codex subagent holds a shell
 and `apply_patch`, so check, errand and qa are read only by their agent's instructions,
-not by the harness. While a worker runs, the manager follows it with `wait_agent` and the
-pulse, steers it with `send_message`, continues it with `followup_task` and stops it with
+not by the harness. While a worker runs, the manager follows it with the pulse, steers it with `send_message`, continues it with `followup_task` and stops it with
 `interrupt_agent`. `haring-pulse` adopts the subagent as a run from its rollout file
 under `~/.codex/sessions`; Codex encrypts the manager's task in that file, so the run's
 `prompt.md` says so instead of holding the task. `haring-session` reads only Claude Code

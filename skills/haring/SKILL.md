@@ -633,20 +633,23 @@ no reason is known, say that too.
    `haring-model` prints, is installed in the agent. `spawn_agent` returns the thread id.
 3. The pulse adopts the subagent as the run `<stamp>-<kind>-<thread id>` under
    `.haring/runs`. Find it with `ls .haring/runs | grep <thread id>`. For this route
-   `wait_agent` is the wait: start no `haring-wait`.
-4. Follow it in a loop: `wait_agent` with `timeout_ms: 300000`; after it returns, read
-   the pulse session once with `write_stdin` — empty chars and a short `yield_time_ms` —
-   and tell the client one sentence naming what the worker is doing. Nothing wakes you
-   when a shell command ends, so the loop is what keeps the turn open: never end your
-   turn while a worker runs. This is about two model requests per five-minute pulse pass.
+   the pulse is the wait: start no `haring-wait`.
+4. Follow it in a loop: read the pulse session with `write_stdin`, empty chars and
+   `yield_time_ms: 300000`. When the call runs inside a code cell, wait on the cell with
+   `yield_time_ms: 300000` too. After each read that brought a pass, tell the client one
+   sentence naming what the worker is doing. Nothing wakes you when a shell command ends,
+   so the loop is what keeps the turn open: never end your turn while a worker runs. Do
+   not call `wait_agent`: it also returns each time the subagent sends you a message,
+   and every return costs a model request. Measured: one request per pulse pass this
+   way, against 3.3 with a `wait_agent` loop.
 5. Steering is `send_message` with the thread id and the message. The rules for a
    steering message still hold.
 6. `interrupt_agent` stops the subagent's current turn, and `followup_task` gives it a
    next task, which is how a worker is continued. `haring-say` and `haring-kill` do not
    reach a subagent: both exit 1, naming the thread id.
-7. When `wait_agent` says the subagent finished, the pulse writes `report.json` and
-   `haring-report <run>` reads it. Read the pulse session once more with `write_stdin`
-   for what that pass printed.
+7. When the subagent finishes, the pulse writes `report.json` and exits, so the read in
+   progress returns at once with the last pass. Then `haring-report <run>` reads the
+   report.
 
 The run's `prompt.md` says Codex keeps the manager's task encrypted in its session log.
 `haring-wait`, `haring-report`, `haring-transcript` and `haring-stats` read the run like
@@ -757,7 +760,7 @@ haring-model                    with no argument, each kind's driver,
 **Wait inside your turn, and never end it while a worker runs.** `exec_command` runs a
 command and returns after at most 30 seconds; a command still running returns a session
 id. Use it for every `haring-wait` of a command-line worker (a Codex subagent is waited
-on with `wait_agent`, as "Run a Codex subagent" says), keep the session id, and read the
+on with the pulse, as "Run a Codex subagent" says), keep the session id, and read the
 new output with
 `write_stdin` — empty chars and a `yield_time_ms` — which waits for more, up to the end
 of the command. Nothing wakes you when a shell command ends, so keep reading the wait
@@ -820,9 +823,9 @@ than only when one is due, so it ends within a second or two of the last worker 
 on, and about two minutes after starting if none was running. A shell command you are
 running yourself is not a worker and never appears.
 
-A single pulse covers every worker it takes on, so read its session with `write_stdin`
-after each `wait_agent` return and you see every pass since your last read. This is how
-you see a worker mid-run, at the pulse's pace.
+A single pulse covers every worker it takes on, so each read of its session with
+`write_stdin` shows every pass since your last read. This is how you see a worker
+mid-run, at the pulse's pace.
 
 The steps go to standard error and the report goes to standard output, so redirecting
 stdout gives you the report alone.
@@ -1087,7 +1090,8 @@ Answer with `haring-say`, promptly. The worker has gone on with whatever did not
 answer, and stops and reports blocked when that runs out. An unanswered ask costs the run:
 once nothing is left that does not depend on the answer, the run sits blocked until yours
 lands. A codex subagent cannot call `haring-ask`, so a question from one arrives as a
-message that `wait_agent` returns; answer it with `send_message`.
+message it sends you, and the pulse shows that it sent one; answer it with
+`send_message`.
 
 ### Read the doubts before the findings
 
@@ -1375,7 +1379,7 @@ desk. Deciding is the work. Decide, and say what you decided when the job comes 
 
 ### Every mid-run line carries something
 
-**When:** a `write_stdin` read or a `wait_agent` return tells you something, and you are
+**When:** a `write_stdin` read tells you something, and you are
 about to send the client a line while a run is going.
 **Why:** one manager, told by a command finishing, wrote the client the whole message
 "Still going." It cost the client a line and told them nothing, because a line that
@@ -1405,7 +1409,7 @@ client can do nothing with, and that turns out to be nothing at all once checked
 
 ### A system message is never repeated to the client
 
-**When:** a notice comes back in a `write_stdin` read or a `wait_agent` return, and you
+**When:** a notice comes back in a `write_stdin` read, and you
 are about to write the client a line.
 **Why:** the harness talks to you in tool output — a command finishing with nothing new, a
 watcher with nothing to report, an agent finishing — and what it says is addressed to you,
