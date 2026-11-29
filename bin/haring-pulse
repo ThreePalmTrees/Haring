@@ -478,109 +478,124 @@ def scan_runs():
 
 
 def adopt_subagents():
-    """Create a run for every subagent of this pulse's sessions that has none.
+    """Create a run for every subagent of this session that has none.
 
-    A run is created at the moment the subagent's own record began, so its elapsed times
-    are the subagent's own rather than the pulse's. The meta holds the record to read, the
-    id the manager needs to steer or stop it, and the start the readers measure from. A
-    subagent with no run and a record not yet readable is left for the next look.
+    A run is created at the moment the transcript's first line was written, so its
+    elapsed times are the subagent's own rather than the pulse's. The meta holds the
+    transcript to read, the id the manager needs to steer or stop it, and the start the
+    readers measure from. A subagent with no run and a transcript not yet readable is
+    left for the next look.
     """
+    if not CLAUDE_SESSION:
+        return
     known = known_agents
-    if CLAUDE_SESSION:
-        for meta_path in claude_meta_files():
-            name = os.path.basename(meta_path)
-            agent_id = name[len("agent-"):-len(".meta.json")]
-            if not agent_id or agent_id in known:
-                continue
-            try:
-                with open(meta_path) as f:
-                    state = json.load(f)
-            except (OSError, ValueError):
-                continue
-            if not isinstance(state, dict):
-                continue
-            transcript = os.path.abspath(meta_path[:-len(".meta.json")] + ".jsonl")
-            facts = transcript_facts(transcript)
-            if facts is None:
-                continue
-            kind = agent_kind(state.get("agentType"))
-            stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(facts["started"]))
-            run = os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
-            if os.path.exists(run):
-                continue
-            try:
-                os.makedirs(run)
-                with open(os.path.join(run, "meta"), "w") as f:
-                    f.write(f"kind={kind}\n")
-                    f.write(f"workdir='{facts['cwd']}'\n")
-                    f.write(f"model={facts['model']}\n")
-                    f.write("worker=claude\n")
-                    f.write(f"agent_id={agent_id}\n")
-                    f.write(f"agent_type={state.get('agentType') or ''}\n")
-                    f.write(f"transcript={transcript}\n")
-                    f.write(f"started={facts['started']:.3f}\n")
-                with open(os.path.join(run, "prompt.md"), "w") as f:
-                    f.write(facts["prompt"])
-                os.symlink(transcript, os.path.join(run, "events.jsonl"))
-            except OSError:
-                shutil.rmtree(run, ignore_errors=True)
-                continue
-            known.add(agent_id)
-    if CODEX_SESSION:
-        for path in codex_rollout_files():
-            transcript = os.path.abspath(path)
-            try:
-                with open(transcript) as f:
-                    d = json.loads(f.readline())
-            except (OSError, ValueError):
-                continue
-            p = d.get("payload") if isinstance(d, dict) else None
-            p = p if isinstance(p, dict) else {}
-            if (not isinstance(d, dict) or d.get("type") != "session_meta"
-                    or p.get("session_id") != CODEX_SESSION
-                    or not p.get("parent_thread_id")):
-                codex_judged.add(transcript)
-                continue
-            agent_id = p.get("id")
-            if not isinstance(agent_id, str) or not agent_id:
-                codex_judged.add(transcript)
-                continue
-            if agent_id in known:
-                codex_judged.add(transcript)
-                continue
-            started = epoch_seconds(p.get("timestamp"))
-            cwd = p.get("cwd")
-            if started is None or not isinstance(cwd, str) or not cwd:
-                continue
-            model = codex_model(transcript, agent_id)
-            if model is None:
-                continue
-            role = p.get("agent_role")
-            kind = agent_kind(role)
-            stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
-            run = os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
-            if os.path.exists(run):
-                codex_judged.add(transcript)
-                continue
-            try:
-                os.makedirs(run)
-                with open(os.path.join(run, "meta"), "w") as f:
-                    f.write(f"kind={kind}\n")
-                    f.write(f"workdir='{cwd}'\n")
-                    f.write(f"model={model}\n")
-                    f.write("worker=codex\n")
-                    f.write(f"agent_id={agent_id}\n")
-                    f.write(f"agent_type={role if isinstance(role, str) else ''}\n")
-                    f.write(f"transcript={transcript}\n")
-                    f.write(f"started={started:.3f}\n")
-                with open(os.path.join(run, "prompt.md"), "w") as f:
-                    f.write(CODEX_PROMPT)
-                os.symlink(transcript, os.path.join(run, "events.jsonl"))
-            except OSError:
-                shutil.rmtree(run, ignore_errors=True)
-                continue
-            known.add(agent_id)
+    for meta_path in claude_meta_files():
+        name = os.path.basename(meta_path)
+        agent_id = name[len("agent-"):-len(".meta.json")]
+        if not agent_id or agent_id in known:
+            continue
+        try:
+            with open(meta_path) as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(state, dict):
+            continue
+        transcript = os.path.abspath(meta_path[:-len(".meta.json")] + ".jsonl")
+        facts = transcript_facts(transcript)
+        if facts is None:
+            continue
+        kind = agent_kind(state.get("agentType"))
+        stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(facts["started"]))
+        run = os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
+        if os.path.exists(run):
+            continue
+        try:
+            os.makedirs(run)
+            with open(os.path.join(run, "meta"), "w") as f:
+                f.write(f"kind={kind}\n")
+                f.write(f"workdir='{facts['cwd']}'\n")
+                f.write(f"model={facts['model']}\n")
+                f.write("worker=claude\n")
+                f.write(f"agent_id={agent_id}\n")
+                f.write(f"agent_type={state.get('agentType') or ''}\n")
+                f.write(f"transcript={transcript}\n")
+                f.write(f"started={facts['started']:.3f}\n")
+            with open(os.path.join(run, "prompt.md"), "w") as f:
+                f.write(facts["prompt"])
+            os.symlink(transcript, os.path.join(run, "events.jsonl"))
+        except OSError:
+            shutil.rmtree(run, ignore_errors=True)
+            continue
+        known.add(agent_id)
+
+
+
+def adopt_codex_subagents():
+    """Create a run for every subagent of this pulse's Codex session that has none.
+
+    The same as adopt_subagents, read from Codex's rollout files: a run is created at
+    the moment the subagent's session_meta line was written, its meta holds the rollout
+    to read, the thread id and the start, and a subagent whose model is not written yet
+    is left for the next look.
+    """
+    if not CODEX_SESSION:
+        return
+    known = known_agents
+    for path in codex_rollout_files():
+        transcript = os.path.abspath(path)
+        try:
+            with open(transcript) as f:
+                d = json.loads(f.readline())
+        except (OSError, ValueError):
+            continue
+        p = d.get("payload") if isinstance(d, dict) else None
+        p = p if isinstance(p, dict) else {}
+        if (not isinstance(d, dict) or d.get("type") != "session_meta"
+                or p.get("session_id") != CODEX_SESSION
+                or not p.get("parent_thread_id")):
             codex_judged.add(transcript)
+            continue
+        agent_id = p.get("id")
+        if not isinstance(agent_id, str) or not agent_id:
+            codex_judged.add(transcript)
+            continue
+        if agent_id in known:
+            codex_judged.add(transcript)
+            continue
+        started = epoch_seconds(p.get("timestamp"))
+        cwd = p.get("cwd")
+        if started is None or not isinstance(cwd, str) or not cwd:
+            continue
+        model = codex_model(transcript, agent_id)
+        if model is None:
+            continue
+        role = p.get("agent_role")
+        kind = agent_kind(role)
+        stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
+        run = os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
+        if os.path.exists(run):
+            codex_judged.add(transcript)
+            continue
+        try:
+            os.makedirs(run)
+            with open(os.path.join(run, "meta"), "w") as f:
+                f.write(f"kind={kind}\n")
+                f.write(f"workdir='{cwd}'\n")
+                f.write(f"model={model}\n")
+                f.write("worker=codex\n")
+                f.write(f"agent_id={agent_id}\n")
+                f.write(f"agent_type={role if isinstance(role, str) else ''}\n")
+                f.write(f"transcript={transcript}\n")
+                f.write(f"started={started:.3f}\n")
+            with open(os.path.join(run, "prompt.md"), "w") as f:
+                f.write(CODEX_PROMPT)
+            os.symlink(transcript, os.path.join(run, "events.jsonl"))
+        except OSError:
+            shutil.rmtree(run, ignore_errors=True)
+            continue
+        known.add(agent_id)
+        codex_judged.add(transcript)
 
 
 def finish_subagents(ended):
@@ -809,6 +824,7 @@ try:
     while True:
         live, ended = scan_runs()
         adopt_subagents()
+        adopt_codex_subagents()
         finish_subagents(ended)
         runs = live_runs(live)
         if runs:
@@ -904,6 +920,7 @@ try:
             time.sleep(1)
             live, ended = scan_runs()
             adopt_subagents()
+            adopt_codex_subagents()
             finish_subagents(ended)
             now_live = live_runs(live)
             if surface_asks(now_live):
