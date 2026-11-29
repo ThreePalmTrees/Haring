@@ -105,7 +105,7 @@ if os.path.exists(said):
 
 # Every line carries the run's identity, built the way haring-wait builds it, so
 # the kept lines are self-labelling wherever they are read:
-# 2026-09-06-150947-implement-10407 becomes implement-10407.
+# 2026-09-06-150947-worker-10407 becomes worker-10407.
 parts = os.path.basename(run).split("-")
 rid = "-".join(parts[4:]) if len(parts) > 5 else os.path.basename(run)
 

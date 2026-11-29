@@ -121,7 +121,7 @@ events = os.path.join(run, "events.jsonl")
 # Every line carries the run's identity, because a header at the top of the stream would
 # have scrolled away before the first step. The date
 # and time of the stamp are dropped and the kind and pid kept:
-# 2026-09-06-150947-implement-10407 becomes implement-10407.
+# 2026-09-06-150947-worker-10407 becomes worker-10407.
 parts = os.path.basename(run).split("-")
 rid = "-".join(parts[4:]) if len(parts) > 5 else os.path.basename(run)
 

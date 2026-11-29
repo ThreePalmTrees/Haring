@@ -102,7 +102,7 @@ def ignored(root, path, git):
 
 
 # The kinds in the order the drivers and models line names them.
-KINDS = ("check", "errand", "implement", "qa")
+KINDS = ("worker", "qa")
 
 
 def default_driver(kind):

@@ -5,7 +5,7 @@
 #   haring-model --worker <name> --kind <kind> --model <model>
 #   haring-model --worker <name> --kind <kind> --clear
 #
-# With no argument, prints one line per kind, check, errand, implement and qa:
+# With no argument, prints one line per kind, worker and qa:
 # <kind>: <driver> <model> (<file the model came from>). A kind's driver settles from
 # <project>/.haring/drivers, then <haring-root>/drivers, then the default: qa is claude,
 # every other kind is opencode. A kind's model is its line in <haring-root>/models,
@@ -22,7 +22,7 @@
 # the change; a failed reinstall exits 1 after saying the models file was written.
 #
 # A worker name with no folder under workers/ is refused. A model write needs a worker
-# name, one of the four kinds, and one of --model <model> or --clear.
+# name, one of the two kinds, and one of --model <model> or --clear.
 #
 # project is the git top level of the current directory, resolved the same way
 # bin/haring-agent resolves a workdir.
@@ -34,7 +34,7 @@
 set -e
 
 # The kinds in the order they are printed.
-KINDS="check errand implement qa"
+KINDS="worker qa"
 
 usage() {
   echo "usage: haring-model" >&2
@@ -235,9 +235,9 @@ fi
 [ -n "$kind_flag" ] || {
   echo "haring-model: a model write needs --kind <kind>" >&2; usage; }
 case "$kind_flag" in
-  check|errand|implement|qa) ;;
+  worker|qa) ;;
   *) echo "haring-model: unknown kind: $kind_flag" >&2
-     echo "  the kinds are: check errand implement qa" >&2
+     echo "  the kinds are: worker qa" >&2
      usage ;;
 esac
 [ -z "$clear_flag" ] || [ -z "$model_flag" ] || {

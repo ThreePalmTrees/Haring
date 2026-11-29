@@ -292,7 +292,7 @@ For a report retry:
 
 The arguments are:
 
-- `--kind`: one of `check`, `implement`, `errand` or `qa`.
+- `--kind`: one of `worker` or `qa`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line
   for the driver and kind, else the `model:` line of the driver's `agents/<kind>.md`, or
   the caller's one-run override.

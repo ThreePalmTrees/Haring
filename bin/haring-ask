@@ -15,7 +15,7 @@ This is the worker's side of the channel and nothing else. It takes no run folde
 run it belongs to is the one this worker was started in, named by HARING_NESTED. A
 manager has nobody to ask — its questions belong in the task.
 
-An errand has no shell and so cannot call this at all.
+A Claude Code subagent has no run folder and so cannot call this at all.
 
 Exits 2 when called wrongly: no argument, more than one argument, or a question that is
 empty or longer than 2000 characters. Exits 1 when HARING_NESTED is unset or names no

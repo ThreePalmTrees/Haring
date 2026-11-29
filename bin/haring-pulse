@@ -137,7 +137,7 @@ PULSE_FILE = "pulse"       # <project>/.haring/pulse, the watching pulse's pid
 CLAUDE_PROJECTS = (os.environ.get("HARING_CLAUDE_PROJECTS")
                    or os.path.expanduser("~/.claude/projects"))
 CLAUDE_SESSION = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
-KINDS = ("check", "errand", "implement", "qa")
+KINDS = ("worker", "qa")
 
 # Turning the event stream into lines lives in lib/, shared with the other commands
 # that read a run.

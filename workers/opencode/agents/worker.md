@@ -1,5 +1,5 @@
 ---
-description: haring errand worker — started by haring-agent, not for direct use
+description: haring worker — started by haring-agent, not for direct use
 mode: primary
 hidden: true
 model: opencode-go/deepseek-v4.1-flash
@@ -16,6 +16,4 @@ permissions:
   - { action: "shell", resource: "*/.config/gcloud*", effect: "deny" }
   - { action: "shell", resource: "*/.claude/*", effect: "deny" }
   - { action: "shell", resource: "*/.claude", effect: "deny" }
-  - { action: "edit", resource: "*", effect: "deny" }
-  - { action: "shell", resource: "*", effect: "deny" }
 ---

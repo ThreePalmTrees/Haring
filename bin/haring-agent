@@ -6,7 +6,7 @@
 #   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file>
 #
-# kind is one of: check implement errand qa
+# kind is one of: worker qa
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn. A
 # fresh run settles <name> for its kind from <project>/.haring/drivers, then
@@ -249,7 +249,7 @@ fi
 # a one-run override and is passed through unchecked, and a continue already carries the
 # model from its run's meta.
 case "$kind" in
-  check|errand|implement|qa) ;;
+  worker|qa) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
 esac
 if [ -z "$model" ]; then
@@ -280,18 +280,18 @@ fi
 # agent file's model: line above. The agent is where a kind's limits live: a deny rule
 # there removes the tool from the session outright, so a read-only kind has no write
 # tool to be talked out of.
-# check and qa are denied edit (which covers write and patch too), errand is denied the
-# shell as well, and every kind is denied question, subagent, skill, webfetch and
-# websearch. The private paths every worker is refused are refused twice: to the read
-# and edit tools by the global ~/.config/opencode/opencode.jsonc, and to the shell by
-# the agents' own shell rules, which match the text of each command. Anything else
+# qa is denied edit (which covers write and patch too), and every kind is denied
+# question, subagent, skill, webfetch and websearch. The private paths every worker is
+# refused are refused twice: to the read and edit tools by the global
+# ~/.config/opencode/opencode.jsonc, and to the shell by the agents' own shell rules,
+# which match the text of each command. Anything else
 # outside the project is open to every tool — OpenCode allows external directories to
 # these agents by default.
 #
 # No kind sets --effort. Measured: at --effort low a single-fact extraction ran twice as
 # fast and stayed correct, but a multi-part task came back in 179 characters where the
 # task cannot be answered under 3000 — the low runs returned nothing having done nothing —
-# and a real errand at low returned an empty result with no tool call at all. Half the
+# and a real lookup at low returned an empty result with no tool call at all. Half the
 # time is not worth any chance of no answer, so effort stays the tool's default unless
 # the caller passes --effort above.
 #
@@ -426,13 +426,11 @@ mkdir -p "$run"
 fork_arg=""
 [ -n "$resume_id" ] && fork_arg=--fork
 
-# The prompt the worker actually receives: the task, and — for every kind but errand —
-# where to write progress and what the first line of it must be. The method line is what
-# the manager reads inside the first minute, so a worker that means to spend eleven
-# minutes driving a browser over a two-file question is visible while stopping is cheap.
-# An errand is asked for none of it because it holds neither Write nor a shell, and so
-# could not keep the file at all. This is the only copy of the question, so it is the one
-# file in the run folder that cannot be regenerated.
+# The prompt the worker actually receives: the task, and where to write progress and
+# what the first line of it must be. The method line is what the manager reads inside
+# the first minute, so a worker that means to spend eleven minutes driving a browser
+# over a two-file question is visible while stopping is cheap. This is the only copy of
+# the question, so it is the one file in the run folder that cannot be regenerated.
 # A fresh worker opens with the block bin/haring-meta prints: the project's name, the
 # date, the operating system, whether the project is in git, and a listing of what it
 # holds. It is the project the worker was sent to, so the worker gets it rather than
@@ -451,7 +449,7 @@ fi
   printf 'Quick: '
   cat "$promptfile"
   case "$kind" in
-    implement|check|qa)
+    worker|qa)
       : > "$run/PROGRESS.md"
       printf '\n\n---\nWrite your progress to this exact path, one line at a time: %s\n' "$run/PROGRESS.md"
       printf 'Your first line is the method — how you intend to answer this, in one\n'
