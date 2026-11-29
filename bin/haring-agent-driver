@@ -8,7 +8,7 @@
 # With no argument, prints each kind and its driver, with the file the driver came
 # from, or default.
 #
-# --driver writes the driver for all four kinds, and --kind writes it for one. With
+# --driver writes the driver for both kinds, and --kind writes it for one. With
 # --project the write goes to <project>/.haring/drivers, else to <haring-root>/drivers.
 # A drivers file holds one <kind> <driver> per line; blank lines and lines whose first
 # word starts with # are ignored, and the last line for a kind wins. A write replaces
