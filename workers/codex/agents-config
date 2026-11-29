@@ -11,8 +11,8 @@
 # schema in place of @RULES@, and Codex reads TOML rather than markdown. The source's
 # `model: auto` line is not copied so the subagent inherits the manager's model, unless
 # <haring-root>/models has a line for `codex <kind>`, which becomes the model instead. A
-# link would keep the placeholders and the auto model, and Codex cannot read files
-# outside the project. Blank lines and lines whose first word starts with # in the
+# link would keep the placeholders and the auto model, and a Codex agent carries its
+# instructions inside the file, in developer_instructions. Blank lines and lines whose first word starts with # in the
 # models file are ignored, and the last line for the worker and kind wins. The copy goes
 # stale whenever kinds/rules.md or kinds/<kind>/rules.md changes, so run ./install.sh
 # after editing kinds/. It also carries a marker naming its source file, and remove
