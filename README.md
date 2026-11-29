@@ -12,14 +12,35 @@ A wrapper for using sub-agents, so you don't repeat the same setup every time.
 The idea is: you have 2 different subscriptions, one is the manager, and one is the worker.
 
 My personal setup is:
-**Manager:** `Opus` via Claude Code.<br/>
-**Worker:** opencode-go/deepseek-v4.1-flash via `OpenCode`.
+**Manager:** Codex CLI.<br/>
+**Worker:** `codex`, a Codex CLI subagent that inherits the manager's model.
 
-This is the supported setup: a Claude Code manager with OpenCode workers, or with
-Claude Code subagents as workers (see [Choose a different worker](#choose-a-different-worker)). Another
-worker harness can be added with the `haring-add-worker` skill and `workers/README.md`; another
-manager harness with the `haring-add-manager` skill. Other harnesses are not maintained
-here.
+This branch's supported setup is a Codex CLI manager with `codex` subagents by
+default, or OpenCode workers (see
+[Choose a different worker](#choose-a-different-worker)). Another worker harness can be added with the
+`haring-add-worker` skill and `workers/README.md`; another manager harness with the
+`haring-add-manager` skill. Other harnesses are not maintained here.
+
+## This branch is the Codex fork
+
+<details>
+<summary>Read how the Codex fork works</summary>
+
+This branch runs haring with Codex CLI as the manager and every kind's driver. The
+default driver for every kind is `codex`, subagents the manager starts with `spawn_agent`
+(`agent_type: "haring-<kind>"`). The OpenCode worker is the other choice. A codex agent
+with no saved model takes the manager's model; `haring-model --worker codex --kind <kind>
+--model <model>` saves one and reinstalls the agent. Every Codex subagent holds a shell
+and `apply_patch`, so check, errand and qa are read only by their agent's instructions,
+not by the harness. While a worker runs, the manager follows it with `wait_agent` and the
+pulse, steers it with `send_message`, continues it with `followup_task` and stops it with
+`interrupt_agent`. `haring-pulse` adopts the subagent as a run from its rollout file
+under `~/.codex/sessions`; Codex encrypts the manager's task in that file, so the run's
+`prompt.md` says so instead of holding the task. `haring-session` reads only Claude Code
+transcripts, so under a Codex manager it reports nothing. Run `./install.sh` again after
+editing kinds/, because the subagent copies carry the rules and schema. The Claude Code
+subagents stay in the repository, but only a Claude Code manager can start them.
+</details>
 
 ## Why Haring
 
@@ -33,20 +54,21 @@ QA: Finds anything missed.
 
 ## Prerequisites
 
-* An [OpenCode](https://opencode.ai/console/go) subscription
-* A [Claude Code](https://claude.com/pricing) subscription
+* Codex CLI on your PATH as `codex`, signed in
+* Optional: an [OpenCode](https://opencode.ai/console/go) subscription, only if you choose the OpenCode worker
 
 ## Install Haring
 
-1. Clone Haring anywhere.
+1. Clone Haring anywhere and check out this branch: `git checkout codex`.
 
 2. Navigate inside and run the installer:
 ```
 cd haring-harness && ./install.sh
 ```
-> It links the skills into `~/.claude/skills`, and install keeps a record that uninstall reads<br/>
+> It links the skills into `~/.claude/skills` and `~/.agents/skills`, and install keeps a record that uninstall reads<br/>
 > Haring scripts into `~/.local/bin`<br/>
-> And OpenCode agents into `~/.config/opencode/agents`.
+> OpenCode agents into `~/.config/opencode/agents`<br/>
+> `workers/codex/agents-config` writes `~/.codex/agents/haring-<kind>.toml` copies with the rules and schema inlined; run `./install.sh` again after editing kinds/.
 
 That's it.
 
@@ -87,6 +109,12 @@ running, the pulse records the subagent as a run under `.haring/runs/`. When the
 subagent ends, the pulse copies its transcript into the run folder and writes
 `report.json` and `stats.txt` from it.
 
+When the manager is a Codex CLI session and starts a subagent with `spawn_agent` while
+`haring-pulse` is running, the pulse records it as a run the same way, from its rollout
+file under `~/.codex/sessions`, and writes `report.json` and `stats.txt` when it ends.
+Codex encrypts the manager's task in that file, so the run's `prompt.md` says so instead
+of holding the task.
+
 ## Choose a different worker
 
 <details>
@@ -95,33 +123,53 @@ subagent ends, the pulse copies its transcript into the run folder and writes
 - `haring-worker-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
   sets one; `--driver <driver>` sets all four. `--project` writes the choice for the
   current project only.
+- The default driver for every kind is `codex`, a Codex CLI subagent the manager starts
+  with `spawn_agent`. `opencode` chooses the OpenCode worker, started with
+  `haring-worker`; `claude` chooses the Claude Code subagent driver, which only a
+  Claude Code manager can start.
 - `haring-model` prints each kind's driver and model and where the model comes from.
   `--worker <name> --kind <kind> --model <model>` writes a saved model; `--clear` in
   place of `--model` removes it.
 
-A worker runs one of two ways. One harness is both manager and workers: today Claude
-Code starts its own subagents as workers. Or a manager runs another harness's
-command-line workers: today Claude Code runs OpenCode workers through `haring-worker`.
+A worker runs one of two ways. One harness is both manager and workers: a Codex CLI
+manager starts `codex` subagents by default, and a Claude Code manager starts its own
+subagents. Or a manager runs another harness's command-line workers: a Codex CLI manager
+can run OpenCode workers through `haring-worker`.
 
-Each kind's driver is the folder under `workers/` that runs it: `opencode` or `claude`.
-It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the
-default: qa is `claude`, every other kind `opencode`. Each kind's model is a line in the
-untracked `<haring-root>/models`, written with
+Each kind's driver is the folder under `workers/` that runs it: `codex`, `opencode` or
+`claude`. It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then
+the default: `codex` for every kind. Each kind's model is a line in the untracked
+`<haring-root>/models`, written with
 `haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear`
 in place of `--model`, so changing it leaves the repo untouched; without a line, it is
-the `model:` line of `workers/<driver>/agents/<kind>.md`. For the Claude driver,
-`haring-model` reinstalls the agent as a generated copy carrying that model. The OpenCode
-driver runs every kind on `opencode-go/deepseek-v4.1-flash`; the Claude driver runs
-check, errand and implement on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
+the `model:` line of `workers/<driver>/agents/<kind>.md`. A codex agent with no saved
+model takes the manager's model; `haring-model --worker codex --kind <kind> --model
+<model>` saves one and reinstalls the agent. For the Claude driver, `haring-model`
+reinstalls the agent as a generated copy carrying that model. The OpenCode driver runs
+every kind on `opencode-go/deepseek-v4.1-flash`; the Claude driver runs check, errand and
+implement on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
 
-A model for one run, or for the rest of the session, is passed at launch, with the Agent
-tool's `model` parameter for the Claude driver and `--model` on `haring-worker` otherwise;
-it is not a settings change, and a session request holds for every launch in that session.
+A model for one run, or for the rest of the session, is passed at launch: `spawn_agent`'s
+`model` for a codex subagent, the Agent tool's `model` parameter for the Claude driver,
+and `--model` on `haring-worker` otherwise; it is not a settings change, and a session
+request holds for every launch in that session.
 A fresh run settles each kind's driver from
-`<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: qa is
-`claude`, every other kind `opencode`. A continue keeps the driver recorded in the run's
-`meta`. A QA pass runs only when you ask for one, and its kind settles like every other.
+`<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: `codex` for
+every kind. A continue keeps the driver recorded in the run's `meta`. A QA pass runs only
+when you ask for one, and its kind settles like every other: a codex QA pass is the
+subagent route, an OpenCode qa run uses `haring-worker qa`, and a Claude qa run needs a
+Claude Code manager.
 `workers/README.md` section 6 gives the full rule.
+
+**Running OpenCode workers under a Codex manager.** Switch with
+`haring-worker-driver --driver opencode`, or `--kind <kind>` for one kind. That route
+runs `haring-worker`, `haring-wait` and `opencode` from the Codex manager's shell, and
+they need to run outside Codex's sandbox: under the default `workspace-write` sandbox the
+macOS sandbox refuses haring's liveness checks — `kill -0` and `ps` on a process another
+shell call started — and `opencode`'s writes to its own files. The one setting known to
+work is starting the manager with `codex --sandbox danger-full-access`, which is how
+Claude Code and Copilot CLI managers already run, with no OS sandbox. Choosing it is your
+security decision.
 
 Another worker harness is added with the `haring-add-worker` skill and `workers/README.md`.
 Another manager harness is added with the `haring-add-manager` skill.
@@ -194,6 +242,9 @@ It removes that worker's agent links and leaves every other link in place.
 | `workers/claude/` | `events.py` | reads a Claude Code subagent's transcript and turns it into haring's entries and summary |
 | | `agents-config` | install, remove and check the Claude Code agent links |
 | | `agents/<kind>.md` | one Claude Code agent per kind; its `model:` line is the kind's default model |
+| `workers/codex/` | `events.py` | reads a Codex CLI subagent's rollout file and turns it into haring's entries and summary |
+| | `agents-config` | install, remove and check the generated Codex subagent copies, with the rules and schema inlined |
+| | `agents/<kind>.md` | one Codex subagent per kind; its `model: auto` line is left out of the copy, so the subagent takes the manager's model unless `haring-model` saved one |
 | `workers/opencode/` | `events.py` | reads OpenCode's event stream and turns it into haring's entries and summary |
 | | `start` | run one worker turn and write the event stream |
 | | `steer` | send a message into a live session |
@@ -205,12 +256,13 @@ It removes that worker's agent links and leaves every other link in place.
 | | `workers/opencode/agents/implement.md` | the OpenCode agent for implement runs |
 | | `workers/opencode/agents/qa.md` | the read-only OpenCode agent for QA runs |
 
-Everything is linked, not copied, so editing a file here takes effect at once — except an
-agent in `workers/opencode/agents/<kind>.md`: the OpenCode service does not notice that edit, so run
+Everything is linked, not copied, so editing a file here takes effect at once, with two
+exceptions. The `workers/codex/` agents are generated copies, so run `./install.sh` after
+editing them or kinds/. An agent in `workers/opencode/agents/<kind>.md`: the OpenCode service does not notice that edit, so run
 `opencode reload` (or `./install.sh`) after one, or its old rules stay in force. Editing a
-rule or a schema applies to the next worker you start. Editing `SKILL.md` needs a fresh
-Claude Code session. Run `./install.sh` again only when you add a script to `bin/` or move
-this directory.
+rule or a schema applies to the next worker you start, except in the codex copies.
+Editing `SKILL.md` needs a fresh manager session. Run `./install.sh` again only
+when you add a script to `bin/` or move this directory.
 
 <p align="center">
     <img src="Haring_fish.png" width="200" style="display:flex;justify-self:center;"/>

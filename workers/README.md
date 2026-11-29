@@ -14,15 +14,15 @@ the manager to use its own tools.
 The core calls the worker folder by path. It does not import the harness and does not
 read the harness's own configuration. This file describes what a worker folder must
 provide and what the core does with it today. `workers/opencode/` is the worked
-example for a worker with its own programs; `workers/claude/` is the worked
-example for one the manager starts.
+example for a worker with its own programs; `workers/codex/` and `workers/claude/` are
+the worked examples for ones the manager starts.
 
 ## 1. What a worker folder is
 
 A worker folder lives at `workers/<name>/` under the haring root. A fresh run settles
 its kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then
-the default: qa is `claude`, every other kind `opencode`.
-A continued run uses the `worker=` line in the run it continues, or `opencode` when
+the default: `codex` for every kind.
+A continued run uses the `worker=` line in the run it continues, or `codex` when
 that line is absent. Section 6 gives the full rule.
 
 The core uses these files.
@@ -77,6 +77,21 @@ tool, and haring reads the transcript the subagent writes.
   tool, steers it with SendMessage and stops it with TaskStop. `haring-pulse` adopts
   the subagent as a run, and the run has no pid, so its liveness comes from the
   module's `alive()` function.
+
+The Codex example has this shape. The manager starts it with Codex CLI's `spawn_agent`,
+and haring reads the rollout file the subagent writes.
+
+- `workers/codex/events.py` reads a rollout file under `~/.codex/sessions` and turns it
+  into haring's entries and summary.
+- `workers/codex/agents-config` writes `agents/<kind>.md` into `~/.codex/agents` as
+  generated `haring-<kind>.toml` copies carrying the rules and schema.
+- `workers/codex/agents/check.md`, `errand.md`, `implement.md` and `qa.md` are the
+  four Codex agents, one for each kind.
+- It has no `start`, `steer` or `stop`. The manager starts the subagent with
+  `spawn_agent`, steers it with `send_message`, continues it with `followup_task` and
+  stops its current turn with `interrupt_agent`. `haring-pulse` adopts the subagent as a
+  run, and the run has no pid, so its liveness comes from the module's `alive()`
+  function.
 
 ## 2. Thinking, fork and steering
 
@@ -366,13 +381,15 @@ The watchdog ignores both output and exit code.
 ### A worker the manager starts
 
 Some harnesses run inside the manager's own session. The manager starts the work with
-the harness's tool, and haring only reads the transcript. `workers/claude/` is the
-example.
+the harness's tool, and haring only reads the transcript. `workers/codex/` and
+`workers/claude/` are the examples.
 
 Such a worker leaves out `start`, `steer` and `stop`. `haring-worker` refuses to launch
 it: when the settled driver has no `start` program it exits 2, names the missing path,
-and creates no run folder. The manager starts the run with Claude Code's Agent tool,
-steers it with SendMessage and stops it with TaskStop.
+and creates no run folder. A Codex CLI manager starts the run with `spawn_agent` and
+steers it with `send_message`; `followup_task` continues it and `interrupt_agent` stops
+its current turn. A Claude Code manager starts a `claude` subagent with its own Agent
+tool, steers it with SendMessage and stops it with TaskStop.
 
 When a worker has no `steer` or `stop`, `haring-say` and `haring-kill` do not try to
 reach it. They exit 1 with one line, the same for every worker: this worker has no
@@ -492,8 +509,7 @@ A fresh run settles its kind's driver from two files. It reads the last line for
 kind in `<project>/.haring/drivers`, then in `<haring-root>/drivers`; the project file
 wins when it names the kind. A drivers file holds one `<kind> <driver>` per line; blank
 lines and lines whose first word starts with # are ignored, and the last line for a kind
-wins. When neither file names the kind, the default is `claude` for qa and `opencode`
-for every other kind.
+wins. When neither file names the kind, the default is `codex` for every kind.
 
 The settled name must be a folder under `workers/`. When it is not, `haring-worker`
 stops before it creates the run folder. It exits 2, prints where the name came from,
@@ -504,7 +520,7 @@ same way.
 before it launches anything.
 
 A continued run uses the worker recorded in the run it continues. If that `meta` has
-no `worker=` line, it uses `opencode`. The new run records the same name in its own
+no `worker=` line, it uses `codex`. The new run records the same name in its own
 `meta`. A missing worker folder is refused the same way, with the run's `meta` named as
 the source.
 
@@ -515,7 +531,7 @@ reads the `worker=` line, or uses `opencode` when the line is absent. It then lo
 
 `haring-model` and `haring-meta` answer before a run exists. They settle each kind's
 driver the same way a fresh run does: `<project>/.haring/drivers`, then
-`<haring-root>/drivers`, then qa `claude` and every other kind `opencode`. Each kind's
+`<haring-root>/drivers`, then `codex` for every kind. Each kind's
 model is its line in `<haring-root>/models`, else the `model:` line of
 `workers/<driver>/agents/<kind>.md`. `haring-meta` prints one line, `Drivers and
 models: ...`, with every kind's driver and model.
@@ -535,7 +551,8 @@ through unchecked, and a continue keeps the model recorded in the run it continu
 `haring-model` with no argument prints each kind's driver, its model and where the model
 came from. `haring-model --worker <name> --kind <kind> --model <model>` writes that
 worker's model for that kind into `<haring-root>/models`, and `--clear` in place of
-`--model` removes it; for the Claude driver the agent is reinstalled as a generated copy
+`--model` removes it; for a codex subagent the generated copy is reinstalled with the
+saved model, and for the Claude driver the agent is reinstalled as a generated copy
 carrying the model. When the kind settles to a different driver, the write also prints a
 note naming it.
 
