@@ -611,8 +611,8 @@ no reason is known, say that too.
    every launch in the session when the client says so. The saved model, which
    `haring-model` prints, is installed in the agent. `spawn_agent` returns the thread id.
 3. The pulse adopts the subagent as the run `<stamp>-<kind>-<thread id>` under
-   `.haring/runs`. Find it with `ls .haring/runs | grep <thread id>`, then start
-   `haring-wait <run>` as its own `exec_command` with the bare run name.
+   `.haring/runs`. Find it with `ls .haring/runs | grep <thread id>`. For this route
+   `wait_agent` is the wait: start no `haring-wait`.
 4. Follow it in a loop: `wait_agent` with `timeout_ms: 300000`; after it returns, read
    the pulse session once with `write_stdin` — empty chars and a short `yield_time_ms` —
    and tell the client one sentence naming what the worker is doing. Nothing wakes you
@@ -735,7 +735,9 @@ haring-model                    with no argument, each kind's driver,
 
 **Wait inside your turn, and never end it while a worker runs.** `exec_command` runs a
 command and returns after at most 30 seconds; a command still running returns a session
-id. Use it for every `haring-wait`, keep the session id, and read the new output with
+id. Use it for every `haring-wait` of a command-line worker (a Codex subagent is waited
+on with `wait_agent`, as "Run a Codex subagent" says), keep the session id, and read the
+new output with
 `write_stdin` — empty chars and a `yield_time_ms` — which waits for more, up to the end
 of the command. Nothing wakes you when a shell command ends, so keep reading the wait
 until it exits, and do not end your turn while the worker runs. The client can open the
