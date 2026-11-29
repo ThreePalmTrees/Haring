@@ -467,7 +467,12 @@ def adopt_subagents():
         except OSError:
             shutil.rmtree(run, ignore_errors=True)
             continue
-        taken.add(run)
+        # A subagent that had already finished when this pulse adopted it is a record,
+        # not a worker this pulse is following: it gets its report, but no ended line,
+        # and it does not count as a worker seen, so a pulse started in a session with
+        # earlier subagents keeps waiting for the one about to start.
+        if haring_events.run_alive(run):
+            taken.add(run)
         known.add(agent_id)
 
 
