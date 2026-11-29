@@ -105,7 +105,10 @@ beside `$HOME/.claude/skills`. Uninstall needs no change, because it reads the r
 `skills/haring/SKILL.md`. With neither, stop: the harness cannot be a manager.
 
 **b. Shell.** The manager must run shell commands and find the `haring-*` commands on
-`PATH`. Missing: stop.
+`PATH`. Missing: stop. The manager's shell may be a login shell (Codex runs `zsh -lc`),
+so `haring-*` resolves through the user's `PATH`, which points at whichever branch
+`./install.sh` last linked. When measuring a fork before it is installed, name the fork's
+commands by full path; otherwise the probe silently runs the live branch's commands.
 
 **c. A background command that says when it ends.** Claude Code uses the Bash tool's
 `run_in_background`. Put the harness's form in `skills/haring/SKILL.md`, where the
@@ -125,6 +128,15 @@ and starts it again each time the end of that command wakes it while a run is li
 worker gone wrong only when the command ends. A harness whose notices arrive only when a
 command ends falls in this case.
 
+A harness may have no wake-up for a shell command but a wait on a subagent that returns
+when the subagent finishes or at a timeout (Codex `wait_agent`, up to an hour). Then keep
+one `haring-pulse` running and never end it; after each wait returns, read that shell
+session's output once, then wait again. Loop the wait at the pulse's pace, 300 seconds.
+No one-pass pulse is needed: this cost about two model requests per five-minute pass.
+Measure the longest a single shell-read call can hold, because that sets how long a pass
+may go unread (Codex: `exec_command` returned after 30 seconds at most; `write_stdin`
+held 170 seconds, to the command's end).
+
 **e. The manager's session id, visible to its shell commands.** Claude Code uses
 `CLAUDE_CODE_SESSION_ID`. Adoption needs it in item l. Fallback: none for the subagent
 route; use command-line workers.
@@ -133,8 +145,15 @@ route; use command-line workers.
 frontmatter keys for name, description, tools and model. Put one file per kind at
 `workers/<harness>/agents/<kind>.md`, with an `agents-config` shaped like
 `workers/claude/agents-config`; `install.sh` walks every `workers/*/agents-config`.
-Each kind's limits must be enforced by the harness, not by the prompt: `check` and `qa`
-are read only, and `errand` has no shell. Subagent agent files and command-line worker
+Each kind's limits must be enforced by the harness where the harness can: `check` and
+`qa` are read only, and `errand` has no shell. Test each kind's limit with a real write
+from a real subagent, not by reading the documentation: a harness may ignore a sandbox or
+tool key in an agent file without saying so (Codex ignored `sandbox_mode = "read-only"`,
+and the subagent kept the parent's sandbox and wrote a file), and an unknown key may make
+the whole agent file fail to load. Where the harness cannot enforce a limit, write the
+limit in the agent's instructions and say in the fork's documentation that the harness
+does not enforce it. A harness whose only read tool is the shell cannot give `errand` a
+shell-less agent. Subagent agent files and command-line worker
 agent files usually live in the same agent folder of the harness, so give them different
 names: for example `haring-<kind>` for the subagents and `haring-cli-<kind>` for the
 command-line worker. Fallback: no custom agents means no subagent
@@ -160,7 +179,9 @@ manager's model; a named model written by the user stays. `haring-worker` needs 
 
 **i. Starting a subagent in the background, and being told when it ends.** Claude Code
 uses the Agent tool run in the background. Put the harness's form in
-`skills/haring/SKILL.md`, in the section on running a manager-started agent. Fallback:
+`skills/haring/SKILL.md`, in the section on running a manager-started agent. A wait that
+returns when the subagent finishes or at a timeout is also the pulse's clock: loop it and
+read the pulse's shell session after each return, as item d says. Fallback:
 a subagent that blocks the manager still works, but nothing can be steered or watched
 while it runs.
 
@@ -181,8 +202,12 @@ shapes in `workers/README.md` section 3, including `alive()`. Put the adoption i
 `adopt_subagents` and `finish_subagents`. This is a change to the core. Add the new
 adoption beside the Claude Code one; do not replace it. When the manager and its
 subagents share one session log, create the run only once both the subagent's start
-event and its first prompt line are in the log. Write a real `events.jsonl` that holds
-only that agent's lines and only ever grows, because the readers follow it by byte
+event and its first prompt line are in the log. A harness may encrypt the manager's task
+in that log (Codex writes `encrypted_content`); then wait for no prompt line, create the
+run on the start event, and have the run's `prompt.md` say the task is encrypted. A
+forked subagent's file may first replay the parent's history; read only the lines
+carrying the child's own thread id. Write a real `events.jsonl` that holds only that
+agent's lines and only ever grows, because the readers follow it by byte
 position. Remember a byte offset into the shared log instead of reading the whole log on
 every pass, because a manager's log grows for the whole session and the pulse looks
 every second.
@@ -199,18 +224,27 @@ reader, or leave `haring-session` as Claude Code only and tell the user.
 `bin/haring-worker` and `bin/haring-worker-driver`. A fork either changes that default
 or sets the qa kind's driver with `haring-worker-driver --kind qa --driver <name>`.
 
-**p. Private paths.** `kinds/check/rules.md` and `kinds/qa/rules.md` list `~/.claude/`,
+**p. A sandbox around the manager's shell.** An OS sandbox may refuse signals and `ps` on
+a process another shell call started (Codex `workspace-write` on macOS: `kill -0` and
+`ps` fail with "Operation not permitted"). `haring-worker`'s pulse guard, `haring-wait`,
+`haring-stats` and `haring-kill` find a live worker by its pid, so the command-line
+worker route needs haring's commands outside that sandbox. Measure it with the harness's
+own sandbox runner (Codex: `codex sandbox -- sh -c 'kill -0 <pid of a process started
+outside>'`). The subagent route does not need it. Whether to lift the sandbox is the
+user's security decision.
+
+**q. Private paths.** `kinds/check/rules.md` and `kinds/qa/rules.md` list `~/.claude/`,
 and `workers/opencode/agents/*.md` deny shell commands on `*/.claude`. Add the new
 harness's own folder, with its sessions and credentials, to the rules and, where the
 harness has permission rules, to its agent files.
 
-**q. The manager's instructions.** `skills/haring/SKILL.md` names Claude Code and its
+**r. The manager's instructions.** `skills/haring/SKILL.md` names Claude Code and its
 tools: the Agent tool, Monitor, `run_in_background`, SendMessage and TaskStop. In the
 fork, use the new harness's names, keep every rule, and write the fallback chosen above
 wherever a capability is missing. Keep the Claude Code wording when the fork keeps
 Claude Code as a manager too.
 
-**r. Skill reload.** Find whether the harness reads skills only when a session starts.
+**s. Skill reload.** Find whether the harness reads skills only when a session starts.
 The closing lines of `install.sh` say so in general terms: editing `SKILL.md` may need a
 fresh session of the manager.
 
