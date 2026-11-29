@@ -153,8 +153,9 @@ CODEX_SESSIONS = (os.environ.get("HARING_CODEX_SESSIONS")
                   or os.path.join(os.environ.get("CODEX_HOME")
                                   or os.path.expanduser("~/.codex"), "sessions"))
 CODEX_SESSION = os.environ.get("CODEX_SESSION_ID") or ""
-CODEX_PROMPT = ("Codex keeps the manager's task encrypted in its session log, so this "
-                "file cannot hold it; the worker's own reading is the report's "
+CODEX_PROMPT = ("Codex keeps the manager's message encrypted in its session log, so this "
+                "file cannot hold it. The task is the file under .haring/tasks/ that the "
+                "message points to; the worker's own reading is the report's "
                 "task_as_i_read_it.\n")
 KINDS = ("check", "errand", "implement", "qa")
 

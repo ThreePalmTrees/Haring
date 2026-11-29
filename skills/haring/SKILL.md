@@ -624,7 +624,8 @@ no reason is known, say that too.
    `exec_command` returns after at most 30 seconds; a pulse still running returns a
    session id, so keep it.
 2. Start the worker with `spawn_agent`: `agent_type: "haring-<kind>"`, a `task_name` of
-   lowercase letters, digits and underscores, and `message` the task alone.
+   lowercase letters, digits and underscores, and `message` the pointer to the task
+   file, as "Every task is a file" says.
    `fork_turns: "none"`, because the agent file already carries every rule and the
    report schema and the worker must not inherit your history. Pass no `model` unless
    the client asks for one; then pass it as `spawn_agent`'s `model`, for that run or for
