@@ -374,8 +374,7 @@ you would pick. It returns at once and reaches the manager the moment it lands. 
 carry on with whatever does not depend on the answer, and stop and report blocked — as
 above — only when nothing is left that does not depend on it. Never wait inside a
 command for the answer: a worker's turn cannot end while it is inside one, so a question
-that waited for its reply could never be answered. An errand has no shell and so cannot
-call this; an errand is small enough that deciding alone is the cheaper wait.
+that waited for its reply could never be answered.
 
 ### Never install anything. Ask instead
 
@@ -396,7 +395,7 @@ List it. Every one.
 
 ### Write your progress as you go
 
-**When:** any task except an errand. The task will name the exact path of your
+**When:** every task. The task will name the exact path of your
 progress file; if it names none, you are not being asked for one.
 **Why:** a run that is killed part way through a task leaves nothing else behind, and
 someone then finds changed files with no account of what happened, which reads like
@@ -404,10 +403,9 @@ success and is not. The first line does a second job: the manager reads it withi
 first minute and can stop a wrong route while stopping is still cheap.
 
 Put your plan in the first line, before you do anything else. That first line is the
-method — how you intend to answer this, in one sentence. An errand is the one kind asked
-for none of this, because it holds neither Write nor a shell and so could not keep the
-file at all; a read-only task writes it like any other, because what you are doing and
-why is worth as much there as on a task that changes files.
+method — how you intend to answer this, in one sentence. A read-only task writes it like
+any other, because what you are doing and why is worth as much there as on a task that
+changes files.
 
 ---
 
