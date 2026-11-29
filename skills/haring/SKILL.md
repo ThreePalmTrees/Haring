@@ -560,8 +560,8 @@ qa: `claude` by default.
   "Every task is a file" says, and the file is written as you would write any worker's,
   with the base and head commits and the project path. Its final message is the report,
   as JSON. Run it in the background and carry on. The pulse
-  records the subagent as a run too, so `haring-wait` and the same commands follow its
-  run folder.
+  records the subagent as a run too, so the pulse follows its run folder and its ended
+  line names its report.
 - **`opencode`** — start it with `haring-agent qa <workdir> <prompt-file>`, and follow
   it like any other run.
 
@@ -603,9 +603,9 @@ haring-agent continue <kind> <previous-run-folder> <prompt-file>
 ```
 
 It prints a run folder and returns at once. A worker runs in its own session, so it
-outlives whatever started it: if your wait is cut short, or you stop it, or you go and do
-something else, the worker keeps working and its report still lands. Come back with
-`haring-wait` or `haring-stats` and nothing is lost.
+outlives whatever started it: if your attention is cut short, or you stop the pulse, or
+you go and do something else, the worker keeps working and its report still lands. Start
+the pulse again and read the run with `haring-report <run-folder>`; nothing is lost.
 
 `haring-agent` puts `Quick: ` at the front of every prompt it hands over, fresh or
 continued. You do not write it — typing it as well makes the prompt open `Quick: Quick:`.
@@ -630,11 +630,11 @@ lifts it for one launch, and only up to two: the plan's concurrency ceiling, whi
 even under the lift.
 
 ```
-haring-wait <run-folder>        follow the run, then print its report
 haring-pulse [dir] [--first S] [--every S]
                                 each live worker's stream since the last
-                                pass, in one wake-up, opening fast then
-                                settling at a pace you can retune mid-run
+                                pass, then how each run ended, in one
+                                wake-up, opening fast then settling at a
+                                pace you can retune mid-run
 haring-report <run-folder>      the run's Read, Glob, Grep and Bash calls
                                 above the report, then the report
                                 compacted, and a warning when that list is
@@ -665,30 +665,9 @@ haring-model                    with no argument, each kind's driver,
                                 of --model removes it.
 ```
 
-**Wait in the background, never in the foreground.** The Bash tool takes
-`run_in_background: true`. Use it for every `haring-wait`. Three things follow from it. Your
-turn does not stay open, so you are free while the worker works. The client can open the task
-and follow the worker as it happens — they may open it and look; they will not watch —
-because `haring-wait` prints its steps, its thinking and its speech while it waits: one line
-per tool call, with a run of the same tool folded into a counted line, and one line per line of
-a thought or of speech, labelled `thinking` and `says` and cropped to the width of a step line.
-A block keeps its last three lines while the worker is working and its last ten once it has
-fallen silent, with one line ahead of them saying how many came before: while it is acting you
-want to see what it did, and while it is quiet its thinking is the only thing there is to see.
-When no step arrives for a minute it says so on a line labelled `waiting`, and tells a worker
-that is thinking from one that has stalled. And Claude Code brings you back on its own when the
-run ends, so the conversation moves the moment the work is done.
-
-A foreground wait gives none of that. It holds your turn open, and the client sees a
-message that reads as finished with a hidden shell behind it. For the same reason, do not
-write "I will come back when this finishes" — you will be brought back automatically, and
-saying it makes a running job look like a finished one.
-
-**Start the wait with the bare run name.** The whole command is what the client reads in
-their list of background tasks, and a run path in it is noise. One wait read as
-`haring-wait` followed by the whole run folder, where
-`haring-wait 2026-09-09-032301-implement-10209` was the same wait. The client had asked
-for the short form, the commands take it, and the manager still typed the path.
+Recorded evidence from an earlier watcher: `haring-wait 2026-09-09-032301-implement-10209`
+was typed with the whole run folder where the bare run name would have done; the client
+had asked for the short form.
 
 **Start `haring-pulse` under the Monitor tool before you launch the first worker.** `haring-agent`
 refuses to start a run while no pulse is watching the project. The
@@ -723,12 +702,15 @@ for them between passes rather than only when one is due, so it ends within a se
 of the last worker it took on, and about two minutes after starting if none was running.
 A shell command you are running yourself is not a worker and never appears.
 
-The steps go to standard error and the report goes to standard output, so redirecting
-stdout gives you the report alone.
+Each line the pulse prints wakes the manager under the Monitor tool. Its `ended` line is
+how the manager learns a run is over and where its report is: `ended, reported:
+haring-report <run>` when the report landed, and the other endings say the run was
+stopped, stalled, or gone without one, then where to read `PROGRESS.md` before building
+on it.
 
 **A tool call shows up when it finishes, not when it starts.** OpenCode writes each part
 of a worker's turn to the stream once it is complete, so a command that runs for four
-minutes is four minutes of nothing in `haring-wait` and the pulse, and then one line.
+minutes is four minutes of nothing in the pulse, and then one line.
 A quiet worker is usually inside a long command; its reasoning, which the stream does
 carry, and the `PROGRESS.md` line it wrote before the command tell you which one. The
 run stops itself after fifteen minutes with no new event, and a single command that
@@ -740,62 +722,57 @@ it named the project the client is already working in, and not the thing that is
 The description is "haring pulse" and the whole of it. The project is not part of the
 name, because the client is in it.
 
-**Do not add timers of your own to a run you are watching.** Two things wake you without
-being asked: the `haring-wait` started for the run returns when the run ends, and the
-pulse prints a line while it goes. A sleep-and-check shell aimed at the same run —
-"sleep 290; haring-stats <run>" — adds nothing to either, and each one is a background
-task the client can see. One manager fired four of them at a single run it was already
-waiting on, and the client asked what they were. The fact behind it: a Bash call made in
-the background returns at once and does not hold your turn open, so each new one is
-another timer rather than a wait. The pulse polls, and polling is exactly what is
-wanted: it is how a worker that has gone sideways is caught in five minutes instead of
-thirty, and every line it emits is there for you to act on. What is waste is your own
-extra timers on top of it, never the pulse.
+**Do not add timers of your own to a run you are watching.** The pulse is what wakes you
+without being asked: it prints a line while the run goes, and its ended line when the run
+stops. A sleep-and-check shell aimed at the same run — "sleep 290; haring-stats <run>" —
+adds nothing to it, and each one is a background task the client can see. One manager fired
+four of them at a single run it was already watching, and the client asked what they were.
+The fact behind it: a Bash call made in the background returns at once and does not hold
+your turn open, so each new one is another timer rather than the pulse. The pulse polls,
+and polling is exactly what is wanted: it is how a worker that has gone sideways is caught
+in five minutes instead of thirty, and every line it emits is there for you to act on.
+What is waste is your own extra timers on top of it, never the pulse.
 
-**Watching a run is `haring-wait`, every time.** The client's window on a run is a
-`haring-wait` started in the background: it prints the worker's steps, its thinking and
-its speech while the run goes, and that stream is the only thing they can open. One
-manager pointed the Monitor tool at a run's report file instead and watched for the
-file to appear. The client opened their list of background tasks and found two monitors
-and no wait — one named "haring pulse", one named "errand 3 report landing" — and when
-the task finished they had no way to see any of it, because no wait had ever been
-started.
+**Watching a run is `haring-pulse`, every time.** The client's window on a run is the
+pulse under the Monitor tool: it prints the worker's steps, its thinking and its speech
+while the run goes, and its ended line says the run is over and where the report is. One
+manager pointed the Monitor tool at a run's report file instead of the pulse and watched
+for the file to appear. The client opened their list of background tasks and found a
+monitor for a file and none following the run, and when the task finished they had no way
+to see any of it, because the pulse was never started.
 
-**Once `haring-wait` and `haring-pulse` are armed on a run, do not check the run again by hand.**
-A still-running answer is the clock moving, not news — nothing in it changes but the minutes
-going by — and the news comes from what is armed: the wait returning when the run ends, the
-pulse printing a line while it goes. One manager, both watchers already armed, called
+**Once `haring-pulse` is armed on a run, do not check the run again by hand.** A
+still-running answer is the clock moving, not news — nothing in it changes but the minutes
+going by — and the news comes from the pulse: it prints a line while the run goes and its
+ended line when the run ends. One manager, with the pulse already armed, called
 `haring-stats` 110 times inside a single turn it never handed back, one every five or six
-seconds, answering each one with a Waiting line to the client, until the client stopped it by
-hand. The tools answer back now too: a still-running answer names what asking again is worth,
-and a second `haring-pulse` refuses while the first lives.
+seconds, answering each one with a Waiting line to the client, until the client stopped it
+by hand. The tools answer back now too: a still-running answer names what asking again is
+worth, and a second `haring-pulse` refuses while the first lives.
 
 The Monitor tool has exactly one use here, and "Start `haring-pulse` under the Monitor
-tool before you launch the first worker" is it: each line the pulse prints wakes
-you mid-run, and a background wait cannot. A Monitor aimed at anything else is a second
-mechanism you invented, and it takes away the client's only window. This sits beside
-"Do not add timers of your own to a run you are watching" and splits one line with it:
-that rule is about adding a watcher to a run you already follow, this one is about
-replacing the watcher the run is meant to have.
+tool before you launch the first worker" is it: each line the pulse prints wakes you
+mid-run. A Monitor aimed at anything else is a second mechanism you invented, and it
+takes away the client's only window. This sits beside "Do not add timers of your own to a
+run you are watching": that rule is about extra timers, this one is about replacing the
+pulse the run is meant to have.
 
 Every command that acts on a run takes the run folder, which may be given as a bare run
 name and is then looked up under the current project's runs folder. Called wrongly, any
 of them exits 2 with a usage line on standard error; called correctly but unable to
 finish, exit 1.
-Two add a 3 of their own: `haring-wait` when the worker vanished without a report, and
-`haring-stats` when the worker is still alive and has not reported yet, which is an answer
-rather than a failure. Standard output carries only what a caller reads, so `haring-agent`
-prints the run folder and nothing else.
+One adds a 3 of its own: `haring-stats` when the worker is still alive and has not
+reported yet, which is an answer rather than a failure. Standard output carries only what
+a caller reads, so `haring-agent` prints the run folder and nothing else.
 
-**Stopping a worker is `haring-kill <run-folder>`.** The "x" on a background task is not
-it: that kills the `haring-wait` process and nothing else, and the worker keeps working —
-and keeps spending — with nothing on screen to say so. The worker runs in its own session
-so that it survives the death of whatever started it, which is also why a signal aimed at
-one process cannot reach it. `haring-kill` signals the worker's whole process group, says
-what it stopped, and writes a `stopped` file into the run folder. A stopped run and a
-crashed one leave the same empty report, so that file is the only thing that says the stop
-was yours: `haring-wait` reads it and reports a stop on purpose instead of a worker that
-vanished.
+**Stopping a worker is `haring-kill <run-folder>`.** The "x" on the Monitor task is not
+it: that stops only the pulse, and the worker keeps working — and keeps spending — with
+nothing on screen to say so. The worker runs in its own session so that it survives the
+death of whatever started it, which is also why a signal aimed at one process cannot reach
+it. `haring-kill` signals the worker's whole process group, says what it stopped, and
+writes a `stopped` file into the run folder. A stopped run and a crashed one leave the
+same empty report, so that file is the only thing that says the stop was yours:
+`haring-pulse` reads it and reports a stop on purpose instead of a worker that vanished.
 
 **Saying something to a worker that is running is `haring-say <run-folder> "<message>"`.**
 It is for a correction the worker can act on without starting over. The message is queued
@@ -902,7 +879,7 @@ arrived, where the fix itself was six.
 ### When one is taking too long
 
 Read `PROGRESS.md` first, then the run's own `events.jsonl`, which is written entry by
-entry as it happens. `haring-wait` reads the same stream. OpenCode writes no event while
+entry as it happens. The pulse reads the same stream. OpenCode writes no event while
 it retries the endpoint or while a command runs, so a worker waiting on the API and a
 worker inside a long command look the same: nothing new.
 
@@ -974,8 +951,7 @@ wrong answer.
 
 ### The read-nothing warning marks a report written without evidence
 
-**When:** `haring-report` or `haring-wait` prints its warning that the worker read
-nothing.
+**When:** `haring-report` prints its warning that the worker read nothing.
 **Why:** the mistakes in such a report are the kind you cannot spot from inside it. One
 gave a line number for a word that is not on that line, counted 12 where the truth was 28,
 and said two directories did not exist when both do.
@@ -1052,8 +1028,8 @@ minutes behind the worker writing it. One read finished while its worker worked 
 another two minutes, and the run was reported over on that word alone.
 
 Two things cannot be behind in that way: `haring-stats` exits 3 and says `still running`
-while the worker is alive, and `haring-pulse` only ever prints live runs. Ask one of them
-before you report a run over.
+while the worker is alive, and `haring-pulse` shows the run live and prints its ended line
+when it stops. Ask one of them before you report a run over.
 
 ### A run that returns no report is a failure, whatever else it looks like
 

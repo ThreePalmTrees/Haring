@@ -87,8 +87,8 @@ the last. It looks for them between passes rather than only when one is due, so 
 within a second or two of the last one instead of at the next report. When one of them
 stops being live, the pulse first prints whatever its stream added since the last print,
 then one line saying how the run ended: that it reported, was stopped on purpose with
-haring-kill, stopped itself for silence, or is gone with no report. Those are the same
-four endings haring-wait names, and each run is reported ended once.
+haring-kill, stopped itself for silence, or is gone with no report. Each run is
+reported ended once.
 
 When the environment names a Claude Code session in CLAUDE_CODE_SESSION_ID, every
 subagent of that session under <CLAUDE_CODE projects root>/*/<session>/subagents/ is
@@ -532,7 +532,7 @@ def take_reader(run, meta):
     """This pulse's reader for a run, made at the run's own start when it is new."""
     reader = readers.get(run)
     if reader is None:
-        reader = haring_events.RunReader(when_ts=haring_events.run_started(run, meta))
+        reader = haring_events.RunReader()
         readers[run] = reader
     return reader
 
@@ -585,7 +585,7 @@ def marker_value(path):
 
 
 def end_suffix(run):
-    """How a run that is no longer live ended, in the words haring-wait uses."""
+    """How a run that is no longer live ended."""
     name = os.path.basename(run)
     if landed(run):
         return f"ended, reported: haring-report {name}"

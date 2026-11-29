@@ -514,10 +514,10 @@ schema="$HARING/kinds/$kind/schema.json"
 #
 # stdout is the event stream: --format json writes one event per finished part, and
 # events.jsonl is the record haring owns. --thinking puts the worker's reasoning in it
-# too, which is what haring-wait and haring-pulse show while a worker is quiet. report.json is rebuilt from it by
-# lib/haring_report.py into the shape the readers already read. It is emptied first: an
-# empty report.json is what haring-wait and haring-pulse treat as "not landed yet", and
-# what a killed worker leaves behind.
+# too, which is what haring-pulse shows while a worker is quiet. report.json is rebuilt
+# from it by lib/haring_report.py into the shape the readers already read. It is emptied
+# first: an empty report.json is what haring-pulse treats as "not landed yet", and what
+# a killed worker leaves behind.
 #
 # A final message that is not a report matching the schema is sent back to the same
 # session with what is wrong, at most REPORT_RETRIES times, and the last answer is kept

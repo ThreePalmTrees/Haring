@@ -111,9 +111,9 @@ Do not fake a capability. `workers/README.md` and the core define what happens w
 absent.
 
 No thinking. Do not emit `thinking` or `thinking_tokens` entries. haring still shows the
-tool calls and the worker's speech. `haring-wait` and `haring-pulse` claim a worker is
-thinking only when its stream has carried a thought, so a stream without one gets the
-plain line that nothing new has arrived.
+tool calls and the worker's speech. `haring-pulse` claims a worker is thinking only when
+its stream has carried a thought, so a stream without one gets the plain line that
+nothing new has arrived.
 
 No fork. A continue always passes `--fork` to `start`. A `start` that cannot fork
 resumes the same session instead, and the old run and the continued run share that

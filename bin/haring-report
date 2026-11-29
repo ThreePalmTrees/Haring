@@ -59,8 +59,8 @@ def evidence_calls(run):
     """This run's calls to the tools that can put a fact in its report, in order.
 
     The stream is read whole through the shared reader in lib/haring_events.py, which
-    hands one entry per tool call with its arguments rendered the way haring-wait
-    shows them; the entries kept are the ones labelled with an evidence tool. A stream
+    hands one entry per tool call with its arguments rendered by that reader; the
+    entries kept are the ones labelled with an evidence tool. A stream
     that cannot be read at all is no evidence either way, so this returns None rather
     than an empty list — a run whose stream is missing must not be accused on numbers
     nobody counted.
