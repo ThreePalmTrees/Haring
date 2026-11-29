@@ -31,7 +31,7 @@ default driver for every kind is `codex`, subagents the manager starts with `spa
 (`agent_type: "haring-<kind>"`). The OpenCode worker is the other choice. A codex agent
 with no saved model takes the manager's model; `haring-model --worker codex --kind <kind>
 --model <model>` saves one and reinstalls the agent. Every Codex subagent holds a shell
-and `apply_patch`, so the worker and qa are read only by their agent's instructions,
+and `apply_patch`, so qa is read only by its agent's instructions,
 not by the harness. While a worker runs, the manager follows it with the pulse, steers it with `send_message`, continues it with `followup_task` and stops it with
 `interrupt_agent`. `haring-pulse` adopts the subagent as a run from its rollout file
 under `~/.codex/sessions`; Codex encrypts the manager's task in that file, so the run's
