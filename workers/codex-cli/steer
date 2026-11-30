@@ -1,0 +1,15 @@
+#!/bin/sh
+# steer — say that a codex exec run cannot take a message mid-run.
+#
+#   steer <session> <message>
+#
+# `codex exec` runs one turn and reads its prompt from standard input before the turn
+# starts; there is no server to deliver a later message to. Exits 1 with the reason, as
+# workers/README.md asks of a worker that cannot steer, and 2 when called wrongly.
+[ $# -eq 2 ] || {
+  echo "usage: steer <session> <message>" >&2
+  exit 2
+}
+echo "a codex exec run takes no message after it starts: its prompt is read from standard" >&2
+echo "input once, and the turn has no live delivery. Stop the run and start another." >&2
+exit 1

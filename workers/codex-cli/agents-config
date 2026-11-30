@@ -1,0 +1,46 @@
+#!/bin/sh
+# agents-config — check, install or remove this worker's harness-side files.
+#
+#   agents-config install
+#   agents-config remove
+#   agents-config check <kind>
+#
+# A codex exec turn takes its rules and its schema in the prompt, and its kind's limits
+# as a sandbox flag, so this worker has nothing of its own to install in the harness.
+# install and remove report that and exit 0. check exits 0 when codex is on PATH and the
+# kind's agent file is here, which is where haring-agent reads the kind's model; it exits
+# 1 with the reason otherwise.
+set -e
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+usage() {
+  echo "usage: agents-config install|remove|check <kind>" >&2
+  exit 2
+}
+
+do_install() {
+  echo "  none    workers/codex-cli has no harness-side files to install"
+}
+
+do_remove() {
+  echo "  none    workers/codex-cli has no harness-side files to remove"
+}
+
+do_check() {  # do_check <kind>
+  kind=$1
+  command -v codex >/dev/null 2>&1 || {
+    echo "haring-agent: codex is not on PATH. Install Codex CLI, then run ./install.sh again." >&2
+    exit 1; }
+  [ -f "$HERE/agents/$kind.md" ] || {
+    echo "haring-agent: there is no codex-cli agent file for $kind at $HERE/agents/$kind.md." >&2
+    exit 1; }
+}
+
+[ $# -ge 1 ] || usage
+case "$1" in
+  install) [ $# -eq 1 ] || usage; do_install ;;
+  remove)  [ $# -eq 1 ] || usage; do_remove ;;
+  check)   [ $# -eq 2 ] && [ -n "$2" ] || usage; do_check "$2" ;;
+  *) usage ;;
+esac
