@@ -114,7 +114,7 @@ IFS=$old_ifs
 leftovers "$HOME/.claude/agents"
 leftovers "$HOME/.config/opencode/agents"
 
-rm -f "$HARING/installed-links"
+rm -f "$HARING/installed-links" "$HARING/installed-flavor"
 
 echo
 [ "$failed" = 0 ] || { echo "Some worker links could not be removed." >&2; exit 1; }
