@@ -4,4 +4,5 @@ contrails
 /drivers
 /models
 /installed-links
+/installed-flavor
 __pycache__/

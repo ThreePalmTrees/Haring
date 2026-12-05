@@ -245,6 +245,14 @@ Claude Code as a manager too.
 The closing lines of `install.sh` say so in general terms: editing `SKILL.md` may need a
 fresh session of the manager.
 
+**t. Branch name.** A fork lives on its own branch. Write that branch's name, and
+nothing else, into the `flavor` file at the haring root. In the fork's
+`skills/haring/SKILL.md`, put the same name in the first line the manager runs:
+`haring-root --check <branch>`. Keep the line in `install.sh` that copies `flavor` to
+`installed-flavor`, and keep the `--check` part of `bin/haring-root`. Together they tell
+the user to install again when the skill, the scripts and the install come from
+different branches. Add the fork's row to the "Branches" table in `README.md`.
+
 ## 5. Hard stops
 
 Stop and tell the user this harness cannot be a manager when either is true:
@@ -269,6 +277,10 @@ Use a small scratch project under `/tmp`. Do not test in the user's project.
    `report.json` is a valid report of the kind's schema.
 8. Check that the run folder has `report.json`, that `haring-transcript` reads the run
    in order, and that `haring-stats` shows it.
+
+9. Check the branch check: `haring-root --check <branch>` prints nothing. Then run
+   `git checkout main` in the haring root, run it again, and check that it prints the
+   message to install again from `<branch>`. Check out the fork's branch again after.
 
 If a check fails, fix the files this skill names. Do not hide a failure by changing the
 core in a way `workers/README.md` does not describe.
