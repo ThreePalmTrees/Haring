@@ -21,6 +21,21 @@ worker harness can be added with the `haring-add-worker` skill and `workers/READ
 manager harness with the `haring-add-manager` skill. Other harnesses are not maintained
 here.
 
+## Branches
+
+Each branch is for one manager. `codex` and `copilot` contain everything in `main`, plus
+the changes for their own manager.
+
+| Branch | Manager | Workers (default first) |
+|---|---|---|
+| `main` | Claude Code | OpenCode, or Claude Code subagents |
+| `codex` | Codex CLI | Codex CLI subagents, or OpenCode |
+| `copilot` | GitHub Copilot CLI | Copilot CLI subagents, or OpenCode |
+
+To change branch, check it out and install again:
+`git checkout codex && ./install.sh`. If you check out a branch and do not install
+again, `/haring` stops and shows the command to run.
+
 ## Why Haring
 
 1. Built for long-horizon work (can work autonomously)

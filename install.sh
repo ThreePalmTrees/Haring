@@ -72,6 +72,10 @@ esac
 
 [ "$failed" = 0 ] || { echo "Nothing else to do until the lines marked SKIP are dealt with." >&2; exit 1; }
 
+# Record which branch this install came from. haring-root --check compares it with the
+# branch the folder is on now, so a checkout after install is caught.
+cp "$HARING/flavor" "$HARING/installed-flavor"
+
 echo "Done. Run /haring inside any project."
 echo
 echo "Editing rules, schemas or reference files takes effect on the next worker you"

@@ -3,6 +3,10 @@ name: haring
 description: Run a job by managing a team of workers instead of doing the work yourself. Use when asked to build, fix, investigate or analyse something in a codebase and the work should be delegated. Also use when the user types /haring. Covers planning, the two kinds of delegation, how to review what comes back, and how to hand the job over.
 ---
 
+IMPORTANT: Run `haring-root --check main` first, before anything else. When it prints
+a message, show the client that message exactly as printed and stop: the installed
+Haring does not match this skill.
+
 IMPORTANT: Run `haring-meta` once at the start of a job and read what it prints. In one
 pass it tells you what the project holds, what today's date is, which machine this is,
 and whether the project is in git — several turns of finding each of those out alone.

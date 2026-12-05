@@ -2,7 +2,23 @@
 # haring-root — print the absolute path of the haring repository.
 # The manager skill uses this to find the rule files, because the skill itself is
 # reached through a symlink and cannot see where it really lives.
-[ $# -eq 0 ] || { echo "usage: haring-root" >&2; exit 2; }
+#
+#   haring-root
+#   haring-root --check <branch>
+#
+# --check is the skill's first call. <branch> is the branch the running skill comes
+# from. It compares three things: that branch, the branch named in <root>/flavor (the
+# branch the folder is on now), and <root>/installed-flavor, which install.sh writes
+# (the branch the folder was on at install time). When they all match it prints nothing
+# and exits 0. When one differs it prints one message with the command to install again,
+# and exits 1.
+usage() { echo "usage: haring-root [--check <branch>]" >&2; exit 2; }
+check=""
+case $# in
+  0) ;;
+  2) [ "$1" = "--check" ] && [ -n "$2" ] || usage; check=$2 ;;
+  *) usage ;;
+esac
 self=$0
 while [ -L "$self" ]; do
   link=$(readlink "$self")
@@ -11,4 +27,25 @@ while [ -L "$self" ]; do
     *)  self=$(dirname -- "$self")/$link ;;
   esac
 done
-CDPATH= cd -- "$(dirname -- "$self")/.." && pwd
+root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
+[ -n "$check" ] || { printf '%s\n' "$root"; exit 0; }
+
+now=$(head -n 1 "$root/flavor" 2>/dev/null)
+installed=$(head -n 1 "$root/installed-flavor" 2>/dev/null)
+again() {  # again <branch>
+  echo "Some installed files may be out of date. Install Haring again from the \`$1\` branch:"
+  echo "\`cd $root && git checkout $1 && ./install.sh\`"
+  exit 1
+}
+if [ "$check" != "$now" ]; then
+  echo "haring: this skill is from branch \`$check\`, but the Haring scripts come from \`$root\`, which is on branch \`${now:-unknown}\`."
+  again "$check"
+fi
+if [ -z "$installed" ]; then
+  echo "haring: \`$root\` has no record of which branch Haring was installed from."
+  again "$now"
+fi
+if [ "$installed" != "$now" ]; then
+  echo "haring: Haring was installed from branch \`$installed\`, but \`$root\` is now on branch \`$now\`."
+  again "$now"
+fi
