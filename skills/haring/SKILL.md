@@ -841,7 +841,11 @@ worth, and a second `haring-pulse` refuses while the first lives.
 
 The Monitor tool has exactly one use here, and "Start `haring-pulse` under the Monitor
 tool before you launch the first worker" is it: each line the pulse prints wakes you
-mid-run. In the Copilot route the pulse is the `--once` poll, started as an async `bash`
+mid-run. Start it as exactly `cd <project> && haring-pulse`, never with `2>&1`: stdout
+wakes you, stderr is the client's live view, shown in the panel marked `[stderr]`, and
+`2>&1` would turn every live line into a wake-up. A pass that sends step rows prints them
+under one line, `── update sent to the manager (newest steps) ──`.
+In the Copilot route the pulse is the `--once` poll, started as an async `bash`
 command described as "haring pulse" before the first worker and restarted each time it
 exits; its ended line is how that route learns a run is over and where its report is. A
 watcher aimed at anything else is a second mechanism you invented, and it takes away the

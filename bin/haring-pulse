@@ -305,7 +305,7 @@ top = subprocess.run(["git", "-C", os.path.abspath(project_arg), "rev-parse", "-
 project = top or os.path.abspath(project_arg)
 cadence_file = os.path.join(project, ".haring", CADENCE_FILE)
 live_view = not STREAMS_MERGED and not once and not COPILOT_SESSION
-if STREAMS_MERGED:
+if STREAMS_MERGED and not once and not COPILOT_SESSION:
     output.line("live view off: stderr is the same file as stdout; start the pulse "
                 "without 2>&1 to see each step in the task's output")
 if not CLAUDE_SESSION:
