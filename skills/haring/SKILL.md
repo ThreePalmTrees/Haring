@@ -676,12 +676,16 @@ had asked for the short form.
 **Start `haring-pulse` under the Monitor tool before you launch the first worker.** `haring-agent`
 refuses to start a run while no pulse is watching the project. The
 pulse exists so you can act on a worker that has gone sideways, and that is its first purpose;
-the client seeing progress without opening anything is the second. Each pass prints everything
-each live worker's stream has added since the pass before — its thinking, its speech and
-its tool calls with their arguments, in the order they happened, without the output of the
-calls — and on a run's first pass, everything since the run began. Lines printed within 200
-milliseconds of each other arrive as one notification, so one pass is one wake-up, however
-many lines it holds. Turn what arrives into one short sentence for the client that names what
+the client seeing progress without opening anything is the second. Each pass prints the
+newest of what each live worker's stream has added since the pass before — its thinking,
+its speech and its tool calls with their arguments, in the order they happened, without
+the output of the calls — as much as fits one notification, and on a run's first pass the
+newest since the run began. The end line, a question, a cadence change and a quiet line
+print first; when older steps did not fit, one line says how many characters were left
+out and names `haring-transcript` and the run, and you read `haring-transcript <run>` for
+the rest. Lines printed within 200 milliseconds of each other arrive as one
+notification, so one pass is one wake-up, however many lines it holds. Turn what arrives
+into one short sentence for the client that names what
 the worker is doing. Do not paste the raw stream. The first pass on a worker comes `--first`
 seconds after the pulse finds it, defaulting to 180, long enough that a worker implementing a
 plan you have already written has something worth the wake-up; after that it reports every
@@ -710,7 +714,8 @@ Each line the pulse prints wakes the manager under the Monitor tool. Its `ended`
 how the manager learns a run is over and where its report is: `ended, reported:
 haring-report <run>` when the report landed, and the other endings say the run was
 stopped, stalled, or gone without one, then where to read `PROGRESS.md` before building
-on it.
+on it. The pulse prints on stdout only, so when it exits with a non-zero code, read the
+task's output for its error and its usage.
 
 **A tool call shows up when it finishes, not when it starts.** OpenCode writes each part
 of a worker's turn to the stream once it is complete, so a command that runs for four
