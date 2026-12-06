@@ -75,7 +75,7 @@ QA: Finds anything missed.
 
 2. Navigate inside and run the installer:
 ```
-cd haring-harness && ./install.sh
+cd Haring && ./install.sh
 ```
 > It links the skills into `~/.claude/skills` and `~/.copilot/skills`, and install keeps a record that uninstall reads<br/>
 > Haring scripts into `~/.local/bin`<br/>
