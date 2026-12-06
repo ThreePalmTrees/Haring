@@ -749,7 +749,11 @@ id. Start the pulse with it, keep the session id, and read the new output with
 the pulse's exit. Nothing wakes you when a shell command ends, so keep reading until the
 read in progress returns with the run's `ended` line, and do not end your turn while the
 worker runs. Under a Claude Code manager the pulse runs under the Monitor tool, and each
-line it prints wakes you. Either way the client can open the session and follow the worker
+line it prints wakes you. Start it as exactly `cd <project> && haring-pulse`, never with
+`2>&1`: stdout wakes you, stderr is the client's live view, and `2>&1` would turn every
+live line into a wake-up. The client's panel shows those live lines marked `[stderr]`, and
+a pass that sends step rows prints them under `── update sent to the manager (newest steps) ──`.
+Either way the client can open the session and follow the worker
 as it happens — they may open it and look; they will not watch.
 
 Ending the turn gives none of that. The client sees a message that reads as finished
@@ -853,7 +857,10 @@ worth, and a second `haring-pulse` refuses while the first lives.
 
 The pulse is the one watcher you start for a run. Under a Claude Code manager the Monitor
 tool has exactly one use here: the pulse you start before the first worker, because each
-line it prints wakes you mid-run. Under a Codex manager the pulse is the `exec_command`
+line it prints wakes you mid-run; start it as exactly `cd <project> && haring-pulse`, never
+with `2>&1`, so stdout wakes you and stderr stays the client's live view, marked `[stderr]`
+in the client's panel, with step rows under `── update sent to the manager (newest steps) ──`.
+Under a Codex manager the pulse is the `exec_command`
 session you read with `write_stdin`, and a watch aimed at anything else is the same
 mistake. A second watcher aimed at anything else is a mechanism you invented, and it takes
 away the client's only window. This sits beside "Do not add timers of your own to a run
