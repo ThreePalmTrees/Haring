@@ -79,13 +79,14 @@ def live_rows(tag, start, entries, now):
     A run of the same tool folds onto one row at its second call and at each doubling:
     "x{n} {text}" when every argument in the run was the same, and
     "x{n} {k} different, last: {text}" when they were not. A different tool resets the
-    fold; a thinking or speech block leaves it, as haring-wait's shown did. A block
-    keeps its last LIVE_BLOCK_LINES lines, behind one row counting the lines left out.
+    fold; a thinking, speech or manager block leaves it, as haring-wait's shown did. A
+    block keeps its last LIVE_BLOCK_LINES lines, behind one row counting the lines left
+    out.
     """
     rows = []
     tool, n, doubling, args = None, 0, 2, set()
     for label, text, ts in entries:
-        if label in ("thinking", "says"):
+        if label in ("thinking", "says", "manager"):
             lines = text.splitlines()
             if len(lines) > LIVE_BLOCK_LINES:
                 rows.append(_row(tag, start, label,
