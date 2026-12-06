@@ -246,22 +246,31 @@ class RunReader:
         self.when = time.time()
 
     def read(self, path):
-        """Every entry the stream has added since the last read, oldest first."""
+        """Every entry the stream has added since the last read, oldest first.
+
+        Only whole lines are consumed: a line whose newline has not been written yet
+        stays in the file, and the next read takes it from its start, so a read made
+        while a worker is writing loses nothing.
+        """
         if self.worker is None:
             self.worker = worker_events(os.path.dirname(path))
         out = []
-        with open(path) as f:
+        with open(path, "rb") as f:
             f.seek(self.pos)
-            for line in f:
-                try:
-                    d = json.loads(line)
-                except ValueError:
-                    continue
-                for e in self.worker.entries(d, self.seen):
-                    entry = self.entry(e)
-                    if entry is not None:
-                        out.append(entry)
-            self.pos = f.tell()
+            data = f.read()
+        end = data.rfind(b"\n")
+        if end < 0:
+            return out
+        self.pos += end + 1
+        for line in data[:end].split(b"\n"):
+            try:
+                d = json.loads(line.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            for e in self.worker.entries(d, self.seen):
+                entry = self.entry(e)
+                if entry is not None:
+                    out.append(entry)
         return out
 
     def entry(self, e):
