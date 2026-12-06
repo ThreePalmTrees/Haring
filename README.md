@@ -238,7 +238,7 @@ It removes that worker's agent links and leaves every other link in place.
 | `bin/` | `haring-agent` | start a worker, or continue one |
 | | `haring-agent-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, and `--project` writes the project's choice |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
-| | `haring-pulse` | the workers' stream since the last pass and how each run ended, fast then at a pace you can retune |
+| | `haring-pulse` | each live worker's newest steps that fit one notification, the end line first, and how each run ended; older steps name `haring-transcript` and the run, and the pace is retunable |
 | | `haring-kill` | stop a running worker on purpose |
 | | `haring-say` | say a word to a running worker |
 | | `haring-ask` | a worker's question to its manager, asked at once and answered at the worker's next turn |

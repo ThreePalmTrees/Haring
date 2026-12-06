@@ -704,10 +704,10 @@ even under the lift.
 
 ```
 haring-pulse [dir] [--first S] [--every S]
-                                each live worker's stream since the last
-                                pass, then how each run ended, in one
-                                wake-up, opening fast then settling at a
-                                pace you can retune mid-run
+                                each live worker's newest steps that fit,
+                                the end line first, then how each run
+                                ended, in one wake-up, opening fast then
+                                settling at a pace you can retune mid-run
 haring-report <run-folder>      the run's Read, Glob, Grep and Bash calls
                                 above the report, then the report
                                 compacted, and a warning when that list is
@@ -762,11 +762,14 @@ waits up to two minutes for a first worker. `haring-agent` refuses to start a ru
 no pulse is watching the project, so start the pulse first and restart it promptly each
 time it ends. The pulse exists so you can act on a worker that has gone sideways, and
 that is its first purpose; the client seeing progress without opening anything is the
-second. Each pass prints everything each live worker's stream has added since the pass
-before — its thinking, its speech and its tool calls with their arguments, in the order
-they happened, without the output of the calls — and on a run's first pass, everything
-since the run began. One read with `write_stdin` shows everything since the last read,
-however many lines it holds. Turn what arrives into one short sentence for the client
+second. Each pass prints the newest of what each live worker's stream has added since the
+pass before — its thinking, its speech and its tool calls with their arguments, in the
+order they happened, without the output of the calls — as much as fits one notification,
+and on a run's first pass the newest since the run began. The end line, a question, a
+cadence change and a quiet line print first; when older steps did not fit, one line says
+how many characters were left out and names `haring-transcript` and the run, and you read
+`haring-transcript <run>` for the rest. One read with `write_stdin` shows everything
+since the last read, however many lines it holds. Turn what arrives into one short sentence for the client
 that names what the worker is doing. Do not paste the raw stream. The first pass on a
 worker comes `--first` seconds after the pulse finds it, defaulting to 180, long enough
 that a worker implementing a plan you have already written has something worth the read;
@@ -801,7 +804,8 @@ under a Codex manager it is in the next `write_stdin` read. Its `ended` line is 
 manager learns a run is over and where its report is: `ended, reported:
 haring-report <run>` when the report landed, and the other endings say the run was
 stopped, stalled, or gone without one, then where to read `PROGRESS.md` before building
-on it.
+on it. When the pulse exits with a non-zero code, read its output for the error and the
+usage.
 
 **A tool call shows up when it finishes, not when it starts.** OpenCode writes each part
 of a worker's turn to the stream once it is complete, so a command that runs for four
