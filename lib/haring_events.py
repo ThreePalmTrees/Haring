@@ -1,7 +1,8 @@
 """Turn a run's events.jsonl into the entries haring's readers show.
 
 A run's event stream is the one record haring owns, and more than one command reads
-it: haring-pulse shows the whole stream live, and anything that wants a single detail
+it: haring-pulse sends its newest steps to the manager and shows the stream live on
+stderr, and anything that wants a single detail
 out of a run reads the same file. This module holds what they share — how one tool
 call's arguments become a line of text, the clock a step is timed by, and how the
 stream becomes labelled entries: one per tool call, one per thinking or speech block

@@ -24,8 +24,19 @@ interval again. Each adoption, limit, clearing and refusal is printed on stdout 
 line starting `cadence`, once each when it happens, so a reader of this stream never
 has to guess why the pace moved or failed to.
 
-Everything this command prints is on stdout, because stdout carries everything the
-manager reads: the monitor under which it runs shows that stream and nothing else.
+Everything that wakes the manager is on stdout: an end line, a question, a cadence
+change, a quiet line, and at a pass the newest steps that fit one notification. Stderr
+carries the client's live view, which the monitor shows and never notifies: each step
+within about a second of it landing, a run of the same tool folded the way haring-wait
+folded it, a thinking or speech block cut to its last few lines, and a "waiting" line
+once a minute while a live run has not moved. The live view is on only when stderr is
+not the same file as stdout. Started as `cd <project> && haring-pulse`, the client sees
+the live lines; under 2>&1 the two are one stream, every live line would wake the
+manager, and the pulse says so once and shows none. A pass that prints step rows carries
+one header line before them, "── update sent to the manager (newest steps) ──", counted
+inside the notification, so the client can tell the steps it has already watched from
+the update that woke the manager. stdout still prints exactly the moments it printed
+before.
 
 While it lives, this process's own pid is written to <project>/.haring/pulse and the file
 is touched on every one-second look and every pass, so it stays fresh while the pulse is
@@ -77,8 +88,10 @@ stream stamps only finished parts: a timestamp says when a part ended, not that 
 worker is still going, so the file's own age is what the line reads. The elapsed
 times in the line grow, so no two of these lines are the same — which is the point,
 because a worker deep in a long thought
-must not read as one that has died. If the file has gone unwritten for longer
-than SILENT_AFTER seconds, the line changes its words instead: the stream has been
+must not read as one that has died. The same words go to the client's live view behind
+the run's head and `waiting`, once a minute while the run has not moved.
+If the file has gone unwritten for longer
+than three minutes, the line changes its words instead: the stream has been
 silent that long. It does not say the worker died: a thought is written only when it
 ends, so a worker in one long thought writes nothing until then. The watchdog in
 haring-agent stops a run after fifteen minutes of real silence. A run with nothing new for less than QUIET_AFTER is silent on that pass, which is
@@ -126,14 +139,6 @@ USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
-# A first guess from two live observations, nothing firmer: a run whose events.jsonl
-# has not been written for this long has stopped generating rather than thinking — a
-# worker generating a thought writes to the file as it goes — though a worker running a
-# long command also generates nothing while it waits, and one verification command
-# alone ran 120 seconds tonight. The run's own stall guard in bin/haring-agent stops
-# it after 900 seconds of silence, so this line exists to give the manager about
-# twelve minutes of warning before the run stops itself.
-SILENT_AFTER = 180
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
 CEILING = 300        # five minutes is the longest gap the manager may ever choose
 FIRST_CEILING = 300  # an opening look is held to the same floor and ceiling
@@ -152,6 +157,18 @@ KINDS = ("worker", "qa")
 # that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
 import haring_events, haring_live, haring_view
+
+# The live view is stderr, which the Monitor shows in the task's output but never
+# notifies. When stderr is the same file as stdout — a pulse started with 2>&1, or read
+# through one pty — every live line would become a wake-up, so the view is off and the
+# client is told once.
+live_view = not os.path.sameopenfile(1, 2)
+UPDATE_HEADER = "── update sent to the manager (newest steps) ──"
+
+
+def live_line(text):
+    """Write one live-view line to stderr, which the monitor shows and never notifies."""
+    print(text, file=sys.stderr, flush=True)
 
 
 class Output:
@@ -176,19 +193,23 @@ class Output:
 
     def flush(self):
         """Print this moment's output, fitted to one notification, and empty it."""
-        for text in haring_view.fit(self.lines, self.runs):
+        header = UPDATE_HEADER if live_view else ""
+        for text in haring_view.fit(self.lines, self.runs, header=header):
             print(text, flush=True)
         self.lines, self.runs = [], []
 
 
 output = Output()
+if not live_view:
+    output.line("live view off: stderr is the same file as stdout; start the pulse "
+                "without 2>&1 to see each step in the task's output")
 
 
 def die(message, code):
     """Say why this pulse cannot go on, on stdout, and exit.
 
-    stdout carries everything the manager reads, so an error and the usage are printed
-    here rather than on stderr, where the monitor would not show them.
+    stdout is what wakes the manager, so an error and the usage are printed here; stderr
+    carries the client's live view, which the monitor shows and never notifies.
     """
     print(message, flush=True)
     if code == 2:
@@ -252,8 +273,7 @@ if not CLAUDE_SESSION:
 
 
 def elapsed(since):
-    s = int(time.time() - since)
-    return f"{s // 60}m{s % 60:02d}s"
+    return haring_view.fmt_elapsed(time.time() - since)
 
 
 # Whether a pulse pid file names a pulse that is watching: the file was written less than
@@ -551,28 +571,70 @@ def live_runs(live):
     return live
 
 
-# One reader per run, kept for the life of this pulse: the reader remembers where it
-# stopped in the run's stream, so each pass reads only what arrived since the pass
-# before. The first pass on a run reads its stream from where the run began: the start
-# its meta records, or the meta file's own time when it records none.
-readers = {}
+# One feed per run, kept for the life of this pulse: it remembers where the reader
+# stopped in the run's stream, holds the entries not yet sent to the manager, and writes
+# each new step to the client's live view before the pass that carries it. The first look
+# reads the stream from where the run began: the start its meta records, or the meta
+# file's own time when it records none.
+feeds = {}
 
 
-def take_reader(run, meta):
-    """This pulse's reader for a run, made at the run's own start when it is new."""
-    reader = readers.get(run)
-    if reader is None:
-        reader = haring_events.RunReader()
-        readers[run] = reader
-    return reader
+class Feed:
+    """One live run's reader and the entries it has not yet sent to the manager.
+
+    The one-second look drains the stream so the client's live view keeps up, and the
+    entries wait here until the pass takes them; a step therefore reaches stdout only
+    after it has reached stderr.
+    """
+
+    def __init__(self, run, meta):
+        self.run = run
+        self.meta = meta
+        self.events = os.path.join(run, "events.jsonl")
+        self.reader = haring_events.RunReader()
+        self.pending = []
+        self.start = haring_events.run_started(run, meta)
+        self.tag = haring_view.run_tag(os.path.basename(run))
+        self.waited_at = 0.0
+
+    def drain(self):
+        """Read the entries added since the last look, show them live, and hold them."""
+        lines = self.reader.read(self.events) if os.path.exists(self.events) else []
+        if lines and live_view:
+            for row in haring_view.live_rows(self.tag, self.start, lines, time.time()):
+                live_line(row)
+        self.pending.extend(lines)
+
+    def take(self):
+        """The entries held since the last take, and an empty hold."""
+        lines, self.pending = self.pending, []
+        return lines
+
+    def waiting(self, meta_path):
+        """Say on stderr that a live run has not moved, once per QUIET_AFTER seconds."""
+        if not live_view:
+            return
+        now = time.time()
+        if now - self.reader.when < QUIET_AFTER or now - self.waited_at < QUIET_AFTER:
+            return
+        try:
+            written = (os.path.getmtime(self.events) if os.path.exists(self.events)
+                       else os.path.getmtime(meta_path))
+        except OSError:
+            return
+        self.waited_at = now
+        text = haring_view.quiet_text(now - self.reader.when, now - written,
+                                      self.reader.has_thought, self.reader.thinking_tokens)
+        live_line(f"{head(self.run, self.meta)} waiting {text}")
 
 
-def read_stream(run, meta):
-    """The run's reader, its events path and the entries added since the last print."""
-    reader = take_reader(run, meta)
-    events = os.path.join(run, "events.jsonl")
-    lines = reader.read(events) if os.path.exists(events) else []
-    return reader, events, lines
+def take_feed(run, meta):
+    """This pulse's feed for a run, made at its first look."""
+    feed = feeds.get(run)
+    if feed is None:
+        feed = Feed(run, meta)
+        feeds[run] = feed
+    return feed
 
 
 def head(run, meta):
@@ -633,8 +695,9 @@ def report_ended(runs):
     for run, meta, _ in runs:
         if run not in taken or run in reported_ended:
             continue
-        _, _, lines = read_stream(run, meta)
-        output.rows(*stream_rows(run, meta, lines))
+        feed = take_feed(run, meta)
+        feed.drain()
+        output.rows(*stream_rows(run, meta, feed.take()))
         output.line(f"{head(run, meta)} {end_suffix(run)}")
         reported_ended.add(run)
         said = True
@@ -836,33 +899,27 @@ try:
             # The exit checks against the live set below follow from that: this ends
             # when nothing it would have taken on is left.
             for run, meta, meta_path in runs:
-                reader, events, lines = read_stream(run, meta)
+                feed = take_feed(run, meta)
+                feed.drain()
+                lines = feed.take()
                 tag, name, rows = stream_rows(run, meta, lines)
                 output.rows(tag, name, rows)
                 if rows:
                     reported = True
                 prefix = head(run, meta)
-                if not lines and time.time() - reader.when >= QUIET_AFTER:
+                if not lines and time.time() - feed.reader.when >= QUIET_AFTER:
                     # Nothing new is not the same as nothing to say: a worker deep in a
                     # long thought looks, from here, like a dead one, and this is what
-                    # keeps the two apart. The elapsed times in each line grow, so each
+                    # keeps the two apart. The elapsed times in the line grow, so each
                     # pass's line is new under the rule every line here answers to. The
                     # age of the file comes from its modification time, because a stamp
                     # says when a part finished, not that the worker is still going.
-                    written = (os.path.getmtime(events) if os.path.exists(events)
+                    written = (os.path.getmtime(feed.events)
+                               if os.path.exists(feed.events)
                                else os.path.getmtime(meta_path))
-                    if time.time() - written >= SILENT_AFTER:
-                        output.line(f"{prefix} silent for {elapsed(written)}: nothing "
-                                    f"written to events.jsonl; a thought shows only when "
-                                    f"it ends, so the worker may still be thinking")
-                    elif reader.has_thought:
-                        output.line(f"{prefix} thinking, no step for "
-                                    f"{elapsed(reader.when)}, "
-                                    f"{reader.thinking_tokens:,} thinking tokens, "
-                                    f"events.jsonl written {elapsed(written)} ago")
-                    else:
-                        output.line(f"{prefix} no action for {elapsed(reader.when)}, "
-                                    f"events.jsonl written {elapsed(written)} ago")
+                    output.line(f"{prefix} " + haring_view.quiet_text(
+                        time.time() - feed.reader.when, time.time() - written,
+                        feed.reader.has_thought, feed.reader.thinking_tokens))
                     reported = True
             # The pass above took a moment to gather; anything asked while it did is
             # caught here rather than held until the next look a whole gap later.
@@ -898,6 +955,10 @@ try:
             report_ended(ended + reported_runs)
             now_live = live_runs(live)
             taken.update(run for run, _, _ in now_live)
+            for run, meta, meta_path in now_live:
+                feed = take_feed(run, meta)
+                feed.drain()
+                feed.waiting(meta_path)
             if surface_asks(now_live):
                 reported = True
             output.flush()

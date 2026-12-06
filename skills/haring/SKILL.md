@@ -674,8 +674,14 @@ was typed with the whole run folder where the bare run name would have done; the
 had asked for the short form.
 
 **Start `haring-pulse` under the Monitor tool before you launch the first worker.** `haring-agent`
-refuses to start a run while no pulse is watching the project. The
-pulse exists so you can act on a worker that has gone sideways, and that is its first purpose;
+refuses to start a run while no pulse is watching the project. Run it as exactly
+`cd <project> && haring-pulse`, never with `2>&1`: stdout wakes you, stderr is the
+client's live view, and `2>&1` would turn every live line into a wake-up. The client's
+panel shows those live lines marked `[stderr]` — each step within about a second, a run of
+the same tool folded, a long block cut to its last few lines, and a `waiting` line once a
+minute while a run has not moved — and you are woken only by stdout. A pass that sends
+step rows prints them under one line, `── update sent to the manager (newest steps) ──`.
+The pulse exists so you can act on a worker that has gone sideways, and that is its first purpose;
 the client seeing progress without opening anything is the second. Each pass prints the
 newest of what each live worker's stream has added since the pass before — its thinking,
 its speech and its tool calls with their arguments, in the order they happened, without
