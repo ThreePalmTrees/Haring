@@ -692,13 +692,13 @@ even under the lift.
 
 ```
 haring-pulse [dir] [--first S] [--every S] [--once]
-                                each live worker's stream since the last
-                                pass, then how each run ended, in one
-                                wake-up, opening fast then settling at a
-                                pace you can retune mid-run; --once polls
-                                once, prints only new output and the
-                                ended line once, for a manager that
-                                restarts it
+                                the newest of each live worker's steps
+                                since the last pass that fit one wake-up,
+                                then how each run ended, opening fast
+                                then settling at a pace you can retune
+                                mid-run; --once polls once, prints only
+                                new output and the ended line once, for
+                                a manager that restarts it
 haring-report <run-folder>      the run's Read, Glob, Grep and Bash calls
                                 above the report, then the report
                                 compacted, and a warning when that list is
@@ -749,13 +749,16 @@ before you start the first worker.** It waits up to two minutes for a first work
 `haring-agent` refuses to start a run while no pulse is watching the project, so start
 the poll first and restart it promptly each time it exits. The pulse exists so you can act
 on a worker that has gone sideways, and that is its first purpose; the client seeing
-progress without opening anything is the second. Each pass prints everything each live
-worker's stream has added since the pass before — its thinking, its speech and its tool
-calls with their arguments, in the order they happened, without the output of the calls —
-and on a run's first pass, everything since the run began. One read with `read_bash`
-shows everything since the last read, however many lines it holds. Turn what arrives into
-one short sentence for the client that names what the worker is doing. Do not paste the
-raw stream. The first pass on a worker comes `--first` seconds after the pulse finds it,
+progress without opening anything is the second. Each pass prints the newest of what
+each live worker's stream has added since the pass before — its thinking, its speech and
+its tool calls with their arguments, in the order they happened, without the output of
+the calls — as much as fits one read, and on a run's first pass the newest since the run
+began. The end line, a question, a cadence change and a quiet line print first, whole;
+when older steps did not fit, one line says how many characters were left out and names
+`haring-transcript` and the run, and you read `haring-transcript <run>` for the rest. One
+read with `read_bash` shows everything since the last read, however many lines it holds.
+Turn what arrives into one short sentence for the client that names what the worker is
+doing. Do not paste the raw stream. The first pass on a worker comes `--first` seconds after the pulse finds it,
 defaulting to 180, long enough that a worker implementing a plan you have already written
 has something worth the read; after that it reports every `--every` seconds, defaulting
 to 300. Both numbers and the file are held between 60 and 300 seconds: a value outside is
@@ -781,16 +784,18 @@ never appears.
 
 Each time the `--once` pulse exits, Copilot wakes you. Read its output with `read_bash`,
 tell the client one short sentence naming what the worker is doing, and start
-`haring-pulse --once` again while the run is live. A restarted poll starts at `pulse.pos`,
-so it prints only what is new. This is how you see a worker mid-run, at the pulse's pace,
+`haring-pulse --once` again while the run is live. A restarted poll starts at the
+position saved in `pulse.pos`, which is what the last poll printed, so it prints only
+what is new. This is how you see a worker mid-run, at the pulse's pace,
 for this route and every command-line route. The run still stops itself after fifteen
 minutes of silence.
 
-Each line the pulse prints wakes the manager under the Monitor tool. Its `ended` line is
-how the manager learns a run is over and where its report is: `ended, reported:
-haring-report <run>` when the report landed, and the other endings say the run was
-stopped, stalled, or gone without one, then where to read `PROGRESS.md` before building
-on it.
+Each line the pulse prints reaches the manager through the async command's output: its
+`ended` line is how the manager learns a run is over and where its report is: `ended,
+reported: haring-report <run>` when the report landed, and the other endings say the run
+was stopped, stalled, or gone without one, then where to read `PROGRESS.md` before
+building on it. The pulse prints on stdout, so when it exits with a non-zero code, read
+its output for its error and its usage.
 
 **A long command shows nothing new until it ends.** Copilot writes a tool call when it
 starts and its result when it finishes, and OpenCode writes each part of a worker's turn
