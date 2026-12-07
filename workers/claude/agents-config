@@ -9,13 +9,14 @@
 # agent after the `name:` in its frontmatter, and finds it through the file it is linked
 # as, so each one is installed as ~/.claude/agents/haring-<kind>.md. When
 # <haring-root>/models has a line for `claude <kind>`, that file is a generated copy of
-# the source whose first `model:` line names that model, ending with a blank line and a
-# marker naming its source; otherwise it is a link to the source, so a copy carrying the
-# marker becomes a link again when the line goes. Blank lines and lines whose first word
-# starts with # in the models file are ignored, and the last line for a worker and kind
-# wins. A plain file without the marker is a SKIP. The link rules and messages are the
-# ones install.sh uses for every link, and copy installs use the same words: same, new,
-# updated, and SKIP when a plain file is in the way.
+# the source whose first `model:` line names that model and, when the models line saves
+# an effort as its fourth word, whose next line is `effort: <level>`. The copy ends with
+# a blank line and a marker naming its source; otherwise the installed file is a link to
+# the source, so a copy carrying the marker becomes a link again when the line goes.
+# Blank lines and lines whose first word starts with # in the models file are ignored, and
+# the last line for a worker and kind wins. A plain file without the marker is a SKIP. The
+# link rules and messages are the ones install.sh uses for every link, and copy installs
+# use the same words: same, new, updated, and SKIP when a plain file is in the way.
 #
 # remove deletes links that point into this directory's agents/, and regular files whose
 # marker points there, so a plain file and a link to somewhere else are left alone. check
@@ -41,6 +42,7 @@ marker_source() {  # marker_source <file>
 
 model_of() {  # model_of <kind>
   model_of_value=""
+  model_of_effort=""
   [ -f "$HARING/models" ] || return 0
   while read -r model_worker model_kind model_name model_rest || [ -n "$model_worker" ]; do
     case "$model_worker" in
@@ -49,27 +51,28 @@ model_of() {  # model_of <kind>
     [ "$model_worker" = claude ] && [ "$model_kind" = "$1" ] || continue
     [ -n "$model_name" ] || continue
     model_of_value=$model_name
+    model_of_effort=${model_rest%% *}
   done < "$HARING/models"
 }
 
-render() {  # render <source> <destination> <model>
-  r_src=$1; r_dest=$2; r_model=$3
-  awk -v model="$r_model" '
-    !done && /^model:/ { print "model: " model; done = 1; next }
+render() {  # render <source> <destination> <model> <effort>
+  r_src=$1; r_dest=$2; r_model=$3; r_effort=$4
+  awk -v model="$r_model" -v effort="$r_effort" '
+    !done && /^model:/ { print "model: " model; if (effort != "") print "effort: " effort; done = 1; next }
     { print }
   ' "$r_src" > "$r_dest"
   printf '\n<!-- haring source: %s -->\n' "$r_src" >> "$r_dest"
 }
 
-install_copy() {  # install_copy <source> <destination> <model>
-  i_src=$1; i_dest=$2; i_model=$3
+install_copy() {  # install_copy <source> <destination> <model> <effort>
+  i_src=$1; i_dest=$2; i_model=$3; i_effort=$4
   if [ -L "$i_dest" ]; then rm -f "$i_dest"; fi
   if [ -e "$i_dest" ] && { [ ! -f "$i_dest" ] || [ "$(marker_source "$i_dest")" != "$i_src" ]; }; then
     printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$i_dest" >&2
     failed=1; return
   fi
   tmp=$(mktemp "${TMPDIR:-/tmp}/haring-claude-agent.XXXXXX")
-  render "$i_src" "$tmp" "$i_model"
+  render "$i_src" "$tmp" "$i_model" "$i_effort"
   if [ -f "$i_dest" ] && cmp -s "$tmp" "$i_dest"; then
     printf '  same    %s\n' "$i_dest"
   else
@@ -104,7 +107,7 @@ do_install() {
     dest=$AGENTS/haring-$kind.md
     model_of "$kind"
     if [ -n "$model_of_value" ]; then
-      install_copy "$f" "$dest" "$model_of_value"
+      install_copy "$f" "$dest" "$model_of_value" "$model_of_effort"
     else
       if [ -f "$dest" ] && [ ! -L "$dest" ] && [ "$(marker_source "$dest")" = "$f" ]; then
         rm -f "$dest"
