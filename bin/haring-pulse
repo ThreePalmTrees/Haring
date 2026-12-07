@@ -144,7 +144,9 @@ and as a plain pulse does when no worker it would take on is live. It writes to
 poll drained but did not print are read again by the next poll. A run folder holding a
 pulse.pos is a run an earlier poll took on, so it is followed to its ended line even when
 it ended before this poll began; the poll that prints that line writes <run>/pulse.ended,
-and a later poll reading the marker does not print that ending again. Without --once
+and a later poll reading the marker does not print that ending again. It writes
+<run>/ask.pos the ask.jsonl position it printed to, so each question is printed by one
+poll and not again by the next. Without --once
 nothing about cadence, output or exit changes.
 
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no
@@ -807,6 +809,7 @@ feeds = {}
 
 POLL_POS = "pulse.pos"      # <run>/pulse.pos, the poll's printed position
 POLL_ENDED = "pulse.ended"  # <run>/pulse.ended, the poll's printed ending
+POLL_ASKS = "ask.pos"       # <run>/ask.pos, the poll's ask.jsonl position
 
 
 def new_reader(run):
@@ -823,13 +826,23 @@ def new_reader(run):
     return reader
 
 
+def saved_ask_pos(run):
+    """Under --once, the ask.jsonl position an earlier poll left in this run."""
+    try:
+        with open(os.path.join(run, POLL_ASKS)) as f:
+            return max(int(f.read().strip()), 0)
+    except (OSError, ValueError):
+        return 0
+
+
 def save_positions():
     """Under --once, leave the position each run's printed steps reached.
 
     A poll drains each feed on every one-second look and prints only at a pass, so the
     reader's position can be past entries the poll never printed. The position saved is
     the one the last take printed; a poll that exits with entries still held leaves them
-    for the next poll.
+    for the next poll. The ask position is kept the same way, so a question printed by one
+    poll is not printed by the next.
     """
     if not once:
         return
@@ -837,6 +850,12 @@ def save_positions():
         try:
             with open(os.path.join(run, POLL_POS), "w") as f:
                 f.write(f"{feed.printed_pos}\n")
+        except OSError:
+            pass
+    for run, pos in ask_pos.items():
+        try:
+            with open(os.path.join(run, POLL_ASKS), "w") as f:
+                f.write(f"{pos}\n")
         except OSError:
             pass
 
@@ -1003,7 +1022,8 @@ def report_ended(runs):
 # How far into each live run's ask.jsonl this pulse has read. A question is surfaced
 # from the one-second looking between passes, not held for the next one, and the offset
 # is what keeps a question that lands while a pass is being printed from being printed
-# twice: it is consumed once, wherever the look that catches it falls.
+# twice: it is consumed once, wherever the look that catches it falls. Under --once the
+# offset starts at the one the poll before saved, so each question is printed once.
 ask_pos = {}
 
 
@@ -1016,9 +1036,11 @@ def surface_asks(runs):
     """
     said = False
     for run, meta, meta_path in runs:
+        if run not in ask_pos:
+            ask_pos[run] = saved_ask_pos(run) if once else 0
         try:
             with open(os.path.join(run, "ask.jsonl"), "rb") as f:
-                f.seek(ask_pos.get(run, 0))
+                f.seek(ask_pos[run])
                 fresh = f.read()
         except OSError:
             continue
@@ -1026,7 +1048,7 @@ def surface_asks(runs):
             fresh = fresh[:fresh.rfind(b"\n") + 1]
         if not fresh:
             continue
-        ask_pos[run] = ask_pos.get(run, 0) + len(fresh)
+        ask_pos[run] += len(fresh)
         prefix = head(run, meta)
         rest = f"rest in {os.path.basename(run)}/ask.jsonl"
         for line in fresh.decode(errors="replace").splitlines():
