@@ -10,9 +10,9 @@
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn. A
 # fresh run settles <name> for its kind from <project>/.haring/drivers, then
-# <haring-root>/drivers, then the kind's default: codex under a Codex session, else
-# qa is claude and every other kind is opencode. A continue keeps the worker recorded
-# in the run it continues.
+# <haring-root>/drivers, then the kind's default: codex under a Codex session,
+# copilot-cli under a Copilot session, else qa is claude and every other kind is
+# opencode. A continue keeps the worker recorded in the run it continues.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models,
 # <worker> <kind> <model>, else the model: line of the worker's agent file for the
 # kind, workers/<worker>/agents/<kind>.md. A missing model in both stops the launch
@@ -175,11 +175,12 @@ done
 project=$(git -C "$workdir" rev-parse --show-toplevel 2>/dev/null || echo "$workdir")
 
 # The driver a fresh run uses settles from the project's own drivers file, then
-# haring's, then the kind's default: codex under a Codex session, else qa is claude
-# and every other kind is opencode. A continue keeps the worker recorded in the run
-# it continues. A file that is missing, empty, or holds no line for the kind is passed
-# over. A drivers file holds one <kind> <driver> per line; blank lines and lines whose
-# first word starts with # are ignored, and the last line for the kind wins.
+# haring's, then the kind's default: codex under a Codex session, copilot-cli under a
+# Copilot session, else qa is claude and every other kind is opencode. A continue keeps
+# the worker recorded in the run it continues. A file that is missing, empty, or holds
+# no line for the kind is passed over. A drivers file holds one <kind> <driver> per line;
+# blank lines and lines whose first word starts with # are ignored, and the last line
+# for the kind wins.
 if [ -z "$resume_id" ]; then
   worker_default=$(default_driver "$kind")
   worker=""
@@ -227,10 +228,10 @@ if [ ! -d "$HARING/workers/$worker" ]; then
   exit 2
 fi
 
-# A worker folder with no start program cannot be launched from here. Claude Code and
-# Codex CLI subagents are such workers: the manager starts them with the Agent tool or
-# spawn_agent, and haring only reads the transcript the subagent writes. Refused before
-# the run folder or anything else is created.
+# A worker folder with no start program cannot be launched from here. Claude Code,
+# Codex CLI and Copilot CLI subagents are such workers: the manager starts them with the
+# Agent tool, spawn_agent or the task tool, and haring only reads the transcript the
+# subagent writes. Refused before the run folder or anything else is created.
 if [ ! -x "$HARING/workers/$worker/start" ]; then
   echo "haring-agent: the $worker worker has no start program: $HARING/workers/$worker/start" >&2
   if [ "$worker" = codex ]; then
@@ -239,6 +240,8 @@ if [ ! -x "$HARING/workers/$worker/start" ]; then
     else
       echo "  This worker is started by the manager with spawn_agent." >&2
     fi
+  elif [ "$worker" = copilot-cli ]; then
+    echo "  Start it with the task tool (agent_type haring-$kind)." >&2
   elif [ "$kind" = qa ]; then
     echo "  Start it with the Agent tool (subagent_type haring-qa)." >&2
   else

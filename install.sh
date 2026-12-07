@@ -32,7 +32,7 @@ echo "haring: $HARING"
 echo
 echo "skill:"
 # A fork adds its manager's skills folder to this list.
-for dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+for dir in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.copilot/skills"; do
   printf '  %s\n' "$dir"
   mkdir -p "$dir"
   for d in "$HARING"/skills/*/; do
@@ -79,6 +79,6 @@ cp "$HARING/flavor" "$HARING/installed-flavor"
 echo "Done. Run /haring inside any project."
 echo
 echo "Editing rules, schemas or reference files takes effect on the next worker you"
-echo "start, except the codex copies: run ./install.sh after editing kinds/."
+echo "start, except the codex and copilot-cli copies: run ./install.sh after editing kinds/."
 echo "Editing SKILL.md may need a fresh session of your manager, because the"
 echo "skill list is read when a session begins."

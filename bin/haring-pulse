@@ -2,7 +2,7 @@
 """haring-pulse — each live worker's stream since the last pass, then how each run it
 took on ended, opening fast and then at a pace the manager can retune while it runs.
 
-    haring-pulse [project-dir] [--every SECONDS] [--first SECONDS]
+    haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once]
 
 project-dir defaults to the current directory, resolved to its git top level the same
 way haring-agent resolves a workdir. --every is the gap between passes once something
@@ -30,16 +30,17 @@ carries the client's live view, which the monitor shows and never notifies: each
 within about a second of it landing, a run of the same tool folded the way haring-wait
 folded it, a thinking or speech block cut to its last few lines, and a "waiting" line
 once a minute while a live run has not moved. The live view is on only when stderr is
-not the same file as stdout and this pulse is not under a Codex session. Started as
-`cd <project> && haring-pulse`, the client sees the live lines; under 2>&1 the two are
-one stream, every live line would wake the manager, and the pulse says so once and shows
-none. Under a Codex session the manager and the client read one exec_command session
-that carries stdout and stderr alike, so the live view is off there without a line
-saying so: the manager could not act on it. When the live view is on, a pass that prints
-step rows carries one header line before them, counted inside the notification, so the
-client can tell the steps it has already watched from the update that woke the manager:
-"── update sent to the manager (newest steps) ──". stdout still prints exactly the
-moments it printed before.
+not the same file as stdout, the pulse is not a --once poll, and it does not belong to a
+Codex or Copilot session. A --once poll is read through one command's output, so a live
+view would wake the manager on every step; a Codex manager reads one exec_command session
+carrying both streams, and a Copilot manager has no panel beside that output, so neither
+has anywhere to show it. Started as `cd <project> && haring-pulse` by a Claude Code
+manager, the client sees the live lines; under 2>&1 the two are one stream, every live
+line would wake the manager, and the pulse says so once and shows none. When the live view
+is on, a pass that prints step rows carries one header line before them, "── update sent
+to the manager (newest steps) ──", counted inside the notification, so the client can tell
+the steps it has already watched from the update that woke the manager. stdout still
+prints exactly the moments it printed before.
 
 While it lives, this process's own pid is written to <project>/.haring/pulse and the file
 is touched on every one-second look and every pass, so it stays fresh while the pulse is
@@ -131,9 +132,35 @@ prompt.md says Codex keeps the manager's task encrypted in its session log. The 
 root is ~/.codex/sessions unless HARING_CODEX_SESSIONS names another folder.
 CODEX_HOME/sessions takes the place of ~/.codex/sessions when CODEX_HOME is set.
 
-Without either session id this adopts nothing and says so once. An adopted subagent
-still going is reported like any run; one that has ended is finished with a copy of its
-transcript, a report from lib/haring_report.py and stats.txt.
+Without any of the three session ids this adopts nothing and says so once. An adopted
+Claude Code or Codex subagent still going is reported like any run; one that has ended is
+finished with a copy of its transcript, a report from lib/haring_report.py and stats.txt.
+A Copilot run owns its events.jsonl, so it is finished without a copy.
+
+When the environment names a Copilot CLI session in COPILOT_AGENT_SESSION_ID, every
+subagent of that session is adopted the same way, beside the Claude Code and Codex
+adoption. The session log is $HARING_COPILOT_STATE/<session>/events.jsonl, and
+HARING_COPILOT_STATE
+defaults to $COPILOT_HOME/session-state or ~/.copilot/session-state. The log is read by
+byte offset, so each one-second look reads only the complete lines added since the one
+before; the pulse keeps each agent's subagent.started and first user.message, and its
+lines wait until its run exists. A subagent is made a run once both lines are in the log.
+The meta names worker=copilot-cli, the agent id, its type, model and transcript, and
+prompt.md holds the user.message. events.jsonl is a real file holding only that agent's
+lines, appended in log order as the log grows. An ended Copilot run is finished with a
+report from lib/haring_report.py and stats.txt, with no copy of the transcript.
+
+With --once the pulse is a poll. It exits 0 after the first pass that printed anything,
+and as a plain pulse does when no worker it would take on is live. It writes to
+<run>/pulse.pos the byte position of the steps that poll printed to stdout, and a later
+--once starts its reader there, so a restarted poll prints only what is new; entries a
+poll drained but did not print are read again by the next poll. A run folder holding a
+pulse.pos is a run an earlier poll took on, so it is followed to its ended line even when
+it ended before this poll began; the poll that prints that line writes <run>/pulse.ended,
+and a later poll reading the marker does not print that ending again. It writes
+<run>/ask.pos the ask.jsonl position it printed to, so each question is printed by one
+poll and not again by the next. Without --once
+nothing about cadence, output or exit changes.
 
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no
 worker ever appears at all — how long this waits for a first worker is what keeps a
@@ -147,7 +174,7 @@ refusal exits 1.
 import sys, os, time, json, glob, subprocess, signal, shutil
 from datetime import datetime, timedelta
 
-USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS]"
+USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
@@ -174,6 +201,16 @@ CODEX_PROMPT = ("Codex keeps the manager's message encrypted in its session log,
                 "file cannot hold it. The task is the file under .haring/tasks/ that the "
                 "message points to; the worker's own reading is the report's "
                 "task_as_i_read_it.\n")
+# The Copilot CLI session this pulse belongs to. Its subagents are started by the
+# manager's task tool, and haring adopts each one as a run so the same readers see it.
+# HARING_COPILOT_STATE overrides the session-state root for a fixture, and points
+# nowhere near the real one in a test.
+COPILOT_HOME = os.path.expanduser(os.environ.get("COPILOT_HOME") or "~/.copilot")
+COPILOT_STATE = os.environ.get("HARING_COPILOT_STATE") or os.path.join(
+    COPILOT_HOME, "session-state")
+COPILOT_SESSION = os.environ.get("COPILOT_AGENT_SESSION_ID") or ""
+COPILOT_LOG = (os.path.join(COPILOT_STATE, COPILOT_SESSION, "events.jsonl")
+               if COPILOT_SESSION else "")
 KINDS = ("worker", "qa")
 
 # Turning the event stream into lines lives in lib/, shared with the other commands
@@ -184,12 +221,11 @@ import haring_events, haring_live, haring_view
 # The live view is stderr, which the Monitor shows in the task's output but never
 # notifies. When stderr is the same file as stdout — a pulse started with 2>&1, or read
 # through one pty — every live line would become a wake-up, so the view is off and the
-# client is told once.
-live_view = not os.path.sameopenfile(1, 2)
-if CODEX_SESSION:
-    # A Codex manager reads this pulse through one exec_command session carrying both
-    # streams; a live view there would only repeat what the manager already sees.
-    live_view = False
+# client is told once. A --once poll and a Codex or Copilot session are off as well,
+# without a line: the manager reads one command's output, and has no panel beside it to
+# show.
+STREAMS_MERGED = os.path.sameopenfile(1, 2)
+live_view = False   # set after the flags are read, because --once turns the view off
 UPDATE_HEADER = "── update sent to the manager (newest steps) ──"
 
 
@@ -227,9 +263,6 @@ class Output:
 
 
 output = Output()
-if not live_view and not CODEX_SESSION:
-    output.line("live view off: stderr is the same file as stdout; start the pulse "
-                "without 2>&1 to see each step in the task's output")
 
 
 def die(message, code):
@@ -263,6 +296,7 @@ def limited(flag, value, ceiling):
 
 argv = sys.argv[1:]
 project_arg, every, first = None, 300, 180
+once = False
 i = 0
 while i < len(argv):
     a = argv[i]
@@ -276,6 +310,8 @@ while i < len(argv):
         if i >= len(argv):
             die("--first needs a number of seconds", 2)
         first = limited("--first", whole_seconds("--first", argv[i]), FIRST_CEILING)
+    elif a == "--once":
+        once = True
     elif a.startswith("-") and a != "-":
         die(f"unknown option: {a}", 2)
     elif project_arg is None:
@@ -295,9 +331,14 @@ top = subprocess.run(["git", "-C", os.path.abspath(project_arg), "rev-parse", "-
                      capture_output=True, text=True).stdout.strip()
 project = top or os.path.abspath(project_arg)
 cadence_file = os.path.join(project, ".haring", CADENCE_FILE)
-if not CLAUDE_SESSION and not CODEX_SESSION:
-    output.line("adopt no CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID: this pulse adopts no "
-                "Claude Code or Codex subagents")
+live_view = not STREAMS_MERGED and not once and not CODEX_SESSION and not COPILOT_SESSION
+if STREAMS_MERGED and not once and not CODEX_SESSION and not COPILOT_SESSION:
+    output.line("live view off: stderr is the same file as stdout; start the pulse "
+                "without 2>&1 to see each step in the task's output")
+if not CLAUDE_SESSION and not CODEX_SESSION and not COPILOT_SESSION:
+    output.line("adopt no CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or "
+                "COPILOT_AGENT_SESSION_ID: this pulse adopts no Claude Code, Codex or "
+                "Copilot subagents")
 
 
 def elapsed(since):
@@ -471,6 +512,183 @@ PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= lin
 known_agents = set()
 codex_judged = set()  # rollout files examined; not this session's, or already adopted
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
+
+
+class CopilotLog:
+    """What this pulse has learned from the manager's Copilot session log.
+
+    The log grows for the whole session, so it is read by byte offset: each look reads
+    only the complete lines added since the one before, and a line still being written
+    is left for the next look. Adoption needs each agent's subagent.started and first
+    user.message; mirroring needs its lines, which wait here until its run exists.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self.pos = 0
+        self.starts = {}    # agent id -> its subagent.started event
+        self.prompts = {}   # agent id -> its first user.message event
+        self.pending = {}   # agent id -> complete log lines not yet in the agent's run
+        self.written = {}   # run -> log lines its events.jsonl is known to hold
+
+    def look(self):
+        """Keep the complete lines added since the last look."""
+        if not self.path:
+            return
+        try:
+            size = os.path.getsize(self.path)
+            with open(self.path, "rb") as f:
+                if size < self.pos:
+                    # The log is shorter than the offset remembered: a new log has taken
+                    # its place, so read it from the beginning again.
+                    self.pos = 0
+                    self.starts.clear()
+                    self.prompts.clear()
+                    self.pending.clear()
+                    self.written.clear()
+                f.seek(self.pos)
+                data = f.read()
+        except OSError:
+            return
+        end = data.rfind(b"\n")
+        if end < 0:
+            return   # no complete line yet; the next look reads the whole of it
+        self.pos += end + 1
+        for line in data[:end + 1].split(b"\n")[:-1]:
+            self.learn(line + b"\n")
+
+    def learn(self, line):
+        """Keep what one complete log line says, if it names a subagent."""
+        try:
+            event = json.loads(line.decode(errors="replace"))
+        except ValueError:
+            return
+        if not isinstance(event, dict):
+            return
+        agent_id = event.get("agentId")
+        if not agent_id:
+            return
+        if event.get("type") == "subagent.started":
+            self.starts[agent_id] = event
+        elif event.get("type") == "user.message" and agent_id not in self.prompts:
+            self.prompts[agent_id] = event
+        self.pending.setdefault(agent_id, []).append(line)
+
+
+copilot_log = CopilotLog(COPILOT_LOG)
+
+
+def agent_line_count(path):
+    """How many lines a mirrored events.jsonl already holds."""
+    try:
+        with open(path, errors="replace") as f:
+            return sum(1 for _ in f)
+    except OSError:
+        return 0
+
+
+def mirror_copilot_run(run, meta):
+    """Append this agent's log lines that the run's events.jsonl does not hold yet.
+
+    The file only grows, because the pulse reads it by byte position. Counting its
+    lines on the first look at a run is how a pulse that arrives after an earlier one
+    skips what that pulse wrote; what the skip leaves is all the run still needs, so it
+    is kept as pending and a later look in this process appends it once.
+    """
+    agent_id = str(meta.get("agent_id") or "").strip().strip("'")
+    if not agent_id:
+        return
+    events = os.path.join(run, "events.jsonl")
+    lines = copilot_log.pending.get(agent_id) or []
+    if run not in copilot_log.written:
+        held = agent_line_count(events)
+        copilot_log.written[run] = held
+        lines = lines[min(held, len(lines)):]
+        copilot_log.pending[agent_id] = lines
+    if not lines:
+        return
+    try:
+        with open(events, "ab") as f:
+            for line in lines:
+                f.write(line if line.endswith(b"\n") else line + b"\n")
+    except OSError:
+        return
+    copilot_log.written[run] += len(lines)
+    copilot_log.pending[agent_id] = []
+
+
+def mirror_copilot_runs():
+    """Mirror every live Copilot run before this look decides what is alive."""
+    if not COPILOT_SESSION:
+        return
+    for meta_path in sorted(glob.glob(os.path.join(project, ".haring", "runs", "*", "meta"))):
+        run = os.path.dirname(meta_path)
+        if run in settled or landed(run):
+            continue
+        try:
+            with open(meta_path) as f:
+                meta = dict(l.strip().split("=", 1) for l in f if "=" in l)
+        except OSError:
+            continue
+        if meta.get("worker") == "copilot-cli":
+            mirror_copilot_run(run, meta)
+
+
+def adopt_copilot_subagents():
+    """Create a run for every Copilot subagent of this session that has none.
+
+    The log is the manager's own, and a subagent becomes a run only once its
+    subagent.started and user.message lines are both there. The run starts at the
+    started event's time, and events.jsonl is a real file holding only that agent's
+    lines, so the pulse can append to it and the run keeps its own evidence. What the
+    log says is already kept by copilot_log, so this needs no read of its own.
+    """
+    if not COPILOT_SESSION:
+        return
+    for agent_id, started in copilot_log.starts.items():
+        if agent_id in known_agents:
+            continue
+        prompt_event = copilot_log.prompts.get(agent_id)
+        if prompt_event is None:
+            continue
+        data = started.get("data") if isinstance(started.get("data"), dict) else {}
+        agent_type = data.get("agentType") or ""
+        kind = agent_kind(agent_type)
+        began = epoch_seconds(started.get("timestamp"))
+        if began is None:
+            continue
+        stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(began))
+        run = os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
+        if os.path.exists(run) or glob.glob(os.path.join(
+                project, ".haring", "runs", f"*-{agent_id}")):
+            known_agents.add(agent_id)
+            continue
+        prompt_data = (prompt_event.get("data")
+                       if isinstance(prompt_event.get("data"), dict) else {})
+        prompt = message_text(prompt_data.get("content"))
+        if not prompt:
+            continue
+        try:
+            os.makedirs(run)
+            with open(os.path.join(run, "meta"), "w") as f:
+                f.write(f"kind={kind}\n")
+                f.write(f"workdir='{project}'\n")
+                f.write(f"model={data.get('model') or ''}\n")
+                f.write("worker=copilot-cli\n")
+                f.write(f"agent_id={agent_id}\n")
+                f.write(f"agent_type={agent_type}\n")
+                f.write(f"transcript={COPILOT_LOG}\n")
+                f.write(f"started={began:.3f}\n")
+            with open(os.path.join(run, "prompt.md"), "w") as f:
+                f.write(prompt)
+        except OSError:
+            shutil.rmtree(run, ignore_errors=True)
+            continue
+        # As in adopt_subagents: a subagent already finished when adopted is a
+        # record, not a worker this pulse follows.
+        if haring_events.run_alive(run):
+            taken.add(run)
+        known_agents.add(agent_id)
 
 
 def warn_unloadable(run):
@@ -675,28 +893,37 @@ def adopt_codex_subagents():
 def finish_subagents(ended):
     """Finish every ended adopted run that scan_runs handed over and has no report yet.
 
-    The link to a transcript is replaced by a copy, so the run keeps its own evidence
-    after the harness has moved on. A known kind is written with its schema and a
-    mismatch keeps the raw text with --final; an agent has no schema, so its report is a
-    success carrying the final text and no structured_output. A run with no answer at
-    all gets one report saying so, so it is not looked at again. stats.txt is what
-    haring-stats printed for the finished run. A run whose transcript is unavailable is
-    set aside with the other ended runs rather than looked at again.
+    A Claude Code or Codex run's link to its transcript is replaced by a copy, so the run
+    keeps its own evidence after the harness has moved on. A Copilot run already owns its
+    events.jsonl, so its last lines are appended rather than copied. A known kind is
+    written with its schema and a mismatch keeps the raw text with --final; an agent has
+    no schema, so its report is a success carrying the final text and no
+    structured_output. A run with no answer at all gets one report saying so, so it is
+    not looked at again. stats.txt is what haring-stats printed for the finished run. A
+    run whose transcript is unavailable is set aside with the other ended runs rather
+    than looked at again.
     """
+    copilot_log.look()   # a line added since the pass's look still belongs in the run
     for run, meta, meta_path in ended:
         settled.add(run)
-        if not meta.get("agent_id") or meta.get("worker") not in ("claude", "codex"):
+        worker = meta.get("worker")
+        if not meta.get("agent_id") or worker not in ("claude", "codex", "copilot-cli"):
             continue
         transcript = str(meta.get("transcript") or "").strip().strip("'")
         events = os.path.join(run, "events.jsonl")
-        if not transcript or not os.path.isfile(transcript):
-            continue
-        try:
-            if os.path.islink(events) or os.path.exists(events):
-                os.remove(events)
-            shutil.copyfile(transcript, events)
-        except OSError:
-            continue
+        if worker in ("claude", "codex"):
+            if not transcript or not os.path.isfile(transcript):
+                continue
+            try:
+                if os.path.islink(events) or os.path.exists(events):
+                    os.remove(events)
+                shutil.copyfile(transcript, events)
+            except OSError:
+                continue
+        else:
+            mirror_copilot_run(run, meta)
+            if not os.path.isfile(events):
+                continue
         kind = meta.get("kind") or "agent"
         script = os.path.join(HARING, "lib", "haring_report.py")
         if kind in KINDS:
@@ -730,19 +957,94 @@ def live_runs(live):
 feeds = {}
 
 
+POLL_POS = "pulse.pos"      # <run>/pulse.pos, the poll's printed position
+POLL_ENDED = "pulse.ended"  # <run>/pulse.ended, the poll's printed ending
+POLL_ASKS = "ask.pos"       # <run>/ask.pos, the poll's ask.jsonl position
+
+
+def new_reader(run):
+    """A reader for one run, starting at its saved poll position under --once."""
+    reader = haring_events.RunReader()
+    if once:
+        try:
+            with open(os.path.join(run, POLL_POS)) as f:
+                saved = int(f.read().strip())
+        except (OSError, ValueError):
+            saved = 0
+        if saved > 0:
+            reader.pos = saved
+    return reader
+
+
+def saved_ask_pos(run):
+    """Under --once, the ask.jsonl position an earlier poll left in this run."""
+    try:
+        with open(os.path.join(run, POLL_ASKS)) as f:
+            return max(int(f.read().strip()), 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def save_positions():
+    """Under --once, leave the position each run's printed steps reached.
+
+    A poll drains each feed on every one-second look and prints only at a pass, so the
+    reader's position can be past entries the poll never printed. The position saved is
+    the one the last take printed; a poll that exits with entries still held leaves them
+    for the next poll. The ask position is kept the same way, so a question printed by one
+    poll is not printed by the next.
+    """
+    if not once:
+        return
+    for run, feed in feeds.items():
+        try:
+            with open(os.path.join(run, POLL_POS), "w") as f:
+                f.write(f"{feed.printed_pos}\n")
+        except OSError:
+            pass
+    for run, pos in ask_pos.items():
+        try:
+            with open(os.path.join(run, POLL_ASKS), "w") as f:
+                f.write(f"{pos}\n")
+        except OSError:
+            pass
+
+
+def seed_polls():
+    """Under --once, read the state an earlier poll left in each run folder.
+
+    Each poll is a new process, so a run an earlier poll took on is known here only by
+    the pulse.pos it left, and an ending it printed is known by pulse.ended. Seeding
+    both is what follows a run across polls: a run that ended between two polls still
+    gets its one ended line, and never a second.
+    """
+    if not once:
+        return
+    for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "meta")):
+        run = os.path.dirname(meta_path)
+        if os.path.exists(os.path.join(run, POLL_POS)):
+            taken.add(run)
+        if os.path.exists(os.path.join(run, POLL_ENDED)):
+            taken.add(run)
+            reported_ended.add(run)
+
+
 class Feed:
     """One live run's reader and the entries it has not yet sent to the manager.
 
     The one-second look drains the stream so the client's live view keeps up, and the
     entries wait here until the pass takes them; a step therefore reaches stdout only
-    after it has reached stderr.
+    after it has reached stderr. printed_pos is where the reader stood at the last take,
+    which is what a --once poll saves: draining alone must not move it past steps the
+    poll did not print.
     """
 
     def __init__(self, run, meta):
         self.run = run
         self.meta = meta
         self.events = os.path.join(run, "events.jsonl")
-        self.reader = haring_events.RunReader()
+        self.reader = new_reader(run)
+        self.printed_pos = self.reader.pos
         self.pending = []
         self.start = haring_events.run_started(run, meta)
         self.tag = haring_view.run_tag(os.path.basename(run))
@@ -759,6 +1061,7 @@ class Feed:
     def take(self):
         """The entries held since the last take, and an empty hold."""
         lines, self.pending = self.pending, []
+        self.printed_pos = self.reader.pos
         return lines
 
     def waiting(self, meta_path):
@@ -846,11 +1149,22 @@ def report_ended(runs):
     for run, meta, _ in runs:
         if run not in taken or run in reported_ended:
             continue
+        # A poll that printed this ending is gone, so its memory of doing it is the
+        # marker it left in the run folder.
+        if once and os.path.exists(os.path.join(run, POLL_ENDED)):
+            reported_ended.add(run)
+            continue
         feed = take_feed(run, meta)
         feed.drain()
         output.rows(*stream_rows(run, meta, feed.take()))
         output.line(f"{head(run, meta)} {end_suffix(run)}")
         reported_ended.add(run)
+        if once:
+            try:
+                with open(os.path.join(run, POLL_ENDED), "w") as f:
+                    f.write(f"at={int(time.time())}\n")
+            except OSError:
+                pass
         said = True
     return said
 
@@ -858,7 +1172,8 @@ def report_ended(runs):
 # How far into each live run's ask.jsonl this pulse has read. A question is surfaced
 # from the one-second looking between passes, not held for the next one, and the offset
 # is what keeps a question that lands while a pass is being printed from being printed
-# twice: it is consumed once, wherever the look that catches it falls.
+# twice: it is consumed once, wherever the look that catches it falls. Under --once the
+# offset starts at the one the poll before saved, so each question is printed once.
 ask_pos = {}
 
 
@@ -871,9 +1186,11 @@ def surface_asks(runs):
     """
     said = False
     for run, meta, meta_path in runs:
+        if run not in ask_pos:
+            ask_pos[run] = saved_ask_pos(run) if once else 0
         try:
             with open(os.path.join(run, "ask.jsonl"), "rb") as f:
-                f.seek(ask_pos.get(run, 0))
+                f.seek(ask_pos[run])
                 fresh = f.read()
         except OSError:
             continue
@@ -881,7 +1198,7 @@ def surface_asks(runs):
             fresh = fresh[:fresh.rfind(b"\n") + 1]
         if not fresh:
             continue
-        ask_pos[run] = ask_pos.get(run, 0) + len(fresh)
+        ask_pos[run] += len(fresh)
         prefix = head(run, meta)
         rest = f"rest in {os.path.basename(run)}/ask.jsonl"
         for line in fresh.decode(errors="replace").splitlines():
@@ -1028,20 +1345,26 @@ signal.signal(signal.SIGTERM, leave)
 
 try:
     start = time.time()
-    ever_live = False
     # Nothing has been reported yet, so the opening interval still governs: a worker found
     # here has a stream already going, and waiting a whole long gap to read it is what
     # makes the first words arrive after the route they name has already been paid for.
     # The file may shorten the opening look but never lengthen it.
     reported = False
+    ever_live = False
+    seed_polls()
     while True:
         beat()
+        copilot_log.look()
+        adopt_copilot_subagents()
+        mirror_copilot_runs()
         live, ended, reported_runs = scan_runs()
         adopt_subagents()
         adopt_codex_subagents()
         finish_subagents(ended)
         if report_ended(ended + reported_runs):
             ever_live = True
+            if once:
+                reported = True
         runs = live_runs(live)
         if runs:
             ever_live = True
@@ -1077,6 +1400,8 @@ try:
             # caught here rather than held until the next look a whole gap later.
             if surface_asks(runs):
                 reported = True
+        if once and reported:
+            sys.exit(0)
         if ever_live:
             if not runs:
                 sys.exit(0)
@@ -1101,11 +1426,16 @@ try:
         while time.time() < deadline:
             time.sleep(1)
             beat()
+            copilot_log.look()
+            adopt_copilot_subagents()
+            mirror_copilot_runs()
             live, ended, reported_runs = scan_runs()
             adopt_subagents()
             adopt_codex_subagents()
             finish_subagents(ended)
-            report_ended(ended + reported_runs)
+            printed = report_ended(ended + reported_runs)
+            if once and printed:
+                reported = True
             now_live = live_runs(live)
             taken.update(run for run, _, _ in now_live)
             for run, meta, meta_path in now_live:
@@ -1115,8 +1445,11 @@ try:
             if surface_asks(now_live):
                 reported = True
             output.flush()
+            if once and reported:
+                sys.exit(0)
             if not now_live:
                 sys.exit(0)
 finally:
     output.flush()
+    save_positions()
     take_pulse_down()

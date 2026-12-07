@@ -15,8 +15,8 @@
 # that kind's line and keeps every other line.
 #
 # A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, then the
-# default: codex under a Codex session, else qa is claude and every other kind is
-# opencode.
+# default: codex under a Codex session, copilot-cli under a Copilot session, else qa is
+# claude and every other kind is opencode.
 #
 # A driver is a folder under workers/. A name with no folder is refused, so a typo
 # never becomes the driver.

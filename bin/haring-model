@@ -8,8 +8,8 @@
 # With no argument, prints one line per kind, worker and qa:
 # <kind>: <driver> <model> (<file the model came from>). A kind's driver settles from
 # <project>/.haring/drivers, then <haring-root>/drivers, then the default: codex under a
-# Codex session, else qa is claude and every other kind is opencode. A kind's model is
-# its line in <haring-root>/models,
+# Codex session, copilot-cli under a Copilot session, else qa is claude and every other
+# kind is opencode. A kind's model is its line in <haring-root>/models,
 # <worker> <kind> <model>, one setting per line; else the model: line of
 # workers/<worker>/agents/<kind>.md. A missing model prints none with the agent file
 # path; a model from the models file prints that file's path.

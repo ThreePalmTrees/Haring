@@ -18,4 +18,6 @@ permissions:
   - { action: "shell", resource: "*/.claude", effect: "deny" }
   - { action: "shell", resource: "*/.codex/*", effect: "deny" }
   - { action: "shell", resource: "*/.codex", effect: "deny" }
+  - { action: "shell", resource: "*/.copilot/*", effect: "deny" }
+  - { action: "shell", resource: "*/.copilot", effect: "deny" }
 ---

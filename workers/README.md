@@ -14,8 +14,8 @@ the manager to use its own tools.
 The core calls the worker folder by path. It does not import the harness and does not
 read the harness's own configuration. This file describes what a worker folder must
 provide and what the core does with it today. `workers/opencode/` is the worked
-example for a worker with its own programs; `workers/codex/` and `workers/claude/` are
-the worked examples for ones the manager starts.
+example for a worker with its own programs; `workers/codex/`, `workers/copilot-cli/` and
+`workers/claude/` are the worked examples for ones the manager starts.
 
 ## The file boundary
 
@@ -30,8 +30,8 @@ the worker it started, after it sees the request.
 
 A worker folder lives at `workers/<name>/` under the haring root. A fresh run settles
 its kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then
-the default: under a Codex session `codex` for every kind, else `claude` for qa and
-`opencode` for every other kind.
+the default: under a Codex session `codex` for every kind, under a Copilot session
+`copilot-cli` for every kind, else `claude` for qa and `opencode` for every other kind.
 A continued run uses the `worker=` line in the run it continues, or the default for a
 worker when that line is absent. Section 6 gives the full rule.
 
@@ -102,6 +102,22 @@ and haring reads the rollout file the subagent writes.
   stops its current turn with `interrupt_agent`. `haring-pulse` adopts the subagent as a
   run, and the run has no pid, so its liveness comes from the module's `alive()`
   function.
+
+The Copilot CLI example has this shape. The manager starts it with Copilot CLI's `task`
+tool, and haring reads the lines the subagent writes into the manager's session log.
+
+- `workers/copilot-cli/events.py` reads the manager's log at
+  `$HARING_COPILOT_STATE/<session>/events.jsonl` and turns one agent's lines into
+  haring's entries and summary.
+- `workers/copilot-cli/agents-config` writes `agents/<kind>.md` into `~/.copilot/agents`
+  as generated `haring-<kind>.agent.md` copies carrying the rules and schema.
+- `workers/copilot-cli/agents/worker.md` and `qa.md` are the two Copilot agents, one for
+  each kind.
+- It has no `start`, `steer` or `stop`. The manager starts the subagent with the `task`
+  tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so
+  `haring-kill` and `haring-say` exit 1 and name the agent id. `haring-pulse` adopts the
+  subagent as a run, and the run has no pid, so its liveness comes from the module's
+  `alive()` function.
 
 ## 2. Thinking, fork and steering
 
@@ -397,15 +413,18 @@ ends the worker it started.
 ### A worker the manager starts
 
 Some harnesses run inside the manager's own session. The manager starts the work with
-the harness's tool, and haring only reads the transcript. `workers/codex/` and
-`workers/claude/` are the examples.
+the harness's tool, and haring only reads the transcript. `workers/codex/`,
+`workers/copilot-cli/` and `workers/claude/` are the examples.
 
 Such a worker leaves out `start`, `steer` and `stop`. `haring-agent` refuses to launch
 it: when the settled driver has no `start` program it exits 2, names the missing path,
 and creates no run folder. A Codex CLI manager starts the run with `spawn_agent` and
 steers it with `send_message`; `followup_task` continues it and `interrupt_agent` stops
-its current turn. A Claude Code manager starts a `claude` subagent with its own Agent
-tool, steers it with SendMessage and stops it with TaskStop.
+its current turn. A Copilot CLI manager starts a `copilot-cli` with the `task` tool and
+steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill`
+and `haring-say` exit 1 for one and name the agent id. A Claude Code manager starts a
+`claude` subagent with its own Agent tool, steers it with SendMessage and stops it with
+TaskStop.
 
 When a worker has no `steer` or `stop`, `haring-say` and `haring-kill` do not try to
 reach it. They exit 1 with one line, the same for every worker: this worker has no
@@ -446,6 +465,26 @@ under the Codex sessions root. `haring-pulse` adopts the subagents named by
 `~/.codex/sessions`. Codex encrypts the manager's task in the rollout, so an adopted
 run's `prompt.md` says so rather than holding the task. The run has no pid, and `alive()`
 reads the last `task_started` and the file's age, because Codex writes no sidecar.
+
+A pulse with `COPILOT_AGENT_SESSION_ID` set does the same for Copilot CLI subagents,
+beside the Claude Code and Codex adoption. It reads the manager's log at
+`$HARING_COPILOT_STATE/<session>/events.jsonl`, where `HARING_COPILOT_STATE` defaults to
+`$COPILOT_HOME/session-state` or `~/.copilot/session-state`. Each `subagent.started` with
+a `user.message` becomes `<project>/.haring/runs/<stamp>-<kind>-<agent id>/`, with
+`worker=copilot-cli` and the started event's time. Its `events.jsonl` is a real file
+holding only that agent's lines, appended in log order as the log grows; it is never a
+copy of the whole session log. An ended Copilot run is finished with `report.json` and
+`stats.txt` and no copy step. Its liveness comes from `workers/copilot-cli/events.py`
+`alive()`, which reads the same log for that agent's `subagent.completed` or
+`subagent.failed` line and reads a log not written for fifteen minutes as ended.
+
+A pulse started with `--once` is a poll. It exits 0 after the first pass that printed
+anything, and otherwise exits as a plain pulse does: when the workers it took on have
+ended, or about two minutes after starting if none appeared. It writes each live run's reader
+byte position to `<run>/pulse.pos` on exit, and a later `--once` starts its reader there,
+so a restarted poll prints only what is new. It keeps the ask position in `<run>/ask.pos`
+so a question is printed by one poll. Without `--once` the pulse keeps its cadence,
+output and exit as before.
 
 ### agents-config
 
@@ -526,7 +565,8 @@ kind in `<project>/.haring/drivers`, then in `<haring-root>/drivers`; the projec
 wins when it names the kind. A drivers file holds one `<kind> <driver>` per line; blank
 lines and lines whose first word starts with # are ignored, and the last line for a kind
 wins. When neither file names the kind, the default is `codex` under a Codex session,
-else `claude` for qa and `opencode` for every other kind.
+`copilot-cli` under a Copilot session, else `claude` for qa and `opencode` for every
+other kind.
 
 The settled name must be a folder under `workers/`. When it is not, `haring-agent`
 stops before it creates the run folder. It exits 2, prints where the name came from,
@@ -537,8 +577,9 @@ same way.
 before it launches anything.
 
 A continued run uses the worker recorded in the run it continues. If that `meta` has
-no `worker=` line, it uses the default for a worker: `codex` under a Codex session, else
-`opencode`. The new run records the same name in its own
+no `worker=` line, it uses the default for a worker: `codex` under a Codex session,
+`copilot-cli` under a Copilot session, else `opencode`. The new run records the same
+name in its own
 `meta`. A missing worker folder is refused the same way, with the run's `meta` named as
 the source.
 
@@ -549,8 +590,8 @@ reads the `worker=` line, or uses `opencode` when the line is absent. It then lo
 
 `haring-model` and `haring-meta` answer before a run exists. They settle each kind's
 driver the same way a fresh run does: `<project>/.haring/drivers`, then
-`<haring-root>/drivers`, then `codex` under a Codex session, else `claude` for qa and
-`opencode` for every other kind. Each kind's
+`<haring-root>/drivers`, then `codex` under a Codex session, `copilot-cli` under a
+Copilot session, else `claude` for qa and `opencode` for every other kind. Each kind's
 model is its line in `<haring-root>/models`, else the `model:` line of
 `workers/<driver>/agents/<kind>.md`. `haring-meta` prints one line, `Drivers and
 models: ...`, with every kind's driver and model.
@@ -571,9 +612,10 @@ through unchecked, and a continue keeps the model recorded in the run it continu
 came from. `haring-model --worker <name> --kind <kind> --model <model>` writes that
 worker's model for that kind into `<haring-root>/models`, and `--clear` in place of
 `--model` removes it; for a codex subagent the generated copy is reinstalled with the
-saved model, and for the Claude driver the agent is reinstalled as a generated copy
-carrying the model. When the kind settles to a different driver, the write also prints a
-note naming it.
+saved model, for a copilot-cli subagent the generated copy is reinstalled with that model
+in place of `auto`, and for the Claude driver the agent is reinstalled as a generated
+copy carrying the model. When the kind settles to a different driver, the write also
+prints a note naming it.
 
 `install.sh` walks every folder under `workers/` that has an `agents-config`. For each
 one it runs `agents-config install` and marks the install as failed if that program
