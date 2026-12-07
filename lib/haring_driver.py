@@ -16,12 +16,47 @@ one place.
 import os, sys
 
 
-def default_driver(kind):
+def manager():
+    # Which manager session is running. The environment names it: CODEX_SESSION_ID
+    # under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, and otherwise the
+    # manager is Claude Code. When more than one variable is set, CODEX wins over
+    # COPILOT, the same order the default driver follows.
     if os.environ.get("CODEX_SESSION_ID"):
         return "codex"
     if os.environ.get("COPILOT_AGENT_SESSION_ID"):
         return "copilot-cli"
+    return "claude"
+
+
+def default_driver(kind):
+    chosen = manager()
+    if chosen != "claude":
+        return chosen
     return "claude" if kind == "qa" else "opencode"
+
+
+def settle_driver(root, haring, kind):
+    # A kind's driver settles from the project's drivers file, then haring's, then the
+    # kind's default. Within a file the last line for the kind wins; blank lines and
+    # lines whose first word starts with # are ignored. The source is the file that
+    # named the driver, or None when the default did. The kinds, the file order and the
+    # line format are the ones haring-meta prints.
+    for path in (os.path.join(root, ".haring", "drivers"),
+                 os.path.join(haring, "drivers")):
+        driver = None
+        try:
+            with open(path) as f:
+                for line in f:
+                    fields = line.split()
+                    if not fields or fields[0].startswith("#"):
+                        continue
+                    if len(fields) >= 2 and fields[0] == kind:
+                        driver = fields[1]
+        except OSError:
+            continue
+        if driver:
+            return driver, path
+    return default_driver(kind), None
 
 
 if __name__ == "__main__":

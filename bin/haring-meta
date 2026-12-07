@@ -111,31 +111,9 @@ def ignored(root, path, git):
 KINDS = ("worker", "qa")
 
 
-def default_driver(kind):
-    return haring_driver.default_driver(kind)
-
-
 def settle_driver(root, haring, kind):
-    # A kind's driver settles from the project's drivers file, then haring's, then the
-    # kind's default. Within a file the last line for the kind wins; blank lines and
-    # lines whose first word starts with # are ignored. The source is the file that
-    # named the driver, or None when the default did.
-    for path in (os.path.join(root, ".haring", "drivers"),
-                 os.path.join(haring, "drivers")):
-        driver = None
-        try:
-            with open(path) as f:
-                for line in f:
-                    fields = line.split()
-                    if not fields or fields[0].startswith("#"):
-                        continue
-                    if len(fields) >= 2 and fields[0] == kind:
-                        driver = fields[1]
-        except OSError:
-            continue
-        if driver:
-            return driver, path
-    return default_driver(kind), None
+    # The choice lives in lib/haring_driver.py, shared with haring-guide.
+    return haring_driver.settle_driver(root, haring, kind)
 
 
 def models_model(haring, worker, kind):
