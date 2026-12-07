@@ -511,7 +511,8 @@ def mirror_copilot_run(run, meta):
 
     The file only grows, because the pulse reads it by byte position. Counting its
     lines on the first look at a run is how a pulse that arrives after an earlier one
-    skips what that pulse wrote.
+    skips what that pulse wrote; what the skip leaves is all the run still needs, so it
+    is kept as pending and a later look in this process appends it once.
     """
     agent_id = str(meta.get("agent_id") or "").strip().strip("'")
     if not agent_id:
@@ -522,6 +523,7 @@ def mirror_copilot_run(run, meta):
         held = agent_line_count(events)
         copilot_log.written[run] = held
         lines = lines[min(held, len(lines)):]
+        copilot_log.pending[agent_id] = lines
     if not lines:
         return
     try:
