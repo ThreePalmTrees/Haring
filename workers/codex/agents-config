@@ -10,10 +10,12 @@
 # copy, not a link, because the copy must inline bin/haring-prompt <kind> and the kind's
 # schema in place of @RULES@, and Codex reads TOML rather than markdown. The source's
 # `model: auto` line is not copied so the subagent inherits the manager's model, unless
-# <haring-root>/models has a line for `codex <kind>`, which becomes the model instead. A
-# link would keep the placeholders and the auto model, and a Codex agent carries its
-# instructions inside the file, in developer_instructions. Blank lines and lines whose first word starts with # in the
-# models file are ignored, and the last line for the worker and kind wins. The copy goes
+# <haring-root>/models has a line for `codex <kind>`, which becomes the model instead;
+# when that line saves an effort as its fourth word, `model_reasoning_effort` follows the
+# model. A link would keep the placeholders and the auto model, and a Codex agent carries
+# its instructions inside the file, in developer_instructions. Blank lines and lines
+# whose first word starts with # in the models file are ignored, and the last line for
+# the worker and kind wins. The copy goes
 # stale whenever kinds/rules.md or kinds/<kind>/rules.md changes, so run ./install.sh
 # after editing kinds/.
 #
@@ -45,6 +47,7 @@ marker_source() {  # marker_source <file>
 
 model_of() {  # model_of <kind>
   model_of_value=""
+  model_of_effort=""
   [ -f "$HARING/models" ] || return 0
   while read -r model_worker model_kind model_name model_rest || [ -n "$model_worker" ]; do
     case "$model_worker" in
@@ -53,6 +56,7 @@ model_of() {  # model_of <kind>
     [ "$model_worker" = codex ] && [ "$model_kind" = "$1" ] || continue
     [ -n "$model_name" ] || continue
     model_of_value=$model_name
+    model_of_effort=${model_rest%% *}
   done < "$HARING/models"
 }
 
@@ -64,7 +68,8 @@ render() {  # render <source> <destination>
   prompt_tmp=$r_prompt
   "$HARING/bin/haring-prompt" "$r_kind" > "$r_prompt"
   awk -v haring="$HARING" -v prompt="$r_prompt" -v src="$r_src" \
-      -v schema="$HARING/kinds/$r_kind/schema.json" -v model="$model_of_value" '
+      -v schema="$HARING/kinds/$r_kind/schema.json" -v model="$model_of_value" \
+      -v effort="$model_of_effort" '
     function toml(s,   out, i, c) {
       out = ""
       for (i = 1; i <= length(s); i++) {
@@ -83,6 +88,7 @@ render() {  # render <source> <destination>
       print "name = \"" toml(name) "\""
       print "description = \"" toml(description) "\""
       if (model != "") print "model = \"" toml(model) "\""
+      if (effort != "") print "model_reasoning_effort = \"" toml(effort) "\""
       print "developer_instructions = \x27\x27\x27"
       next
     }

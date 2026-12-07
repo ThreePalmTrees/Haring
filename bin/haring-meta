@@ -6,9 +6,10 @@
 project-dir defaults to the current directory, resolved to its git top level the
 same way haring-agent resolves a workdir. The block hands a worker what it would
 otherwise spend turns finding out: the project's own name, the date and time with
-timezone, the operating system, whether the project is in git, each kind's driver and
-model, and a listing of the files and directories under the limits the block itself
-names — four levels deep, fifty entries per directory, names cut at fifty characters.
+timezone, the operating system, whether the project is in git, each kind's driver,
+model and saved effort, and a listing of the files and directories under the limits the
+block itself names — four levels deep, fifty entries per directory, names cut at fifty
+characters.
 Two kinds of directory are named and never walked, each with the reason beside its
 name: anything `git check-ignore` calls ignored, and anything on a fixed list of
 dependency and tooling directories. Nothing else is special-cased.
@@ -133,12 +134,13 @@ def settle_driver(root, haring, kind):
 
 
 def models_model(haring, worker, kind):
-    # A kind's model may be set in <haring-root>/models, one <worker> <kind> <model>
-    # per line. Blank lines and lines whose first word starts with # are ignored, and
-    # the last line for a worker and kind wins. The path is returned even when no line
-    # matches, so a caller can name the file.
+    # A kind's model may be set in <haring-root>/models, one
+    # <worker> <kind> <model> [<effort>] per line. Blank lines and lines whose first word
+    # starts with # are ignored, and the last line for a worker and kind wins. The path
+    # is returned even when no line matches, so a caller can name the file.
     path = os.path.join(haring, "models")
     model = None
+    effort = None
     try:
         with open(path) as f:
             for line in f:
@@ -147,31 +149,33 @@ def models_model(haring, worker, kind):
                     continue
                 if len(fields) >= 3 and fields[0] == worker and fields[1] == kind:
                     model = fields[2]
+                    effort = fields[3] if len(fields) >= 4 else None
     except OSError:
         pass
-    return model, path
+    return model, effort, path
 
 
 def agent_model(haring, worker, kind):
     # A kind's model is the models file's line for the worker and kind, else the
-    # model: line of its agent file. The meta line names the file only when the model
-    # is missing, because the block goes into every worker's prompt; haring-model names
-    # every file. The line is read from column 1, the rest of the line is the model, and
-    # surrounding whitespace is not part of it. A missing file or empty line returns
-    # None; the caller prints none with the path.
-    model, models_path = models_model(haring, worker, kind)
+    # model: line of its agent file, and its saved effort comes only from that line.
+    # The meta line names the file only when the model is missing, because the block
+    # goes into every worker's prompt; haring-model names every file. The line is read
+    # from column 1, the rest of the line is the model, and surrounding whitespace is
+    # not part of it. A missing file or empty line returns None; the caller prints none
+    # with the path.
+    model, effort, models_path = models_model(haring, worker, kind)
     if model:
-        return model, models_path
+        return model, effort, models_path
     path = os.path.join(haring, "workers", worker, "agents", kind + ".md")
     try:
         with open(path) as f:
             for line in f:
                 if line.startswith("model:"):
                     model = line.split(":", 1)[1].strip()
-                    return (model or None), path
+                    return (model or None), None, path
     except OSError:
         pass
-    return None, path
+    return None, None, path
 
 
 def count(p):
@@ -237,9 +241,13 @@ def build(root):
     entries = []
     for kind in KINDS:
         driver, _ = settle_driver(root, haring, kind)
-        model, path = agent_model(haring, driver, kind)
-        entries.append(f"{kind} {driver} {model}" if model
-                       else f"{kind} {driver} none ({path})")
+        model, effort, path = agent_model(haring, driver, kind)
+        if model and effort:
+            entries.append(f"{kind} {driver} {model} effort {effort}")
+        elif model:
+            entries.append(f"{kind} {driver} {model}")
+        else:
+            entries.append(f"{kind} {driver} none ({path})")
     L.append("Drivers and models: " + ", ".join(entries))
     L.append("")
     L.append(f"Files and directories, {MAXD} levels deep, {PERDIR} entries per directory,\nnames cut at {NAMEMAX} characters. Anything")

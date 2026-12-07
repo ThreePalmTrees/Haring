@@ -13,14 +13,18 @@
 # <haring-root>/drivers, then the kind's default: codex for every kind. A
 # continue keeps the worker recorded in the run it continues.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models,
-# <worker> <kind> <model>, else the model: line of the worker's agent file for the
-# kind, workers/<worker>/agents/<kind>.md. A missing model in both stops the launch
-# with exit 2 and names the agent file. --model is a one-run override and is passed
-# through unchecked; it exists only when the person who asked for the work asks for it.
-# A continue keeps the model of the run it continues, recorded in that run's meta.
-# --effort lowers or raises how hard the worker thinks — low, high or max, the model's
-# harness variant — and exists only for when the person who asked for the work asks
-# for it. No kind sets it: see the comment above the kind table.
+# <worker> <kind> <model> [<effort>], else the model: line of the worker's agent file
+# for the kind, workers/<worker>/agents/<kind>.md. A missing model in both stops the
+# launch with exit 2 and names the agent file. --model is a one-run override and is
+# passed through unchecked; it exists only when the person who asked for the work asks
+# for it. A continue keeps the model of the run it continues, recorded in that run's meta.
+# A fresh run's effort is --effort when given, else the effort saved on the models line
+# that gave the model; with neither it is none, and the model runs at its own default.
+# workers/<worker>/efforts names the levels that worker takes, one space-separated line;
+# a worker with no efforts file takes no effort. --effort is a one-run override of the
+# saved effort. The effort used is recorded in the run's meta, and a continue keeps it
+# unless --effort is given. See the comment above the kind table for why no kind ships
+# with a saved effort.
 # --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
 set -e
@@ -99,6 +103,9 @@ usage() {
 # program that cannot fork resumes the same session instead, and the two runs share
 # that transcript.
 resume_id=""
+# A continue reads the effort from its run's meta; a fresh run starts with none and may
+# take one from --effort or from the models line below.
+effort=""
 if [ "$1" = "continue" ]; then
   kind=$2; prev=$3; promptfile=$4
   [ -n "$kind" ] && [ -n "$prev" ] && [ -n "$promptfile" ] || usage
@@ -143,20 +150,13 @@ fi
 [ -f "$promptfile" ] || { echo "no such prompt file: $promptfile" >&2; exit 2; }
 
 no_pulse=""
-effort=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; shift 2
              echo "haring-agent: WARNING — model overridden to '$model'." >&2
              echo "  The manager must not do this on its own. Only do it when the person" >&2
              echo "  who asked for the work asked for it." >&2 ;;
-    --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; shift 2
-             case "$effort" in
-               low|high|max) ;;
-               *) echo "haring-agent: unknown effort level: $effort" >&2
-                  echo "  The worker models take: low, high, max." >&2
-                  usage ;;
-             esac ;;
+    --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; shift 2 ;;
     --no-pulse) no_pulse=1; shift ;;
     *) echo "haring-agent: unknown argument: $1" >&2; usage ;;
   esac
@@ -247,8 +247,8 @@ if [ ! -x "$HARING/workers/$worker/start" ]; then
   exit 2
 fi
 
-# A kind's model is set in <haring-root>/models, one <worker> <kind> <model> per line,
-# and falls back to the model: line in the frontmatter of
+# A kind's model is set in <haring-root>/models, one <worker> <kind> <model> [<effort>]
+# per line, and falls back to the model: line in the frontmatter of
 # workers/<worker>/agents/<kind>.md, the same file that sets the kind's tools and
 # limits. Blank lines and lines whose first word starts with # are ignored, and the last
 # line for a worker and kind wins. It is read after the worker settles and before
@@ -259,6 +259,7 @@ case "$kind" in
   worker|qa) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
 esac
+model_effort=""
 if [ -z "$model" ]; then
   agent_file="$HARING/workers/$worker/agents/$kind.md"
   models_file="$HARING/models"
@@ -270,6 +271,7 @@ if [ -z "$model" ]; then
       [ "$models_worker" = "$worker" ] && [ "$models_kind" = "$kind" ] || continue
       [ -n "$models_name" ] || continue
       model=$models_name
+      model_effort=${models_rest%% *}
     done < "$models_file"
   fi
   if [ -z "$model" ] && [ -f "$agent_file" ]; then
@@ -278,6 +280,31 @@ if [ -z "$model" ]; then
   if [ -z "$model" ]; then
     echo "haring-agent: the $kind kind has no model: $models_file has no $worker $kind line and $agent_file is missing or has no model: line." >&2
     exit 2
+  fi
+fi
+
+# A fresh run's effort is the fourth word of the models line that gave the model, used
+# only when --model did not: that override names no saved line. A continue keeps the
+# effort in its run's meta unless --effort is given above.
+[ -n "$effort" ] || effort=$model_effort
+
+# workers/<worker>/efforts names the levels the worker takes, one space-separated line.
+# Any other level is refused, and so is any effort for a worker with no such file.
+if [ -n "$effort" ]; then
+  efforts_file="$HARING/workers/$worker/efforts"
+  if [ ! -f "$efforts_file" ]; then
+    echo "haring-agent: the $worker worker takes no effort: $efforts_file is missing." >&2
+    exit 2
+  fi
+  effort_levels=$(cat "$efforts_file")
+  effort_ok=""
+  for effort_level in $effort_levels; do
+    [ "$effort_level" = "$effort" ] && effort_ok=1
+  done
+  if [ -z "$effort_ok" ]; then
+    echo "haring-agent: unknown effort level: $effort" >&2
+    echo "  The $worker worker takes: $effort_levels." >&2
+    usage
   fi
 fi
 
@@ -295,12 +322,13 @@ fi
 # outside the project is open to every tool — OpenCode allows external directories to
 # these agents by default.
 #
-# No kind sets --effort. Measured: at --effort low a single-fact extraction ran twice as
-# fast and stayed correct, but a multi-part task came back in 179 characters where the
-# task cannot be answered under 3000 — the low runs returned nothing having done nothing —
-# and a real lookup at low returned an empty result with no tool call at all. Half the
-# time is not worth any chance of no answer, so effort stays the tool's default unless
-# the caller passes --effort above.
+# No kind ships with a saved effort. Measured: at --effort low a single-fact extraction
+# ran twice as fast and stayed correct, but a multi-part task came back in 179 characters
+# where the task cannot be answered under 3000 — the low runs returned nothing having
+# done nothing — and a real lookup at low returned an empty result with no tool call at
+# all. Half the time is not worth any chance of no answer, so an effort is saved only
+# when the client asks for one, and --effort above overrides it for one run. With neither,
+# every kind runs at the model's own default.
 #
 # There is no spending limit. A limit that fires returns NO REPORT AT ALL: the work is on
 # disk, unverified, with no account of itself, which is worse than any run it would have
@@ -410,6 +438,7 @@ mkdir -p "$run"
   echo "workdir='$workdir'"
   echo "model=$model"
   echo "worker=$worker"
+  [ -z "$effort" ] || echo "effort=$effort"
 } > "$run/meta"
 [ -n "$resume_id" ] && { echo "resumed_from='$prev'" >> "$run/meta"; echo "resumed_session='$resume_id'" >> "$run/meta"; }
 # The run that started this one, when the caller was a worker. It is what counts children
