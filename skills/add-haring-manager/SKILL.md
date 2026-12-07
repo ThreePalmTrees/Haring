@@ -1,5 +1,5 @@
 ---
-name: haring-add-manager
+name: add-haring-manager
 description: Add support for another coding-agent harness to haring as the manager. Use when the user wants to run haring from a harness that is not Claude Code, or asks to link haring's skills into another manager. The skill measures the harness on a real run, chooses the worker routes it can carry, and says where each answer goes.
 ---
 
@@ -54,7 +54,7 @@ each kind's driver.
 
 So the mixes are: one harness as manager and workers, either as its own subagents or
 through its own command-line worker; or a manager with another harness's command-line
-workers. A command-line worker for the new harness is added by `skills/haring-add-worker`.
+workers. A command-line worker for the new harness is added by `skills/add-haring-worker`.
 This skill points there and does not repeat it.
 
 Build the subagent route first when the harness can start its own subagents from agent
