@@ -30,13 +30,16 @@ carries the client's live view, which the monitor shows and never notifies: each
 within about a second of it landing, a run of the same tool folded the way haring-wait
 folded it, a thinking or speech block cut to its last few lines, and a "waiting" line
 once a minute while a live run has not moved. The live view is on only when stderr is
-not the same file as stdout. Started as `cd <project> && haring-pulse`, the client sees
-the live lines; under 2>&1 the two are one stream, every live line would wake the
-manager, and the pulse says so once and shows none. A pass that prints step rows carries
-one header line before them, "── update sent to the manager (newest steps) ──", counted
-inside the notification, so the client can tell the steps it has already watched from
-the update that woke the manager. stdout still prints exactly the moments it printed
-before.
+not the same file as stdout and this pulse is not under a Codex session. Started as
+`cd <project> && haring-pulse`, the client sees the live lines; under 2>&1 the two are
+one stream, every live line would wake the manager, and the pulse says so once and shows
+none. Under a Codex session the manager and the client read one exec_command session
+that carries stdout and stderr alike, so the live view is off there without a line
+saying so: the manager could not act on it. When the live view is on, a pass that prints
+step rows carries one header line before them, counted inside the notification, so the
+client can tell the steps it has already watched from the update that woke the manager:
+"── update sent to the manager (newest steps) ──". stdout still prints exactly the
+moments it printed before.
 
 While it lives, this process's own pid is written to <project>/.haring/pulse and the file
 is touched on every one-second look and every pass, so it stays fresh while the pulse is
@@ -118,10 +121,19 @@ subagent of that session under <CLAUDE_CODE projects root>/*/<session>/subagents
 adopted as a run of its own: the run folder takes its name and start from the
 transcript's first timestamp, its meta names the transcript, agent id and model, and
 prompt.md holds the first user message. The projects root is ~/.claude/projects unless
-HARING_CLAUDE_PROJECTS names another folder. Without a session id this adopts nothing
-and says so once. An adopted subagent still going is reported like any run; one that
-has ended is finished with a copy of its transcript, a report from
-lib/haring_report.py and stats.txt.
+HARING_CLAUDE_PROJECTS names another folder.
+
+When the environment names a Codex CLI session in CODEX_SESSION_ID, every subagent of
+that session that wrote a rollout file in today's or yesterday's date folder under the
+Codex sessions root is adopted the same way: the run folder takes its name and start
+from the file's first line, its meta names the rollout, thread id, role and model, and
+prompt.md says Codex keeps the manager's task encrypted in its session log. The sessions
+root is ~/.codex/sessions unless HARING_CODEX_SESSIONS names another folder.
+CODEX_HOME/sessions takes the place of ~/.codex/sessions when CODEX_HOME is set.
+
+Without either session id this adopts nothing and says so once. An adopted subagent
+still going is reported like any run; one that has ended is finished with a copy of its
+transcript, a report from lib/haring_report.py and stats.txt.
 
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no
 worker ever appears at all — how long this waits for a first worker is what keeps a
@@ -133,7 +145,7 @@ already watches this project, and one pulse to a project is the design — that
 refusal exits 1.
 """
 import sys, os, time, json, glob, subprocess, signal, shutil
-from datetime import datetime
+from datetime import datetime, timedelta
 
 USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -151,6 +163,17 @@ PULSE_FILE = "pulse"       # <project>/.haring/pulse, the watching pulse's pid
 CLAUDE_PROJECTS = (os.environ.get("HARING_CLAUDE_PROJECTS")
                    or os.path.expanduser("~/.claude/projects"))
 CLAUDE_SESSION = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+# The Codex CLI session this pulse belongs to. Its subagents each write a rollout file,
+# and haring adopts each subagent as a run. HARING_CODEX_SESSIONS overrides the sessions
+# root for a fixture, and CODEX_HOME is Codex's own alternative to ~/.codex.
+CODEX_SESSIONS = (os.environ.get("HARING_CODEX_SESSIONS")
+                  or os.path.join(os.environ.get("CODEX_HOME")
+                                  or os.path.expanduser("~/.codex"), "sessions"))
+CODEX_SESSION = os.environ.get("CODEX_SESSION_ID") or ""
+CODEX_PROMPT = ("Codex keeps the manager's message encrypted in its session log, so this "
+                "file cannot hold it. The task is the file under .haring/tasks/ that the "
+                "message points to; the worker's own reading is the report's "
+                "task_as_i_read_it.\n")
 KINDS = ("worker", "qa")
 
 # Turning the event stream into lines lives in lib/, shared with the other commands
@@ -163,6 +186,10 @@ import haring_events, haring_live, haring_view
 # through one pty — every live line would become a wake-up, so the view is off and the
 # client is told once.
 live_view = not os.path.sameopenfile(1, 2)
+if CODEX_SESSION:
+    # A Codex manager reads this pulse through one exec_command session carrying both
+    # streams; a live view there would only repeat what the manager already sees.
+    live_view = False
 UPDATE_HEADER = "── update sent to the manager (newest steps) ──"
 
 
@@ -200,7 +227,7 @@ class Output:
 
 
 output = Output()
-if not live_view:
+if not live_view and not CODEX_SESSION:
     output.line("live view off: stderr is the same file as stdout; start the pulse "
                 "without 2>&1 to see each step in the task's output")
 
@@ -268,8 +295,9 @@ top = subprocess.run(["git", "-C", os.path.abspath(project_arg), "rev-parse", "-
                      capture_output=True, text=True).stdout.strip()
 project = top or os.path.abspath(project_arg)
 cadence_file = os.path.join(project, ".haring", CADENCE_FILE)
-if not CLAUDE_SESSION:
-    output.line("adopt no CLAUDE_CODE_SESSION_ID: this pulse adopts no Claude Code subagents")
+if not CLAUDE_SESSION and not CODEX_SESSION:
+    output.line("adopt no CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID: this pulse adopts no "
+                "Claude Code or Codex subagents")
 
 
 def elapsed(since):
@@ -310,6 +338,57 @@ def claude_meta_files():
         return []
     return sorted(glob.glob(os.path.join(CLAUDE_PROJECTS, "*", CLAUDE_SESSION,
                                          "subagents", "agent-*.meta.json")))
+
+
+def codex_rollout_files():
+    """Every rollout file in today's and yesterday's date folders not judged before.
+
+    Codex files a rollout under <sessions root>/YYYY/MM/DD/ by local date, so a session
+    that started before midnight is found in yesterday's folder. A file already read and
+    found not to be one of this session's subagents is left out, so the pulse never reads
+    it again.
+    """
+    if not CODEX_SESSION:
+        return []
+    today = datetime.now()
+    folders = []
+    for day in (today, today - timedelta(days=1)):
+        folders.append(os.path.join(CODEX_SESSIONS, f"{day.year:04d}",
+                                    f"{day.month:02d}", f"{day.day:02d}"))
+    found = set()
+    for folder in folders:
+        found.update(glob.glob(os.path.join(folder, "*.jsonl")))
+    return sorted(path for path in found if path not in codex_judged)
+
+
+def codex_model(path, agent_id):
+    """The model of this thread's first applied settings, or None until it is written.
+
+    A forked file can replay the parent's settings. Only a settings line naming this
+    thread is the child's; a line with no thread id is taken as the child's.
+    """
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict) or d.get("type") != "event_msg":
+                    continue
+                p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+                if p.get("type") != "thread_settings_applied":
+                    continue
+                if p.get("thread_id") not in (None, agent_id):
+                    continue
+                settings = (p.get("thread_settings")
+                            if isinstance(p.get("thread_settings"), dict) else {})
+                model = settings.get("model")
+                if isinstance(model, str) and model:
+                    return model
+    except OSError:
+        pass
+    return None
 
 
 def epoch_seconds(ts):
@@ -390,6 +469,7 @@ taken = set()          # runs this pulse has taken on: seen live, or adopted
 reported_ended = set() # runs whose ending this pulse has already printed
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
+codex_judged = set()  # rollout files examined; not this session's, or already adopted
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
 
 
@@ -521,11 +601,82 @@ def adopt_subagents():
         known.add(agent_id)
 
 
+def adopt_codex_subagents():
+    """Create a run for every subagent of this pulse's Codex session that has none.
+
+    The same as adopt_subagents, read from Codex's rollout files: a run is created at
+    the moment the subagent's session_meta line was written, its meta holds the rollout
+    to read, the thread id and the start, and a subagent whose model is not written yet
+    is left for the next look.
+    """
+    if not CODEX_SESSION:
+        return
+    known = known_agents
+    for path in codex_rollout_files():
+        transcript = os.path.abspath(path)
+        try:
+            with open(transcript) as f:
+                d = json.loads(f.readline())
+        except (OSError, ValueError):
+            continue
+        p = d.get("payload") if isinstance(d, dict) else None
+        p = p if isinstance(p, dict) else {}
+        if (not isinstance(d, dict) or d.get("type") != "session_meta"
+                or p.get("session_id") != CODEX_SESSION
+                or not p.get("parent_thread_id")):
+            codex_judged.add(transcript)
+            continue
+        agent_id = p.get("id")
+        if not isinstance(agent_id, str) or not agent_id:
+            codex_judged.add(transcript)
+            continue
+        if agent_id in known:
+            codex_judged.add(transcript)
+            continue
+        started = epoch_seconds(p.get("timestamp"))
+        cwd = p.get("cwd")
+        if started is None or not isinstance(cwd, str) or not cwd:
+            continue
+        model = codex_model(transcript, agent_id)
+        if model is None:
+            continue
+        role = p.get("agent_role")
+        kind = agent_kind(role)
+        stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
+        run = os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
+        if os.path.exists(run):
+            codex_judged.add(transcript)
+            continue
+        try:
+            os.makedirs(run)
+            with open(os.path.join(run, "meta"), "w") as f:
+                f.write(f"kind={kind}\n")
+                f.write(f"workdir='{cwd}'\n")
+                f.write(f"model={model}\n")
+                f.write("worker=codex\n")
+                f.write(f"agent_id={agent_id}\n")
+                f.write(f"agent_type={role if isinstance(role, str) else ''}\n")
+                f.write(f"transcript={transcript}\n")
+                f.write(f"started={started:.3f}\n")
+            with open(os.path.join(run, "prompt.md"), "w") as f:
+                f.write(CODEX_PROMPT)
+            os.symlink(transcript, os.path.join(run, "events.jsonl"))
+        except OSError:
+            shutil.rmtree(run, ignore_errors=True)
+            continue
+        # As in adopt_subagents: a subagent already finished when adopted is a record,
+        # not a worker this pulse follows.
+        if haring_events.run_alive(run):
+            taken.add(run)
+        known.add(agent_id)
+        codex_judged.add(transcript)
+
+
 def finish_subagents(ended):
     """Finish every ended adopted run that scan_runs handed over and has no report yet.
 
     The link to a transcript is replaced by a copy, so the run keeps its own evidence
-    after Claude Code has moved on. A known kind is written with its schema and a
+    after the harness has moved on. A known kind is written with its schema and a
     mismatch keeps the raw text with --final; an agent has no schema, so its report is a
     success carrying the final text and no structured_output. A run with no answer at
     all gets one report saying so, so it is not looked at again. stats.txt is what
@@ -534,7 +685,7 @@ def finish_subagents(ended):
     """
     for run, meta, meta_path in ended:
         settled.add(run)
-        if not meta.get("agent_id") or meta.get("worker") != "claude":
+        if not meta.get("agent_id") or meta.get("worker") not in ("claude", "codex"):
             continue
         transcript = str(meta.get("transcript") or "").strip().strip("'")
         events = os.path.join(run, "events.jsonl")
@@ -887,6 +1038,7 @@ try:
         beat()
         live, ended, reported_runs = scan_runs()
         adopt_subagents()
+        adopt_codex_subagents()
         finish_subagents(ended)
         if report_ended(ended + reported_runs):
             ever_live = True
@@ -951,6 +1103,7 @@ try:
             beat()
             live, ended, reported_runs = scan_runs()
             adopt_subagents()
+            adopt_codex_subagents()
             finish_subagents(ended)
             report_ended(ended + reported_runs)
             now_live = live_runs(live)

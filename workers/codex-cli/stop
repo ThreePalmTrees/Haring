@@ -1,0 +1,16 @@
+#!/bin/sh
+# stop — say that a codex exec run has no session to interrupt.
+#
+#   stop <session>
+#
+# The codex exec process is the whole run: there is no server session that outlives its
+# client. haring-kill writes the run's stop request, and the run's own runner ends the
+# process it started; this program has nothing to interrupt and says so. Exits 0 so the
+# stop path is not reported as failed, and 2 when called wrongly.
+[ $# -eq 1 ] || {
+  echo "usage: stop <session>" >&2
+  exit 2
+}
+echo "codex exec has no session to interrupt: the run's stop request ends it when the" >&2
+echo "run's runner ends the process it started." >&2
+exit 0

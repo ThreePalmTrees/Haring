@@ -33,6 +33,12 @@ import sys, os, subprocess, platform, datetime
 
 USAGE = "usage: haring-meta [project-dir]"
 
+# The driver default is shared with the shell commands, so the choice is made in one
+# place.
+HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(HARING, "lib"))
+import haring_driver
+
 # Directories every language ships and nobody writes by hand. Named, never walked.
 STANDARD = {
     "node_modules", "bower_components",          # javascript
@@ -106,7 +112,7 @@ KINDS = ("worker", "qa")
 
 
 def default_driver(kind):
-    return "claude" if kind == "qa" else "opencode"
+    return haring_driver.default_driver(kind)
 
 
 def settle_driver(root, haring, kind):
@@ -233,7 +239,7 @@ def build(root):
     L.append(f"Now: {datetime.datetime.now().astimezone().strftime('%Y-%m-%d %H:%M:%S %Z (%z)')}")
     L.append(f"Operating system: {os_name()}")
     L.append(f"Git-tracked: {'Yes' if git else 'No'}")
-    haring = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    haring = HARING
     entries = []
     for kind in KINDS:
         driver, _ = settle_driver(root, haring, kind)

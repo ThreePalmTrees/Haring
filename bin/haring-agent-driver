@@ -15,7 +15,8 @@
 # that kind's line and keeps every other line.
 #
 # A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, then the
-# default: qa is claude, every other kind is opencode.
+# default: codex under a Codex session, else qa is claude and every other kind is
+# opencode.
 #
 # A driver is a folder under workers/. A name with no folder is refused, so a typo
 # never becomes the driver.
@@ -52,12 +53,10 @@ HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd) || { echo "haring-agen
 # bin/haring-agent resolves a workdir.
 project=$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null || pwd)
 
-# The default driver for a kind.
+# The default driver for a kind, chosen by the manager's session. lib/haring_driver.py
+# holds the choice, shared with haring-agent, haring-model and haring-meta.
 default_driver() {  # default_driver <kind>
-  case "$1" in
-    qa) echo claude ;;
-    *)  echo opencode ;;
-  esac
+  python3 "$HARING/lib/haring_driver.py" "$1"
 }
 
 # A kind's driver is the last line for it in the project's drivers file, else the last

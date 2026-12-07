@@ -1,0 +1,209 @@
+#!/bin/sh
+# agents-config — install, remove or check this worker's Codex CLI subagent files.
+#
+#   agents-config install
+#   agents-config remove
+#   agents-config check <kind>
+#
+# The source agent files live in agents/<kind>.md beside this script. Codex loads a
+# personal subagent from ~/.codex/agents/haring-<kind>.toml. install writes a generated
+# copy, not a link, because the copy must inline bin/haring-prompt <kind> and the kind's
+# schema in place of @RULES@, and Codex reads TOML rather than markdown. The source's
+# `model: auto` line is not copied so the subagent inherits the manager's model, unless
+# <haring-root>/models has a line for `codex <kind>`, which becomes the model instead. A
+# link would keep the placeholders and the auto model, and a Codex agent carries its
+# instructions inside the file, in developer_instructions. Blank lines and lines whose first word starts with # in the
+# models file are ignored, and the last line for the worker and kind wins. The copy goes
+# stale whenever kinds/rules.md or kinds/<kind>/rules.md changes, so run ./install.sh
+# after editing kinds/.
+#
+# install also writes haring.config.toml in $CODEX_HOME when it is set and ~/.codex
+# otherwise. The manager starts Codex with `codex -p haring` to read it, which keeps the
+# sandbox on while turning on network access and making OpenCode's own folders writable.
+# Both generated files carry a marker naming their source, and remove deletes only
+# regular files that carry it: the agent copies whose marker points into this
+# directory's agents/, and the profile whose marker is this script.
+set -e
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+HARING=$(CDPATH= cd -- "$HERE/../.." && pwd)
+CODEX_DIR=${CODEX_HOME:-$HOME/.codex}
+AGENTS=$HOME/.codex/agents
+PROFILE=$CODEX_DIR/haring.config.toml
+
+tmp=""; prompt_tmp=""
+trap '[ -n "$tmp" ] && rm -f "$tmp"; [ -n "$prompt_tmp" ] && rm -f "$prompt_tmp"' 0
+
+usage() {
+  echo "usage: agents-config install|remove|check <kind>" >&2
+  exit 2
+}
+
+marker_source() {  # marker_source <file>
+  sed -n 's|^# haring source: \(.*\)$|\1|p' "$1" | tail -n 1
+}
+
+model_of() {  # model_of <kind>
+  model_of_value=""
+  [ -f "$HARING/models" ] || return 0
+  while read -r model_worker model_kind model_name model_rest || [ -n "$model_worker" ]; do
+    case "$model_worker" in
+      ''|'#'*) continue ;;
+    esac
+    [ "$model_worker" = codex ] && [ "$model_kind" = "$1" ] || continue
+    [ -n "$model_name" ] || continue
+    model_of_value=$model_name
+  done < "$HARING/models"
+}
+
+render() {  # render <source> <destination>
+  r_src=$1; r_dest=$2
+  r_kind=$(basename "$r_src" .md)
+  model_of "$r_kind"
+  r_prompt=$(mktemp "${TMPDIR:-/tmp}/haring-codex-prompt.XXXXXX")
+  prompt_tmp=$r_prompt
+  "$HARING/bin/haring-prompt" "$r_kind" > "$r_prompt"
+  awk -v haring="$HARING" -v prompt="$r_prompt" -v src="$r_src" \
+      -v schema="$HARING/kinds/$r_kind/schema.json" -v model="$model_of_value" '
+    function toml(s,   out, i, c) {
+      out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") out = out "\\\\"
+        else if (c == "\"") out = out "\\\""
+        else out = out c
+      }
+      return out
+    }
+    NR == 1 && $0 == "---" { front = 1; next }
+    front && $0 == "---" {
+      front = 0
+      print "# haring source: " src
+      print ""
+      print "name = \"" toml(name) "\""
+      print "description = \"" toml(description) "\""
+      if (model != "") print "model = \"" toml(model) "\""
+      print "developer_instructions = \x27\x27\x27"
+      next
+    }
+    front {
+      if (index($0, "name: ") == 1) { name = substr($0, 7); next }
+      if (index($0, "description: ") == 1) { description = substr($0, 14); next }
+      next
+    }
+    !body && $0 == "" { next }
+    !body { body = 1 }
+    $0 == "@RULES@" {
+      while ((getline line < prompt) > 0) print line
+      close(prompt)
+      print ""
+      print "```json"
+      while ((getline line < schema) > 0) print line
+      close(schema)
+      print "```"
+      next
+    }
+    { gsub("@HARING@", haring); print }
+  ' "$r_src" > "$r_dest"
+  rm -f "$r_prompt"; prompt_tmp=""
+  printf "'''\n\n[features]\napps = false\n" >> "$r_dest"
+}
+
+do_install_profile() {
+  mkdir -p "$CODEX_DIR"
+  if [ -L "$PROFILE" ]; then rm -f "$PROFILE"; fi
+  if [ -e "$PROFILE" ] && { [ ! -f "$PROFILE" ] || [ "$(marker_source "$PROFILE")" != "$HERE/agents-config" ]; }; then
+    printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$PROFILE" >&2
+    return 1
+  fi
+  tmp=$(mktemp "${TMPDIR:-/tmp}/haring-codex.XXXXXX")
+  {
+    printf '# haring source: %s\n\n' "$HERE/agents-config"
+    printf 'sandbox_mode = "workspace-write"\n\n'
+    printf '[sandbox_workspace_write]\n'
+    printf 'network_access = true\n'
+    printf 'writable_roots = ["%s/.local/share/opencode", "%s/.local/state/opencode", "%s/.cache/opencode", "%s/.config/opencode"]\n' \
+      "$HOME" "$HOME" "$HOME" "$HOME"
+  } > "$tmp"
+  if [ -f "$PROFILE" ] && cmp -s "$tmp" "$PROFILE"; then
+    printf '  same    %s\n' "$PROFILE"
+  else
+    existed=0
+    [ -e "$PROFILE" ] && existed=1
+    cp "$tmp" "$PROFILE"
+    if [ "$existed" = 1 ]; then printf '  updated %s\n' "$PROFILE"; else printf '  new     %s\n' "$PROFILE"; fi
+  fi
+  rm -f "$tmp"; tmp=""
+}
+
+do_install() {
+  mkdir -p "$AGENTS"
+  failed=0
+  for f in "$HERE"/agents/*.md; do
+    [ -f "$f" ] || continue
+    kind=$(basename "$f" .md)
+    dest=$AGENTS/haring-$kind.toml
+    if [ -L "$dest" ]; then rm -f "$dest"; fi
+    if [ -e "$dest" ] && { [ ! -f "$dest" ] || [ "$(marker_source "$dest")" != "$f" ]; }; then
+      printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$dest" >&2
+      failed=1; continue
+    fi
+    tmp=$(mktemp "${TMPDIR:-/tmp}/haring-codex.XXXXXX")
+    render "$f" "$tmp"
+    if [ -f "$dest" ] && cmp -s "$tmp" "$dest"; then
+      printf '  same    %s\n' "$dest"
+    else
+      existed=0
+      [ -e "$dest" ] && existed=1
+      cp "$tmp" "$dest"
+      if [ "$existed" = 1 ]; then printf '  updated %s\n' "$dest"; else printf '  new     %s\n' "$dest"; fi
+    fi
+    rm -f "$tmp"; tmp=""
+  done
+  do_install_profile || failed=1
+  if ! command -v codex >/dev/null 2>&1; then
+    echo "warning: codex is not on your PATH. The manager starts these agents from" >&2
+    echo "  Codex CLI; install it, then sign in." >&2
+  fi
+  [ "$failed" = 0 ] || exit 1
+}
+
+do_remove() {
+  for name in "$AGENTS"/haring-*.toml; do
+    [ -f "$name" ] || continue
+    [ -L "$name" ] && continue
+    case "$(marker_source "$name")" in
+      "$HERE"/agents/*) rm -f "$name"; printf '  removed %s\n' "$name" ;;
+    esac
+  done
+  if [ -f "$PROFILE" ] && [ ! -L "$PROFILE" ] &&
+     [ "$(marker_source "$PROFILE")" = "$HERE/agents-config" ]; then
+    rm -f "$PROFILE"; printf '  removed %s\n' "$PROFILE"
+  fi
+}
+
+do_check() {  # do_check <kind>
+  kind=$1
+  command -v codex >/dev/null 2>&1 || {
+    echo "haring-agent: codex is not on PATH. Install Codex CLI, then run ./install.sh again." >&2; exit 1; }
+  src=$HERE/agents/$kind.md
+  [ -f "$src" ] || {
+    echo "haring-agent: there is no Codex subagent source for $kind at $src." >&2; exit 1; }
+  dest=$AGENTS/haring-$kind.toml
+  tmp=$(mktemp "${TMPDIR:-/tmp}/haring-codex.XXXXXX")
+  render "$src" "$tmp"
+  if [ -L "$dest" ] || [ ! -f "$dest" ] || ! cmp -s "$tmp" "$dest"; then
+    echo "haring-agent: the haring-$kind Codex subagent is not installed or is out of date in ~/.codex/agents." >&2
+    echo "  Run $HERE/agents-config install." >&2
+    exit 1
+  fi
+  rm -f "$tmp"; tmp=""
+}
+
+[ $# -ge 1 ] || usage
+case "$1" in
+  install) [ $# -eq 1 ] || usage; do_install ;;
+  remove)  [ $# -eq 1 ] || usage; do_remove ;;
+  check)   [ $# -eq 2 ] && [ -n "$2" ] || usage; do_check "$2" ;;
+  *) usage ;;
+esac

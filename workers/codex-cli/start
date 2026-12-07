@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""start — run one Codex CLI turn in the foreground and stream its events.
+
+    start --kind <kind> --model <model> [--effort <level>]
+          [--resume <session> [--fork]] [--session-file <path>] <message-file>
+
+Codex has no agent directory to read a kind's limits from: the rules and the schema
+travel in the prompt, and the kind's sandbox is a flag on this command. The prompt is
+bin/haring-prompt <kind>, the kind's schema in a json fence, and then the message file,
+which is how workers/codex/agents-config renders the same three parts for a subagent.
+
+`codex exec --json` prints one JSON object per line. Every line is passed through to
+standard output unchanged as it arrives. A fresh turn writes the thread id to
+--session-file as soon as the stream's thread.started line names it. A continued turn
+uses `codex exec resume`, or `codex exec fork` when asked, and the new id is the
+stream's to name. Standard error and the exit code are Codex's.
+
+Codex takes --output-schema as OpenAI's structured-output schema, which refuses a
+schema whose objects leave a property optional. schema_for() writes a temporary copy of
+the kind's schema with every object closed and every property required, which is the
+same report shape haring's readers already accept.
+"""
+import json, os, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+HARING = os.path.dirname(os.path.dirname(HERE))
+
+# The sandbox is the kind's limit, enforced by Codex rather than by the prompt. A
+# resumed or forked turn takes no -s flag, so it carries the same policy as a config
+# override instead.
+SANDBOX = {"qa": "read-only", "worker": "workspace-write"}
+
+
+def usage():
+    print("usage: start --kind <kind> --model <model> [--effort <level>]", file=sys.stderr)
+    print("       [--resume <session> [--fork]] [--session-file <path>] <message-file>",
+          file=sys.stderr)
+    sys.exit(2)
+
+
+def parse(argv):
+    args = {"kind": "", "model": "", "effort": "", "resume": "", "fork": False,
+            "session_file": ""}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--kind", "--model", "--effort", "--resume", "--session-file"):
+            if i + 1 >= len(argv) or not argv[i + 1]:
+                usage()
+            args[arg[2:].replace("-", "_")] = argv[i + 1]
+            i += 2
+        elif arg == "--fork":
+            args["fork"] = True
+            i += 1
+        elif arg.startswith("-"):
+            print(f"start: unknown option: {arg}", file=sys.stderr)
+            usage()
+        else:
+            break
+    if len(argv) - i != 1 or not args["kind"] or not args["model"]:
+        usage()
+    args["message_file"] = argv[i]
+    if not os.path.isfile(args["message_file"]):
+        print(f"start: no such message file: {args['message_file']}", file=sys.stderr)
+        sys.exit(2)
+    if args["fork"] and not args["resume"]:
+        usage()
+    if args["kind"] not in SANDBOX:
+        print(f"start: unknown kind: {args['kind']}", file=sys.stderr)
+        usage()
+    return args
+
+
+def strict(value):
+    """haring's schema in the shape Codex's --output-schema accepts.
+
+    Codex sends the file as OpenAI's structured-output schema, which requires every
+    object to name all its properties as required and to refuse every other key.
+    haring's schema leaves the empty-value fields (narrowest_reading, followups and, for
+    a worker, blocked) optional and leaves nested objects open. This copy keeps every
+    property and every type, and states the required and closed form Codex insists on.
+    """
+    if isinstance(value, list):
+        return [strict(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {k: strict(v) for k, v in value.items()}
+    if isinstance(out.get("properties"), dict):
+        out["required"] = list(out["properties"])
+        out["additionalProperties"] = False
+    return out
+
+
+def schema_for(kind):
+    """The path of the schema to give Codex, and the temporary file holding it."""
+    with open(os.path.join(HARING, "kinds", kind, "schema.json")) as f:
+        schema = json.load(f)
+    handle, path = tempfile.mkstemp(prefix="haring-codex-cli-schema.", suffix=".json")
+    with os.fdopen(handle, "w") as f:
+        json.dump(strict(schema), f)
+    return path
+
+
+def prompt_for(kind, message_file):
+    """The rules, the report schema and the message, as one prompt."""
+    prompt = subprocess.run([os.path.join(HARING, "bin", "haring-prompt"), kind],
+                            capture_output=True, text=True, check=True).stdout
+    with open(os.path.join(HARING, "kinds", kind, "schema.json")) as f:
+        schema = f.read().rstrip("\n")
+    with open(message_file) as f:
+        message = f.read()
+    return f"{prompt}\n\n```json\n{schema}\n```\n\n{message}"
+
+
+def command(args, schema_file):
+    """The codex argv for this turn; its prompt is read from standard input."""
+    cmd = ["codex", "exec"]
+    if args["resume"]:
+        cmd.append("fork" if args["fork"] else "resume")
+    cmd += ["--json", "-m", args["model"],
+            "--output-schema", schema_file,
+            "--disable", "apps"]
+    if args["resume"]:
+        # resume and fork accept no -s flag; the same policy arrives as a config value.
+        cmd += ["-c", f'sandbox_mode="{SANDBOX[args["kind"]]}"']
+    else:
+        cmd += ["-s", SANDBOX[args["kind"]]]
+    if args["effort"]:
+        cmd += ["-c", f'model_reasoning_effort={args["effort"]}']
+    if args["resume"]:
+        cmd.append(args["resume"])
+    cmd.append("-")
+    return cmd
+
+
+def main():
+    args = parse(sys.argv[1:])
+    prompt = prompt_for(args["kind"], args["message_file"])
+    schema_file = schema_for(args["kind"])
+    try:
+        run(args, prompt, schema_file)
+    finally:
+        try:
+            os.unlink(schema_file)
+        except OSError:
+            pass
+
+
+def run(args, prompt, schema_file):
+    proc = subprocess.Popen(command(args, schema_file), stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=None)
+    try:
+        proc.stdin.write(prompt.encode())
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass
+    for line in proc.stdout:
+        sys.stdout.buffer.write(line)
+        sys.stdout.buffer.flush()
+        if args["session_file"] and not args["resume"]:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") == "thread.started" and event.get("thread_id"):
+                with open(args["session_file"], "w") as f:
+                    f.write(event["thread_id"] + "\n")
+                args["session_file"] = ""
+    sys.exit(proc.wait())
+
+
+if __name__ == "__main__":
+    main()
