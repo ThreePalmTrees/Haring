@@ -16,22 +16,27 @@ Each kind's driver is the folder under `workers/` that runs it: `copilot-cli`,
 with `haring-agent-driver --kind <kind> --driver <driver>`, or for all kinds with
 `haring-agent-driver --driver <driver>`; `--project` writes the project's choice.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with
-`haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear`
-in place of `--model`, so changing it leaves the repo untouched; without one, it is the
-`model:` line of `workers/<driver>/agents/<kind>.md`. For a copilot-cli subagent,
-`haring-model` reinstalls the generated copy with that model in place of `auto`. The
-copilot-cli source files say `model: auto`, and `agents-config install` leaves that
-line out of the copy when no models-file line sets it, so the subagent takes your model;
-Copilot turns an agent-file `auto` into a named model, which an auto-only plan refuses.
-A named model line is kept, for a plan that allows it. The OpenCode driver runs every kind
+`haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` and
+removed with `--clear` in place of `--model`, so changing it leaves the repo untouched;
+without one, it is the `model:` line of `workers/<driver>/agents/<kind>.md`. For a
+copilot-cli subagent, `haring-model` reinstalls the generated copy with that model in
+place of `auto`. The copilot-cli source files say `model: auto`, and `agents-config
+install` leaves that line out of the copy when no models-file line sets it, so the
+subagent takes your model; Copilot turns an agent-file `auto` into a named model, which
+an auto-only plan refuses. A named model line is kept, for a plan that allows it. Where
+the driver takes one, a saved effort is the kind's default effort on every launch, and
+`--effort` on one launch overrides it for that run; without one, the model's own default
+holds. The levels are the worker's to name. The copilot-cli subagent takes no saved
+effort: its agent copy carries only the model. The OpenCode driver runs every kind
 on `opencode-go/deepseek-v4.1-flash`. The Claude driver runs the worker on
-`claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The choice of model is the client's. `haring-meta` prints each
-kind's driver and model, so you have them before you ask. A model for one run, or for the
-rest of the session, is not a settings change: pass it at launch, with `task`'s `model`
-parameter when the kind's driver is `copilot-cli`, the Agent tool's `model` parameter when
-it is `claude`, and `--model` on `haring-agent` otherwise; a session request holds for
-every launch in that session. Without such a request you pass no model: you never choose
-a model on your own. `haring-model` with no argument prints each kind's driver and model.
+`claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The choice of model is the client's.
+`haring-meta` prints each kind's driver, model and saved effort, so you have them before
+you ask. A model for one run, or for the rest of the session, is not a settings change:
+pass it at launch, with `task`'s `model` parameter when the kind's driver is
+`copilot-cli`, the Agent tool's `model` parameter when it is `claude`, and `--model` on
+`haring-agent` otherwise; a session request holds for every launch in that session.
+Without such a request you pass no model: you never choose a model on your own.
+`haring-model` with no argument prints each kind's driver, model and saved effort.
 
 - **worker** — does any task: answers a question, checks a claim, or changes code on a
   branch. It holds a shell and an edit tool on every driver.
@@ -112,9 +117,10 @@ continued. You do not write it — typing it as well makes the prompt open `Quic
 It also prepends the `haring-meta` block to a fresh worker's prompt, and to nothing
 else: a continue already has one from the run it continues. You never paste the block
 into a task yourself.
-`--effort` is optional and no kind sets one: without it, every kind runs at the model's
-own default. The levels are low, high and max. OpenCode writes the level as a model
-variant; Copilot passes it as `--reasoning-effort`. Every number below was measured on
+`--effort` is optional, and no kind ships with one: a kind runs at the effort saved for
+it with `haring-model`, and with none saved, at the model's own default. `--effort` is a
+one-run override of the saved effort. The levels are low, high and max. OpenCode writes
+the level as a model variant; Copilot passes it as `--reasoning-effort`. Every number below was measured on
 `glm-5.3-flash` under the earlier Claude Code launcher, and describes that model, not
 necessarily another one.
 Measured on a single-fact extraction, low was correct all three times and twice as fast:
@@ -156,11 +162,11 @@ haring-agent-driver [--kind <kind>] --driver <driver> [--project]
                                 --driver sets all kinds, --kind one,
                                 and --project writes the project's file
 haring-model                    with no argument, each kind's driver,
-                                model and where the model came from.
-                                --worker <name> --kind <kind>
-                                --model <model> writes the model into
-                                <haring-root>/models; --clear in place
-                                of --model removes it.
+                                model, saved effort and where the model
+                                came from. --worker <name> --kind <kind>
+                                --model <model> [--effort <level>] writes
+                                them into <haring-root>/models; --clear in
+                                place of --model removes the line.
 ```
 
 **Poll in the background, never in the foreground.** The `bash` tool takes

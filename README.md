@@ -17,8 +17,8 @@ My personal setup is:
 
 This is the supported setup: a Claude Code manager with OpenCode workers, or with
 Claude Code subagents as workers (see [Choose a different worker](#choose-a-different-worker)). Another
-worker harness can be added with the `haring-add-worker` skill and `workers/README.md`; another
-manager harness with the `haring-add-manager` skill. Other harnesses are not maintained
+worker harness can be added with the `add-haring-worker` skill and `workers/README.md`; another
+manager harness with the `add-haring-manager` skill. Other harnesses are not maintained
 here.
 
 ## Branches
@@ -138,8 +138,8 @@ A fresh run settles each kind's driver from
 `meta`. A QA pass runs only when you ask for one, and its kind settles like every other.
 `workers/README.md` section 6 gives the full rule.
 
-Another worker harness is added with the `haring-add-worker` skill and `workers/README.md`.
-Another manager harness is added with the `haring-add-manager` skill.
+Another worker harness is added with the `add-haring-worker` skill and `workers/README.md`.
+Another manager harness is added with the `add-haring-manager` skill.
 </details>
 
 ## Uninstall Haring
@@ -197,8 +197,8 @@ It removes that worker's agent links and leaves every other link in place.
 | | `haring-prompt` | build a worker's system prompt |
 | | `haring-root` | print where haring is installed |
 | `skills/haring/` | `SKILL.md` | everything the manager needs, in one file |
-| `skills/haring-add-worker/` | `SKILL.md` | how to add another worker harness |
-| `skills/haring-add-manager/` | `SKILL.md` | how to add another manager harness |
+| `skills/add-haring-worker/` | `SKILL.md` | how to add another worker harness |
+| `skills/add-haring-manager/` | `SKILL.md` | how to add another manager harness |
 | `kinds/` | `rules.md` | the rules every worker gets |
 | | `<kind>/rules.md` | one file per kind of task, added to `rules.md` |
 | | `<kind>/schema.json` | the shape of that kind's report |

@@ -5,8 +5,10 @@ continued. You do not write it — typing it as well makes the prompt open `Quic
 It also prepends the `haring-meta` block to a fresh worker's prompt, and to nothing
 else: a continue already has one from the run it continues. You never paste the block
 into a task yourself.
-`--effort` is optional and no kind sets one: without it, every kind runs at the model's
-own default. The levels are low, high and max, the model's OpenCode variants. Every
+`--effort` is optional, and no kind ships with one: a kind runs at the effort saved for
+it with `haring-model`, and with none saved, at the model's own default. `--effort` is a
+one-run override of the saved effort. The OpenCode worker takes low, high and max, the
+model's OpenCode variants. Every
 number below was measured on `glm-5.3-flash` under the earlier Claude Code launcher, and
 describes that model, not necessarily another one.
 Measured on a single-fact extraction, low was correct all three times and twice as fast:

@@ -14,18 +14,22 @@ default: qa is `claude`, every other kind `opencode`. Set it per kind with
 `haring-agent-driver --kind <kind> --driver <driver>`, or for all kinds with
 `haring-agent-driver --driver <driver>`; `--project` writes the project's choice.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with
-`haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear`
-in place of `--model`, so changing it leaves the repo untouched; without one, it is the
-`model:` line of `workers/<driver>/agents/<kind>.md`. For the Claude driver,
-`haring-model` reinstalls the agent as a generated copy carrying the model. The OpenCode
-driver runs every kind on `opencode-go/deepseek-v4.1-flash`. The Claude driver runs
+`haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` and
+removed with `--clear` in place of `--model`, so changing it leaves the repo untouched;
+without one, it is the `model:` line of `workers/<driver>/agents/<kind>.md`. For the
+Claude driver, `haring-model` reinstalls the agent as a generated copy carrying the model
+and the saved effort. A saved effort is the kind's default effort on every launch, and
+`--effort` on one launch overrides it for that run; without one, the model's own default
+holds. The levels are the worker's to name. The OpenCode driver runs every kind on
+`opencode-go/deepseek-v4.1-flash`. The Claude driver runs
 the worker on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The
-choice of model is the client's. `haring-meta` prints each kind's driver and model, so
-you have them before you ask. A model for one run, or for the rest of the session, is
-not a settings change: pass it at launch, with the Agent tool's `model` parameter when
-the kind's driver is `claude` and `--model` on `haring-agent` otherwise; a session
-request holds for every launch in that session. Without such a request you pass no
-model. `haring-model` with no argument prints each kind's driver and model.
+choice of model is the client's. `haring-meta` prints each kind's driver, model and
+saved effort, so you have them before you ask. A model for one run, or for the rest of
+the session, is not a settings change: pass it at launch, with the Agent tool's `model`
+parameter when the kind's driver is `claude` and `--model` on `haring-agent` otherwise;
+a session request holds for every launch in that session. Without such a request you
+pass no model. `haring-model` with no argument prints each kind's driver, model and
+saved effort.
 
 The task can change shape. A worker that checked a claim can be continued with one that
 changes code, and it keeps what it found, including the parts it did not think to report.
@@ -70,11 +74,11 @@ haring-agent-driver [--kind <kind>] --driver <driver> [--project]
                                 --driver sets all kinds, --kind one,
                                 and --project writes the project's file
 haring-model                    with no argument, each kind's driver,
-                                model and where the model came from.
-                                --worker <name> --kind <kind>
-                                --model <model> writes the model into
-                                <haring-root>/models; --clear in place
-                                of --model removes it.
+                                model, saved effort and where the model
+                                came from. --worker <name> --kind <kind>
+                                --model <model> [--effort <level>] writes
+                                them into <haring-root>/models; --clear in
+                                place of --model removes the line.
 ```
 
 **Start `haring-pulse` under the Monitor tool before you launch the first worker.** `haring-agent`

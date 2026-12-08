@@ -1,5 +1,5 @@
 ---
-name: haring-add-worker
+name: add-haring-worker
 description: Add support for another coding-agent harness to haring. Use when the user wants haring workers to run through a harness that is not the built-in OpenCode worker, or asks to add a folder under workers/. The skill reads the harness's own documentation, builds the worker folder against workers/README.md, and tests a real run.
 ---
 

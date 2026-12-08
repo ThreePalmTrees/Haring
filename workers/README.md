@@ -50,6 +50,9 @@ The core uses these files.
   model; a line for that worker and kind in `<haring-root>/models` wins, and the core
   reads it before it launches the kind. The worker's own `agents-config` installs the
   file into the harness, as a generated copy when the models file sets the model.
+- `efforts` is optional. It names the effort levels the worker takes, one space-separated
+  line; `haring-model` and `haring-agent` refuse any other level, and a worker with no
+  file takes no effort. `haring-model --effort` saves one beside the worker's model.
 - `api.py` is a helper module used by the OpenCode `steer` and `stop`. The core never
   reads it.
 
@@ -340,7 +343,8 @@ The arguments are:
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line
   for the driver and kind, else the `model:` line of the driver's `agents/<kind>.md`, or
   the caller's one-run override.
-- `--effort`: `low`, `high` or `max`, only when the caller asked for one.
+- `--effort`: a level from the worker's `efforts` file. The core passes the effort saved
+  with the model for the kind, or the caller's one-run `--effort` when given.
 - `--session-file`: the path where a fresh run may record its session id.
 - `--resume`: the session to continue.
 - `--fork`: start a new session as a copy of the resumed one; a `start` that cannot
