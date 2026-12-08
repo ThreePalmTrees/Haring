@@ -19,14 +19,14 @@ Each kind's model is a line in the untracked `<haring-root>/models`, written wit
 `haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` and
 removed with `--clear` in place of `--model`, so changing it leaves the repo untouched;
 without one, it is the `model:` line of `workers/<driver>/agents/<kind>.md`. For a Codex
-subagent, `haring-model` reinstalls the generated copy carrying that model. The Codex
+subagent, `haring-model` reinstalls the generated copy carrying that model and the saved
+effort. The Codex
 source files say `model: auto`, and `agents-config install` leaves that line out of the
 copy when no models-file line sets it, so the subagent takes your model;
 `haring-model --worker codex --kind <kind> --model <model>` saves one into the installed
-agent. Where the driver takes one, a saved effort is the kind's default effort on every
+agent. A saved effort is the kind's default effort on every
 launch, and `--effort` on one launch overrides it for that run; without one, the model's
-own default holds. The levels are the worker's to name. The Codex subagent takes no saved
-effort: its agent copy carries only the model. For the Claude driver, `haring-model`
+own default holds. The levels are the worker's to name. For the Claude driver, `haring-model`
 reinstalls the agent as a generated copy carrying the model and the saved effort. The
 OpenCode driver runs every kind on
 `opencode-go/deepseek-v4.1-flash`. The Claude driver runs the worker on
@@ -132,10 +132,10 @@ else: a continue already has one from the run it continues. You never paste the 
 into a task yourself.
 `--effort` is optional, and no kind ships with one: a kind runs at the effort saved for
 it with `haring-model`, and with none saved, at the model's own default. `--effort` is a
-one-run override of the saved effort. The levels are the worker's own: the Codex CLI
-driver takes minimal, low, medium, high and xhigh, the Codex CLI's
-`model_reasoning_effort` values; the OpenCode worker takes low, high and max, the model's
-variants; the Claude worker takes low, medium, high, xhigh and max. Every
+one-run override of the saved effort. The levels are the worker's own: the Codex worker
+takes minimal, low, medium, high and xhigh, the Codex CLI's `model_reasoning_effort`
+values; the OpenCode worker takes low, high and max, written as a model variant; the
+Claude worker takes low, medium, high, xhigh and max. Every
 number below was measured on `glm-5.3-flash` under the earlier Claude Code launcher, and
 describes that model, not necessarily another one.
 Measured on a single-fact extraction, low was correct all three times and twice as fast:
