@@ -121,40 +121,17 @@ Adoption belongs to the manager that is running, chosen once by lib/haring_drive
 the same choice haring-meta and the default driver make. Environment variables pass to
 child processes, so a Codex session started from Claude Code carries both
 CLAUDE_CODE_SESSION_ID and CODEX_SESSION_ID; the pulse adopts, reads the Copilot log and
-mirrors runs for the chosen manager alone and ignores the other managers' variables.
+mirrors runs for the chosen manager alone and ignores the other managers' variables. Each
+manager's adoption lives in its own worker folder — workers/claude/adopt.py,
+workers/codex/adopt.py and workers/copilot-cli/adopt.py — and the code they share lives in
+lib/haring_adopt.py. The module for a manager carries the folders it reads, the run it
+makes and the text describing both.
 
-When the environment names a Claude Code session in CLAUDE_CODE_SESSION_ID, every
-subagent of that session under <CLAUDE_CODE projects root>/*/<session>/subagents/ is
-adopted as a run of its own: the run folder takes its name and start from the
-transcript's first timestamp, its meta names the transcript, agent id and model, and
-prompt.md holds the first user message. The projects root is ~/.claude/projects unless
-HARING_CLAUDE_PROJECTS names another folder.
-
-When the environment names a Codex CLI session in CODEX_SESSION_ID, every subagent of
-that session that wrote a rollout file in today's or yesterday's date folder under the
-Codex sessions root is adopted the same way: the run folder takes its name and start
-from the file's first line, its meta names the rollout, thread id, role and model, and
-prompt.md says Codex keeps the manager's task encrypted in its session log. The sessions
-root is ~/.codex/sessions unless HARING_CODEX_SESSIONS names another folder.
-CODEX_HOME/sessions takes the place of ~/.codex/sessions when CODEX_HOME is set.
-
-Without any of the three session ids this adopts nothing and says so once. An adopted
-Claude Code or Codex subagent still going is reported like any run; one that has ended is
-finished with a copy of its transcript, a report from lib/haring_report.py and stats.txt.
-A Copilot run owns its events.jsonl, so it is finished without a copy.
-
-When the environment names a Copilot CLI session in COPILOT_AGENT_SESSION_ID, every
-subagent of that session is adopted the same way. The session log is
-$HARING_COPILOT_STATE/<session>/events.jsonl, and
-HARING_COPILOT_STATE
-defaults to $COPILOT_HOME/session-state or ~/.copilot/session-state. The log is read by
-byte offset, so each one-second look reads only the complete lines added since the one
-before; the pulse keeps each agent's subagent.started and first user.message, and its
-lines wait until its run exists. A subagent is made a run once both lines are in the log.
-The meta names worker=copilot-cli, the agent id, its type, model and transcript, and
-prompt.md holds the user.message. events.jsonl is a real file holding only that agent's
-lines, appended in log order as the log grows. An ended Copilot run is finished with a
-report from lib/haring_report.py and stats.txt, with no copy of the transcript.
+The pulse loads only the module for the running manager and asks it whether a session id
+names one. Without a session id for that manager it adopts nothing and says so once. An
+adopted subagent still going is reported like any run; one that has ended is finished
+with a report from lib/haring_report.py and stats.txt, and its module makes the run's
+events.jsonl whole first.
 
 With --once the pulse is a poll. It exits 0 after the first pass that printed anything,
 and as a plain pulse does when no worker it would take on is live. It writes to
@@ -177,15 +154,14 @@ There is no way to be called rightly and still fail, except one: a haring-pulse
 already watches this project, and one pulse to a project is the design — that
 refusal exits 1.
 """
-import sys, os, time, json, glob, subprocess, signal, shutil
-from datetime import datetime, timedelta
+import sys, os, time, json, glob, subprocess, signal, importlib.util
 
 USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-# The event stream readers and each tool's home folder live in lib/, shared with the
-# other commands that read a run.
+# The event stream readers, the adoption helpers and each tool's home folder live in
+# lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view, haring_homes, haring_driver
+import haring_events, haring_live, haring_view, haring_driver, haring_adopt
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
@@ -193,52 +169,35 @@ CEILING = 300        # five minutes is the longest gap the manager may ever choo
 FIRST_CEILING = 300  # an opening look is held to the same floor and ceiling
 CADENCE_FILE = "cadence"   # <project>/.haring/cadence, one number of seconds
 PULSE_FILE = "pulse"       # <project>/.haring/pulse, the watching pulse's pid
-# The Claude Code session this pulse belongs to. Its subagents are started by the
-# manager's Agent tool, and haring adopts each one as a run so the same readers see it.
-# HARING_CLAUDE_PROJECTS overrides the projects root for a fixture, and points nowhere
-# near the real one in a test.
-CLAUDE_PROJECTS = (os.environ.get("HARING_CLAUDE_PROJECTS")
-                   or os.path.expanduser("~/.claude/projects"))
-CLAUDE_SESSION = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
-# The Codex CLI session this pulse belongs to. Its subagents each write a rollout file,
-# and haring adopts each subagent as a run. HARING_CODEX_SESSIONS overrides the sessions
-# root for a fixture.
-CODEX_SESSIONS = (os.environ.get("HARING_CODEX_SESSIONS")
-                  or os.path.join(haring_homes.codex(), "sessions"))
-CODEX_SESSION = os.environ.get("CODEX_SESSION_ID") or ""
-CODEX_PROMPT = ("Codex keeps the manager's message encrypted in its session log, so this "
-                "file cannot hold it. The task is the file under .haring/tasks/ that the "
-                "message points to; the worker's own reading is the report's "
-                "task_as_i_read_it.\n")
-# The Copilot CLI session this pulse belongs to. Its subagents are started by the
-# manager's task tool, and haring adopts each one as a run so the same readers see it.
-# HARING_COPILOT_STATE overrides the session-state root for a fixture, and points
-# nowhere near the real one in a test.
-COPILOT_HOME = haring_homes.copilot()
-COPILOT_STATE = os.environ.get("HARING_COPILOT_STATE") or os.path.join(
-    COPILOT_HOME, "session-state")
-COPILOT_SESSION = os.environ.get("COPILOT_AGENT_SESSION_ID") or ""
-# The manager running this pulse. A session's variables pass to the processes it starts,
-# so a Codex session started from Claude Code carries both session ids; only the manager
-# haring_driver names may adopt, and the other managers' session ids are dropped here so
-# every adopter below answers for that one alone.
+def load_adopter(name):
+    """The adoption module for manager <name>, from workers/<name>/adopt.py.
+
+    Loaded by path the same way lib/haring_events.py loads a run's events.py, so each
+    manager's adoption lives beside its worker's events and nothing of another manager's
+    is imported.
+    """
+    path = os.path.join(HARING, "workers", name, "adopt.py")
+    spec = importlib.util.spec_from_file_location(f"haring_adopter_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The manager running this pulse, chosen once by lib/haring_driver.py, and that manager's
+# adoption module. A session's variables pass to the processes it starts, so an outer
+# manager's session id can sit beside the running one's; loading one module is what keeps
+# adoption, the session log and mirroring for the manager that is running. The module
+# answers whether this manager names a session at all.
 MANAGER = haring_driver.manager()
-if MANAGER != "claude":
-    CLAUDE_SESSION = ""
-if MANAGER != "codex":
-    CODEX_SESSION = ""
-if MANAGER != "copilot-cli":
-    COPILOT_SESSION = ""
-COPILOT_LOG = (os.path.join(COPILOT_STATE, COPILOT_SESSION, "events.jsonl")
-               if COPILOT_SESSION else "")
-KINDS = ("worker", "qa")
+ADOPT = load_adopter(MANAGER)
+ADOPTING = bool(ADOPT.session())
 
 # The live view is stderr, which the Monitor shows in the task's output but never
 # notifies. When stderr is the same file as stdout — a pulse started with 2>&1, or read
 # through one pty — every live line would become a wake-up, so the view is off and the
-# client is told once. A --once poll and a Codex or Copilot session are off as well,
-# without a line: the manager reads one command's output, and has no panel beside it to
-# show.
+# client is told once. A --once poll and a manager whose output is read through one
+# command are off as well, without a line: the manager reads that command's output, and
+# has no panel beside it to show.
 STREAMS_MERGED = os.path.sameopenfile(1, 2)
 live_view = False   # set after the flags are read, because --once turns the view off
 UPDATE_HEADER = "── update sent to the manager (newest steps) ──"
@@ -346,11 +305,11 @@ top = subprocess.run(["git", "-C", os.path.abspath(project_arg), "rev-parse", "-
                      capture_output=True, text=True).stdout.strip()
 project = top or os.path.abspath(project_arg)
 cadence_file = os.path.join(project, ".haring", CADENCE_FILE)
-live_view = not STREAMS_MERGED and not once and not CODEX_SESSION and not COPILOT_SESSION
-if STREAMS_MERGED and not once and not CODEX_SESSION and not COPILOT_SESSION:
+live_view = not STREAMS_MERGED and not once and MANAGER == "claude"
+if STREAMS_MERGED and not once and MANAGER == "claude":
     output.line("live view off: stderr is the same file as stdout; start the pulse "
                 "without 2>&1 to see each step in the task's output")
-if not CLAUDE_SESSION and not CODEX_SESSION and not COPILOT_SESSION:
+if not ADOPTING:
     output.line("adopt no CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or "
                 "COPILOT_AGENT_SESSION_ID: this pulse adopts no Claude Code, Codex or "
                 "Copilot subagents")
@@ -378,141 +337,6 @@ def live_pulse_pid(path):
     return text if text.isdigit() else None
 
 
-def landed(run):
-    report = os.path.join(run, "report.json")
-    return os.path.exists(report) and os.path.getsize(report) > 0
-
-
-def claude_meta_files():
-    """Every subagent sidecar in this pulse's Claude Code session, oldest path first.
-
-    The projects root holds one folder per project and each session folder beneath it;
-    only the session named by CLAUDE_CODE_SESSION_ID is looked in, so a subagent of
-    another session is never seen.
-    """
-    if not CLAUDE_SESSION:
-        return []
-    return sorted(glob.glob(os.path.join(CLAUDE_PROJECTS, "*", CLAUDE_SESSION,
-                                         "subagents", "agent-*.meta.json")))
-
-
-def codex_rollout_files():
-    """Every rollout file in today's and yesterday's date folders not judged before.
-
-    Codex files a rollout under <sessions root>/YYYY/MM/DD/ by local date, so a session
-    that started before midnight is found in yesterday's folder. A file already read and
-    found not to be one of this session's subagents is left out, so the pulse never reads
-    it again.
-    """
-    if not CODEX_SESSION:
-        return []
-    today = datetime.now()
-    folders = []
-    for day in (today, today - timedelta(days=1)):
-        folders.append(os.path.join(CODEX_SESSIONS, f"{day.year:04d}",
-                                    f"{day.month:02d}", f"{day.day:02d}"))
-    found = set()
-    for folder in folders:
-        found.update(glob.glob(os.path.join(folder, "*.jsonl")))
-    return sorted(path for path in found if path not in codex_judged)
-
-
-def codex_model(path, agent_id):
-    """The model of this thread's first applied settings, or None until it is written.
-
-    A forked file can replay the parent's settings. Only a settings line naming this
-    thread is the child's; a line with no thread id is taken as the child's.
-    """
-    try:
-        with open(path) as f:
-            for line in f:
-                try:
-                    d = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(d, dict) or d.get("type") != "event_msg":
-                    continue
-                p = d.get("payload") if isinstance(d.get("payload"), dict) else {}
-                if p.get("type") != "thread_settings_applied":
-                    continue
-                if p.get("thread_id") not in (None, agent_id):
-                    continue
-                settings = (p.get("thread_settings")
-                            if isinstance(p.get("thread_settings"), dict) else {})
-                model = settings.get("model")
-                if isinstance(model, str) and model:
-                    return model
-    except OSError:
-        pass
-    return None
-
-
-def epoch_seconds(ts):
-    """A transcript timestamp as epoch seconds, or None when it is not a moment."""
-    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
-        return float(ts)
-    if not isinstance(ts, str) or not ts:
-        return None
-    try:
-        return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return None
-
-
-def message_text(content):
-    """The text of one message content: a string as it stands, or the text blocks of a
-    list joined. A tool result carries no text block and comes back empty."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(block.get("text") or "" for block in content
-                         if isinstance(block, dict) and block.get("type") == "text")
-    return ""
-
-
-def transcript_facts(path):
-    """What adoption needs from a transcript: its first moment and cwd, the first user
-    text and the first assistant model. None when any of them has not been written yet,
-    so an agent still starting is looked at again on the next look."""
-    started = cwd = model = prompt = None
-    try:
-        with open(path) as f:
-            for line in f:
-                try:
-                    d = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(d, dict):
-                    continue
-                if started is None:
-                    started = epoch_seconds(d.get("timestamp"))
-                if cwd is None and isinstance(d.get("cwd"), str):
-                    cwd = d["cwd"]
-                message = d.get("message") if isinstance(d.get("message"), dict) else {}
-                if d.get("type") == "user" and prompt is None:
-                    prompt = message_text(message.get("content")) or None
-                elif d.get("type") == "assistant" and model is None:
-                    name = message.get("model")
-                    model = name if isinstance(name, str) and name else None
-                if started is not None and cwd is not None and model is not None \
-                        and prompt is not None:
-                    break
-    except OSError:
-        return None
-    if started is None or cwd is None or model is None or not prompt:
-        return None
-    return {"started": started, "cwd": cwd, "model": model, "prompt": prompt}
-
-
-def agent_kind(agent_type):
-    """The haring kind an agent type names, or agent for anything else."""
-    if isinstance(agent_type, str) and agent_type.startswith("haring-"):
-        kind = agent_type[len("haring-"):]
-        if kind in KINDS:
-            return kind
-    return "agent"
-
-
 # What this pulse has learned about each run folder, and the ones it is done with.
 # A run folder is read once: its meta is kept here, and a run that has reported, whose
 # worker is gone, or whose worker module cannot be loaded joins `settled`. A settled run
@@ -525,185 +349,7 @@ taken = set()          # runs this pulse has taken on: seen live, or adopted
 reported_ended = set() # runs whose ending this pulse has already printed
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
-codex_judged = set()  # rollout files examined; not this session's, or already adopted
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
-
-
-class CopilotLog:
-    """What this pulse has learned from the manager's Copilot session log.
-
-    The log grows for the whole session, so it is read by byte offset: each look reads
-    only the complete lines added since the one before, and a line still being written
-    is left for the next look. Adoption needs each agent's subagent.started and first
-    user.message; mirroring needs its lines, which wait here until its run exists.
-    """
-
-    def __init__(self, path):
-        self.path = path
-        self.pos = 0
-        self.starts = {}    # agent id -> its subagent.started event
-        self.prompts = {}   # agent id -> its first user.message event
-        self.pending = {}   # agent id -> complete log lines not yet in the agent's run
-        self.written = {}   # run -> log lines its events.jsonl is known to hold
-
-    def look(self):
-        """Keep the complete lines added since the last look."""
-        if not self.path:
-            return
-        try:
-            size = os.path.getsize(self.path)
-            with open(self.path, "rb") as f:
-                if size < self.pos:
-                    # The log is shorter than the offset remembered: a new log has taken
-                    # its place, so read it from the beginning again.
-                    self.pos = 0
-                    self.starts.clear()
-                    self.prompts.clear()
-                    self.pending.clear()
-                    self.written.clear()
-                f.seek(self.pos)
-                data = f.read()
-        except OSError:
-            return
-        end = data.rfind(b"\n")
-        if end < 0:
-            return   # no complete line yet; the next look reads the whole of it
-        self.pos += end + 1
-        for line in data[:end + 1].split(b"\n")[:-1]:
-            self.learn(line + b"\n")
-
-    def learn(self, line):
-        """Keep what one complete log line says, if it names a subagent."""
-        try:
-            event = json.loads(line.decode(errors="replace"))
-        except ValueError:
-            return
-        if not isinstance(event, dict):
-            return
-        agent_id = event.get("agentId")
-        if not agent_id:
-            return
-        if event.get("type") == "subagent.started":
-            self.starts[agent_id] = event
-        elif event.get("type") == "user.message" and agent_id not in self.prompts:
-            self.prompts[agent_id] = event
-        self.pending.setdefault(agent_id, []).append(line)
-
-
-copilot_log = CopilotLog(COPILOT_LOG)
-
-
-def agent_line_count(path):
-    """How many lines a mirrored events.jsonl already holds."""
-    try:
-        with open(path, errors="replace") as f:
-            return sum(1 for _ in f)
-    except OSError:
-        return 0
-
-
-def mirror_copilot_run(run, meta):
-    """Append this agent's log lines that the run's events.jsonl does not hold yet.
-
-    The file only grows, because the pulse reads it by byte position. Counting its
-    lines on the first look at a run is how a pulse that arrives after an earlier one
-    skips what that pulse wrote; what the skip leaves is all the run still needs, so it
-    is kept as pending and a later look in this process appends it once.
-    """
-    agent_id = str(meta.get("agent_id") or "").strip().strip("'")
-    if not agent_id:
-        return
-    events = os.path.join(run, "events.jsonl")
-    lines = copilot_log.pending.get(agent_id) or []
-    if run not in copilot_log.written:
-        held = agent_line_count(events)
-        copilot_log.written[run] = held
-        lines = lines[min(held, len(lines)):]
-        copilot_log.pending[agent_id] = lines
-    if not lines:
-        return
-    try:
-        with open(events, "ab") as f:
-            for line in lines:
-                f.write(line if line.endswith(b"\n") else line + b"\n")
-    except OSError:
-        return
-    copilot_log.written[run] += len(lines)
-    copilot_log.pending[agent_id] = []
-
-
-def mirror_copilot_runs():
-    """Mirror every live Copilot run before this look decides what is alive."""
-    if not COPILOT_SESSION:
-        return
-    for meta_path in sorted(glob.glob(os.path.join(project, ".haring", "runs", "*", "meta"))):
-        run = os.path.dirname(meta_path)
-        if run in settled or landed(run):
-            continue
-        try:
-            with open(meta_path) as f:
-                meta = dict(l.strip().split("=", 1) for l in f if "=" in l)
-        except OSError:
-            continue
-        if meta.get("worker") == "copilot-cli":
-            mirror_copilot_run(run, meta)
-
-
-def adopt_copilot_subagents():
-    """Create a run for every Copilot subagent of this session that has none.
-
-    The log is the manager's own, and a subagent becomes a run only once its
-    subagent.started and user.message lines are both there. The run starts at the
-    started event's time, and events.jsonl is a real file holding only that agent's
-    lines, so the pulse can append to it and the run keeps its own evidence. What the
-    log says is already kept by copilot_log, so this needs no read of its own.
-    """
-    if not COPILOT_SESSION:
-        return
-    for agent_id, started in copilot_log.starts.items():
-        if agent_id in known_agents:
-            continue
-        prompt_event = copilot_log.prompts.get(agent_id)
-        if prompt_event is None:
-            continue
-        data = started.get("data") if isinstance(started.get("data"), dict) else {}
-        agent_type = data.get("agentType") or ""
-        kind = agent_kind(agent_type)
-        began = epoch_seconds(started.get("timestamp"))
-        if began is None:
-            continue
-        stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(began))
-        run = os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
-        if os.path.exists(run) or glob.glob(os.path.join(
-                project, ".haring", "runs", f"*-{agent_id}")):
-            known_agents.add(agent_id)
-            continue
-        prompt_data = (prompt_event.get("data")
-                       if isinstance(prompt_event.get("data"), dict) else {})
-        prompt = message_text(prompt_data.get("content"))
-        if not prompt:
-            continue
-        try:
-            os.makedirs(run)
-            with open(os.path.join(run, "meta"), "w") as f:
-                f.write(f"kind={kind}\n")
-                f.write(f"workdir='{project}'\n")
-                f.write(f"model={data.get('model') or ''}\n")
-                f.write("worker=copilot-cli\n")
-                f.write(f"agent_id={agent_id}\n")
-                f.write(f"agent_type={agent_type}\n")
-                f.write(f"transcript={COPILOT_LOG}\n")
-                f.write(f"started={began:.3f}\n")
-            with open(os.path.join(run, "prompt.md"), "w") as f:
-                f.write(prompt)
-        except OSError:
-            shutil.rmtree(run, ignore_errors=True)
-            continue
-        # As in adopt_subagents: a subagent already finished when adopted is a
-        # record, not a worker this pulse follows.
-        if haring_events.run_alive(run):
-            taken.add(run)
-        known_agents.add(agent_id)
 
 
 def warn_unloadable(run):
@@ -742,7 +388,7 @@ def scan_runs():
             if meta.get("agent_id"):
                 known_agents.add(meta["agent_id"])
         meta, meta_path = info
-        if landed(run):
+        if haring_adopt.landed(run):
             settled.add(run)
             if run in taken:
                 reported.append((run, meta, meta_path))
@@ -775,179 +421,66 @@ def scan_runs():
     return live, ended, reported
 
 
+def look_adopter():
+    """Let the running manager's module read and mirror before the scan.
+
+    Only the Copilot module has work here: it reads the new lines of the manager's
+    session log, then mirrors each live run's lines. The other two have nothing to do
+    before the scan and say so.
+    """
+    if ADOPTING:
+        ADOPT.before_scan(project, settled)
+
+
 def adopt_subagents():
-    """Create a run for every subagent of this session that has none.
+    """Adopt the running manager's new subagents as runs.
 
-    A run is created at the moment the transcript's first line was written, so its
-    elapsed times are the subagent's own rather than the pulse's. The meta holds the
-    transcript to read, the id the manager needs to steer or stop it, and the start the
-    readers measure from. A subagent with no run and a transcript not yet readable is
-    left for the next look.
+    The module returns the run folders it created. A subagent that had already finished
+    when it was adopted is a record, not a worker this pulse follows: it gets its report,
+    but no ended line, and it does not count as a worker seen, so a pulse started in a
+    session with earlier subagents keeps waiting for the one about to start.
     """
-    if not CLAUDE_SESSION:
+    if not ADOPTING:
         return
-    known = known_agents
-    for meta_path in claude_meta_files():
-        name = os.path.basename(meta_path)
-        agent_id = name[len("agent-"):-len(".meta.json")]
-        if not agent_id or agent_id in known:
-            continue
-        try:
-            with open(meta_path) as f:
-                state = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(state, dict):
-            continue
-        transcript = os.path.abspath(meta_path[:-len(".meta.json")] + ".jsonl")
-        facts = transcript_facts(transcript)
-        if facts is None:
-            continue
-        kind = agent_kind(state.get("agentType"))
-        stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(facts["started"]))
-        run = os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
-        if os.path.exists(run):
-            continue
-        try:
-            os.makedirs(run)
-            with open(os.path.join(run, "meta"), "w") as f:
-                f.write(f"kind={kind}\n")
-                f.write(f"workdir='{facts['cwd']}'\n")
-                f.write(f"model={facts['model']}\n")
-                f.write("worker=claude\n")
-                f.write(f"agent_id={agent_id}\n")
-                f.write(f"agent_type={state.get('agentType') or ''}\n")
-                f.write(f"transcript={transcript}\n")
-                f.write(f"started={facts['started']:.3f}\n")
-            with open(os.path.join(run, "prompt.md"), "w") as f:
-                f.write(facts["prompt"])
-            os.symlink(transcript, os.path.join(run, "events.jsonl"))
-        except OSError:
-            shutil.rmtree(run, ignore_errors=True)
-            continue
-        # A subagent that had already finished when this pulse adopted it is a record,
-        # not a worker this pulse is following: it gets its report, but no ended line,
-        # and it does not count as a worker seen, so a pulse started in a session with
-        # earlier subagents keeps waiting for the one about to start.
+    for run in ADOPT.adopt(project, known_agents):
         if haring_events.run_alive(run):
             taken.add(run)
-        known.add(agent_id)
-
-
-def adopt_codex_subagents():
-    """Create a run for every subagent of this pulse's Codex session that has none.
-
-    The same as adopt_subagents, read from Codex's rollout files: a run is created at
-    the moment the subagent's session_meta line was written, its meta holds the rollout
-    to read, the thread id and the start, and a subagent whose model is not written yet
-    is left for the next look.
-    """
-    if not CODEX_SESSION:
-        return
-    known = known_agents
-    for path in codex_rollout_files():
-        transcript = os.path.abspath(path)
-        try:
-            with open(transcript) as f:
-                d = json.loads(f.readline())
-        except (OSError, ValueError):
-            continue
-        p = d.get("payload") if isinstance(d, dict) else None
-        p = p if isinstance(p, dict) else {}
-        if (not isinstance(d, dict) or d.get("type") != "session_meta"
-                or p.get("session_id") != CODEX_SESSION
-                or not p.get("parent_thread_id")):
-            codex_judged.add(transcript)
-            continue
-        agent_id = p.get("id")
-        if not isinstance(agent_id, str) or not agent_id:
-            codex_judged.add(transcript)
-            continue
-        if agent_id in known:
-            codex_judged.add(transcript)
-            continue
-        started = epoch_seconds(p.get("timestamp"))
-        cwd = p.get("cwd")
-        if started is None or not isinstance(cwd, str) or not cwd:
-            continue
-        model = codex_model(transcript, agent_id)
-        if model is None:
-            continue
-        role = p.get("agent_role")
-        kind = agent_kind(role)
-        stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
-        run = os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
-        if os.path.exists(run):
-            codex_judged.add(transcript)
-            continue
-        try:
-            os.makedirs(run)
-            with open(os.path.join(run, "meta"), "w") as f:
-                f.write(f"kind={kind}\n")
-                f.write(f"workdir='{cwd}'\n")
-                f.write(f"model={model}\n")
-                f.write("worker=codex\n")
-                f.write(f"agent_id={agent_id}\n")
-                f.write(f"agent_type={role if isinstance(role, str) else ''}\n")
-                f.write(f"transcript={transcript}\n")
-                f.write(f"started={started:.3f}\n")
-            with open(os.path.join(run, "prompt.md"), "w") as f:
-                f.write(CODEX_PROMPT)
-            os.symlink(transcript, os.path.join(run, "events.jsonl"))
-        except OSError:
-            shutil.rmtree(run, ignore_errors=True)
-            continue
-        # As in adopt_subagents: a subagent already finished when adopted is a record,
-        # not a worker this pulse follows.
-        if haring_events.run_alive(run):
-            taken.add(run)
-        known.add(agent_id)
-        codex_judged.add(transcript)
 
 
 def finish_subagents(ended):
     """Finish every ended adopted run that scan_runs handed over and has no report yet.
 
-    A Claude Code or Codex run's link to its transcript is replaced by a copy, so the run
-    keeps its own evidence after the harness has moved on. A Copilot run already owns its
-    events.jsonl, so its last lines are appended rather than copied. A known kind is
-    written with its schema and a mismatch keeps the raw text with --final; an agent has
-    no schema, so its report is a success carrying the final text and no
-    structured_output. A run with no answer at all gets one report saying so, so it is
-    not looked at again. stats.txt is what haring-stats printed for the finished run. A
-    run whose transcript is unavailable is set aside with the other ended runs rather
-    than looked at again.
+    The running manager's module makes the run's events.jsonl whole first: a run whose
+    transcript is a separate file gets a copy of it, so it keeps its own evidence after
+    the harness has moved on, and a run that owns its events.jsonl gets its last log
+    lines appended. A run left by another manager's session gets the shared treatment in
+    lib/haring_adopt.py. A known kind is written with its schema and a mismatch keeps the
+    raw text with --final; an agent has no schema, so its report is a success carrying the
+    final text and no structured_output. A run with no answer at all gets one report
+    saying so, so it is not looked at again. stats.txt is what haring-stats printed for
+    the finished run. A run whose transcript is unavailable is set aside with the other
+    ended runs rather than looked at again.
     """
-    copilot_log.look()   # a line added since the pass's look still belongs in the run
     for run, meta, meta_path in ended:
         settled.add(run)
         worker = meta.get("worker")
-        if not meta.get("agent_id") or worker not in ("claude", "codex", "copilot-cli"):
+        if not meta.get("agent_id") or worker not in haring_adopt.WORKERS:
             continue
-        transcript = str(meta.get("transcript") or "").strip().strip("'")
-        events = os.path.join(run, "events.jsonl")
-        if worker in ("claude", "codex"):
-            if not transcript or not os.path.isfile(transcript):
-                continue
-            try:
-                if os.path.islink(events) or os.path.exists(events):
-                    os.remove(events)
-                shutil.copyfile(transcript, events)
-            except OSError:
-                continue
+        if ADOPTING and worker == MANAGER:
+            ready = ADOPT.finish(run, meta)
         else:
-            mirror_copilot_run(run, meta)
-            if not os.path.isfile(events):
-                continue
+            ready = haring_adopt.whole_events(run, meta)
+        if not ready:
+            continue
         kind = meta.get("kind") or "agent"
         script = os.path.join(HARING, "lib", "haring_report.py")
-        if kind in KINDS:
+        if kind in haring_adopt.KINDS:
             schema = os.path.join(HARING, "kinds", kind, "schema.json")
             command = [sys.executable, script, run, schema]
             wrote = subprocess.run(command, capture_output=True, text=True)
             if wrote.returncode != 0:
                 subprocess.run(command + ["--final"], capture_output=True, text=True)
-            if not landed(run):
+            if not haring_adopt.landed(run):
                 subprocess.run([sys.executable, script, run, "--no-answer"],
                                capture_output=True, text=True)
         else:
@@ -1137,7 +670,7 @@ def marker_value(path):
 def end_suffix(run):
     """How a run that is no longer live ended."""
     name = os.path.basename(run)
-    if landed(run):
+    if haring_adopt.landed(run):
         return f"ended, reported: haring-report {name}"
     stopped = os.path.join(run, "stopped")
     if os.path.exists(stopped):
@@ -1369,12 +902,9 @@ try:
     seed_polls()
     while True:
         beat()
-        copilot_log.look()
-        adopt_copilot_subagents()
-        mirror_copilot_runs()
+        look_adopter()
         live, ended, reported_runs = scan_runs()
         adopt_subagents()
-        adopt_codex_subagents()
         finish_subagents(ended)
         if report_ended(ended + reported_runs):
             ever_live = True
@@ -1441,12 +971,9 @@ try:
         while time.time() < deadline:
             time.sleep(1)
             beat()
-            copilot_log.look()
-            adopt_copilot_subagents()
-            mirror_copilot_runs()
+            look_adopter()
             live, ended, reported_runs = scan_runs()
             adopt_subagents()
-            adopt_codex_subagents()
             finish_subagents(ended)
             printed = report_ended(ended + reported_runs)
             if once and printed:

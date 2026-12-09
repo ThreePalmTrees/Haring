@@ -1,0 +1,110 @@
+"""What the manager adoption modules share: timestamps, message text, kind, run folders.
+
+Each manager's subagent adoption lives in workers/<manager>/adopt.py, and bin/haring-pulse
+loads the one for the manager that is running. The code those modules share lives here:
+turning a transcript timestamp into epoch seconds, reading the text of a message content,
+naming an agent's haring kind, creating a run folder, and making an ended run's
+events.jsonl whole before its report is written.
+"""
+import os, shutil, time
+from datetime import datetime
+
+KINDS = ("worker", "qa")
+# The workers whose subagent adoption creates a run folder with an agent_id. A run of any
+# other worker is a normal worker run and does not go through the report handover.
+WORKERS = ("claude", "codex", "copilot-cli")
+# The workers whose transcript is a separate file named in the run's meta, so an ended run
+# keeps a copy of it. A Copilot run writes its own events.jsonl and has nothing to copy.
+COPIED = ("claude", "codex")
+
+
+def epoch_seconds(ts):
+    """A transcript timestamp as epoch seconds, or None when it is not a moment."""
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+        return float(ts)
+    if not isinstance(ts, str) or not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def message_text(content):
+    """The text of one message content: a string as it stands, or the text blocks of a
+    list joined. A tool result carries no text block and comes back empty."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(block.get("text") or "" for block in content
+                         if isinstance(block, dict) and block.get("type") == "text")
+    return ""
+
+
+def agent_kind(agent_type):
+    """The haring kind an agent type names, or agent for anything else."""
+    if isinstance(agent_type, str) and agent_type.startswith("haring-"):
+        kind = agent_type[len("haring-"):]
+        if kind in KINDS:
+            return kind
+    return "agent"
+
+
+def landed(run):
+    """Whether a run has written a report: its report.json exists and holds something."""
+    report = os.path.join(run, "report.json")
+    return os.path.exists(report) and os.path.getsize(report) > 0
+
+
+def run_path(project, started, kind, agent_id):
+    """The run folder a subagent gets: its start, kind and id make the folder's name."""
+    stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
+    return os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
+
+
+def make_run(run, fields, prompt, transcript=None):
+    """Create a run folder from what an adopter learned about its subagent.
+
+    fields are the meta's (key, value) pairs in the order they are written, prompt is the
+    text for prompt.md, and transcript, when named, is linked as events.jsonl so the run
+    reads the subagent's own stream. Raises OSError; the caller removes what was made.
+    """
+    os.makedirs(run)
+    with open(os.path.join(run, "meta"), "w") as f:
+        for key, value in fields:
+            f.write(f"{key}={value}\n")
+    with open(os.path.join(run, "prompt.md"), "w") as f:
+        f.write(prompt)
+    if transcript:
+        os.symlink(transcript, os.path.join(run, "events.jsonl"))
+
+
+def copy_transcript(run, meta):
+    """Replace a run's link to its transcript with a copy, so it keeps its own evidence.
+
+    True when the copy was written; a run whose meta names no readable transcript is left
+    for the caller to set aside.
+    """
+    transcript = str(meta.get("transcript") or "").strip().strip("'")
+    if not transcript or not os.path.isfile(transcript):
+        return False
+    events = os.path.join(run, "events.jsonl")
+    try:
+        if os.path.islink(events) or os.path.exists(events):
+            os.remove(events)
+        shutil.copyfile(transcript, events)
+    except OSError:
+        return False
+    return True
+
+
+def whole_events(run, meta):
+    """Make a run's events.jsonl whole when its manager's module is not the loaded one.
+
+    A run left by another manager's earlier session still gets its report: a worker whose
+    transcript is a separate file keeps a copy of it, and a Copilot run already owns its
+    events.jsonl. True when the file is ready for the report.
+    """
+    if meta.get("worker") in COPIED:
+        return copy_transcript(run, meta)
+    return os.path.isfile(os.path.join(run, "events.jsonl"))
