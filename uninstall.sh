@@ -4,12 +4,13 @@
 #   ./uninstall.sh
 #   ./uninstall.sh --worker <name>
 #
-# A link is removed only when its target is inside this repository, so a plain file, and a
-# link that points anywhere else, is left alone. The plain form reads the record that
-# install.sh wrote, so it removes exactly the links install made. A plain file named
-# haring* in one of the folders install.sh writes to is listed at the end, to delete by
-# hand. Nothing else is touched: no project's .haring/ folder or .gitignore is read or
-# written.
+# A link is removed when its target is inside this repository, or when it is broken and
+# its target ends in a Haring skill path left by a deleted checkout. A plain file, a live
+# link that points elsewhere, and any other broken link are left alone. The plain form
+# reads the record that install.sh wrote, so it removes exactly the links install made. A
+# plain file named haring* in one of the folders install.sh writes to is listed at the
+# end, to delete by hand. Nothing else is touched: no project's .haring/ folder or
+# .gitignore is read or written.
 #
 # --worker runs only that worker's agents-config remove, so one worker's agent links go
 # and every other link stays.
@@ -47,6 +48,26 @@ leftovers() {  # leftovers <folder>
     fi
     printf '  left    %s\n' "$name"
     leftover=$((leftover + 1))
+  done
+}
+
+skill_dir() {  # skill_dir <flavor>
+  case $1 in
+    claude) printf '%s\n' "$HOME/.claude/skills" ;;
+    codex) printf '%s\n' "$HOME/.agents/skills" ;;
+    copilot) printf '%s/skills\n' "$(python3 "$HARING/lib/haring_homes.py" copilot)" ;;
+  esac
+}
+
+remove_stale_skills() {  # remove_stale_skills <dir>
+  for name in "$1"/*; do
+    [ -L "$name" ] || continue
+    [ -e "$name" ] && continue
+    target=$(readlink "$name")
+    case "$target" in
+      */skills/haring|*/skills/haring-*|*/skills/*-haring-*|*/skills/*-haring)
+        rm -f "$name"; printf '  removed %s (stale link to %s)\n' "$name" "$target" ;;
+    esac
   done
 }
 
@@ -95,6 +116,13 @@ $parent"
 else
   echo "  no installed-links record: run ./install.sh once to record the links already in place."
 fi
+
+# A stale link can be in any flavor's skill folder, not only a recorded flavor's.
+for flavor in claude codex copilot; do
+  dir=$(skill_dir "$flavor")
+  [ -d "$dir" ] || continue
+  remove_stale_skills "$dir"
+done
 
 echo "worker agents:"
 for w in "$HARING"/workers/*/agents-config; do

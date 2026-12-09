@@ -4,6 +4,10 @@
 # Everything is linked, not copied, so editing a file in this repository takes
 # effect at once. Run this again only when you add a new script to bin/, or when
 # you move this repository somewhere else.
+#
+# A broken link in a chosen flavor's skill folder whose target ends in a Haring skill
+# path is a stale link left by a deleted checkout; install removes it. Any other link
+# and any plain file in those folders is left alone.
 set -e
 HARING=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
@@ -47,6 +51,18 @@ skill_dir() {  # skill_dir <flavor>
     codex) printf '%s\n' "$HOME/.agents/skills" ;;
     copilot) printf '%s/skills\n' "$(python3 "$HARING/lib/haring_homes.py" copilot)" ;;
   esac
+}
+
+remove_stale_skills() {  # remove_stale_skills <dir>
+  for name in "$1"/*; do
+    [ -L "$name" ] || continue
+    [ -e "$name" ] && continue
+    target=$(readlink "$name")
+    case "$target" in
+      */skills/haring|*/skills/haring-*|*/skills/*-haring-*|*/skills/*-haring)
+        rm -f "$name"; printf '  removed %s (stale link to %s)\n' "$name" "$target" ;;
+    esac
+  done
 }
 
 flavor_worker() {  # flavor_worker <worker-name>
@@ -106,6 +122,7 @@ for flavor in claude codex copilot; do
   dir=$(skill_dir "$flavor")
   printf '  %s\n' "$dir"
   mkdir -p "$dir"
+  remove_stale_skills "$dir"
   link_flavor=$flavor
   for d in "$HARING"/skills/*/; do
     [ -d "$d" ] || continue
