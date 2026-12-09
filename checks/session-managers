@@ -1,0 +1,237 @@
+#!/bin/sh
+# checks/session-managers — prove haring-session reports the running manager's session.
+#
+#     checks/session-managers
+#
+# Builds one small log per manager under a temporary folder, with known token numbers:
+# a Claude Code transcript for a project, a Codex CLI rollout plus two subagent rollouts,
+# and a Copilot CLI session log with subagent lines. It runs bin/haring-session against
+# each with that manager's session variables and the HARING_* override pointing at the
+# fixture, and checks the printed line for every number. It also checks that -l under
+# Codex and Copilot prints one line saying only the running session is read and exits 1.
+# It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
+# passes, 1 otherwise, and 2 when called wrongly.
+#
+# Nothing outside the temporary folder is read or written: every session root the tool
+# is given points there, and every invocation sets all three HARING_* overrides.
+set -u
+
+usage() {
+  echo "usage: checks/session-managers" >&2
+  exit 2
+}
+
+case $# in
+  0) ;;
+  *) usage ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+session=$root/bin/haring-session
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-session-managers.XXXXXX") || exit 2
+claude_project=$scratch/claude/project
+codex_project=$scratch/codex/project
+copilot_project=$scratch/copilot/project
+
+codex_sid=check-session-codex
+copilot_sid=check-session-copilot
+
+cleanup() {
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+mkdir -p "$claude_project" "$codex_project" "$copilot_project" || exit 2
+
+python3 - "$scratch" "$claude_project" "$codex_project" "$copilot_project" \
+         "$codex_sid" "$copilot_sid" <<'PY' || exit 2
+import datetime, json, os, sys
+
+(scratch, claude_project, codex_project, copilot_project,
+ codex_sid, copilot_sid) = sys.argv[1:]
+
+stamp = datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
+day = datetime.date.today()
+
+
+def write_lines(path, lines):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+
+
+# Claude Code: two assistant turns, one of them launching a worker by name.
+slug = os.path.abspath(claude_project).replace("/", "-")
+write_lines(os.path.join(scratch, "claude", "projects", slug, "check-session.jsonl"), [
+    {"type": "assistant", "message": {
+        "role": "assistant",
+        "content": [{"type": "tool_use", "name": "Bash",
+                     "input": {"command": "bin/haring-agent worker . task.md"}}],
+        "usage": {"input_tokens": 100, "output_tokens": 20,
+                  "cache_read_input_tokens": 30, "cache_creation_input_tokens": 5}}},
+    {"type": "assistant", "message": {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "done"}],
+        "usage": {"input_tokens": 200, "output_tokens": 40,
+                  "cache_read_input_tokens": 60, "cache_creation_input_tokens": 10}}},
+])
+
+# Codex CLI: the manager's rollout, one haring subagent and one other subagent. The
+# subagents' tokens must not reach the manager's totals, and only the haring one is a
+# worker launched.
+codex_day = os.path.join(scratch, "codex", "sessions", f"{day.year:04d}",
+                         f"{day.month:02d}", f"{day.day:02d}")
+write_lines(os.path.join(codex_day, "rollout-check-manager.jsonl"), [
+    {"type": "session_meta", "timestamp": stamp,
+     "payload": {"session_id": codex_sid, "id": codex_sid, "timestamp": stamp,
+                 "cwd": codex_project}},
+    {"type": "token_usage_record", "timestamp": stamp,
+     "payload": {"type": "token_usage_record", "session_id": codex_sid,
+                 "thread_id": codex_sid,
+                 "usage": {"input_tokens": 100, "output_tokens": 20,
+                           "cached_input_tokens": 30,
+                           "cache_write_input_tokens": 5}}},
+    {"type": "token_usage_record", "timestamp": stamp,
+     "payload": {"type": "token_usage_record", "session_id": codex_sid,
+                 "thread_id": codex_sid,
+                 "usage": {"input_tokens": 200, "output_tokens": 40,
+                           "cached_input_tokens": 60,
+                           "cache_write_input_tokens": 10}}},
+])
+write_lines(os.path.join(codex_day, "rollout-check-haring.jsonl"), [
+    {"type": "session_meta", "timestamp": stamp,
+     "payload": {"session_id": codex_sid, "parent_thread_id": "check-parent",
+                 "id": "check-haring-agent", "agent_role": "haring-worker",
+                 "timestamp": stamp, "cwd": codex_project}},
+    {"type": "token_usage_record", "timestamp": stamp,
+     "payload": {"type": "token_usage_record", "session_id": codex_sid,
+                 "thread_id": "check-haring-agent",
+                 "usage": {"input_tokens": 5000, "output_tokens": 5000,
+                           "cached_input_tokens": 5000,
+                           "cache_write_input_tokens": 5000}}},
+])
+write_lines(os.path.join(codex_day, "rollout-check-reviewer.jsonl"), [
+    {"type": "session_meta", "timestamp": stamp,
+     "payload": {"session_id": codex_sid, "parent_thread_id": "check-parent",
+                 "id": "check-reviewer", "agent_role": "reviewer",
+                 "timestamp": stamp, "cwd": codex_project}},
+    {"type": "token_usage_record", "timestamp": stamp,
+     "payload": {"type": "token_usage_record", "session_id": codex_sid,
+                 "thread_id": "check-reviewer",
+                 "usage": {"input_tokens": 7000, "output_tokens": 7000,
+                           "cached_input_tokens": 7000,
+                           "cache_write_input_tokens": 7000}}},
+])
+
+# Copilot CLI: two manager turns, one haring subagent and one other. The agentId lines
+# are the subagents' and must not reach the manager's totals.
+write_lines(os.path.join(scratch, "copilot", "state", copilot_sid, "events.jsonl"), [
+    {"type": "assistant.turn_end", "timestamp": stamp},
+    {"type": "session.usage_record", "id": "usage-1", "timestamp": stamp,
+     "data": {"usage": {"inputTokens": 100, "outputTokens": 20,
+                        "cacheReadTokens": 30, "cacheWriteTokens": 5}}},
+    {"type": "assistant.turn_end", "timestamp": stamp},
+    {"type": "session.usage_record", "id": "usage-2", "timestamp": stamp,
+     "data": {"usage": {"inputTokens": 200, "outputTokens": 40,
+                        "cacheReadTokens": 60, "cacheWriteTokens": 10}}},
+    {"type": "subagent.started", "agentId": "check-copilot-haring", "timestamp": stamp,
+     "data": {"agentType": "haring-worker"}},
+    {"type": "session.usage_record", "id": "usage-subagent", "timestamp": stamp,
+     "agentId": "check-copilot-haring",
+     "data": {"usage": {"inputTokens": 9000, "outputTokens": 9000,
+                        "cacheReadTokens": 9000, "cacheWriteTokens": 9000}}},
+    {"type": "subagent.completed", "agentId": "check-copilot-haring"},
+    {"type": "subagent.started", "agentId": "check-copilot-reviewer", "timestamp": stamp,
+     "data": {"agentType": "reviewer"}},
+])
+PY
+
+rc=0
+out=
+err=
+
+# run_case NAME PROJECT [FLAG...] — run haring-session for that manager with every
+# override pointing into the fixture, leaving rc, out and err for verify.
+run_case() {
+  name=$1
+  project=$2
+  shift 2
+  out=$scratch/$name.out
+  err=$scratch/$name.err
+  rc=0
+  (
+    export HARING_CLAUDE_PROJECTS="$scratch/claude/projects"
+    export HARING_CODEX_SESSIONS="$scratch/codex/sessions"
+    export HARING_COPILOT_STATE="$scratch/copilot/state"
+    unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID
+    case $name in
+      codex) export CODEX_SESSION_ID="$codex_sid" ;;
+      copilot) export COPILOT_AGENT_SESSION_ID="$copilot_sid" ;;
+    esac
+    "$session" "$@" "$project"
+  ) >"$out" 2>"$err" || rc=$?
+}
+
+failed=0
+
+# verify NAME LINE... — rc must be 0 and every line must be printed.
+verify() {
+  name=$1
+  shift
+  missing=
+  [ "$rc" -eq 0 ] || missing="$missing exit-0(got-$rc)"
+  for line in "$@"; do
+    grep -qxF "$line" "$out" || missing="$missing [$line]"
+  done
+  if [ -n "$missing" ]; then
+    echo "FAIL $name: missing$missing; printed:"
+    sed 's/^/    /' "$out"
+    [ -s "$err" ] && sed 's/^/    /' "$err"
+    failed=1
+  else
+    echo "ok $name"
+  fi
+}
+
+# refusal NAME [FLAG...] — rc must be 1, one line on stderr, and it must say running.
+refusal() {
+  name=$1
+  shift
+  if [ "$rc" -ne 1 ]; then
+    echo "FAIL $name: exit $rc, wanted 1"
+    failed=1
+  elif [ "$(wc -l < "$err" | tr -d ' ')" -ne 1 ]; then
+    echo "FAIL $name: wanted one line, got:"
+    sed 's/^/    /' "$err"
+    failed=1
+  elif ! grep -qi 'running session' "$err"; then
+    echo "FAIL $name: the line does not say only the running session is read:"
+    sed 's/^/    /' "$err"
+    failed=1
+  else
+    echo "ok $name"
+  fi
+}
+
+run_case claude "$claude_project"
+verify claude "api calls    2" "fresh input  300" "output       60" \
+             "cache read   90" "cache write  15" "workers      1 launched"
+
+run_case codex "$codex_project"
+verify codex "api calls    2" "fresh input  300" "output       60" \
+            "cache read   90" "cache write  15" "workers      1 launched"
+
+run_case copilot "$copilot_project"
+verify copilot "api calls    2" "fresh input  300" "output       60" \
+              "cache read   90" "cache write  15" "workers      1 launched"
+
+run_case codex "$codex_project" -l
+refusal codex-list
+
+run_case copilot "$copilot_project" -n 2
+refusal copilot-n2
+
+[ "$failed" -eq 0 ] || exit 1

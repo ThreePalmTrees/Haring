@@ -4,17 +4,41 @@
     haring-session [-n N] [project-dir]     the Nth newest manager session, 1 by default
     haring-session -l [project-dir]         list the manager sessions, newest first
 
-Reads Claude Code transcripts and reports API calls, tokens and where they went.
+Reads the running manager's own log and reports API calls, tokens and workers launched.
 Use it to tell whether a change to haring actually helped.
 
-Worker transcripts are skipped by name: haring-agent mints each worker a session id,
-writes it in the run's meta and hands it to claude, so a worker is known as a worker
-before it has done anything. Transcripts that carry a StructuredOutput tool call are
-skipped as well, which catches any worker whose id is not in a run's meta.
+Under Claude Code it reads the project's transcripts under HARING_CLAUDE_PROJECTS or
+~/.claude/projects, newest first. Worker transcripts are skipped by name: haring-agent
+mints each worker a session id, writes it in the run's meta and hands it to claude, so a
+worker is known as a worker before it has done anything. Transcripts that carry a
+StructuredOutput tool call are skipped as well, which catches any worker whose id is not
+in a run's meta.
+
+Under Codex CLI it reads the running session's rollout under HARING_CODEX_SESSIONS or
+~/.codex/sessions: the file whose first line is a session_meta naming CODEX_SESSION_ID
+and no parent thread. Its subagents have their own rollouts with the same session id and
+a parent thread; one whose agent_role names a haring worker is counted as a worker
+launched, and no subagent's tokens reach the manager's totals.
+
+Under Copilot CLI it reads HARING_COPILOT_STATE/<COPILOT_AGENT_SESSION_ID>/events.jsonl,
+or under ~/.copilot/session-state. Lines with a top-level agentId are the subagents', not
+the manager's, and a subagent.started line naming a haring- agent is a worker launched.
+
+Under Codex or Copilot only the running session exists to read, so -l and -n above 1 say
+so and exit 1. A manager whose log carries no context or bootstrap leaves those lines
+out rather than printing a zero that is not real.
 """
-import sys, json, os, glob, time, subprocess
+import sys, json, os, glob, time, subprocess, importlib.util
+from datetime import datetime, timedelta
 
 USAGE = "usage: haring-session [-n N | -l] [project-dir]"
+HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# The manager that is running and each tool's home folder live in lib/, shared with the
+# pulse and the installers.
+sys.path.insert(0, os.path.join(HARING, "lib"))
+import haring_driver, haring_homes
+
+MANAGER_LABELS = {"codex": "Codex CLI", "copilot-cli": "Copilot CLI"}
 
 
 def die(message, code):
@@ -24,6 +48,148 @@ def die(message, code):
     if code == 2:
         print(USAGE, file=sys.stderr)
     sys.exit(code)
+
+
+def worker_events(name):
+    """workers/<name>/events.py, loaded the way lib/haring_events.py loads one.
+
+    The module says what that harness's log means and what its token counts sum to, so
+    haring-session keeps no copy of either.
+    """
+    path = os.path.join(HARING, "workers", name, "events.py")
+    spec = importlib.util.spec_from_file_location(f"haring_worker_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def read_events(path):
+    """Every JSON object a log holds, in order; a line that is not one is skipped."""
+    events = []
+    with open(path, errors="replace") as f:
+        for line in f:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            events.append(event)
+    return events
+
+
+def print_session(stamp, path, counts, launches):
+    """The running session's cost, in the labels the Claude Code report uses.
+
+    The log carries no context or bootstrap in the form the Claude transcripts do, and a
+    number for either would be invented, so those two lines are left out.
+    """
+    tokens = counts["tokens"]
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(path)))
+    print(f"session      {stamp[:8]}  {when}  the running manager session")
+    print(f"api calls    {counts['steps']}")
+    print(f"fresh input  {tokens['input']:,}")
+    print(f"output       {tokens['output']:,}")
+    print(f"cache read   {tokens['cache_read']:,}")
+    print(f"cache write  {tokens['cache_write']:,}")
+    print(f"workers      {launches} launched")
+
+
+def own_thread_events(events, thread):
+    """The manager's rollout read as the one thread it is.
+
+    summary() treats a thread id equal to a line's session id as a replayed parent's,
+    which is how a forked subagent file tells its own lines from the parent's. The
+    manager's rollout replays nothing, so every line is the manager's: the root session
+    id is dropped and the file's thread id is put on each line before summary() sees it.
+    """
+    out = []
+    for event in events:
+        if isinstance(event, dict) and isinstance(event.get("payload"), dict):
+            payload = dict(event["payload"])
+            payload.pop("session_id", None)
+            payload["thread_id"] = thread
+            event = dict(event, payload=payload)
+        out.append(event)
+    return out
+
+
+def report_codex():
+    """The running Codex CLI manager session's cost, from its rollout.
+
+    The sessions root is HARING_CODEX_SESSIONS or CODEX_HOME/sessions or
+    ~/.codex/sessions, and a session that began before midnight is in yesterday's date
+    folder. The manager's rollout is the session_meta naming CODEX_SESSION_ID with no
+    parent thread; every other rollout with that session id is a subagent's. The
+    rollout's token counts and model turns are workers/codex/events.py summary()'s.
+    """
+    sessions = os.environ.get("HARING_CODEX_SESSIONS") or os.path.join(
+        haring_homes.codex(), "sessions")
+    sid = os.environ.get("CODEX_SESSION_ID") or ""
+    if not sid:
+        die(f"no Codex session id: CODEX_SESSION_ID is not set, so nothing under "
+            f"{sessions} is read", 1)
+    codex = worker_events("codex")
+    today = datetime.now()
+    roots, launches = [], 0
+    for day in (today, today - timedelta(days=1)):
+        folder = os.path.join(sessions, f"{day.year:04d}", f"{day.month:02d}",
+                              f"{day.day:02d}")
+        for path in glob.glob(os.path.join(folder, "*.jsonl")):
+            try:
+                with open(path) as f:
+                    first = json.loads(f.readline())
+            except (OSError, ValueError):
+                continue
+            if not isinstance(first, dict):
+                continue
+            p = codex.payload(first)
+            if first.get("type") != "session_meta" or p.get("session_id") != sid:
+                continue
+            if p.get("parent_thread_id"):
+                if str(p.get("agent_role") or "").startswith("haring-"):
+                    launches += 1
+                continue
+            roots.append(path)
+    if not roots:
+        die(f"no Codex rollout for session {sid} under {sessions}", 1)
+    path = max(roots, key=os.path.getmtime)
+    events = read_events(path)
+    own = sid
+    if events:
+        own = codex.payload(events[0]).get("id") or sid
+    counts = codex.summary(own_thread_events(events, own))
+    print_session(sid, path, counts, launches)
+
+
+def report_copilot():
+    """The running Copilot CLI manager session's cost, from its session log.
+
+    The log is HARING_COPILOT_STATE/<COPILOT_AGENT_SESSION_ID>/events.jsonl. A line with
+    a top-level agentId belongs to a subagent, so it is not the manager's spend; a
+    subagent.started line naming a haring- agent is one of the session's workers.
+    workers/copilot-cli/events.py summary() sums the manager lines' token counts and
+    counts its turns.
+    """
+    state = os.environ.get("HARING_COPILOT_STATE") or os.path.join(
+        haring_homes.copilot(), "session-state")
+    sid = os.environ.get("COPILOT_AGENT_SESSION_ID") or ""
+    if not sid:
+        die(f"no Copilot session id: COPILOT_AGENT_SESSION_ID is not set, so nothing "
+            f"under {state} is read", 1)
+    log = os.path.join(state, sid, "events.jsonl")
+    if not os.path.isfile(log):
+        die(f"no Copilot session log under {os.path.join(state, sid)}", 1)
+    copilot = worker_events("copilot-cli")
+    events = read_events(log)
+    managers = [event for event in events
+                if isinstance(event, dict) and not event.get("agentId")]
+    launches = 0
+    for event in events:
+        if not isinstance(event, dict) or event.get("type") != "subagent.started":
+            continue
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        if str(data.get("agentType") or "").startswith("haring-"):
+            launches += 1
+    print_session(sid, log, copilot.summary(managers), launches)
 
 
 back, listing, proj = 1, False, None
@@ -54,7 +220,21 @@ while i < len(argv):
 proj = os.path.abspath(proj or os.getcwd())
 if not os.path.isdir(proj):
     die(f"not a directory: {proj}", 2)
-d = os.path.expanduser("~/.claude/projects/" + proj.replace("/", "-"))
+
+MANAGER = haring_driver.manager()
+if MANAGER != "claude":
+    if listing or back > 1:
+        die(f"under a {MANAGER_LABELS[MANAGER]} manager only the running session is "
+            f"read: -l and -n above 1 are not available", 1)
+    if MANAGER == "codex":
+        report_codex()
+    else:
+        report_copilot()
+    sys.exit(0)
+
+d = os.path.join(
+    os.path.expanduser(os.environ.get("HARING_CLAUDE_PROJECTS") or "~/.claude/projects"),
+    proj.replace("/", "-"))
 files = sorted(glob.glob(os.path.join(d, "*.jsonl")), key=os.path.getmtime, reverse=True)
 if not files:
     die(f"no transcripts under {d}", 1)
