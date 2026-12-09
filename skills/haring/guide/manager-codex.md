@@ -1,7 +1,3 @@
-IMPORTANT: Run `haring-root --check codex` first, before anything else. When it prints
-a message, show the client that message exactly as printed and stop: the installed
-Haring does not match this skill.
-
 A worker runs on its kind's driver. By default every kind's driver is `codex`, a Codex
 CLI subagent you start with `spawn_agent` — see "Run a Codex subagent". The OpenCode
 driver stays as another choice, started with `haring-agent`. When a kind's driver is
@@ -168,7 +164,7 @@ haring-stats-page [dir]         every run of the project on one page,
                                 written to .haring/stats.html
 haring-kill <run-folder>        stop a running worker on purpose
 haring-say <run-folder>         say a word to a running worker
-haring-meta [dir]               project name, date, OS, git state, the drivers and models and a listing of the project
+haring-meta [dir]               project name, date, OS, git state, the drivers and models, a listing of the project, and this guidance
 haring-agent-driver [--kind <kind>] --driver <driver> [--project]
                                 with no argument, each kind's driver.
                                 --driver sets all kinds, --kind one,

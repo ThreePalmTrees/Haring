@@ -465,10 +465,10 @@ fork_arg=""
 # spending its first turns gathering the same facts itself. A continued worker does not
 # get it — it already has one from the run it continues. A project the block cannot
 # describe is not a reason to refuse work, so a failure here leaves the prompt without
-# it and the run goes ahead.
+# it and the run goes ahead. --no-guide keeps the manager's guidance out of it.
 meta_block=""
 if [ -z "$resume_id" ]; then
-  meta_block=$("$HARING/bin/haring-meta" "$project" 2>/dev/null) || :
+  meta_block=$("$HARING/bin/haring-meta" --no-guide "$project" 2>/dev/null) || :
 fi
 
 {

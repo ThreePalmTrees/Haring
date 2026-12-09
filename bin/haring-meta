@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """haring-meta — print a <meta> block describing a project, and nothing else.
 
-    haring-meta [project-dir]
+    haring-meta [--no-guide] [project-dir]
 
 project-dir defaults to the current directory, resolved to its git top level the
 same way haring-agent resolves a workdir. The block hands a worker what it would
@@ -21,18 +21,28 @@ with one line saying the list is empty and naming the path where it would live: 
 reader that sees no tags at all cannot tell an empty list from a feature that is
 not there.
 
-Standard output carries the block alone, so what a caller pastes into a prompt is
-the block and nothing but the block.
+After the block comes a <guide> section: the guidance for the manager in use, then
+one section for each distinct driver the worker and qa kinds settle on, read from
+skills/haring/guide/. The manager is the session the environment names (Codex under
+CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code otherwise), as
+lib/haring_driver.py decides. So the manager reads only the text for itself and the
+drivers it uses. --no-guide leaves the <guide> section out; haring-agent passes it,
+because a worker needs the project, not the manager's guidance.
 
-Exits 0 with the block. Exits 2 when called wrongly — an unknown option, more than
+Standard output carries the block and the guide alone, so what a caller pastes into a
+prompt is exactly that.
+
+Exits 0 with the block. Exits 1 when a guide section file is missing: the block and
+the sections found are still printed, and a line inside <guide> and on standard error
+names what is missing, because a manager must not be handed part of its guidance as
+though it were all of it. Exits 2 when called wrongly — an unknown option, more than
 one project directory, or a project directory that does not exist — with the reason
-and the usage line on standard error. There is no way to be called rightly and still
-fail, so exit 1 is not used: a directory that cannot be read simply lists as
+and the usage line on standard error. A directory that cannot be read simply lists as
 nothing, and a project outside git says Git-tracked: No.
 """
 import sys, os, subprocess, platform, datetime
 
-USAGE = "usage: haring-meta [project-dir]"
+USAGE = "usage: haring-meta [--no-guide] [project-dir]"
 
 # The driver default is shared with the shell commands, so the choice is made in one
 # place.
@@ -66,8 +76,11 @@ def die(message, code):
 
 argv = sys.argv[1:]
 project_arg = None
+with_guide = True
 for a in argv:
-    if a.startswith("-") and a != "-":
+    if a == "--no-guide":
+        with_guide = False
+    elif a.startswith("-") and a != "-":
         die(f"unknown option: {a}", 2)
     elif project_arg is None:
         project_arg = a
@@ -113,7 +126,7 @@ KINDS = ("worker", "qa")
 
 
 def settle_driver(root, haring, kind):
-    # The choice lives in lib/haring_driver.py, shared with haring-guide.
+    # The choice lives in lib/haring_driver.py, shared with the shell commands.
     return haring_driver.settle_driver(root, haring, kind)
 
 
@@ -248,4 +261,42 @@ def build(root):
     return "\n".join(L) + "\n"
 
 
+GUIDE = os.path.join(HARING, "skills", "haring", "guide")
+MANAGER_SECTION = {"claude": "manager-claude", "codex": "manager-codex",
+                   "copilot-cli": "manager-copilot"}
+
+
+def guide(root):
+    # The manager's section, then one section per distinct driver the kinds settle on,
+    # in that order. Returns the lines and the names of the sections that are missing.
+    names = [MANAGER_SECTION[haring_driver.manager()]]
+    for kind in KINDS:
+        driver, _ = settle_driver(root, HARING, kind)
+        if "driver-" + driver not in names:
+            names.append("driver-" + driver)
+    parts, missing = [], []
+    for name in names:
+        try:
+            with open(os.path.join(GUIDE, name + ".md"), encoding="utf-8") as f:
+                parts.append(f.read().rstrip("\n"))
+        except OSError:
+            missing.append(name)
+    L = ["<guide>"]
+    L.append("Your guidance as this manager, with these drivers. Read it before you plan or hand out work.")
+    L.append("")
+    L.append("\n\n".join(parts))
+    for name in missing:
+        who, _, what = name.partition("-")
+        L.append(f"MISSING: no guidance section for {who} {what} ({name}.md in {GUIDE}).")
+    L.append("</guide>")
+    return "\n".join(L) + "\n", missing
+
+
 sys.stdout.write(build(project))
+if with_guide:
+    text, missing = guide(project)
+    sys.stdout.write(text)
+    for name in missing:
+        who, _, what = name.partition("-")
+        print(f"haring-meta: no guidance section for {who} {what}", file=sys.stderr)
+    sys.exit(1 if missing else 0)
