@@ -18,17 +18,20 @@ Under Codex CLI it reads the running session's rollout under HARING_CODEX_SESSIO
 ~/.codex/sessions: the file whose first line is a session_meta naming CODEX_SESSION_ID
 and no parent thread. Its subagents have their own rollouts with the same session id and
 a parent thread; one whose agent_role names a haring worker is counted as a worker
-launched, and no subagent's tokens reach the manager's totals.
+launched, and no subagent's tokens reach the manager's totals. A CommandExecution in the
+manager's own rollout that runs haring-agent worker, qa or continue is also a launch.
 
 Under Copilot CLI it reads HARING_COPILOT_STATE/<COPILOT_AGENT_SESSION_ID>/events.jsonl,
 or under ~/.copilot/session-state. Lines with a top-level agentId are the subagents', not
-the manager's, and a subagent.started line naming a haring- agent is a worker launched.
+the manager's, and a subagent.started line naming a haring- agent is a worker launched. A
+manager tool.execution_start whose command runs haring-agent worker, qa or continue is a
+launch too.
 
 Under Codex or Copilot only the running session exists to read, so -l and -n above 1 say
 so and exit 1. A manager whose log carries no context or bootstrap leaves those lines
 out rather than printing a zero that is not real.
 """
-import sys, json, os, glob, time, subprocess, importlib.util
+import sys, json, os, glob, time, subprocess, importlib.util, re
 from datetime import datetime, timedelta
 
 USAGE = "usage: haring-session [-n N | -l] [project-dir]"
@@ -39,6 +42,18 @@ sys.path.insert(0, os.path.join(HARING, "lib"))
 import haring_driver, haring_homes
 
 MANAGER_LABELS = {"codex": "Codex CLI", "copilot-cli": "Copilot CLI"}
+
+# A manager's shell command launches a worker when the command word is haring-agent and
+# the next word is a kind or continue. haring-agent-driver is not a launch, and neither is
+# text that merely names haring-agent. The old haring-worker name is the same launch in
+# transcripts made before the rename.
+WORKER_LAUNCH = re.compile(
+    r"(?:^|[^\w-])haring-(?:agent|worker)\s+(?:worker|qa|continue)(?:\s|$)")
+
+
+def launches_worker(command):
+    """Whether one shell command runs a haring-agent worker launch."""
+    return bool(WORKER_LAUNCH.search(str(command)))
 
 
 def die(message, code):
@@ -156,7 +171,20 @@ def report_codex():
     own = sid
     if events:
         own = codex.payload(events[0]).get("id") or sid
-    counts = codex.summary(own_thread_events(events, own))
+    own_events = own_thread_events(events, own)
+    for event in own_events:
+        payload = event.get("payload") if isinstance(event, dict) else None
+        if not isinstance(payload, dict) or event.get("type") != "event_msg":
+            continue
+        if payload.get("type") != "item_completed":
+            continue
+        item = payload.get("item")
+        if not isinstance(item, dict) or item.get("type") != "CommandExecution":
+            continue
+        command = item.get("command")
+        if isinstance(command, list) and command and launches_worker(command[-1]):
+            launches += 1
+    counts = codex.summary(own_events)
     print_session(sid, path, counts, launches)
 
 
@@ -188,6 +216,13 @@ def report_copilot():
             continue
         data = event.get("data") if isinstance(event.get("data"), dict) else {}
         if str(data.get("agentType") or "").startswith("haring-"):
+            launches += 1
+    for event in managers:
+        if event.get("type") != "tool.execution_start":
+            continue
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        arguments = data.get("arguments")
+        if isinstance(arguments, dict) and launches_worker(arguments.get("command", "")):
             launches += 1
     print_session(sid, log, copilot.summary(managers), launches)
 
@@ -270,9 +305,9 @@ def read(f):
                 if b.get("name") == "StructuredOutput":
                     n["worker"] = True
                 # Transcripts made before haring-worker became haring-agent name the
-                # old command, so both names count.
+                # old command, so both names count, and haring-agent-driver does not.
                 command = str((b.get("input") or {}).get("command", ""))
-                if "haring-agent" in command or "haring-worker" in command:
+                if launches_worker(command):
                     n["launches"] += 1
                     if n["first_launch"] is None:
                         n["first_launch"] = n["calls"]

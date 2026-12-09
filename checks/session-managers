@@ -5,10 +5,12 @@
 #
 # Builds one small log per manager under a temporary folder, with known token numbers:
 # a Claude Code transcript for a project, a Codex CLI rollout plus two subagent rollouts,
-# and a Copilot CLI session log with subagent lines. It runs bin/haring-session against
-# each with that manager's session variables and the HARING_* override pointing at the
-# fixture, and checks the printed line for every number. It also checks that -l under
-# Codex and Copilot prints one line saying only the running session is read and exits 1.
+# and a Copilot CLI session log with subagent lines. Each manager's log carries a
+# haring-agent launch and a haring-agent-driver call that must not count. It runs
+# bin/haring-session against each with that manager's session variables and the HARING_*
+# override pointing at the fixture, and checks the printed line for every number. It also
+# checks that -l under Codex and Copilot prints one line saying only the running session
+# is read and exits 1.
 # It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
 # passes, 1 otherwise, and 2 when called wrongly.
 #
@@ -63,25 +65,31 @@ def write_lines(path, lines):
             f.write(json.dumps(line) + "\n")
 
 
-# Claude Code: two assistant turns, one of them launching a worker by name.
+# Claude Code: two assistant turns with two worker launches, and a haring-agent-driver
+# call that must not count.
 slug = os.path.abspath(claude_project).replace("/", "-")
 write_lines(os.path.join(scratch, "claude", "projects", slug, "check-session.jsonl"), [
     {"type": "assistant", "message": {
         "role": "assistant",
         "content": [{"type": "tool_use", "name": "Bash",
-                     "input": {"command": "bin/haring-agent worker . task.md"}}],
+                     "input": {"command": "bin/haring-agent worker . task.md"}},
+                    {"type": "tool_use", "name": "Bash",
+                     "input": {"command": "bin/haring-agent-driver worker"}}],
         "usage": {"input_tokens": 100, "output_tokens": 20,
                   "cache_read_input_tokens": 30, "cache_creation_input_tokens": 5}}},
     {"type": "assistant", "message": {
         "role": "assistant",
-        "content": [{"type": "text", "text": "done"}],
+        "content": [{"type": "text", "text": "done"},
+                    {"type": "tool_use", "name": "Bash",
+                     "input": {"command": "bin/haring-agent continue .haring/runs/x task.md"}}],
         "usage": {"input_tokens": 200, "output_tokens": 40,
                   "cache_read_input_tokens": 60, "cache_creation_input_tokens": 10}}},
 ])
 
-# Codex CLI: the manager's rollout, one haring subagent and one other subagent. The
-# subagents' tokens must not reach the manager's totals, and only the haring one is a
-# worker launched.
+# Codex CLI: the manager's rollout with one haring-agent launch and one driver call, one
+# haring subagent and one other subagent. The subagents' tokens must not reach the
+# manager's totals, only the haring subagent and the manager's own launch are workers, and
+# the driver call is not a launch.
 codex_day = os.path.join(scratch, "codex", "sessions", f"{day.year:04d}",
                          f"{day.month:02d}", f"{day.day:02d}")
 write_lines(os.path.join(codex_day, "rollout-check-manager.jsonl"), [
@@ -100,6 +108,17 @@ write_lines(os.path.join(codex_day, "rollout-check-manager.jsonl"), [
                  "usage": {"input_tokens": 200, "output_tokens": 40,
                            "cached_input_tokens": 60,
                            "cache_write_input_tokens": 10}}},
+    {"type": "event_msg", "timestamp": stamp,
+     "payload": {"type": "item_completed", "session_id": codex_sid,
+                 "thread_id": codex_sid,
+                 "item": {"id": "check-manager-launch", "type": "CommandExecution",
+                          "command": ["/bin/zsh", "-lc",
+                                      "haring-agent worker /tmp/p /tmp/p/.haring/tasks/t.md"]}}},
+    {"type": "event_msg", "timestamp": stamp,
+     "payload": {"type": "item_completed", "session_id": codex_sid,
+                 "thread_id": codex_sid,
+                 "item": {"id": "check-manager-driver", "type": "CommandExecution",
+                          "command": ["/bin/zsh", "-lc", "haring-agent-driver worker"]}}},
 ])
 write_lines(os.path.join(codex_day, "rollout-check-haring.jsonl"), [
     {"type": "session_meta", "timestamp": stamp,
@@ -126,8 +145,9 @@ write_lines(os.path.join(codex_day, "rollout-check-reviewer.jsonl"), [
                            "cache_write_input_tokens": 7000}}},
 ])
 
-# Copilot CLI: two manager turns, one haring subagent and one other. The agentId lines
-# are the subagents' and must not reach the manager's totals.
+# Copilot CLI: two manager turns with one haring-agent launch and one driver call, one
+# haring subagent and one other. The agentId lines are the subagents' and must not reach
+# the manager's totals; the manager's launch counts and the driver call does not.
 write_lines(os.path.join(scratch, "copilot", "state", copilot_sid, "events.jsonl"), [
     {"type": "assistant.turn_end", "timestamp": stamp},
     {"type": "session.usage_record", "id": "usage-1", "timestamp": stamp,
@@ -137,6 +157,12 @@ write_lines(os.path.join(scratch, "copilot", "state", copilot_sid, "events.jsonl
     {"type": "session.usage_record", "id": "usage-2", "timestamp": stamp,
      "data": {"usage": {"inputTokens": 200, "outputTokens": 40,
                         "cacheReadTokens": 60, "cacheWriteTokens": 10}}},
+    {"type": "tool.execution_start", "id": "check-manager-launch", "timestamp": stamp,
+     "data": {"toolName": "bash",
+              "arguments": {"command": "haring-agent qa /tmp/p /tmp/p/.haring/tasks/t.md"}}},
+    {"type": "tool.execution_start", "id": "check-manager-driver", "timestamp": stamp,
+     "data": {"toolName": "bash",
+              "arguments": {"command": "haring-agent-driver worker"}}},
     {"type": "subagent.started", "agentId": "check-copilot-haring", "timestamp": stamp,
      "data": {"agentType": "haring-worker"}},
     {"type": "session.usage_record", "id": "usage-subagent", "timestamp": stamp,
@@ -218,15 +244,15 @@ refusal() {
 
 run_case claude "$claude_project"
 verify claude "api calls    2" "fresh input  300" "output       60" \
-             "cache read   90" "cache write  15" "workers      1 launched"
+             "cache read   90" "cache write  15" "workers      2 launched"
 
 run_case codex "$codex_project"
 verify codex "api calls    2" "fresh input  300" "output       60" \
-            "cache read   90" "cache write  15" "workers      1 launched"
+            "cache read   90" "cache write  15" "workers      2 launched"
 
 run_case copilot "$copilot_project"
 verify copilot "api calls    2" "fresh input  300" "output       60" \
-              "cache read   90" "cache write  15" "workers      1 launched"
+              "cache read   90" "cache write  15" "workers      2 launched"
 
 run_case codex "$codex_project" -l
 refusal codex-list
