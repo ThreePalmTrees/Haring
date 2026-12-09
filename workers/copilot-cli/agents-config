@@ -6,7 +6,7 @@
 #   agents-config check <kind>
 #
 # The source agent files live in agents/<kind>.md beside this script. Copilot runs a
-# personal subagent from ~/.copilot/agents/haring-<kind>.agent.md. install writes a
+# personal subagent from <copilot home>/agents/haring-<kind>.agent.md. install writes a
 # generated copy, not a link, because the copy must inline bin/haring-prompt <kind> and
 # the kind's schema in place of @RULES@. Its `model: auto` line is removed so the
 # subagent inherits the manager's model, unless <haring-root>/models has a line for
@@ -21,7 +21,8 @@ set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 HARING=$(CDPATH= cd -- "$HERE/../.." && pwd)
-AGENTS=$HOME/.copilot/agents
+# Copilot's home folder comes from lib/haring_homes.py, so COPILOT_HOME is honoured.
+AGENTS=$(python3 "$HARING/lib/haring_homes.py" copilot)/agents
 
 tmp=""; prompt_tmp=""
 trap '[ -n "$tmp" ] && rm -f "$tmp"; [ -n "$prompt_tmp" ] && rm -f "$prompt_tmp"' 0
@@ -129,7 +130,7 @@ do_check() {  # do_check <kind>
   tmp=$(mktemp "${TMPDIR:-/tmp}/haring-copilot-cli.XXXXXX")
   render "$src" "$tmp"
   if [ -L "$dest" ] || [ ! -f "$dest" ] || ! cmp -s "$tmp" "$dest"; then
-    echo "haring-agent: the haring-$kind Copilot subagent is not installed or is out of date in ~/.copilot/agents." >&2
+    echo "haring-agent: the haring-$kind Copilot subagent is not installed or is out of date in $AGENTS." >&2
     echo "  Run $HERE/agents-config install." >&2
     exit 1
   fi

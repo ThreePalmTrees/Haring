@@ -56,7 +56,8 @@ commit.
 One thing is off limits, whatever you are asked: the client's private files outside
 the project. The manager's
 transcripts and memory under `~/.claude/`, Codex's session logs and settings under
-`~/.codex/`, Copilot's session logs and settings under `~/.copilot/`, private keys
+`~/.codex/` or the folder `CODEX_HOME` names when set, Copilot's session logs and
+settings under `~/.copilot/` or the folder `COPILOT_HOME` names when set, private keys
 under `~/.ssh/`, cloud credentials under `~/.aws/` and
 `~/.config/gcloud/`, and the shell histories `~/.zsh_history` and
 `~/.bash_history`. A Read or an edit of any of these is refused, and so is `cat`, `head`,

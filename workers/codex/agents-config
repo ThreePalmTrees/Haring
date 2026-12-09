@@ -6,7 +6,7 @@
 #   agents-config check <kind>
 #
 # The source agent files live in agents/<kind>.md beside this script. Codex loads a
-# personal subagent from ~/.codex/agents/haring-<kind>.toml. install writes a generated
+# personal subagent from <codex home>/agents/haring-<kind>.toml. install writes a generated
 # copy, not a link, because the copy must inline bin/haring-prompt <kind> and the kind's
 # schema in place of @RULES@, and Codex reads TOML rather than markdown. The source's
 # `model: auto` line is not copied so the subagent inherits the manager's model, unless
@@ -29,8 +29,9 @@ set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 HARING=$(CDPATH= cd -- "$HERE/../.." && pwd)
-CODEX_DIR=${CODEX_HOME:-$HOME/.codex}
-AGENTS=$HOME/.codex/agents
+# Codex's home folder comes from lib/haring_homes.py, so CODEX_HOME is honoured.
+CODEX_DIR=$(python3 "$HARING/lib/haring_homes.py" codex)
+AGENTS=$CODEX_DIR/agents
 PROFILE=$CODEX_DIR/haring.config.toml
 
 tmp=""; prompt_tmp=""
@@ -199,7 +200,7 @@ do_check() {  # do_check <kind>
   tmp=$(mktemp "${TMPDIR:-/tmp}/haring-codex.XXXXXX")
   render "$src" "$tmp"
   if [ -L "$dest" ] || [ ! -f "$dest" ] || ! cmp -s "$tmp" "$dest"; then
-    echo "haring-agent: the haring-$kind Codex subagent is not installed or is out of date in ~/.codex/agents." >&2
+    echo "haring-agent: the haring-$kind Codex subagent is not installed or is out of date in $AGENTS." >&2
     echo "  Run $HERE/agents-config install." >&2
     exit 1
   fi

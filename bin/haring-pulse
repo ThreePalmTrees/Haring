@@ -176,6 +176,10 @@ from datetime import datetime, timedelta
 
 USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# The event stream readers and each tool's home folder live in lib/, shared with the
+# other commands that read a run.
+sys.path.insert(0, os.path.join(HARING, "lib"))
+import haring_events, haring_live, haring_view, haring_homes
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
@@ -192,10 +196,9 @@ CLAUDE_PROJECTS = (os.environ.get("HARING_CLAUDE_PROJECTS")
 CLAUDE_SESSION = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
 # The Codex CLI session this pulse belongs to. Its subagents each write a rollout file,
 # and haring adopts each subagent as a run. HARING_CODEX_SESSIONS overrides the sessions
-# root for a fixture, and CODEX_HOME is Codex's own alternative to ~/.codex.
+# root for a fixture.
 CODEX_SESSIONS = (os.environ.get("HARING_CODEX_SESSIONS")
-                  or os.path.join(os.environ.get("CODEX_HOME")
-                                  or os.path.expanduser("~/.codex"), "sessions"))
+                  or os.path.join(haring_homes.codex(), "sessions"))
 CODEX_SESSION = os.environ.get("CODEX_SESSION_ID") or ""
 CODEX_PROMPT = ("Codex keeps the manager's message encrypted in its session log, so this "
                 "file cannot hold it. The task is the file under .haring/tasks/ that the "
@@ -205,18 +208,13 @@ CODEX_PROMPT = ("Codex keeps the manager's message encrypted in its session log,
 # manager's task tool, and haring adopts each one as a run so the same readers see it.
 # HARING_COPILOT_STATE overrides the session-state root for a fixture, and points
 # nowhere near the real one in a test.
-COPILOT_HOME = os.path.expanduser(os.environ.get("COPILOT_HOME") or "~/.copilot")
+COPILOT_HOME = haring_homes.copilot()
 COPILOT_STATE = os.environ.get("HARING_COPILOT_STATE") or os.path.join(
     COPILOT_HOME, "session-state")
 COPILOT_SESSION = os.environ.get("COPILOT_AGENT_SESSION_ID") or ""
 COPILOT_LOG = (os.path.join(COPILOT_STATE, COPILOT_SESSION, "events.jsonl")
                if COPILOT_SESSION else "")
 KINDS = ("worker", "qa")
-
-# Turning the event stream into lines lives in lib/, shared with the other commands
-# that read a run.
-sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view
 
 # The live view is stderr, which the Monitor shows in the task's output but never
 # notifies. When stderr is the same file as stdout — a pulse started with 2>&1, or read
