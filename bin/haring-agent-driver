@@ -53,34 +53,13 @@ HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd) || { echo "haring-agen
 # bin/haring-agent resolves a workdir.
 project=$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null || pwd)
 
-# The default driver for a kind, chosen by the manager's session. lib/haring_driver.py
-# holds the choice, shared with haring-agent, haring-model and haring-meta.
-default_driver() {  # default_driver <kind>
-  python3 "$HARING/lib/haring_driver.py" "$1"
-}
-
-# A kind's driver is the last line for it in the project's drivers file, else the last
-# line for it in haring's, else the kind's default. A missing file is passed over.
+# A kind's driver and its source are settled by lib/haring_driver.py: the project's
+# drivers file, then haring's, then the kind's default. An empty source is the default.
 driver_of() {  # driver_of <kind>
-  driver=""
-  driver_source=""
-  for drivers_file in "$project/.haring/drivers" "$HARING/drivers"; do
-    [ -f "$drivers_file" ] || continue
-    while read -r drivers_kind drivers_name drivers_rest || [ -n "$drivers_kind" ]; do
-      case "$drivers_kind" in
-        ''|'#'*) continue ;;
-      esac
-      [ "$drivers_kind" = "$1" ] || continue
-      [ -n "$drivers_name" ] || continue
-      driver=$drivers_name
-      driver_source=$drivers_file
-    done < "$drivers_file"
-    if [ -n "$driver" ]; then
-      return 0
-    fi
-  done
-  driver=$(default_driver "$1")
-  driver_source=""
+  driver_settled=$(python3 "$HARING/lib/haring_driver.py" settle "$project" "$1")
+  IFS=$(printf '\t') read -r driver driver_source <<EOF
+$driver_settled
+EOF
 }
 
 # A driver with no worker folder is refused, so a typo never becomes the driver.

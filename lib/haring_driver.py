@@ -60,7 +60,17 @@ def settle_driver(root, haring, kind):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) == 4 and sys.argv[1] == "settle":
+        # Print the driver and the file that named it on one line, separated by a tab,
+        # with an empty file when the default did. Shell callers read it with a tab as
+        # the field separator, so a path with spaces stays one field.
+        driver, source = settle_driver(
+            sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            sys.argv[3])
+        print(driver + "\t" + (source or ""))
+    elif len(sys.argv) == 2:
+        print(default_driver(sys.argv[1]))
+    else:
         print("usage: haring_driver.py <kind>", file=sys.stderr)
+        print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
         sys.exit(2)
-    print(default_driver(sys.argv[1]))

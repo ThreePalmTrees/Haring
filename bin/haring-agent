@@ -174,35 +174,16 @@ done
 # The project is the git top level of the workdir when there is one, else the workdir.
 project=$(git -C "$workdir" rev-parse --show-toplevel 2>/dev/null || echo "$workdir")
 
-# The driver a fresh run uses settles from the project's own drivers file, then
-# haring's, then the kind's default: codex under a Codex session, copilot-cli under a
-# Copilot session, else qa is claude and every other kind is opencode. A continue keeps
-# the worker recorded in the run it continues. A file that is missing, empty, or holds
-# no line for the kind is passed over. A drivers file holds one <kind> <driver> per line;
-# blank lines and lines whose first word starts with # are ignored, and the last line
-# for the kind wins.
+# A fresh run's driver is settled by lib/haring_driver.py: the project's drivers file,
+# then haring's, then the kind's default. A continue keeps the worker recorded in the
+# run it continues.
 if [ -z "$resume_id" ]; then
-  worker_default=$(default_driver "$kind")
-  worker=""
-  worker_source=""
-  for worker_file in "$project/.haring/drivers" "$HARING/drivers"; do
-    [ -f "$worker_file" ] || continue
-    while read -r driver_kind driver_name driver_rest || [ -n "$driver_kind" ]; do
-      case "$driver_kind" in
-        ''|'#'*) continue ;;
-      esac
-      [ "$driver_kind" = "$kind" ] || continue
-      [ -n "$driver_name" ] || continue
-      worker=$driver_name
-      worker_source=$worker_file
-    done < "$worker_file"
-    if [ -n "$worker" ]; then
-      break
-    fi
-  done
+  worker_settled=$(python3 "$HARING/lib/haring_driver.py" settle "$project" "$kind")
+  IFS=$(printf '\t') read -r worker worker_source <<EOF
+$worker_settled
+EOF
   if [ -z "$worker_source" ]; then
-    worker=$worker_default
-    worker_source="the default: $worker_default"
+    worker_source="the default: $worker"
   fi
 else
   if [ -z "$worker" ]; then
