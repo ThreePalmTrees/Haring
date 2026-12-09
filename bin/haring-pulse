@@ -161,7 +161,7 @@ HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers, the adoption helpers and each tool's home folder live in
 # lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view, haring_driver, haring_adopt
+import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
@@ -304,6 +304,9 @@ if not os.path.isdir(project_arg):
 top = subprocess.run(["git", "-C", os.path.abspath(project_arg), "rev-parse", "--show-toplevel"],
                      capture_output=True, text=True).stdout.strip()
 project = top or os.path.abspath(project_arg)
+# Run records are haring's, not the project's, so the folder ignores itself. The file is
+# inside .haring/, so the project's own .gitignore is never read or written.
+haring_ignore.ignore_folder(project)
 cadence_file = os.path.join(project, ".haring", CADENCE_FILE)
 live_view = not STREAMS_MERGED and not once and MANAGER == "claude"
 if STREAMS_MERGED and not once and MANAGER == "claude":

@@ -150,6 +150,8 @@ require_driver "$driver_flag"
 
 if [ -n "$project_flag" ]; then
   mkdir -p "$project/.haring" || { echo "haring-agent-driver: could not create $project/.haring" >&2; exit 1; }
+  python3 "$HARING/lib/haring_ignore.py" "$project" || {
+    echo "haring-agent-driver: could not write $project/.haring/.gitignore" >&2; exit 1; }
   drivers_file="$project/.haring/drivers"
 else
   drivers_file="$HARING/drivers"

@@ -102,7 +102,7 @@ Just mention `/haring` in your prompt
 
     .haring/FACTS.md // short list of learned facts about the project
 
-The first time haring writes a run into a repository it adds `.haring/` to that repository's `.gitignore`.<br/>
+The `.haring/` folder ignores itself: its own `.gitignore` holds `*`, so the project's `.gitignore` is never touched.<br/>
 Nothing in there needs maintaining. It is a record, not a document.
 
 To see every run in a project as one page, run:

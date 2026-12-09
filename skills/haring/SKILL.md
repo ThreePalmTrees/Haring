@@ -579,8 +579,9 @@ A branch is the isolation that matters, because it is what lets the work be thro
 one command. The worker needs the project as it stands — its installed dependencies, its
 configuration, its running services — or it cannot build or test what it writes.
 
-The first time haring writes a run into a repository it adds `.haring/` to that project's
-`.gitignore` and says so. Run records are haring's, not the project's.
+The `.haring/` folder ignores itself: it holds a `.gitignore` with the single line `*`.
+Run records are haring's, not the project's, and the project's own `.gitignore` is never
+touched.
 
 A worker cannot start a worker of its own, or stop a run: `haring-agent` and
 `haring-kill` refuse when a worker calls them. It should not need to, and almost never

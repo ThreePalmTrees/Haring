@@ -373,8 +373,8 @@ fi
 # the process and is not a test, because a signal to a process another shell call started
 # is refused under a manager's sandbox; a run that never wrote an alive file reads as not
 # alive. Sitting here the test reads only runs already on disk, and refuses before the
-# .gitignore below or the run folder below that is written, so a refused start leaves
-# nothing behind.
+# .haring/.gitignore below or the run folder below that is written, so a refused start
+# leaves nothing behind.
 #
 # HARING_ALLOW_PARALLEL lifts it for one launch, as HARING_ALLOW_NESTING does, up to
 # MAX_PARALLEL_WORKERS: the plan's concurrency limit, which holds even under the lift. It
@@ -418,14 +418,10 @@ if [ "$live_count" -ge "$MAX_PARALLEL_WORKERS" ]; then
 fi
 unset HARING_ALLOW_PARALLEL
 
-# Run records are haring's, not the project's, so keep them out of its history. Done once,
-# the first time haring writes into a repository, and said out loud.
-if [ ! -d "$project/.haring" ] && git -C "$project" rev-parse --git-dir >/dev/null 2>&1; then
-  if ! grep -qxF '.haring/' "$project/.gitignore" 2>/dev/null; then
-    printf '.haring/\n' >> "$project/.gitignore"
-    echo "haring: added '.haring/' to $project/.gitignore so run records stay out of your history." >&2
-  fi
-fi
+# Run records are haring's, not the project's, so the folder ignores itself. The file
+# lives inside .haring/, so the project's own .gitignore is never read or written, and a
+# run the refusals above stopped leaves nothing behind.
+python3 "$HARING/lib/haring_ignore.py" "$project"
 
 # A unique folder every time. The pid is there because seconds are not enough on their own:
 # two workers started in the same second would otherwise share a folder.
