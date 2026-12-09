@@ -4,7 +4,8 @@
 #     checks/session-managers
 #
 # Builds one small log per manager under a temporary folder, with known token numbers:
-# a Claude Code transcript for a project, a Codex CLI rollout plus two subagent rollouts,
+# a Claude Code transcript for a project and another filed under a different project
+# folder, found by CLAUDE_CODE_SESSION_ID, a Codex CLI rollout plus two subagent rollouts,
 # and a Copilot CLI session log with subagent lines. Each manager's log carries a
 # haring-agent launch and a haring-agent-driver call that must not count. It runs
 # bin/haring-session against each with that manager's session variables and the HARING_*
@@ -33,9 +34,11 @@ session=$root/bin/haring-session
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-session-managers.XXXXXX") || exit 2
 claude_project=$scratch/claude/project
+claude_elsewhere_project=$scratch/claude/elsewhere
 codex_project=$scratch/codex/project
 copilot_project=$scratch/copilot/project
 
+claude_running_sid=check-claude-running
 codex_sid=check-session-codex
 copilot_sid=check-session-copilot
 
@@ -45,7 +48,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-mkdir -p "$claude_project" "$codex_project" "$copilot_project" || exit 2
+mkdir -p "$claude_project" "$claude_elsewhere_project" "$codex_project" "$copilot_project" || exit 2
 
 python3 - "$scratch" "$claude_project" "$codex_project" "$copilot_project" \
          "$codex_sid" "$copilot_sid" <<'PY' || exit 2
@@ -84,6 +87,23 @@ write_lines(os.path.join(scratch, "claude", "projects", slug, "check-session.jso
                      "input": {"command": "bin/haring-agent continue .haring/runs/x task.md"}}],
         "usage": {"input_tokens": 200, "output_tokens": 40,
                   "cache_read_input_tokens": 60, "cache_creation_input_tokens": 10}}},
+])
+
+# Claude Code files a session under the folder it started in, so this transcript sits
+# under a project folder that matches neither project passed to haring-session. Plain
+# haring-session must find it by CLAUDE_CODE_SESSION_ID.
+write_lines(os.path.join(scratch, "claude", "projects", "filed-elsewhere",
+                         "check-claude-running.jsonl"), [
+    {"type": "assistant", "message": {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "started elsewhere"}],
+        "usage": {"input_tokens": 400, "output_tokens": 50,
+                  "cache_read_input_tokens": 70, "cache_creation_input_tokens": 6}}},
+    {"type": "assistant", "message": {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "still elsewhere"}],
+        "usage": {"input_tokens": 800, "output_tokens": 100,
+                  "cache_read_input_tokens": 140, "cache_creation_input_tokens": 12}}},
 ])
 
 # Codex CLI: the manager's rollout with one haring-agent launch and one driver call, one
@@ -194,6 +214,7 @@ run_case() {
     export HARING_COPILOT_STATE="$scratch/copilot/state"
     unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID
     case $name in
+      claude-running) export CLAUDE_CODE_SESSION_ID="$claude_running_sid" ;;
       codex) export CODEX_SESSION_ID="$codex_sid" ;;
       copilot) export COPILOT_AGENT_SESSION_ID="$copilot_sid" ;;
     esac
@@ -245,6 +266,10 @@ refusal() {
 run_case claude "$claude_project"
 verify claude "api calls    2" "fresh input  300" "output       60" \
              "cache read   90" "cache write  15" "workers      2 launched"
+
+run_case claude-running "$claude_elsewhere_project"
+verify claude-running "api calls    2" "fresh input  1,200" "output       150" \
+                      "cache read   210" "cache write  18" "workers      0 launched"
 
 run_case codex "$codex_project"
 verify codex "api calls    2" "fresh input  300" "output       60" \

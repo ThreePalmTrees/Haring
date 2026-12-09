@@ -7,12 +7,15 @@
 Reads the running manager's own log and reports API calls, tokens and workers launched.
 Use it to tell whether a change to haring actually helped.
 
-Under Claude Code it reads the project's transcripts under HARING_CLAUDE_PROJECTS or
-~/.claude/projects, newest first. Worker transcripts are skipped by name: haring-agent
-mints each worker a session id, writes it in the run's meta and hands it to claude, so a
-worker is known as a worker before it has done anything. Transcripts that carry a
-StructuredOutput tool call are skipped as well, which catches any worker whose id is not
-in a run's meta.
+Under Claude Code it reads the running manager's transcript when CLAUDE_CODE_SESSION_ID
+names one: the file <id>.jsonl anywhere under HARING_CLAUDE_PROJECTS or
+~/.claude/projects, because Claude Code files a transcript under the folder the session
+started in, not the project it is working on. Without that id, or for -l and -n above 1,
+it reads the project's transcripts newest first. Worker transcripts are skipped by name:
+haring-agent mints each worker a session id, writes it in the run's meta and hands it to
+claude, so a worker is known as a worker before it has done anything. Transcripts that
+carry a StructuredOutput tool call are skipped as well, which catches any worker whose id
+is not in a run's meta.
 
 Under Codex CLI it reads the running session's rollout under HARING_CODEX_SESSIONS or
 ~/.codex/sessions: the file whose first line is a session_meta naming CODEX_SESSION_ID
@@ -267,10 +270,27 @@ if MANAGER != "claude":
         report_copilot()
     sys.exit(0)
 
-d = os.path.join(
-    os.path.expanduser(os.environ.get("HARING_CLAUDE_PROJECTS") or "~/.claude/projects"),
-    proj.replace("/", "-"))
-files = sorted(glob.glob(os.path.join(d, "*.jsonl")), key=os.path.getmtime, reverse=True)
+projects = os.path.expanduser(
+    os.environ.get("HARING_CLAUDE_PROJECTS") or "~/.claude/projects")
+d = os.path.join(projects, proj.replace("/", "-"))
+# Claude Code files a transcript under the folder the session started in, which is not
+# always the project the session is working on. The running session is named by its id,
+# so plain output finds that file wherever it sits; -l and -n above 1 keep the project
+# folder's transcripts.
+running = ""
+session_id = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+if not listing and back == 1 and session_id:
+    named = [path for path in
+             glob.glob(os.path.join(projects, "**", session_id + ".jsonl"),
+                       recursive=True)
+             if os.path.isfile(path)]
+    if named:
+        running = max(named, key=os.path.getmtime)
+if running:
+    files = [running]
+else:
+    files = sorted(glob.glob(os.path.join(d, "*.jsonl")), key=os.path.getmtime,
+                   reverse=True)
 if not files:
     die(f"no transcripts under {d}", 1)
 if listing:
