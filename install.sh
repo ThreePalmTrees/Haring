@@ -9,7 +9,7 @@ HARING=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 # The manager flavors this install covers. Each owns a skills folder and a worker:
 # claude owns ~/.claude/skills and workers/claude, codex owns ~/.agents/skills and
-# workers/codex, copilot owns ~/.copilot/skills and workers/copilot-cli. The other
+# workers/codex, copilot owns <copilot home>/skills (lib/haring_homes.py) and workers/copilot-cli. The other
 # workers and the bin/ scripts are shared by every manager.
 flavors=""
 usage() { echo "usage: install.sh [--flavor claude,codex,copilot]" >&2; exit 2; }
@@ -45,7 +45,7 @@ skill_dir() {  # skill_dir <flavor>
   case $1 in
     claude) printf '%s\n' "$HOME/.claude/skills" ;;
     codex) printf '%s\n' "$HOME/.agents/skills" ;;
-    copilot) printf '%s\n' "$HOME/.copilot/skills" ;;
+    copilot) printf '%s/skills\n' "$(python3 "$HARING/lib/haring_homes.py" copilot)" ;;
   esac
 }
 
