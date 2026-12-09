@@ -1,0 +1,193 @@
+#!/bin/sh
+# checks/pulse-adopt — prove haring-pulse adopts a subagent as a run for each manager.
+#
+#     checks/pulse-adopt
+#
+# Builds one throwaway fake session for Claude Code, Codex CLI and Copilot CLI under a
+# single temporary folder, each holding one finished haring-worker subagent. For each, it
+# starts bin/haring-pulse in a temporary project with that manager's session variables,
+# waits for the adopted run folder under <project>/.haring/runs, and checks its meta says
+# kind=worker, the manager's worker= line and the subagent's agent_id=. It prints one
+# line per manager — ok, or FAIL and why — and stops the pulse it started. It exits 0
+# only when all three are adopted, 1 otherwise, and 2 when called wrongly.
+#
+# Nothing outside the temporary folder is read or written: every session root and session
+# id the pulse is given points there, and the project is a git repository so the pulse
+# resolves it to that folder rather than to a parent.
+set -u
+
+usage() {
+  echo "usage: checks/pulse-adopt" >&2
+  exit 2
+}
+
+case $# in
+  0) ;;
+  *) usage ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+pulse=$root/bin/haring-pulse
+
+claude_sid=check-pulse-claude-session
+claude_agent=check-claude-agent
+codex_sid=check-pulse-codex-session
+codex_agent=check-codex-agent
+copilot_sid=check-pulse-copilot-session
+copilot_agent=check-copilot-agent
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-pulse-adopt.XXXXXX") || exit 2
+pulse_pid=
+
+cleanup() {
+  if [ -n "$pulse_pid" ]; then
+    kill -TERM "$pulse_pid" 2>/dev/null
+    wait "$pulse_pid" 2>/dev/null
+  fi
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+python3 - "$scratch" "$claude_sid" "$claude_agent" "$codex_sid" "$codex_agent" \
+         "$copilot_sid" "$copilot_agent" <<'PY' || exit 2
+import datetime, json, os, sys
+
+(base, claude_sid, claude_agent, codex_sid, codex_agent,
+ copilot_sid, copilot_agent) = sys.argv[1:]
+
+stamp = datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
+
+def write_json(path, value):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(value, f)
+
+def write_lines(path, lines):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+
+# Claude Code: a subagent sidecar beside its transcript, under
+# <projects root>/<project>/<session>/subagents/.
+claude_project = os.path.join(base, "claude", "project")
+claude_sub = os.path.join(base, "claude", "projects", "haring-check",
+                          claude_sid, "subagents")
+write_json(os.path.join(claude_sub, f"agent-{claude_agent}.meta.json"),
+           {"agentType": "haring-worker", "finished": True})
+write_lines(os.path.join(claude_sub, f"agent-{claude_agent}.jsonl"), [
+    {"type": "user", "timestamp": stamp, "cwd": claude_project,
+     "message": {"role": "user",
+                 "content": "Check that the pulse adopts this subagent."}},
+    {"type": "assistant", "timestamp": stamp, "cwd": claude_project,
+     "message": {"role": "assistant", "model": "claude-sonnet-5",
+                 "content": [{"type": "text", "text": "done"}]}},
+])
+
+# Codex CLI: a rollout file in today's date folder under <sessions root>.
+codex_project = os.path.join(base, "codex", "project")
+day = datetime.date.today()
+codex_file = os.path.join(base, "codex", "sessions", f"{day.year:04d}",
+                          f"{day.month:02d}", f"{day.day:02d}",
+                          f"rollout-check-{codex_agent}.jsonl")
+write_lines(codex_file, [
+    {"type": "session_meta",
+     "payload": {"session_id": codex_sid, "parent_thread_id": "check-parent-thread",
+                 "id": codex_agent, "timestamp": stamp, "cwd": codex_project,
+                 "agent_role": "haring-worker"}},
+    {"type": "event_msg",
+     "payload": {"type": "thread_settings_applied", "thread_id": codex_agent,
+                 "thread_settings": {"model": "gpt-5"}}},
+    {"type": "event_msg", "payload": {"type": "task_started"}},
+    {"type": "event_msg", "payload": {"type": "task_complete"}},
+])
+
+# Copilot CLI: the manager's session log under <session-state root>/<session>/.
+copilot_project = os.path.join(base, "copilot", "project")
+write_lines(os.path.join(base, "copilot", "state", copilot_sid, "events.jsonl"), [
+    {"type": "subagent.started", "agentId": copilot_agent, "timestamp": stamp,
+     "data": {"agentType": "haring-worker", "model": "claude-sonnet-5"}},
+    {"type": "user.message", "agentId": copilot_agent,
+     "data": {"content": "Check that the pulse adopts this subagent."}},
+    {"type": "subagent.completed", "agentId": copilot_agent},
+])
+PY
+
+# check MANAGER AGENT WORKER PROJECT — start the pulse against PROJECT, wait up to 15s for
+# AGENT's adopted run folder, stop the pulse, and report ok or FAIL on one line.
+check() {
+  name=$1
+  agent=$2
+  worker=$3
+  project=$4
+
+  if ! mkdir -p "$project" || ! git -C "$project" init -q 2>/dev/null; then
+    echo "FAIL $name: cannot make the temporary project $project"
+    return 1
+  fi
+
+  sid_claude=
+  sid_codex=
+  sid_copilot=
+  case $name in
+    claude) sid_claude=$claude_sid ;;
+    codex) sid_codex=$codex_sid ;;
+    copilot) sid_copilot=$copilot_sid ;;
+  esac
+  out=$scratch/$name/pulse.out
+  err=$scratch/$name/pulse.err
+  env HARING_CLAUDE_PROJECTS="$scratch/claude/projects" \
+      HARING_CODEX_SESSIONS="$scratch/codex/sessions" \
+      HARING_COPILOT_STATE="$scratch/copilot/state" \
+      CLAUDE_CODE_SESSION_ID="$sid_claude" \
+      CODEX_SESSION_ID="$sid_codex" \
+      COPILOT_AGENT_SESSION_ID="$sid_copilot" \
+      "$pulse" "$project" >"$out" 2>"$err" &
+  pulse_pid=$!
+
+  run=
+  waited=0
+  while [ "$waited" -lt 75 ]; do
+    for dir in "$project"/.haring/runs/*-"$agent"; do
+      [ -s "$dir/meta" ] && run=$dir
+    done
+    [ -n "$run" ] && break
+    kill -0 "$pulse_pid" 2>/dev/null || break
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+
+  kill -TERM "$pulse_pid" 2>/dev/null
+  wait "$pulse_pid" 2>/dev/null
+  rc=$?
+  pulse_pid=
+
+  if [ -z "$run" ]; then
+    said=$(tail -n 1 "$err" 2>/dev/null)
+    [ -n "$said" ] || said=$(tail -n 1 "$out" 2>/dev/null)
+    if [ -n "$said" ]; then
+      said="; pulse said: $said"
+    fi
+    echo "FAIL $name: no run folder for agent $agent under $project/.haring/runs after 15s (pulse exit $rc)$said"
+    return 1
+  fi
+
+  missing=
+  grep -qx 'kind=worker' "$run/meta" || missing="$missing kind=worker"
+  grep -qx "worker=$worker" "$run/meta" || missing="$missing worker=$worker"
+  grep -qx "agent_id=$agent" "$run/meta" || missing="$missing agent_id=$agent"
+  if [ -n "$missing" ]; then
+    echo "FAIL $name: meta of ${run##*/} lacks$missing; it says: $(tr '\n' ';' < "$run/meta")"
+    return 1
+  fi
+
+  echo "ok $name: ${run##*/}"
+}
+
+failed=0
+check claude "$claude_agent" claude "$scratch/claude/project" || failed=1
+check codex "$codex_agent" codex "$scratch/codex/project" || failed=1
+check copilot "$copilot_agent" copilot-cli "$scratch/copilot/project" || failed=1
+
+[ "$failed" -eq 0 ] || exit 1
