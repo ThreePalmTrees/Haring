@@ -69,8 +69,8 @@ cd Haring && ./install.sh
 > It links the skills into each manager's skills folder: `~/.claude/skills` for Claude
 > Code, `~/.agents/skills` for Codex CLI, and `<copilot home>/skills` (by default
 > `~/.copilot/skills`) for Copilot CLI<br/>
-> It links the subagent files into `~/.claude/agents`, `~/.codex/agents` and
-> `<copilot home>/agents`<br/>
+> It links the subagent files into `~/.claude/agents`, `<codex home>/agents` (by default
+> `~/.codex/agents`) and `<copilot home>/agents`<br/>
 > Haring scripts into `~/.local/bin`, and OpenCode agents into `~/.config/opencode/agents`<br/>
 > install keeps a record that uninstall reads
 
