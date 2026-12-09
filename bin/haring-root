@@ -4,19 +4,20 @@
 # reached through a symlink and cannot see where it really lives.
 #
 #   haring-root
-#   haring-root --check <branch>
+#   haring-root --check
 #
-# --check is the skill's first call. <branch> is the branch the running skill comes
-# from. It compares three things: that branch, the branch named in <root>/flavor (the
-# branch the folder is on now), and <root>/installed-flavor, which install.sh writes
-# (the branch the folder was on at install time). When they all match it prints nothing
-# and exits 0. When one differs it prints one message with the command to install again,
-# and exits 1.
-usage() { echo "usage: haring-root [--check <branch>]" >&2; exit 2; }
+# --check is the skill's first call. It reads the running manager from
+# <root>/lib/haring_driver.py, and the manager flavors that install.sh recorded in
+# <root>/installed-flavor, one per line. When the running manager's flavor is in that
+# record it prints nothing and exits 0. Otherwise it prints one message naming the
+# installed flavors (or that none are) and the command that installs the running
+# manager's flavor too, and exits 1. A record holding only the old word "main" counts
+# as nothing installed.
+usage() { echo "usage: haring-root [--check]" >&2; exit 2; }
 check=""
 case $# in
   0) ;;
-  2) [ "$1" = "--check" ] && [ -n "$2" ] || usage; check=$2 ;;
+  1) [ "$1" = "--check" ] || usage; check=1 ;;
   *) usage ;;
 esac
 self=$0
@@ -30,22 +31,36 @@ done
 root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
 [ -n "$check" ] || { printf '%s\n' "$root"; exit 0; }
 
-now=$(head -n 1 "$root/flavor" 2>/dev/null)
-installed=$(head -n 1 "$root/installed-flavor" 2>/dev/null)
-again() {  # again <branch>
-  echo "Some installed files may be out of date. Install Haring again from the \`$1\` branch:"
-  echo "\`cd $root && git checkout $1 && ./install.sh\`"
-  exit 1
-}
-if [ "$check" != "$now" ]; then
-  echo "haring: this skill is from branch \`$check\`, but the Haring scripts come from \`$root\`, which is on branch \`${now:-unknown}\`."
-  again "$check"
+manager=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.manager())' "$root/lib" 2>/dev/null)
+case "$manager" in
+  claude) flavor=claude ;;
+  codex) flavor=codex ;;
+  copilot-cli) flavor=copilot ;;
+  *)
+    echo "haring: cannot tell which manager is running. Run this from a Claude Code, Codex CLI or Copilot CLI session." >&2
+    exit 1
+    ;;
+esac
+
+installed=$(grep -E '^(claude|codex|copilot)$' "$root/installed-flavor" 2>/dev/null || :)
+if printf '%s\n' "$installed" | grep -Fqx "$flavor"; then
+  exit 0
 fi
-if [ -z "$installed" ]; then
-  echo "haring: \`$root\` has no record of which branch Haring was installed from."
-  again "$now"
+
+installed_list=""
+install_list=""
+for name in claude codex copilot; do
+  if printf '%s\n' "$installed" | grep -Fqx "$name"; then
+    installed_list="${installed_list}${installed_list:+,}$name"
+    install_list="${install_list}${install_list:+,}$name"
+  elif [ "$name" = "$flavor" ]; then
+    install_list="${install_list}${install_list:+,}$name"
+  fi
+done
+if [ -z "$installed_list" ]; then
+  echo "haring: no manager flavor is recorded as installed for \`$root\`."
+else
+  echo "haring: Haring is installed for \`$installed_list\` only, not for \`$flavor\`."
 fi
-if [ "$installed" != "$now" ]; then
-  echo "haring: Haring was installed from branch \`$installed\`, but \`$root\` is now on branch \`$now\`."
-  again "$now"
-fi
+echo "Install it with \`cd $root && ./install.sh --flavor $install_list\`."
+exit 1

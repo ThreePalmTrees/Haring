@@ -7,6 +7,57 @@
 set -e
 HARING=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
+# The manager flavors this install covers. Each owns a skills folder and a worker:
+# claude owns ~/.claude/skills and workers/claude, codex owns ~/.agents/skills and
+# workers/codex, copilot owns ~/.copilot/skills and workers/copilot-cli. The other
+# workers and the bin/ scripts are shared by every manager.
+flavors=""
+usage() { echo "usage: install.sh [--flavor claude,codex,copilot]" >&2; exit 2; }
+case $# in
+  0) flavors="claude codex copilot" ;;
+  2)
+    [ "$1" = "--flavor" ] || usage
+    case $2 in
+      ""|,*|*,|*,,*) usage ;;
+    esac
+    old_ifs=$IFS
+    IFS=,
+    for f in $2; do
+      case $f in
+        claude|codex|copilot) : ;;
+        *) IFS=$old_ifs; usage ;;
+      esac
+      flavors="$flavors $f"
+    done
+    IFS=$old_ifs
+    ;;
+  *) usage ;;
+esac
+
+chosen() {  # chosen <flavor>
+  case " $flavors " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
+skill_dir() {  # skill_dir <flavor>
+  case $1 in
+    claude) printf '%s\n' "$HOME/.claude/skills" ;;
+    codex) printf '%s\n' "$HOME/.agents/skills" ;;
+    copilot) printf '%s\n' "$HOME/.copilot/skills" ;;
+  esac
+}
+
+flavor_worker() {  # flavor_worker <worker-name>
+  case $1 in
+    claude) chosen claude ;;
+    codex) chosen codex ;;
+    copilot-cli) chosen copilot ;;
+    *) return 0 ;;
+  esac
+}
+
 # Remember every link this run puts in place, so uninstall can remove exactly them.
 record() {  # record <linkname>
   grep -Fqx "$1" "$HARING/installed-links" 2>/dev/null ||
@@ -31,8 +82,9 @@ failed=0
 echo "haring: $HARING"
 echo
 echo "skill:"
-# A fork adds its manager's skills folder to this list.
-for dir in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.copilot/skills"; do
+for flavor in claude codex copilot; do
+  chosen "$flavor" || continue
+  dir=$(skill_dir "$flavor")
   printf '  %s\n' "$dir"
   mkdir -p "$dir"
   for d in "$HARING"/skills/*/; do
@@ -44,6 +96,7 @@ done
 echo "worker agents:"
 for w in "$HARING"/workers/*/agents-config; do
   [ -f "$w" ] || continue
+  flavor_worker "$(basename -- "$(dirname -- "$w")")" || continue
   "$w" install || failed=1
 done
 
@@ -72,9 +125,26 @@ esac
 
 [ "$failed" = 0 ] || { echo "Nothing else to do until the lines marked SKIP are dealt with." >&2; exit 1; }
 
-# Record which branch this install came from. haring-root --check compares it with the
-# branch the folder is on now, so a checkout after install is caught.
-cp "$HARING/flavor" "$HARING/installed-flavor"
+# Record the manager flavors this install covers. A flavor from an earlier run and not
+# chosen now stays in the record, because its links are still in place.
+chosen_list=""
+for flavor in claude codex copilot; do
+  if chosen "$flavor"; then
+    chosen_list="${chosen_list}${chosen_list:+,}$flavor"
+  fi
+done
+flavors_recorded=""
+for flavor in claude codex copilot; do
+  if chosen "$flavor"; then
+    flavors_recorded="${flavors_recorded}${flavors_recorded:+
+}$flavor"
+  elif grep -Fqx "$flavor" "$HARING/installed-flavor" 2>/dev/null; then
+    flavors_recorded="${flavors_recorded}${flavors_recorded:+
+}$flavor"
+    printf '  still   %s is still installed from an earlier run. To drop it, run ./uninstall.sh, then ./install.sh --flavor %s.\n' "$flavor" "$chosen_list"
+  fi
+done
+printf '%s\n' "$flavors_recorded" > "$HARING/installed-flavor"
 
 echo "Done. Run /haring inside any project."
 echo
