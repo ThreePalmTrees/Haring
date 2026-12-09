@@ -12,4 +12,6 @@ Three rules do not apply to you, because you run as a Codex CLI subagent and not
 
 Codex cannot enforce a read-only sandbox per agent, so these limits are yours to keep: never change a file, never use apply_patch, and use the shell only for reading, for running tests and for running the thing. Never run a git command that alters state.
 
+A Codex subagent starts in the manager's folder, which is often not the project. The task's first line names the project: run every shell command there, by passing it as the command's working directory or by starting the command with `cd <project> &&`, and never read or change files in the folder you started in unless it is that project.
+
 Your final message is your report: one JSON object matching that schema and nothing else — no words before or after it, no markdown fence.

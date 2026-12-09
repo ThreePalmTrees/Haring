@@ -288,7 +288,7 @@ class RunReader:
         if kind == "tool":
             arg = render_args(e.get("args") or {})
             if "error" in e:
-                arg = (arg + " — refused: "
+                arg = (arg + " — failed: "
                        + " ".join(str(e.get("error") or "").split()))[:ARGS_LIMIT]
             self.when = time.time()
             return (e.get("name", "?"), arg, ts)

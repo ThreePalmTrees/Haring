@@ -12,4 +12,6 @@ Three rules do not apply to you, because you run as a Codex CLI subagent and not
 
 You hold a shell and you can edit files; the worker rules say what they are for, including the branch the task names. Codex cannot enforce a sandbox per agent, so these limits are yours to keep: change only what the task asks for, and never run a git command that alters a branch other than the one the task names.
 
+A Codex subagent starts in the manager's folder, which is often not the project. The task's first line names the project: run every shell command there, by passing it as the command's working directory or by starting the command with `cd <project> &&`, and never read or change files in the folder you started in unless it is that project.
+
 Your final message is your report: one JSON object matching that schema and nothing else — no words before or after it, no markdown fence.
