@@ -1,0 +1,170 @@
+#!/bin/sh
+# checks/pulse-asks — prove haring-pulse prints a worker's question once, even when it
+# lands in the run's last second.
+#
+#     checks/pulse-asks
+#
+# For two cases it starts bin/haring-pulse against a temporary git project holding one
+# live run, whose alive file a background loop keeps fresh. In the first case ask.jsonl
+# gets a question and the run's report.json in one moment while the run is live, and the
+# pulse must print the question exactly once, before that run's ended line. In the second
+# case the question is written while the run is live and the report a few seconds later,
+# and the question must be printed once and not again at the end. It prints one line per
+# case — ok, or FAIL and why — and stops the processes it started. It exits 0 only when
+# both pass, 1 otherwise, and 2 when called wrongly.
+#
+# Nothing outside the temporary folder is read or written: the project is a temporary git
+# repository, the run lives inside it, and every session root and session id the pulse is
+# given points there.
+set -u
+
+usage() {
+  echo "usage: checks/pulse-asks" >&2
+  exit 2
+}
+
+case $# in
+  0) ;;
+  *) usage ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+pulse=$root/bin/haring-pulse
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-pulse-asks.XXXXXX") || exit 2
+pulse_pid=
+beat_pid=
+
+cleanup() {
+  if [ -n "$pulse_pid" ]; then
+    kill -TERM "$pulse_pid" 2>/dev/null
+    wait "$pulse_pid" 2>/dev/null
+  fi
+  if [ -n "$beat_pid" ]; then
+    kill "$beat_pid" 2>/dev/null
+    wait "$beat_pid" 2>/dev/null
+  fi
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# start_case CASE STAMP — make a temporary git project holding one live worker run, start
+# the pulse against it, and keep the run's alive file fresh in the background.
+start_case() {
+  case_name=$1
+  stamp=$2
+  project=$scratch/$case_name/project
+  out=$scratch/$case_name/pulse.out
+  err=$scratch/$case_name/pulse.err
+  run=$project/.haring/runs/$stamp-worker-check-ask-$case_name
+  if ! mkdir -p "$run" || ! git -C "$project" init -q 2>/dev/null; then
+    echo "FAIL $case_name: cannot make the temporary project $project"
+    return 1
+  fi
+  printf 'kind=worker\nworker=opencode\npid=999999\nstarted=%s\n' "$(date +%s)" \
+    > "$run/meta"
+  : > "$run/events.jsonl"
+  : > "$run/alive"
+  ( while :; do touch "$run/alive"; sleep 1; done ) &
+  beat_pid=$!
+  env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
+      HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
+      HARING_COPILOT_STATE="$scratch/copilot-state" \
+      CLAUDE_CODE_SESSION_ID= \
+      CODEX_SESSION_ID= \
+      COPILOT_AGENT_SESSION_ID= \
+      "$pulse" "$project" >"$out" 2>"$err" &
+  pulse_pid=$!
+}
+
+# write_ask RUN QUESTION — append one question line to the run's ask.jsonl.
+write_ask() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+run, question = sys.argv[1], sys.argv[2]
+with open(run + "/ask.jsonl", "ab", buffering=0) as f:
+    f.write((json.dumps({"content": question}) + "\n").encode())
+PY
+}
+
+# write_ask_then_report RUN QUESTION — the question and a landing report in one process,
+# so the pulse's next look sees both and cannot see the question while the run is live.
+write_ask_then_report() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+run, question = sys.argv[1], sys.argv[2]
+with open(run + "/ask.jsonl", "ab", buffering=0) as f:
+    f.write((json.dumps({"content": question}) + "\n").encode())
+with open(run + "/report.json", "wb", buffering=0) as f:
+    f.write(b'{"type":"result","subtype":"success","is_error":false}\n')
+PY
+}
+
+# write_report RUN — land the run's report without touching its question.
+write_report() {
+  printf '{"type":"result","subtype":"success","is_error":false}\n' > "$1/report.json"
+}
+
+# stop_pulse NAME — wait up to 20 seconds for the pulse to end by itself, then stop it.
+stop_pulse() {
+  waited=0
+  while [ "$waited" -lt 100 ]; do
+    kill -0 "$pulse_pid" 2>/dev/null || break
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+  kill -TERM "$pulse_pid" 2>/dev/null
+  wait "$pulse_pid" 2>/dev/null
+  pulse_pid=
+  if [ -n "$beat_pid" ]; then
+    kill "$beat_pid" 2>/dev/null
+    wait "$beat_pid" 2>/dev/null
+    beat_pid=
+  fi
+}
+
+# verify NAME OUT QUESTION — the question must appear exactly once, before the ended line.
+verify() {
+  awk -v want="$3" -v name="$1" '
+    index($0, want) { if (!first) first = NR; seen++ }
+    index($0, "ended,") && !ended { ended = NR }
+    END {
+      if (!seen) { printf "FAIL %s: question not printed\n", name; exit 1 }
+      if (seen > 1) { printf "FAIL %s: question printed %d times\n", name, seen; exit 1 }
+      if (!ended) { printf "FAIL %s: no ended line\n", name; exit 1 }
+      if (first > ended) { printf "FAIL %s: question printed after the ended line\n", name; exit 1 }
+      printf "ok %s: question printed once before the ended line\n", name
+    }
+  ' "$2"
+}
+
+failed=0
+
+# Case 1: the question and the report land in the same moment, while the run is live, and
+# the pulse's next look sees both. The question is what the manager must still learn.
+question_one="check-ask-last-second: should I stop here?"
+start_case last-second "$(date +%Y-%m-%d-%H%M%S)" || exit 1
+sleep 2
+write_ask_then_report "$run" "$question_one"
+stop_pulse
+verify last-second "$out" "$question_one" || failed=1
+
+# Case 2: the question lands while the run is live and is printed then; the report lands a
+# few seconds later and must not print the question again.
+question_two="check-ask-live: is the live question printed once?"
+start_case live-question "$(date +%Y-%m-%d-%H%M%S)" || exit 1
+sleep 2
+write_ask "$run" "$question_two"
+waited=0
+while [ "$waited" -lt 50 ]; do
+  grep -Fq "$question_two" "$out" && break
+  sleep 0.2
+  waited=$((waited + 1))
+done
+sleep 2
+write_report "$run"
+stop_pulse
+verify live-question "$out" "$question_two" || failed=1
+
+[ "$failed" -eq 0 ] || exit 1

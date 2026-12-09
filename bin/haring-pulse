@@ -690,11 +690,13 @@ def end_suffix(run):
 def report_ended(runs):
     """Add each taken run's new stream and its ending to this moment, once for each run.
 
-    True when an ending was added, which tells the main loop that a run it took on has
-    ended even if no pass ever found it live.
+    A question the worker wrote in the same second it ended is added here before its
+    ended line: surface_asks is given only the live runs, so this is the run's last look
+    at ask.jsonl. True when an ending was added, which tells the main loop that a run it
+    took on has ended even if no pass ever found it live.
     """
     said = False
-    for run, meta, _ in runs:
+    for run, meta, meta_path in runs:
         if run not in taken or run in reported_ended:
             continue
         # A poll that printed this ending is gone, so its memory of doing it is the
@@ -705,6 +707,7 @@ def report_ended(runs):
         feed = take_feed(run, meta)
         feed.drain()
         output.rows(*stream_rows(run, meta, feed.take()))
+        surface_asks([(run, meta, meta_path)])
         output.line(f"{head(run, meta)} {end_suffix(run)}")
         reported_ended.add(run)
         if once:
