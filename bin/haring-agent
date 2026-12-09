@@ -231,6 +231,25 @@ if [ ! -x "$HARING/workers/$worker/start" ]; then
   exit 2
 fi
 
+# An OpenCode worker writes its logs, state and cache under OpenCode's data folder. Codex's
+# sandbox denies those writes unless Codex runs with the haring profile, so a folder that
+# cannot take a test file is the sign the profile is off. Refused here, before the run
+# folder or anything else is created.
+if [ "$worker" = opencode ]; then
+  manager=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.manager())' "$HARING/lib" 2>/dev/null)
+  if [ "$manager" = codex ]; then
+    opencode_data=${XDG_DATA_HOME:-$HOME/.local/share}/opencode
+    mkdir -p "$opencode_data" 2>/dev/null || :
+    opencode_probe=$(mktemp "$opencode_data/.haring-write.XXXXXX" 2>/dev/null || :)
+    if [ -z "$opencode_probe" ]; then
+      echo "haring-agent: this Codex session cannot write $opencode_data, so an OpenCode worker would die at start." >&2
+      echo '  Restart Codex with `codex -p haring`, which allows it, then launch again.' >&2
+      exit 1
+    fi
+    rm -f "$opencode_probe"
+  fi
+fi
+
 # A kind's model is set in <haring-root>/models, one <worker> <kind> <model> [<effort>]
 # per line, and falls back to the model: line in the frontmatter of
 # workers/<worker>/agents/<kind>.md, the same file that sets the kind's tools and

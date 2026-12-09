@@ -118,8 +118,8 @@ started with the Agent tool in "Run a Claude Code agent".
 When the kind's driver is `opencode`, start `haring-agent`, then follow the run through
 the pulse alone: read the pulse session with `write_stdin` at `yield_time_ms: 300000`,
 and the read in progress returns when the pulse prints the run's `ended` line. Start no
-separate wait command. When an OpenCode worker fails because it cannot write its own
-files or reach the network, tell the client to restart Codex with `codex -p haring`.
+separate wait command. When `haring-agent` refuses an OpenCode launch because Codex cannot
+write OpenCode's data folder, tell the client to restart Codex with `codex -p haring`.
 
 `haring-agent` puts `Quick: ` at the front of every prompt it hands over, fresh or
 continued. You do not write it — typing it as well makes the prompt open `Quick: Quick:`.
