@@ -24,7 +24,10 @@
 # sandbox on while turning on network access and making OpenCode's own folders writable.
 # Both generated files carry a marker naming their source, and remove deletes only
 # regular files that carry it: the agent copies whose marker points into this
-# directory's agents/, and the profile whose marker is this script.
+# directory's agents/, and the profile whose marker is this script. A marker whose
+# path no longer exists but ends in /workers/codex/agents/<kind>.md is a stale copy
+# of this worker's source left by a deleted checkout; install replaces it and remove
+# deletes it.
 set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -44,6 +47,15 @@ usage() {
 
 marker_source() {  # marker_source <file>
   sed -n 's|^# haring source: \(.*\)$|\1|p' "$1" | tail -n 1
+}
+
+stale_copy() {  # stale_copy <marker path> <path under workers/codex/>
+  [ -n "$1" ] || return 1
+  [ -e "$1" ] && return 1
+  case "$1" in
+    */workers/codex/"$2") return 0 ;;
+  esac
+  return 1
 }
 
 model_of() {  # model_of <kind>
@@ -119,9 +131,21 @@ render() {  # render <source> <destination>
 do_install_profile() {
   mkdir -p "$CODEX_DIR"
   if [ -L "$PROFILE" ]; then rm -f "$PROFILE"; fi
-  if [ -e "$PROFILE" ] && { [ ! -f "$PROFILE" ] || [ "$(marker_source "$PROFILE")" != "$HERE/agents-config" ]; }; then
+  stale=""
+  if [ -e "$PROFILE" ] && [ ! -f "$PROFILE" ]; then
     printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$PROFILE" >&2
     return 1
+  fi
+  if [ -f "$PROFILE" ]; then
+    marker=$(marker_source "$PROFILE")
+    if [ "$marker" != "$HERE/agents-config" ]; then
+      if stale_copy "$marker" agents-config; then
+        stale=$marker
+      else
+        printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$PROFILE" >&2
+        return 1
+      fi
+    fi
   fi
   tmp=$(mktemp "${TMPDIR:-/tmp}/haring-codex.XXXXXX")
   {
@@ -132,7 +156,10 @@ do_install_profile() {
     printf 'writable_roots = ["%s/.local/share/opencode", "%s/.local/state/opencode", "%s/.cache/opencode", "%s/.config/opencode"]\n' \
       "$HOME" "$HOME" "$HOME" "$HOME"
   } > "$tmp"
-  if [ -f "$PROFILE" ] && cmp -s "$tmp" "$PROFILE"; then
+  if [ -n "$stale" ]; then
+    cp "$tmp" "$PROFILE"
+    printf '  replaced %s (stale copy from %s)\n' "$PROFILE" "$stale"
+  elif [ -f "$PROFILE" ] && cmp -s "$tmp" "$PROFILE"; then
     printf '  same    %s\n' "$PROFILE"
   else
     existed=0
@@ -151,13 +178,28 @@ do_install() {
     kind=$(basename "$f" .md)
     dest=$AGENTS/haring-$kind.toml
     if [ -L "$dest" ]; then rm -f "$dest"; fi
-    if [ -e "$dest" ] && { [ ! -f "$dest" ] || [ "$(marker_source "$dest")" != "$f" ]; }; then
+    stale=""
+    if [ -e "$dest" ] && [ ! -f "$dest" ]; then
       printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$dest" >&2
       failed=1; continue
     fi
+    if [ -f "$dest" ]; then
+      marker=$(marker_source "$dest")
+      if [ "$marker" != "$f" ]; then
+        if stale_copy "$marker" "agents/$kind.md"; then
+          stale=$marker
+        else
+          printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$dest" >&2
+          failed=1; continue
+        fi
+      fi
+    fi
     tmp=$(mktemp "${TMPDIR:-/tmp}/haring-codex.XXXXXX")
     render "$f" "$tmp"
-    if [ -f "$dest" ] && cmp -s "$tmp" "$dest"; then
+    if [ -n "$stale" ]; then
+      cp "$tmp" "$dest"
+      printf '  replaced %s (stale copy from %s)\n' "$dest" "$stale"
+    elif [ -f "$dest" ] && cmp -s "$tmp" "$dest"; then
       printf '  same    %s\n' "$dest"
     else
       existed=0
@@ -179,13 +221,22 @@ do_remove() {
   for name in "$AGENTS"/haring-*.toml; do
     [ -f "$name" ] || continue
     [ -L "$name" ] && continue
-    case "$(marker_source "$name")" in
+    marker=$(marker_source "$name")
+    kind=${name##*/haring-}
+    kind=${kind%.toml}
+    case "$marker" in
       "$HERE"/agents/*) rm -f "$name"; printf '  removed %s\n' "$name" ;;
+      *)
+        if stale_copy "$marker" "agents/$kind.md"; then
+          rm -f "$name"; printf '  removed %s\n' "$name"
+        fi ;;
     esac
   done
-  if [ -f "$PROFILE" ] && [ ! -L "$PROFILE" ] &&
-     [ "$(marker_source "$PROFILE")" = "$HERE/agents-config" ]; then
-    rm -f "$PROFILE"; printf '  removed %s\n' "$PROFILE"
+  if [ -f "$PROFILE" ] && [ ! -L "$PROFILE" ]; then
+    marker=$(marker_source "$PROFILE")
+    if [ "$marker" = "$HERE/agents-config" ] || stale_copy "$marker" agents-config; then
+      rm -f "$PROFILE"; printf '  removed %s\n' "$PROFILE"
+    fi
   fi
 }
 

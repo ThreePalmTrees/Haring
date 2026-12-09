@@ -19,9 +19,11 @@
 # use the same words: same, new, updated, and SKIP when a plain file is in the way.
 #
 # remove deletes links that point into this directory's agents/, and regular files whose
-# marker points there, so a plain file and a link to somewhere else are left alone. check
-# exits 0 when claude is on PATH and the kind's agent is installed, and 1 with the reason
-# when either is missing.
+# marker points there, so a plain file and a link to somewhere else are left alone. A
+# marker whose path no longer exists but ends in /workers/claude/agents/<kind>.md is a
+# stale copy of this worker's source left by a deleted checkout; install replaces it and
+# remove deletes it. check exits 0 when claude is on PATH and the kind's agent is
+# installed, and 1 with the reason when either is missing.
 set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -38,6 +40,15 @@ usage() {
 
 marker_source() {  # marker_source <file>
   sed -n 's|^<!-- haring source: \(.*\) -->$|\1|p' "$1" | tail -n 1
+}
+
+stale_copy() {  # stale_copy <marker path> <path under workers/claude/>
+  [ -n "$1" ] || return 1
+  [ -e "$1" ] && return 1
+  case "$1" in
+    */workers/claude/"$2") return 0 ;;
+  esac
+  return 1
 }
 
 model_of() {  # model_of <kind>
@@ -67,13 +78,28 @@ render() {  # render <source> <destination> <model> <effort>
 install_copy() {  # install_copy <source> <destination> <model> <effort>
   i_src=$1; i_dest=$2; i_model=$3; i_effort=$4
   if [ -L "$i_dest" ]; then rm -f "$i_dest"; fi
-  if [ -e "$i_dest" ] && { [ ! -f "$i_dest" ] || [ "$(marker_source "$i_dest")" != "$i_src" ]; }; then
+  i_stale=""
+  if [ -e "$i_dest" ] && [ ! -f "$i_dest" ]; then
     printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$i_dest" >&2
     failed=1; return
   fi
+  if [ -f "$i_dest" ]; then
+    i_marker=$(marker_source "$i_dest")
+    if [ "$i_marker" != "$i_src" ]; then
+      if stale_copy "$i_marker" "agents/$(basename "$i_src")"; then
+        i_stale=$i_marker
+      else
+        printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$i_dest" >&2
+        failed=1; return
+      fi
+    fi
+  fi
   tmp=$(mktemp "${TMPDIR:-/tmp}/haring-claude-agent.XXXXXX")
   render "$i_src" "$tmp" "$i_model" "$i_effort"
-  if [ -f "$i_dest" ] && cmp -s "$tmp" "$i_dest"; then
+  if [ -n "$i_stale" ]; then
+    cp "$tmp" "$i_dest"
+    printf '  replaced %s (stale copy from %s)\n' "$i_dest" "$i_stale"
+  elif [ -f "$i_dest" ] && cmp -s "$tmp" "$i_dest"; then
     printf '  same    %s\n' "$i_dest"
   else
     existed=0
@@ -109,8 +135,16 @@ do_install() {
     if [ -n "$model_of_value" ]; then
       install_copy "$f" "$dest" "$model_of_value" "$model_of_effort"
     else
-      if [ -f "$dest" ] && [ ! -L "$dest" ] && [ "$(marker_source "$dest")" = "$f" ]; then
-        rm -f "$dest"
+      if [ -f "$dest" ] && [ ! -L "$dest" ]; then
+        marker=$(marker_source "$dest")
+        if [ "$marker" = "$f" ]; then
+          rm -f "$dest"
+        elif stale_copy "$marker" "agents/$kind.md"; then
+          rm -f "$dest"
+          ln -sfn "$f" "$dest"
+          printf '  replaced %s (stale copy from %s)\n' "$dest" "$marker"
+          continue
+        fi
       fi
       link "$f" "$dest"
     fi
@@ -130,8 +164,18 @@ do_remove() {
         "$HERE"/agents/*) rm -f "$name"; printf '  removed %s\n' "$name" ;;
       esac
     elif [ -f "$name" ]; then
-      case "$(marker_source "$name")" in
+      marker=$(marker_source "$name")
+      case "$marker" in
         "$HERE"/agents/*) rm -f "$name"; printf '  removed %s\n' "$name" ;;
+        *)
+          case "$name" in
+            */haring-*.md)
+              kind=${name##*/haring-}
+              kind=${kind%.md}
+              if stale_copy "$marker" "agents/$kind.md"; then
+                rm -f "$name"; printf '  removed %s\n' "$name"
+              fi ;;
+          esac ;;
       esac
     fi
   done
