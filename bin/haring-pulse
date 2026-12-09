@@ -117,6 +117,12 @@ then one line saying how the run ended: that it reported, was stopped on purpose
 haring-kill, stopped itself for silence, or is gone with no report. Each run is
 reported ended once.
 
+Adoption belongs to the manager that is running, chosen once by lib/haring_driver.py and
+the same choice haring-meta and the default driver make. Environment variables pass to
+child processes, so a Codex session started from Claude Code carries both
+CLAUDE_CODE_SESSION_ID and CODEX_SESSION_ID; the pulse adopts, reads the Copilot log and
+mirrors runs for the chosen manager alone and ignores the other managers' variables.
+
 When the environment names a Claude Code session in CLAUDE_CODE_SESSION_ID, every
 subagent of that session under <CLAUDE_CODE projects root>/*/<session>/subagents/ is
 adopted as a run of its own: the run folder takes its name and start from the
@@ -138,8 +144,8 @@ finished with a copy of its transcript, a report from lib/haring_report.py and s
 A Copilot run owns its events.jsonl, so it is finished without a copy.
 
 When the environment names a Copilot CLI session in COPILOT_AGENT_SESSION_ID, every
-subagent of that session is adopted the same way, beside the Claude Code and Codex
-adoption. The session log is $HARING_COPILOT_STATE/<session>/events.jsonl, and
+subagent of that session is adopted the same way. The session log is
+$HARING_COPILOT_STATE/<session>/events.jsonl, and
 HARING_COPILOT_STATE
 defaults to $COPILOT_HOME/session-state or ~/.copilot/session-state. The log is read by
 byte offset, so each one-second look reads only the complete lines added since the one
@@ -179,7 +185,7 @@ HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers and each tool's home folder live in lib/, shared with the
 # other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view, haring_homes
+import haring_events, haring_live, haring_view, haring_homes, haring_driver
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
@@ -212,6 +218,17 @@ COPILOT_HOME = haring_homes.copilot()
 COPILOT_STATE = os.environ.get("HARING_COPILOT_STATE") or os.path.join(
     COPILOT_HOME, "session-state")
 COPILOT_SESSION = os.environ.get("COPILOT_AGENT_SESSION_ID") or ""
+# The manager running this pulse. A session's variables pass to the processes it starts,
+# so a Codex session started from Claude Code carries both session ids; only the manager
+# haring_driver names may adopt, and the other managers' session ids are dropped here so
+# every adopter below answers for that one alone.
+MANAGER = haring_driver.manager()
+if MANAGER != "claude":
+    CLAUDE_SESSION = ""
+if MANAGER != "codex":
+    CODEX_SESSION = ""
+if MANAGER != "copilot-cli":
+    COPILOT_SESSION = ""
 COPILOT_LOG = (os.path.join(COPILOT_STATE, COPILOT_SESSION, "events.jsonl")
                if COPILOT_SESSION else "")
 KINDS = ("worker", "qa")

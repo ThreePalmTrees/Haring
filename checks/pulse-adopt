@@ -1,15 +1,18 @@
 #!/bin/sh
-# checks/pulse-adopt — prove haring-pulse adopts a subagent as a run for each manager.
+# checks/pulse-adopt — prove haring-pulse adopts a subagent only for the running manager.
 #
 #     checks/pulse-adopt
 #
 # Builds one throwaway fake session for Claude Code, Codex CLI and Copilot CLI under a
-# single temporary folder, each holding one finished haring-worker subagent. For each, it
-# starts bin/haring-pulse in a temporary project with that manager's session variables,
-# waits for the adopted run folder under <project>/.haring/runs, and checks its meta says
-# kind=worker, the manager's worker= line and the subagent's agent_id=. It prints one
-# line per manager — ok, or FAIL and why — and stops the pulse it started. It exits 0
-# only when all three are adopted, 1 otherwise, and 2 when called wrongly.
+# single temporary folder, each holding one finished haring-worker subagent. For each
+# manager alone it starts bin/haring-pulse in a temporary project with that manager's
+# session variables, waits for the adopted run folder under <project>/.haring/runs, and
+# checks its meta says kind=worker, the manager's worker= line and the subagent's
+# agent_id=. Two further cases set Claude's variable beside Codex's, and Claude's beside
+# Copilot's: only the manager lib/haring_driver.py chooses may adopt, so the Codex or
+# Copilot subagent is adopted and the Claude one is not. It prints one line per case —
+# ok, or FAIL and why — and stops the pulse it started. It exits 0 only when every case
+# passes, 1 otherwise, and 2 when called wrongly.
 #
 # Nothing outside the temporary folder is read or written: every session root and session
 # id the pulse is given points there, and the project is a git repository so the pulse
@@ -114,13 +117,16 @@ write_lines(os.path.join(base, "copilot", "state", copilot_sid, "events.jsonl"),
 ])
 PY
 
-# check MANAGER AGENT WORKER PROJECT — start the pulse against PROJECT, wait up to 15s for
-# AGENT's adopted run folder, stop the pulse, and report ok or FAIL on one line.
+# check CASE AGENT WORKER PROJECT [IGNORED] — start the pulse against PROJECT with CASE's
+# session variables, wait up to 15s for AGENT's adopted run folder, and stop the pulse.
+# With IGNORED, give the pulse another pass and fail when that agent has a run folder too.
+# Report ok or FAIL on one line.
 check() {
   name=$1
   agent=$2
   worker=$3
   project=$4
+  ignored=${5:-}
 
   if ! mkdir -p "$project" || ! git -C "$project" init -q 2>/dev/null; then
     echo "FAIL $name: cannot make the temporary project $project"
@@ -134,6 +140,8 @@ check() {
     claude) sid_claude=$claude_sid ;;
     codex) sid_codex=$codex_sid ;;
     copilot) sid_copilot=$copilot_sid ;;
+    claude-codex) sid_claude=$claude_sid; sid_codex=$codex_sid ;;
+    claude-copilot) sid_claude=$claude_sid; sid_copilot=$copilot_sid ;;
   esac
   out=$scratch/$name/pulse.out
   err=$scratch/$name/pulse.err
@@ -158,6 +166,16 @@ check() {
     waited=$((waited + 1))
   done
 
+  ignored_run=
+  if [ -n "$run" ] && [ -n "$ignored" ]; then
+    # A second manager's adoption runs on the same one-second look as the wanted one, so
+    # after another pass the folder would already be there if the pulse adopted it.
+    sleep 2
+    for dir in "$project"/.haring/runs/*-"$ignored"; do
+      [ -d "$dir" ] && ignored_run=$dir
+    done
+  fi
+
   kill -TERM "$pulse_pid" 2>/dev/null
   wait "$pulse_pid" 2>/dev/null
   rc=$?
@@ -170,6 +188,11 @@ check() {
       said="; pulse said: $said"
     fi
     echo "FAIL $name: no run folder for agent $agent under $project/.haring/runs after 15s (pulse exit $rc)$said"
+    return 1
+  fi
+
+  if [ -n "$ignored_run" ]; then
+    echo "FAIL $name: adopted agent $ignored from a manager that is not running (${ignored_run##*/})"
     return 1
   fi
 
@@ -189,5 +212,9 @@ failed=0
 check claude "$claude_agent" claude "$scratch/claude/project" || failed=1
 check codex "$codex_agent" codex "$scratch/codex/project" || failed=1
 check copilot "$copilot_agent" copilot-cli "$scratch/copilot/project" || failed=1
+check claude-codex "$codex_agent" codex "$scratch/claude-codex/project" "$claude_agent" \
+      || failed=1
+check claude-copilot "$copilot_agent" copilot-cli "$scratch/claude-copilot/project" \
+      "$claude_agent" || failed=1
 
 [ "$failed" -eq 0 ] || exit 1
