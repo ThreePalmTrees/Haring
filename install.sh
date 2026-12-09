@@ -73,12 +73,31 @@ link() {  # link <target> <linkname>
   fi
   if [ -e "$name" ]; then
     printf '  SKIP    %s exists and is not a link. Move it aside, then run this again.\n' "$name" >&2
-    failed=1; return
+    mark_failed "$link_flavor"; return
   fi
   ln -sfn "$target" "$name"; printf '  new     %s\n' "$name"; record "$name"
 }
 
 failed=0
+failed_flavors=""
+shared_failed=0
+link_flavor=""
+
+mark_failed() {  # mark_failed <flavor>, empty for a shared part
+  failed=1
+  if [ -z "$1" ]; then shared_failed=1; return; fi
+  case " $failed_flavors " in
+    *" $1 "*) ;;
+    *) failed_flavors="$failed_flavors $1" ;;
+  esac
+}
+
+flavor_failed() {  # flavor_failed <flavor>
+  case " $failed_flavors " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
 echo "haring: $HARING"
 echo
 echo "skill:"
@@ -87,21 +106,31 @@ for flavor in claude codex copilot; do
   dir=$(skill_dir "$flavor")
   printf '  %s\n' "$dir"
   mkdir -p "$dir"
+  link_flavor=$flavor
   for d in "$HARING"/skills/*/; do
     [ -d "$d" ] || continue
     link "${d%/}" "$dir/$(basename "$d")"
   done
+  link_flavor=""
 done
 
 echo "worker agents:"
 for w in "$HARING"/workers/*/agents-config; do
   [ -f "$w" ] || continue
-  flavor_worker "$(basename -- "$(dirname -- "$w")")" || continue
-  "$w" install || failed=1
+  wname=$(basename -- "$(dirname -- "$w")")
+  flavor_worker "$wname" || continue
+  case "$wname" in
+    claude) wflavor=claude ;;
+    codex) wflavor=codex ;;
+    copilot-cli) wflavor=copilot ;;
+    *) wflavor="" ;;
+  esac
+  "$w" install || mark_failed "$wflavor"
 done
 
 echo "scripts:"
 mkdir -p "$HOME/.local/bin"
+link_flavor=""
 for f in "$HARING"/bin/*; do
   [ -f "$f" ] || continue
   link "$f" "$HOME/.local/bin/$(basename "$f")"
@@ -123,10 +152,9 @@ case ":$PATH:" in
   *) echo "warning: $HOME/.local/bin is not on your PATH. Add it, or the manager cannot find haring-root." >&2 ;;
 esac
 
-[ "$failed" = 0 ] || { echo "Nothing else to do until the lines marked SKIP are dealt with." >&2; exit 1; }
-
-# Record the manager flavors this install covers. A flavor from an earlier run and not
-# chosen now stays in the record, because its links are still in place.
+# Record the manager flavors this install covers. A chosen flavor is recorded only when
+# its skill links and its own worker installed, and no shared part failed. A flavor from an
+# earlier run and not chosen now stays in the record, because its links are still in place.
 chosen_list=""
 for flavor in claude codex copilot; do
   if chosen "$flavor"; then
@@ -134,10 +162,15 @@ for flavor in claude codex copilot; do
   fi
 done
 flavors_recorded=""
+left_out=""
 for flavor in claude codex copilot; do
   if chosen "$flavor"; then
-    flavors_recorded="${flavors_recorded}${flavors_recorded:+
+    if [ "$shared_failed" = 0 ] && ! flavor_failed "$flavor"; then
+      flavors_recorded="${flavors_recorded}${flavors_recorded:+
 }$flavor"
+    else
+      left_out="${left_out}${left_out:+, }$flavor"
+    fi
   elif grep -Fqx "$flavor" "$HARING/installed-flavor" 2>/dev/null; then
     flavors_recorded="${flavors_recorded}${flavors_recorded:+
 }$flavor"
@@ -146,6 +179,14 @@ for flavor in claude codex copilot; do
 done
 printf '%s\n' "$flavors_recorded" > "$HARING/installed-flavor"
 
+if [ "$failed" != 0 ]; then
+  if [ "$shared_failed" = 1 ]; then
+    printf 'haring: %s left out, because a shared part did not install; /haring will refuse under every manager until the lines marked SKIP above are dealt with.\n' "$left_out" >&2
+  else
+    printf 'haring: %s left out; /haring under %s will refuse until the lines marked SKIP above are dealt with.\n' "$left_out" "$left_out" >&2
+  fi
+  exit 1
+fi
 echo "Done. Run /haring inside any project."
 echo
 echo "Editing rules, schemas or reference files takes effect on the next worker you"
