@@ -1,0 +1,30 @@
+#!/bin/sh
+# checks/front-matter — prove every skill and agent file's front matter is valid YAML.
+#
+#     checks/front-matter
+#
+# Copilot CLI refuses to load a skill whose header does not parse, and an unquoted
+# description holding ": " is enough to break it. This parses the header of every
+# skills/*/SKILL.md and workers/*/agents/*.md with Ruby's YAML parser, which macOS ships,
+# and prints one line per file that fails. It exits 0 when all parse, 1 otherwise, and 2
+# when called wrongly. Nothing is written.
+set -u
+[ $# -eq 0 ] || { echo "usage: checks/front-matter" >&2; exit 2; }
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+cd "$root" || exit 2
+ruby -e '
+require "yaml"
+bad = 0
+ARGV.each do |f|
+  text = File.read(f)
+  next unless text.start_with?("---")
+  begin
+    YAML.safe_load(text.split(/^---\s*$/)[1])
+  rescue => e
+    bad += 1
+    puts "FAIL #{f}: #{e.message}"
+  end
+end
+puts "ok #{ARGV.size} headers parse" if bad.zero?
+exit(bad.zero? ? 0 : 1)
+' skills/*/SKILL.md workers/*/agents/*.md

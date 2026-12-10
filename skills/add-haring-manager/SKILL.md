@@ -1,6 +1,6 @@
 ---
 name: add-haring-manager
-description: Add support for another coding-agent harness to haring as the manager. Use when the user wants to run haring from a fourth harness: Claude Code, Codex CLI and GitHub Copilot CLI are the managers today. The skill measures the harness on a real run, chooses the worker routes it can carry, and says where each answer goes.
+description: Add support for another coding-agent harness to haring as the manager. Use when the user wants to run haring from a fourth harness (Claude Code, Codex CLI and GitHub Copilot CLI are the managers today). The skill measures the harness on a real run, chooses the worker routes it can carry, and says where each answer goes.
 ---
 
 # Add a manager harness to haring
