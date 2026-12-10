@@ -1,0 +1,90 @@
+#!/bin/sh
+# checks/report-shape — prove a report that is not the kind's report is named as such,
+# and that the generated agent files say the schema is not the report.
+#
+#     checks/report-shape
+#
+# Two cases, one line each — ok, or FAIL and why:
+#   1. agent-label: workers/copilot-cli/agents-config install, into a temporary Copilot
+#      home, writes haring-interrogator.agent.md with the line saying the schema below is
+#      not the report right before the schema block, and a closing line saying "never
+#      the schema itself".
+#   2. schema-echo: haring-pulse in a Claude Code session, against an interrogator
+#      subagent whose final message is the interrogator schema itself, prints an ended
+#      line saying its report does not fit its schema and naming haring-transcript, not a
+#      plain "ended, reported".
+# It takes a few seconds, exits 0 only when both pass, 1 otherwise, and 2 when called
+# wrongly. Nothing outside a temporary folder is read or written.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/report-shape" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-report-shape.XXXXXX") || exit 2
+pid=
+failed=0
+cleanup() {
+  [ -n "$pid" ] && { kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; }
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# Case 1.
+agent=$scratch/copilot/agents/haring-interrogator.agent.md
+if ! env COPILOT_HOME="$scratch/copilot" "$root/workers/copilot-cli/agents-config" install \
+     >/dev/null 2>&1 || [ ! -f "$agent" ]; then
+  echo "FAIL agent-label: agents-config install did not write $agent"
+  failed=1
+elif ! grep -B4 -x '```json' "$agent" | grep -q "It is not the report" ||
+     ! grep -q "never the schema itself" "$agent"; then
+  echo "FAIL agent-label: the schema block is not labelled as not the report"
+  failed=1
+else
+  echo "ok agent-label: the schema is labelled as not the report, before and after"
+fi
+
+# Case 2: an interrogator subagent whose last words are its own schema.
+project=$scratch/project
+agents=$scratch/claude-projects/p/session/subagents
+run=$project/.haring/runs/2026-01-01-000000-interrogator-echo
+mkdir -p "$project" "$agents" "$run" && git -C "$project" init -q 2>/dev/null || exit 2
+python3 - "$root/kinds/interrogator/schema.json" "$agents/agent-echo" "$run" <<'PY' || exit 2
+import datetime, json, os, sys
+schema_path, base, run = sys.argv[1:]
+now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+lines = [{"type": "user", "timestamp": now, "uuid": "u1", "cwd": "/tmp",
+          "message": {"role": "user", "content": "Your task is in a file."}},
+         {"type": "assistant", "timestamp": now, "uuid": "u2",
+          "message": {"model": "check-model",
+                      "content": [{"type": "text", "text": open(schema_path).read()}]}}]
+with open(base + ".jsonl", "w") as f:
+    for line in lines:
+        f.write(json.dumps(line) + "\n")
+with open(base + ".meta.json", "w") as f:
+    json.dump({"agentType": "haring-interrogator"}, f)
+with open(os.path.join(run, "meta"), "w") as f:
+    f.write(f"kind=interrogator\nworker=claude\nagent_id=echo\n"
+            f"agent_type=haring-interrogator\ntranscript={base}.jsonl\nstarted=0\n")
+with open(os.path.join(run, "prompt.md"), "w") as f:
+    f.write("Your task is in a file.\n")
+os.symlink(base + ".jsonl", os.path.join(run, "events.jsonl"))
+PY
+env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" CLAUDE_CODE_SESSION_ID=session \
+    CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
+    "$root/bin/haring-pulse" "$project" > "$scratch/pulse.out" 2>/dev/null &
+pid=$!
+sleep 3
+printf '%s' '{"agentType": "haring-interrogator", "finished": true}' > "$agents/agent-echo.meta.json"
+n=0; while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
+if grep -q "interrogator-echo.*does not fit its schema.*haring-transcript" "$scratch/pulse.out" &&
+   ! grep -q "ended, reported: haring-report" "$scratch/pulse.out"; then
+  echo "ok schema-echo: the ended line says the report does not fit and names the transcript"
+else
+  echo "FAIL schema-echo: the pulse printed: $(cat "$scratch/pulse.out")"
+  failed=1
+fi
+exit $failed

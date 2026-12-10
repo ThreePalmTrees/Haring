@@ -14,4 +14,4 @@ Codex cannot enforce a read-only sandbox per agent, so these limits are yours to
 
 A Codex subagent starts in the manager's folder, which is often not the project. The task's first line names the project: run every shell command there, by passing it as the command's working directory or by starting the command with `cd <project> &&`, and never read or change files in the folder you started in unless it is that project.
 
-Your final message is your report: one JSON object matching that schema and nothing else — no words before or after it, no markdown fence.
+Your final message is your report: one JSON object with that schema's fields filled in, never the schema itself, and nothing else — no words before or after it, no markdown fence.

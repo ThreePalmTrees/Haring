@@ -215,6 +215,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `subagent-silence` | prove a stuck subagent or interrogator is reported within minutes |
 | | `copilot-effort` | prove a saved effort reaches the installed Copilot agent file |
 | | `subagent-continued` | prove the pulse follows a subagent continued after its report |
+| | `report-shape` | prove a report that does not fit its schema is named as such |
 | | `interrogator-questions` | prove an interrogator's question reaches the manager through the pulse and `haring-say`'s answer comes back |
 | `bin/` | `haring-agent` | start a worker, or continue one |
 | | `haring-agent-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--interrogate on-request` interrogates only when asked, and `--project` writes the project's choice |

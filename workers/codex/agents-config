@@ -116,6 +116,9 @@ render() {  # render <source> <destination>
       while ((getline line < prompt) > 0) print line
       close(prompt)
       print ""
+      print "The JSON Schema below describes your report. It is not the report: your report is"
+      print "one JSON object with these fields filled in for your task."
+      print ""
       print "```json"
       while ((getline line < schema) > 0) print line
       close(schema)

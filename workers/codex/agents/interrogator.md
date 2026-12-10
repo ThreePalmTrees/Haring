@@ -16,4 +16,4 @@ A Codex subagent starts in the manager's folder, which is often not the project.
 
 A question to the manager can take minutes to answer: give every haring-ask call the longest timeout your shell allows.
 
-Your final message is your report: one JSON object matching that schema and nothing else — no words before or after it, no markdown fence.
+Your final message is your report: one JSON object with that schema's fields filled in, never the schema itself, and nothing else — no words before or after it, no markdown fence.

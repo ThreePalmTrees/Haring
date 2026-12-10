@@ -872,10 +872,36 @@ def marker_value(path):
         return {}
 
 
+def report_problems(run):
+    """How many problems lib/haring_report.py found with a run's report, 0 for none."""
+    try:
+        with open(os.path.join(run, "report.json")) as f:
+            found = json.load(f).get("report_problems")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return len(found) if isinstance(found, list) else 0
+
+
+def first_problem(run):
+    """The first problem lib/haring_report.py found with a run's report."""
+    try:
+        with open(os.path.join(run, "report.json")) as f:
+            return str(json.load(f)["report_problems"][0])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return "?"
+
+
 def end_suffix(run):
     """How a run that is no longer live ended."""
     name = os.path.basename(run)
     if haring_adopt.landed(run):
+        problems = report_problems(run)
+        if problems:
+            # The report landed but is not the kind's report: a weak model can hand back
+            # the schema itself. Said here, so "reported" is not taken at its word.
+            return (f"ended, reported, but its report does not fit its schema "
+                    f"({problems} problems, first: {first_problem(run)}); read what it "
+                    f"said with haring-transcript {name}")
         return f"ended, reported: haring-report {name}"
     stopped = os.path.join(run, "stopped")
     if os.path.exists(stopped):
