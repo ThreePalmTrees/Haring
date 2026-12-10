@@ -83,6 +83,11 @@ line too, tagged with its conversation, which is what haring-say answers:
 
     <conversation> ask Q<n>: <question>
 
+A run's ended line may be followed by one more for the manager. A worker run's says
+`interrogate now` when the interrogate setting is after-worker, the default (see
+haring-agent-driver): two interrogators side by side, one for the run and one for the
+manager, or only the one for the manager when the run cannot be questioned.
+
 A question does not
 wait for a pass: it is surfaced the moment it lands, from the same one-second looking
 that ends this when the workers end. A pass that has nothing new for a run still says
@@ -695,6 +700,36 @@ def end_suffix(run):
             f"believing anything about it")
 
 
+def follow_up(run, meta):
+    """What an ended run asks of the manager next, said on the line after its ending.
+
+    A worker run, when interrogations run after every worker (the interrogate setting),
+    is followed by two interrogators side by side: one questioning the run, one the
+    manager. A subagent run, or one with no session to fork, cannot be questioned, so
+    then only the manager is.
+    """
+    if meta.get("kind") != "worker":
+        return
+    if haring_driver.settle_interrogate(project, HARING)[0] != "after-worker":
+        return
+    driver = meta.get("worker") or "opencode"
+    try:
+        with open(os.path.join(run, "report.json")) as f:
+            forkable = bool(json.load(f).get("session_id"))
+    except (OSError, ValueError, AttributeError):
+        forkable = False
+    brief = f"brief with haring-meta --brief --target {os.path.basename(run)}"
+    if driver in haring_question.FORKABLE and forkable:
+        output.line(f"{head(run, meta)} interrogate now, side by side: one interrogator "
+                    f"questioning this run (haring-ask --to {os.path.basename(run)}), one "
+                    f"questioning you (haring-ask --to manager); {brief}")
+    else:
+        why = (f"a {driver} subagent run cannot be questioned" if driver not in
+               haring_question.FORKABLE else "this run left no session to question")
+        output.line(f"{head(run, meta)} interrogate now: one interrogator questioning you "
+                    f"(haring-ask --to manager) about this run, since {why}; {brief}")
+
+
 def report_ended(runs):
     """Add each taken run's new stream and its ending to this moment, once for each run.
 
@@ -717,6 +752,7 @@ def report_ended(runs):
         output.rows(*stream_rows(run, meta, feed.take()))
         surface_asks([(run, meta, meta_path)])
         output.line(f"{head(run, meta)} {end_suffix(run)}")
+        follow_up(run, meta)
         reported_ended.add(run)
         if once:
             try:

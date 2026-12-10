@@ -128,8 +128,8 @@ from its transcript.
 <summary>Read how to choose a driver or a model (optional)</summary>
 
 - `haring-agent-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
-  sets one; `--driver <driver>` sets both. `--project` writes the choice for the
-  current project only.
+  sets one; `--driver <driver>` sets all. `--interrogate on-request` interrogates only
+  when asked (default: after every worker). `--project` writes for this project only.
 - `haring-model` prints each kind's driver and model and where the model comes from.
   `--worker <name> --kind <kind> --model <model>` writes a saved model; `--clear` in
   place of `--model` removes it.
@@ -213,7 +213,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `session-managers` | prove `haring-session` reports the running manager's session |
 | | `interrogator-questions` | prove an interrogator's question reaches the manager through the pulse and `haring-say`'s answer comes back |
 | `bin/` | `haring-agent` | start a worker, or continue one |
-| | `haring-agent-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, and `--project` writes the project's choice |
+| | `haring-agent-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--interrogate on-request` interrogates only when asked, and `--project` writes the project's choice |
 | | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance; `--brief` writes an interrogator's briefing |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
 | | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, fast then at a pace you can retune |

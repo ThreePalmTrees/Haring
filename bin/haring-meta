@@ -8,7 +8,7 @@ project-dir defaults to the current directory, resolved to its git top level the
 same way haring-agent resolves a workdir. The block hands a worker what it would
 otherwise spend turns finding out: the project's own name, the date and time with
 timezone, the operating system, whether the project is in git, each kind's driver,
-model and saved effort, and a listing of the files and directories under the limits the
+model and saved effort, when interrogations run, and a listing of the files and directories under the limits the
 block itself names — four levels deep, fifty entries per directory, names cut at fifty
 characters.
 Two kinds of directory are named and never walked, each with the reason beside its
@@ -259,6 +259,10 @@ def build(root):
         else:
             entries.append(f"{kind} {driver} none ({path})")
     L.append("Drivers and models: " + ", ".join(entries))
+    when, _ = haring_driver.settle_interrogate(root, haring)
+    L.append("Interrogation: " + ("after every worker run, one interrogator questioning the "
+                                  "run and one questioning you" if when == "after-worker"
+                                  else "only when the client asks"))
     L.append("")
     L.append(f"Files and directories, {MAXD} levels deep, {PERDIR} entries per directory,\nnames cut at {NAMEMAX} characters. Anything")
     L.append("not listed says why beside its name. Open what you need yourself, or send a worker.")

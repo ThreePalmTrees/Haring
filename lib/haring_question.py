@@ -18,7 +18,7 @@ A question to the manager is the only one that waits on a person: haring-ask wri
 haring-say <conversation> "<answer>" writes `answer`. Everything is a file, as the file
 boundary in workers/README.md requires.
 """
-import json, os, subprocess, sys, time
+import glob, json, os, subprocess, sys, time
 from haring_ignore import ignore_folder
 
 PENDING, SHOWN, ANSWER, ENDED = "pending", "shown", "answer", "ended"
@@ -235,6 +235,14 @@ def start(args):
                 "workdir": rmeta.get("workdir") or project}
         tag = os.path.basename(run).split("-", 4)[-1] if os.path.basename(run).count("-") >= 4 \
             else os.path.basename(run)
+    if nested:
+        # One interrogator run questions one target, so two threads never mix. Known for a
+        # run haring-agent started; a subagent carries no marker, and keeps it by its rules.
+        for other in owned(project, nested):
+            if read_meta(other).get("target") != meta["target"]:
+                die(f"this interrogator run already questions {read_meta(other).get('target')} "
+                    f"in {os.path.basename(other)}. One run questions one target; the manager "
+                    f"starts another interrogator for a second.", 1)
     ignore_folder(project)
     name = time.strftime("%Y-%m-%d-%H%M%S") + f"-{tag}-{os.getpid()}"
     conv = os.path.join(questions_dir(project), name)
@@ -453,6 +461,17 @@ def remove_fork(conv, meta):
             os.remove(path)
             removed = True
     set_meta(conv, "respondent_removed", "yes" if removed else "no")
+
+
+def owned(project, run):
+    """The conversations a run haring-agent started has asked, by the asker in their meta."""
+    found, run = [], os.path.realpath(run)
+    for conv in sorted(glob.glob(os.path.join(questions_dir(project), "*"))):
+        asker = read_meta(conv).get("asker", "")
+        if asker.startswith("/") and os.path.realpath(asker) == run:
+            found.append(conv)
+    return found
+
 
 
 def end(conv, why):

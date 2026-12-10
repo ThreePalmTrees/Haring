@@ -4,6 +4,7 @@
 #   haring-agent-driver
 #   haring-agent-driver --driver <driver>
 #   haring-agent-driver --kind <kind> --driver <driver>
+#   haring-agent-driver --interrogate after-worker|on-request
 #
 # With no argument, prints each kind and its driver, with the file the driver came
 # from, or default.
@@ -17,6 +18,11 @@
 # A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, then the
 # default: codex under a Codex session, copilot-cli under a Copilot session, else qa and
 # interrogator are claude and every other kind is opencode.
+#
+# --interrogate writes when interrogations run, as the line `interrogate <when>` in the
+# same file, settled the same way: after-worker (the default) follows every finished
+# worker run with two interrogators, one questioning the run and one the manager;
+# on-request runs one only when the client asks. With no argument it is printed last.
 #
 # A driver is a folder under workers/. A name with no folder is refused, so a typo
 # never becomes the driver.
@@ -33,6 +39,7 @@ KINDS="worker qa interrogator"
 
 usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
+  echo "       haring-agent-driver --interrogate after-worker|on-request [--project]" >&2
   echo "       haring-agent-driver" >&2
   exit 2
 }
@@ -103,6 +110,7 @@ write_driver() {  # write_driver <file> <kind> <driver>
 project_flag=""
 kind_flag=""
 driver_flag=""
+interrogate_flag=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) project_flag=1; shift ;;
@@ -114,6 +122,10 @@ while [ $# -gt 0 ]; do
                 ''|-*) echo "haring-agent-driver: --driver needs a driver" >&2; usage ;;
                 *) driver_flag=$2; shift 2 ;;
               esac ;;
+    --interrogate) case "${2-}" in
+                     after-worker|on-request) interrogate_flag=$2; shift 2 ;;
+                     *) echo "haring-agent-driver: --interrogate is after-worker or on-request" >&2; usage ;;
+                   esac ;;
     -*) echo "haring-agent-driver: unknown option: $1" >&2; usage ;;
     *) echo "haring-agent-driver: takes no bare word: $1" >&2; usage ;;
   esac
@@ -124,8 +136,8 @@ if [ -n "$kind_flag" ] && [ -z "$driver_flag" ]; then
   usage
 fi
 
-if [ -z "$driver_flag" ]; then
-  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver" >&2; usage; }
+if [ -z "$driver_flag" ] && [ -z "$interrogate_flag" ]; then
+  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver or --interrogate" >&2; usage; }
   for kind in $KINDS; do
     driver_of "$kind"
     if [ -n "$driver_source" ]; then
@@ -134,6 +146,10 @@ if [ -z "$driver_flag" ]; then
       echo "$kind: $driver (default)"
     fi
   done
+  when_settled=$(python3 "$HARING/lib/haring_driver.py" interrogate "$project")
+  when=${when_settled%%	*}
+  when_source=${when_settled#*	}
+  echo "interrogate: $when (${when_source:-default})"
   exit 0
 fi
 
@@ -146,7 +162,7 @@ if [ -n "$kind_flag" ]; then
   esac
 fi
 
-require_driver "$driver_flag"
+[ -z "$driver_flag" ] || require_driver "$driver_flag"
 
 if [ -n "$project_flag" ]; then
   mkdir -p "$project/.haring" || { echo "haring-agent-driver: could not create $project/.haring" >&2; exit 1; }
@@ -157,7 +173,10 @@ else
   drivers_file="$HARING/drivers"
 fi
 
-if [ -n "$kind_flag" ]; then
+[ -z "$interrogate_flag" ] || write_driver "$drivers_file" interrogate "$interrogate_flag"
+if [ -z "$driver_flag" ]; then
+  :
+elif [ -n "$kind_flag" ]; then
   write_driver "$drivers_file" "$kind_flag" "$driver_flag"
 else
   for kind in $KINDS; do

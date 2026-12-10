@@ -706,5 +706,10 @@ Each conversation is a folder, `<project>/.haring/questions/<name>/`, laid out i
   appends the pair to the transcript and removes both files. A question waits five
   minutes by default, then exits 3, and `--wait` keeps waiting for the same one.
 
+One interrogator run questions one target; a `haring-agent` run asking a second is
+refused. Under `interrogate after-worker` (the default, in the drivers files), the pulse
+tells the manager when a worker run ends to start two interrogators: one for the run, one
+for the manager.
+
 `checks/interrogator-questions` plays both sides of a conversation with the manager
 offline.

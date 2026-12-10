@@ -41,9 +41,9 @@ Without such a request you pass no model: you never choose a model on your own.
   — see "Run the QA".
 - **interrogator** — question a finished worker run, or you, about a decision already
   made, one short question at a time, and report what was said. It changes nothing and
-  judges nothing; it is the challenger who asks what nobody examined. Only when the
-  client asks for it, as part of your review of the worker's work — see "Interrogate a
-  decision".
+  judges nothing; it is the challenger who asks what nobody examined. After every
+  worker run, one questioning the run and one questioning you, as part of your review,
+  unless the client set it to on-request — see "Interrogate a decision".
 
 Read the qa kind's driver and model with `haring-model`, or with `haring-meta`, when
 the client asks, never earlier. A QA pass goes to the driver `haring-model` prints for

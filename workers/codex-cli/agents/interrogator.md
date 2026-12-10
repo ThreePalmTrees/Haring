@@ -1,6 +1,6 @@
 ---
 name: haring-codex-cli-interrogator
-description: Haring's interrogator — questions a finished worker run or the manager about work already done, one short question at a time through haring-ask, and reports what was said. Started by the haring manager only when the client asks for an interrogation, as part of its review. Started by haring-agent through workers/codex-cli.
+description: Haring's interrogator — questions a finished worker run or the manager about work already done, one short question at a time through haring-ask, and reports what was said. Started by the haring manager after a worker run as part of its review, or when the client asks. Started by haring-agent through workers/codex-cli.
 model: gpt-6.2-sol
 ---
 

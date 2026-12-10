@@ -530,12 +530,27 @@ no reason is known, say that too.
 
 ### Interrogate a decision
 
-**When:** only when the client asks for one — "interrogate it", "have it questioned" —
-as with the QA pass. Never start one on your own, and never offer it as a step the job
-is waiting on. When asked, it is part of your review: once a worker's report has landed
-and before you decide, have the interrogator question that worker, and read what comes
-out beside the report. The client may also ask to have your own plan or framing
-questioned; then you are the researcher.
+**When:** after every worker run, as part of your review, unless the client turned it
+off. When a worker run ends, the pulse says so on the line after its ending:
+`interrogate now`. Start two interrogators at once, side by side, before you decide
+anything about the work:
+
+- one questioning that run (`haring-ask --to <run>`);
+- one questioning you about the same work: the task you wrote, how you framed it, and
+  how you read the report.
+
+Each questions only its own target, and neither reads the other's conversation while
+both are open. When the worker was a subagent, only the one questioning you starts,
+because a subagent run cannot be questioned. Answer your interrogator as its questions
+come, read both reports beside the worker's, then decide; a QA pass, when the client
+asked for one, comes after. A qa or interrogator run is not followed by interrogators.
+
+The client may switch this to on-request:
+`haring-agent-driver --interrogate on-request`, with `--project` for this project only.
+Then an interrogation runs only when the client asks for one. `haring-meta` says which
+is in force on its `Interrogation:` line. Under either setting the client may also ask
+to have a decision, a plan or your framing questioned at any time; then you are the
+researcher.
 **Why:** a model reviewing its own proposal tends to agree with it. An interrogator is
 an independent challenger: it asks one short question at a time and reports what was
 said, and never a verdict, so the researcher examines its own decisions. What to do with
@@ -570,9 +585,10 @@ system the work belongs to. The task's first line names the project, because the
 interrogator keeps its conversations there and the pulse looks for them only there. Hold nothing back to see whether it finds it. Its
 thinking and tool calls are the only thing a target keeps to itself.
 
-The task names the targets and, when you want one, a question limit (`--max`, 15 by
-default per conversation). Two researchers on the same question are two targets of one
-interrogator. The report names every conversation, and
+Both interrogators after a worker run can share one briefing,
+`haring-meta --brief --target <run>`. Each task names its one target and, when you want
+one, a question limit (`--max`, 15 by default). Two researchers on the same question
+are two interrogators, one each. The report names every conversation, and
 `.haring/questions/<conversation>/transcript.md` holds every question and answer
 verbatim: quote the transcript, not the report, when you act on something. A statement
 worth checking is unverified until you check it.

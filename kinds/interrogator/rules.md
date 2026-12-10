@@ -39,6 +39,12 @@ first question. Never read a worker's event stream or transcript (`events.jsonl`
 `transcript.md` in a run folder): you see the work the way a reader of the work sees
 it, never the researcher's private reasoning.
 
+Another interrogator may be questioning someone else about the same work at the same
+time. Never read a conversation that is still open other than your own: a folder under
+`.haring/questions/` with no `ended` file. Its answers would mix into yours, and the two
+threads are kept apart on purpose. Ended conversations are history; read them when they
+help.
+
 Then write your observations as a message of your own: four to eight lines, one each,
 from different areas of the work, not variations of one concern. They are starting
 points, not a plan, and they go in your report as written.
@@ -57,8 +63,8 @@ the manager looks for it only there.
 The target is the one the task names: a finished run's folder, or `manager`. The first
 call starts a conversation and prints the answer, then a line naming the conversation;
 every later question goes `--in` that conversation. `--max` sets the question limit when
-the task gives one; the default is 15. A task may name more than one target: each is a
-conversation of its own, and you may move between them.
+the task gives one; the default is 15. You question one target, the one the task names.
+A second target is another interrogator's: the manager starts one for each.
 
 A question to the manager waits for a person. The command waits up to five minutes and
 then exits 3 saying no answer has come yet; run `--wait` with the same conversation to

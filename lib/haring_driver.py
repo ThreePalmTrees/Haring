@@ -61,6 +61,33 @@ def settle_driver(root, haring, kind):
     return default_driver(kind), None
 
 
+# When an interrogation runs. after-worker: every finished worker run is followed by two
+# interrogators side by side, one questioning the run and one questioning the manager.
+# on-request: only when the client asks. It lives in the drivers files as one line,
+# `interrogate <when>`, settled like a kind's driver: the project's file, then haring's,
+# then the default.
+INTERROGATE = ("after-worker", "on-request")
+INTERROGATE_DEFAULT = "after-worker"
+
+
+def settle_interrogate(root, haring):
+    for path in (os.path.join(root, ".haring", "drivers"),
+                 os.path.join(haring, "drivers")):
+        when = None
+        try:
+            with open(path) as f:
+                for line in f:
+                    fields = line.split()
+                    if len(fields) >= 2 and fields[0] == "interrogate" \
+                            and fields[1] in INTERROGATE:
+                        when = fields[1]
+        except OSError:
+            continue
+        if when:
+            return when, path
+    return INTERROGATE_DEFAULT, None
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "settle":
         # Print the driver and the file that named it on one line, separated by a tab,
@@ -70,9 +97,14 @@ if __name__ == "__main__":
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             sys.argv[3])
         print(driver + "\t" + (source or ""))
+    elif len(sys.argv) == 3 and sys.argv[1] == "interrogate":
+        when, source = settle_interrogate(
+            sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        print(when + "\t" + (source or ""))
     elif len(sys.argv) == 2:
         print(default_driver(sys.argv[1]))
     else:
         print("usage: haring_driver.py <kind>", file=sys.stderr)
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
+        print("       haring_driver.py interrogate <project>", file=sys.stderr)
         sys.exit(2)

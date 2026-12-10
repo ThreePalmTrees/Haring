@@ -17,6 +17,9 @@ and plays both sides:
   the conversation, and a question after it is refused.
 - haring-say to a conversation with nothing waiting exits 1, and a subagent run as a
   target is refused with exit 1.
+- the interrogator run, which questions the manager, is refused a second target.
+- a worker run that ends is followed by the pulse's line to interrogate now, both the run
+  and the manager, under the default setting.
 
 It prints one line per case, ok or FAIL and why, and stops what it started. It exits 0
 only when every case passes, 1 otherwise, and 2 when called wrongly. Nothing outside the
@@ -40,12 +43,14 @@ with open(os.path.join(run, "meta"), "w") as f:
 open(os.path.join(run, "events.jsonl"), "w").close()
 
 stop = threading.Event()
+beating = {run}
 
 
 def beat():
     while not stop.is_set():
-        with open(os.path.join(run, "alive"), "w"):
-            pass
+        for r in list(beating):
+            with open(os.path.join(r, "alive"), "w"):
+                pass
         time.sleep(1)
 
 
@@ -160,6 +165,35 @@ try:
     p = question("--to", sub, "Why?")
     _, err = p.communicate(timeout=30)
     check("a subagent target is refused", p.returncode == 1 and "subagent" in err, err)
+
+    # Case 5: one interrogator run, one target.
+    forkable = os.path.join(project, ".haring", "runs", "2026-01-01-000001-worker-fork")
+    os.makedirs(forkable)
+    with open(os.path.join(forkable, "meta"), "w") as f:
+        f.write("kind=worker\nworker=opencode\n")
+    with open(os.path.join(forkable, "report.json"), "w") as f:
+        json.dump({"session_id": "ses_check"}, f)
+    p = question("--to", forkable, "Why?")
+    _, err = p.communicate(timeout=30)
+    check("a second target is refused", p.returncode == 1 and "already questions" in err, err)
+
+    # Case 6: a worker run ends, and the pulse says to interrogate it and the manager.
+    worker = os.path.join(project, ".haring", "runs",
+                          time.strftime("%Y-%m-%d-%H%M%S") + "-worker-check")
+    os.makedirs(worker)
+    with open(os.path.join(worker, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker=opencode\npid=999998\nstarted={int(time.time())}\n")
+    open(os.path.join(worker, "events.jsonl"), "w").close()
+    beating.add(worker)
+    time.sleep(3)
+    beating.discard(worker)
+    with open(os.path.join(worker, "report.json"), "w") as f:
+        json.dump({"subtype": "success", "session_id": "ses_worker"}, f)
+    said = wait_for(lambda: any("interrogate now, side by side" in l and
+                                "worker-check" in l for l in pulse_lines()))
+    check("an ended worker run is followed by the interrogate line", said,
+          "\n".join(pulse_lines()[-5:]))
+
 finally:
     stop.set()
     pulse.terminate()
