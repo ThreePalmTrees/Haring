@@ -202,6 +202,9 @@ It removes that worker's agent files and leaves every other link in place.
 
 ### Structure
 
+<details>
+<summary>Read what each folder and file does</summary>
+
 | Folder | File | What it does |
 |---|---|---|
 | `installed-links` | | the record of links `install.sh` made, which `uninstall.sh` reads |
@@ -270,6 +273,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `agents/<kind>.md` | one agent per kind; its `model:` line is the kind's default model |
 | `workers/copilot-cli/` | `adopt.py` | the parts `haring-pulse` uses to adopt a Copilot CLI subagent |
 | | `events.py` | reads a Copilot CLI session log and turns one agent's lines into haring's entries and summary |
+| | `efforts` | the effort levels a Copilot CLI subagent takes |
 | | `agents-config` | install, remove and check the Copilot CLI agent copies |
 | | `agents/<kind>.md` | one Copilot CLI agent per kind; its `model:` line is the kind's default model |
 | `workers/opencode/` | `events.py` | reads OpenCode's event stream and turns it into haring's entries and summary |
@@ -283,6 +287,8 @@ It removes that worker's agent files and leaves every other link in place.
 | | `workers/opencode/agents/qa.md` | the read-only OpenCode agent for QA runs |
 | | `workers/opencode/agents/interrogator.md` | the OpenCode agent for interrogator runs, which can change nothing |
 | | `workers/opencode/agents/respondent.md` | the agent with no tools that a finished worker's session is forked under to answer an interrogator |
+
+</details>
 
 Everything is linked, not copied, so editing a file here takes effect at once — except an
 agent. Editing a rule or a schema reaches the next worker you start, except the Codex and
