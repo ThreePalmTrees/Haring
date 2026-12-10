@@ -697,8 +697,10 @@ Each conversation is a folder, `<project>/.haring/questions/<name>/`, laid out i
   fork of its session. OpenCode forks it under the `haring-respondent` agent, which has
   no tools; Codex forks it in the read-only sandbox. The fork's id is the
   conversation's `respondent_session=`, and later questions continue it, so the run's
-  own session is never changed. A subagent run cannot be forked from outside the
-  manager's session and is refused.
+  own session is never changed. A copilot-cli run lives inside the manager's Copilot
+  session and has no session of its own to fork, so it is questioned from a replay of
+  its `events.jsonl` in a fresh Copilot session with no tools. A Claude or Codex
+  subagent run cannot be forked from outside the manager's session and is refused.
 - The manager is questioned through files, as the file boundary requires.
   `haring-ask` writes `pending`; `haring-pulse` prints it as `<conversation> ask
   Q<n>: <question>` and writes `shown`, so it is printed once even across `--once` polls;

@@ -25,9 +25,11 @@ An interrogator has four more forms, and they wait for the answer:
     haring-ask --end <conversation> "<why>"
 
 --to starts a conversation with a finished worker run, whose session is forked with no
-tools to answer, or with the manager, who sees the question as an ask line from
-haring-pulse and answers with haring-say <conversation> "<answer>". Waiting is what lets
-any driver hold a conversation, a subagent included, since a subagent cannot be steered.
+tools to answer — or, for a copilot-cli run, a fresh session with no tools that answers
+from a replay of the run's recorded events — or with the manager, who sees the question as
+an ask line from haring-pulse and answers with haring-say <conversation> "<answer>".
+Waiting is what lets any driver hold a conversation, a subagent included, since a subagent
+cannot be steered.
 A question to the manager waits --timeout seconds (300 by default) and then exits 3;
 --wait keeps waiting. --end ends the conversation; the first --end before the limit asks
 once to look back. Each conversation is a folder under <project>/.haring/questions/,

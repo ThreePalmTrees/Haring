@@ -334,9 +334,9 @@ the whole conversation; you know exactly which item is wrong and exactly what pr
 fix, and the worker holds neither. Left to work it out, the worker re-runs the whole
 verification, undoes and remakes the commit, and re-reads the source to rebuild its
 report. Measured on one correction: nine of fifteen tool calls after the correction
-arrived, where the fix itself was six. For a copilot-cli, this correction is a new
-subagent with that one item and its proof in the prompt, because the ended subagent
-cannot be resumed.
+arrived, where the fix itself was six. For a copilot-cli, this correction is `write_agent`
+to the same subagent, with that one item and its proof in the message, while it runs or
+after it reports.
 
 Read `PROGRESS.md` first, then the run's own `events.jsonl`, which is written entry by
 entry as it happens. The pulse reads the same stream. A worker writes no event while it
@@ -363,8 +363,8 @@ is the arrangement working, not a worker failing to cope, the way a worker that 
 contradiction has done the right thing.
 
 Answer with `write_agent` to a running Copilot subagent, or with `haring-say` to an
-OpenCode worker, promptly. A Copilot subagent that has already ended cannot be resumed;
-its answer is a new subagent with the question and the answer in the prompt. The worker
+OpenCode worker, promptly. A Copilot subagent that has already ended takes it as a
+`write_agent` to the same subagent, with the question and the answer in the message. The worker
 has gone on with whatever did not depend on the answer, and stops and reports blocked when
 that runs out. An unanswered ask costs the run: once nothing is left that does not depend
 on the answer, the run sits blocked until yours lands.

@@ -5,7 +5,8 @@ bin/haring-ask (--to, --in, --wait, --end), whose code is cli() below. Each
 conversation is a folder, <project>/.haring/questions/<name>/, holding:
 
     meta              target=, project=, asker=, limit=, and respondent_session= once a
-                      finished run has been forked to answer
+                      finished run's session has been forked to answer, or respondent=replay
+                      for a copilot-cli run answered from its recorded events
     transcript.jsonl  one line per question: n, question, asked, answer, answered
     transcript.md     the same, for reading
     pending           the question the manager has not answered yet, as JSON {n, question}
@@ -18,7 +19,7 @@ A question to the manager is the only one that waits on a person: haring-ask wri
 haring-say <conversation> "<answer>" writes `answer`. Everything is a file, as the file
 boundary in workers/README.md requires.
 """
-import glob, json, os, subprocess, sys, time
+import glob, json, os, shutil, subprocess, sys, time
 from haring_ignore import ignore_folder
 
 PENDING, SHOWN, ANSWER, ENDED = "pending", "shown", "answer", "ended"
@@ -119,11 +120,23 @@ USAGE = ('usage: haring-ask --to <run-folder|manager> "<question>" [--max N] [--
          '       haring-ask --wait <conversation> [--timeout S]\n'
          '       haring-ask --end <conversation> "<why>"')
 FORKABLE = ("opencode", "codex-cli")
+REPLAYABLE = ("copilot-cli",)   # no session of its own: answered from its recorded events
 DEFAULT_LIMIT = 15
 QUESTION_LIMIT = 600      # characters: a question longer than this is a speech
 TURN_LIMIT = 600          # seconds one respondent turn may take
 HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESPONDENT_BRIEF = os.path.join(HARING, "kinds", "interrogator", "respondent.md")
+
+# The replay a copilot-cli respondent gets: its own session lives inside the manager's
+# Copilot session, so a fresh one is told what the record holds and what it cannot answer.
+REPLAY_NOTE = (
+    "Your session could not be reopened. This is the record of what you did: the task "
+    "you were given, every message you wrote, every tool call with its arguments, and "
+    "what each tool returned. Answer as the worker who did this work. When the record "
+    "does not show why you did something, say it is not in the record."
+)
+REPLAY_LIMIT = 200_000        # characters of record one first prompt may hold
+REPLAY_RESULT_LIMIT = 4_000   # characters of one tool result before its middle is cut
 
 
 def die(message, code):
@@ -206,6 +219,41 @@ def find_run(name):
     die(f"not a haring run folder, and not `manager`: {name}", 1)
 
 
+def run_report(run):
+    """A run's report.json as a dict, or None when it has not reported."""
+    try:
+        with open(os.path.join(run, "report.json")) as f:
+            report = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def questionable(run, meta):
+    """Whether a finished worker run can be questioned, and why not when it cannot.
+
+    A run made by haring-agent is questioned through a fork of its session, so its report
+    must name one. A copilot-cli run is questioned from a replay of its events.jsonl: a
+    Copilot subagent has no session of its own to fork, since it lives inside the
+    manager's Copilot session.
+    """
+    worker = (meta or {}).get("worker") or "opencode"
+    if worker not in FORKABLE and worker not in REPLAYABLE:
+        return False, (f"the target is a {worker} subagent, and only a run made by "
+                       f"haring-agent ({', '.join(FORKABLE)}) or a copilot-cli run can be "
+                       f"questioned")
+    report = run_report(run)
+    if report is None:
+        return False, "the target run has not reported yet"
+    if worker in REPLAYABLE:
+        if not os.path.isfile(os.path.join(run, "events.jsonl")):
+            return False, "the target run has no events.jsonl to replay"
+        return True, ""
+    if not report.get("session_id"):
+        return False, "the target run's report names no session to fork"
+    return True, ""
+
+
 # ------------------------------------------------------------------ starting one
 def start(args):
     nested = os.environ.get("HARING_NESTED") or ""
@@ -218,21 +266,17 @@ def start(args):
         run = find_run(args["target"])
         rmeta = read_run_meta(run)
         worker = rmeta.get("worker", "opencode")
-        if worker not in FORKABLE:
-            die(f"the target is a {worker} subagent. A subagent lives inside the manager's "
-                f"session and nothing outside it can resume it, so it cannot be questioned "
-                f"here. Only a run made by haring-agent ({', '.join(FORKABLE)}) can.", 1)
-        try:
-            report = json.load(open(os.path.join(run, "report.json")))
-        except (OSError, ValueError):
-            die("the target run has not reported yet; question a run that has finished.", 1)
-        if not report.get("session_id"):
-            die("the target run's report names no session to fork.", 1)
+        ok, why = questionable(run, rmeta)
+        if not ok:
+            die(why, 1)
         project = os.path.dirname(os.path.dirname(os.path.dirname(run)))
         meta = {"target": run, "target_worker": worker,
-                "target_session": report["session_id"],
                 "target_model": rmeta.get("model", ""),
                 "workdir": rmeta.get("workdir") or project}
+        if worker in REPLAYABLE:
+            meta["respondent"] = "replay"
+        else:
+            meta["target_session"] = run_report(run)["session_id"]
         tag = os.path.basename(run).split("-", 4)[-1] if os.path.basename(run).count("-") >= 4 \
             else os.path.basename(run)
     if nested:
@@ -255,6 +299,9 @@ def start(args):
     with open(os.path.join(conv, "transcript.md"), "w") as f:
         who = "the manager" if meta["target"] == "manager" else f"the worker run {meta['target']}"
         f.write(f"# Interrogation {name}\n\nQuestioning {who}.\n\n")
+        if meta.get("respondent") == "replay":
+            f.write("The answers come from a replay of the run's recorded events, not "
+                    "the worker's own session.\n\n")
     return conv
 
 
@@ -279,17 +326,20 @@ def set_meta(conv, key, value):
 
 
 # ------------------------------------------------------------------ the respondents
-def run_turn(cmd, cwd, stdin_text, raw):
+def run_turn(cmd, cwd, stdin_text, raw, env=None, keep=None):
     try:
         p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, input=stdin_text,
                            stdin=None if stdin_text is not None else subprocess.DEVNULL,
-                           timeout=TURN_LIMIT)
+                           env=env, timeout=TURN_LIMIT)
     except subprocess.TimeoutExpired:
         die(f"the respondent took longer than {TURN_LIMIT}s to answer", 1)
     except OSError as e:
         die(f"could not start the respondent: {e}", 1)
+    kept = p.stdout
+    if keep is not None:
+        kept = "".join(line + "\n" for line in p.stdout.splitlines() if keep(line))
     with open(raw, "a") as f:
-        f.write(p.stdout)
+        f.write(kept)
     if p.stderr.strip():
         with open(raw + ".stderr", "a") as f:
             f.write(p.stderr)
@@ -342,6 +392,164 @@ def ask_codex(conv, meta, text):
             texts.append(item.get("text") or "")
         elif e.get("type") in ("turn.failed", "error"):
             error = json.dumps(e)[:500]
+    if not session and new_session:
+        set_meta(conv, "respondent_session", new_session)
+    if not texts:
+        die(f"the respondent gave no answer: {error or p.stderr.strip()[:500] or p.returncode}", 1)
+    return texts[-1].strip()
+
+
+def content_text(content):
+    """The text of a message or a tool result: a string as it stands, or the text blocks
+    of a list joined, or a dict's text field."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(block.get("text") or "" for block in content
+                         if isinstance(block, dict) and block.get("text"))
+    if isinstance(content, dict):
+        return content.get("text") or json.dumps(content, ensure_ascii=False)
+    return ""
+
+
+def arguments_text(arguments):
+    """A tool call's arguments as text, as they stand or as JSON."""
+    if arguments is None or arguments == "":
+        return ""
+    if isinstance(arguments, str):
+        return arguments
+    try:
+        return json.dumps(arguments, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return str(arguments)
+
+
+def cut_middle(text, limit):
+    """text cut to about limit characters, its middle replaced by a marker saying how many
+    characters went."""
+    if len(text) <= limit:
+        return text
+    head = limit // 2
+    tail = limit - head
+    cut = len(text) - head - tail
+    marker = f"\n[... {cut} characters cut from this tool result ...]\n"
+    return text[:head] + marker + (text[-tail:] if tail else "")
+
+
+def replay_events(run):
+    """A run's events.jsonl as event dicts, in order; a bad line is skipped."""
+    events = []
+    try:
+        with open(os.path.join(run, "events.jsonl"), errors="replace") as f:
+            for line in f:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    events.append(event)
+    except OSError:
+        pass
+    return events
+
+
+def replay_record(events, result_limit):
+    """The run's record as plain text: the task, each message, each tool call with its
+    arguments and each tool result, with long results cut to result_limit."""
+    parts, planned, task_shown = [], [], False
+
+    for event in events:
+        kind = event.get("type")
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        if kind == "user.message":
+            text = content_text(data.get("content")).strip()
+            if text:
+                parts.append(("THE TASK:" if not task_shown else "USER:") + "\n" + text)
+                task_shown = True
+        elif kind == "assistant.message":
+            planned.clear()
+            for request in data.get("toolRequests") or []:
+                if not isinstance(request, dict):
+                    continue
+                name = request.get("name") or "?"
+                args = arguments_text(request.get("arguments"))
+                planned.append((name, args))
+                parts.append(f"TOOL CALL {name}:\n{args or '(no arguments)'}")
+            text = content_text(data.get("content")).strip()
+            if text:
+                parts.append("THE WORKER SAID:\n" + text)
+        elif kind == "tool.execution_start":
+            name = data.get("toolName") or "?"
+            args = arguments_text(data.get("arguments"))
+            if (name, args) in planned:
+                planned.remove((name, args))   # shown with the message that asked for it
+            else:
+                parts.append(f"TOOL CALL {name}:\n{args or '(no arguments)'}")
+        elif kind == "tool.execution_complete":
+            result = data.get("result") if isinstance(data.get("result"), dict) else {}
+            text = content_text(result.get("content"))
+            label = "TOOL RESULT (failed):" if data.get("success") is False else "TOOL RESULT:"
+            parts.append(label + "\n" + (cut_middle(text, result_limit) if text else "(no text)"))
+    return "\n\n".join(parts)
+
+
+def replay_text(run):
+    """The run's record trimmed to fit one prompt. Tool results are cut to
+    REPLAY_RESULT_LIMIT; when the whole is still over REPLAY_LIMIT, each result is cut
+    smaller until it fits."""
+    events = replay_events(run)
+    limit = REPLAY_RESULT_LIMIT
+    record = replay_record(events, limit)
+    while len(record) > REPLAY_LIMIT and limit > 100:
+        limit //= 2
+        record = replay_record(events, limit)
+    return record
+
+
+def replay_prompt(run, question):
+    """The first question a copilot-cli respondent gets: the brief, the replay note, the
+    run's record, then the question."""
+    return "\n\n".join([open(RESPONDENT_BRIEF).read().strip(), REPLAY_NOTE,
+                        "RECORD OF THE RUN:\n\n" + replay_text(run),
+                        f"QUESTION 1: {question}"])
+
+
+def ask_copilot(conv, meta, text):
+    session = meta.get("respondent_session")
+    cmd = ["copilot", "-p", text, "--available-tools=none", "--disable-builtin-mcps",
+           "--no-custom-instructions", "--output-format", "json"]
+    if meta.get("target_model"):
+        cmd += ["--model", meta["target_model"]]
+    if session:
+        cmd += ["--resume", session]
+    # A Copilot session started from inside the manager's would carry its marker.
+    env = dict(os.environ)
+    env.pop("COPILOT_AGENT_SESSION_ID", None)
+
+    def keep(line):
+        # user.message echoes the whole prompt, replay included: it is never kept.
+        try:
+            return json.loads(line).get("type") != "user.message"
+        except (ValueError, AttributeError):
+            return True
+
+    p = run_turn(cmd, meta["workdir"], None, os.path.join(conv, "respondent.jsonl"),
+                 env=env, keep=keep)
+    texts, error, new_session = [], None, None
+    for line in p.stdout.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        data = e.get("data") if isinstance(e.get("data"), dict) else {}
+        if e.get("type") == "session.start":
+            new_session = new_session or data.get("sessionId")
+        elif e.get("type") == "assistant.message":
+            content = content_text(data.get("content")).strip()
+            if content:
+                texts.append(content)
+        elif e.get("type") == "session.error":
+            error = json.dumps(data.get("message") or data)[:500]
     if not session and new_session:
         set_meta(conv, "respondent_session", new_session)
     if not texts:
@@ -406,11 +614,18 @@ def ask(conv, question, timeout):
         if answer is None:
             return late(conv, n)
     else:
-        text = question if done else (open(RESPONDENT_BRIEF).read().strip()
-                                      + f"\n\nQUESTION 1: {question}")
         if done:
             text = f"QUESTION {n}: {question}"
-        respond = ask_opencode if meta["target_worker"] == "opencode" else ask_codex
+        elif meta["target_worker"] in REPLAYABLE:
+            text = replay_prompt(meta["target"], question)
+        else:
+            text = open(RESPONDENT_BRIEF).read().strip() + f"\n\nQUESTION 1: {question}"
+        if meta["target_worker"] in REPLAYABLE:
+            respond = ask_copilot
+        elif meta["target_worker"] == "opencode":
+            respond = ask_opencode
+        else:
+            respond = ask_codex
         answer = respond(conv, meta, text)
     finish(conv, meta, {"n": n, "question": question, "asked": asked,
                         "answer": answer, "answered": stamp()})
@@ -443,9 +658,11 @@ def wait(conv, timeout):
 
 
 def remove_fork(conv, meta):
-    """Delete the forked session a finished worker answered in, so a conversation leaves
-    nothing behind in the harness. The answers are kept in the transcript; the worker's
-    own session was never touched. A fork that cannot be removed is named in meta."""
+    """Delete the session a finished worker answered in, so a conversation leaves nothing
+    behind in the harness. For a copilot-cli run that is the fresh replay session under
+    the Copilot state folder, and nothing else there. The answers are kept in the
+    transcript; the worker's own session was never touched. A session that cannot be
+    removed is named in meta."""
     session = meta.get("respondent_session")
     if not session:
         return
@@ -454,8 +671,14 @@ def remove_fork(conv, meta):
         p = subprocess.run(["opencode", "session", "delete", session], capture_output=True,
                            stdin=subprocess.DEVNULL, cwd=meta.get("workdir") or None)
         removed = p.returncode == 0
+    elif meta.get("target_worker") in REPLAYABLE:
+        import haring_homes
+        path = os.path.join(haring_homes.copilot(), "session-state", session)
+        if os.path.basename(session) == session and os.path.isdir(path):
+            shutil.rmtree(path)
+            removed = True
     else:
-        import glob, haring_homes
+        import haring_homes
         for path in glob.glob(os.path.join(haring_homes.codex(), "sessions", "**",
                                            f"*{session}*.jsonl"), recursive=True):
             os.remove(path)

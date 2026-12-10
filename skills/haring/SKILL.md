@@ -541,7 +541,8 @@ anything about the work:
 Start `haring-pulse` again first if it has ended: their questions to you arrive only
 through it. Each questions only its own target, and neither reads the other's
 conversation while both are open. When the worker was a subagent, only the one questioning you starts,
-because a subagent run cannot be questioned. Do not pass that interrogator's questions on
+because a Claude or Codex subagent run cannot be questioned; a copilot-cli subagent run
+is questioned from a replay of its recorded events. Do not pass that interrogator's questions on
 to the worker yourself, even when its harness lets you continue it: you would read both
 sides, and the worker would keep the questions for its next task. Answer your interrogator as its questions
 come, read both reports beside the worker's, then decide; a QA pass, when the client
@@ -566,9 +567,11 @@ like any other: `haring-agent interrogator <workdir> <prompt-file>`, or the
 channel is `haring-ask --to`, which carries one question and waits for the answer, and
 it can question two kinds of researcher:
 
-- a finished worker run made by `haring-agent` (opencode, codex-cli). The run's session
-  is forked with no tools and answers from what it knows; the run itself is untouched,
-  and you take no part. A subagent run cannot be questioned this way.
+- a finished worker run made by `haring-agent` (opencode, codex-cli), or a copilot-cli
+  worker run. The run's session is forked with no tools and answers from what it knows;
+  a copilot-cli run has no session of its own to fork, so a fresh session with no tools
+  answers from a replay of its recorded events. The run itself is untouched, and you take
+  no part. A Claude or Codex subagent run cannot be questioned.
 - you. Each question arrives from the pulse as `<conversation> ask Q<n>: <question>`.
   Answer it at once with `haring-say <conversation> "<answer>"`, in at most three
   sentences, from what you already know. "I do not know" is an answer, and so is

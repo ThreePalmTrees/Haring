@@ -20,10 +20,8 @@ have to be the kind the run started as. A worker that checked a claim can be con
 change the code that follows from it, and it keeps everything it learned while looking. A
 continued run gets its own run folder. OpenCode forks the session, so the run it came from
 stays whole and can be continued again. A start program that cannot fork resumes the same
-session, and the two runs share that transcript. A copilot-cli subagent is not
-continued: it cannot be resumed after it ends, so a correction after its report is a new
-subagent with the context in its prompt. While it runs, `write_agent` is the
-continuation.
+session, and the two runs share that transcript. A copilot-cli subagent is continued with
+`write_agent`, while it runs or after its report when a correction needs its context.
 
 Every kind runs in the project itself. On OpenCode it is an agent at
 `workers/opencode/agents/<kind>.md`, and a kind's limits are that agent's deny rules: a

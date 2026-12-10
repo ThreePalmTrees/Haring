@@ -20,6 +20,8 @@ and plays both sides:
 - the interrogator run, which questions the manager, is refused a second target.
 - a worker run that ends is followed by the pulse's line to interrogate now, both the run
   and the manager, under the default setting.
+- a copilot-cli worker run, which has no session of its own, is followed by the same
+  side-by-side line, because it is questioned from a replay of its events.
 
 It prints one line per case, ok or FAIL and why, and stops what it started. It exits 0
 only when every case passes, 1 otherwise, and 2 when called wrongly. Nothing outside the
@@ -192,6 +194,24 @@ try:
     said = wait_for(lambda: any("interrogate now, side by side" in l and
                                 "worker-check" in l for l in pulse_lines()))
     check("an ended worker run is followed by the interrogate line", said,
+          "\n".join(pulse_lines()[-5:]))
+
+    # Case 7: a copilot-cli worker run has no session of its own, so it is questioned
+    # from a replay of its events, and the line is still side by side.
+    copilot = os.path.join(project, ".haring", "runs",
+                           time.strftime("%Y-%m-%d-%H%M%S") + "-worker-copilot-check")
+    os.makedirs(copilot)
+    with open(os.path.join(copilot, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker=copilot-cli\npid=999997\nstarted={int(time.time())}\n")
+    open(os.path.join(copilot, "events.jsonl"), "w").close()
+    beating.add(copilot)
+    time.sleep(3)
+    beating.discard(copilot)
+    with open(os.path.join(copilot, "report.json"), "w") as f:
+        json.dump({"subtype": "success"}, f)
+    said = wait_for(lambda: any("interrogate now, side by side" in l and
+                                "worker-copilot-check" in l for l in pulse_lines()))
+    check("an ended copilot-cli run is followed by the side-by-side line", said,
           "\n".join(pulse_lines()[-5:]))
 
 finally:

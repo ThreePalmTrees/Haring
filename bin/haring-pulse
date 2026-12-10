@@ -86,7 +86,8 @@ line too, tagged with its conversation, which is what haring-say answers:
 A run's ended line may be followed by one more for the manager. A worker run's says
 `interrogate now` when the interrogate setting is after-worker, the default (see
 haring-agent-driver): two interrogators side by side, one for the run and one for the
-manager, or only the one for the manager when the run cannot be questioned.
+manager; a copilot-cli run is questioned from a replay of its recorded events. Only the
+one for the manager when the run cannot be questioned at all.
 
 A question does not
 wait for a pass: it is surfaced the moment it lands, from the same one-second looking
@@ -928,30 +929,24 @@ def follow_up(run, meta):
 
     A worker run, when interrogations run after every worker (the interrogate setting),
     is followed by two interrogators side by side: one questioning the run, one the
-    manager. A subagent run, or one with no session to fork, cannot be questioned, so
-    then only the manager is.
+    manager. A copilot-cli run is questioned from a replay of its recorded events. A run
+    with no record to question, such as a Claude or Codex subagent, is not, so then only
+    the manager is.
     """
     if meta.get("kind") != "worker" or os.path.exists(os.path.join(run, UNFINISHED)):
         return
     if haring_driver.settle_interrogate(project, HARING)[0] != "after-worker":
         return
-    driver = meta.get("worker") or "opencode"
-    try:
-        with open(os.path.join(run, "report.json")) as f:
-            forkable = bool(json.load(f).get("session_id"))
-    except (OSError, ValueError, AttributeError):
-        forkable = False
+    ok, why = haring_question.questionable(run, meta)
     brief = f"brief with haring-meta --brief --target {os.path.basename(run)}"
     # Their questions to the manager come only through a pulse, and this one ends with
     # the last live run, which may be this one.
     watch = "start haring-pulse again first if this one has ended, since their questions reach you through it"
-    if driver in haring_question.FORKABLE and forkable:
+    if ok:
         output.line(f"{head(run, meta)} interrogate now, side by side: one interrogator "
                     f"questioning this run (haring-ask --to {os.path.basename(run)}), one "
                     f"questioning you (haring-ask --to manager); {brief}; {watch}")
     else:
-        why = (f"a {driver} subagent run cannot be questioned" if driver not in
-               haring_question.FORKABLE else "this run left no session to question")
         output.line(f"{head(run, meta)} interrogate now: one interrogator questioning you "
                     f"(haring-ask --to manager) about this run, since {why}; {brief}; {watch}")
 
