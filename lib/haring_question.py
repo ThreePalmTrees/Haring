@@ -515,14 +515,56 @@ def replay_prompt(run, question):
                         f"QUESTION 1: {question}"])
 
 
-def ask_copilot(conv, meta, text):
-    session = meta.get("respondent_session")
+def remove_copilot_session(session):
+    """Delete one Copilot session folder under the Copilot state folder. True when that
+    exact folder existed; nothing else there is touched."""
+    import haring_homes
+    if not session or os.path.basename(session) != session:
+        return False
+    path = os.path.join(haring_homes.copilot(), "session-state", session)
+    if not os.path.isdir(path):
+        return False
+    shutil.rmtree(path)
+    return True
+
+
+def copilot_command(text, model, session):
+    """The command for one Copilot respondent turn: no tools, JSON output, and the model
+    and session only when they are named."""
     cmd = ["copilot", "-p", text, "--available-tools=none", "--disable-builtin-mcps",
            "--no-custom-instructions", "--output-format", "json"]
-    if meta.get("target_model"):
-        cmd += ["--model", meta["target_model"]]
+    if model:
+        cmd += ["--model", model]
     if session:
         cmd += ["--resume", session]
+    return cmd
+
+
+def copilot_answer(p):
+    """One Copilot turn's JSON lines: its answers, its error and its session id."""
+    texts, error, session = [], None, None
+    for line in p.stdout.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        data = e.get("data") if isinstance(e.get("data"), dict) else {}
+        if e.get("type") == "session.start":
+            session = session or data.get("sessionId")
+        elif e.get("type") == "assistant.message":
+            content = content_text(data.get("content")).strip()
+            if content:
+                texts.append(content)
+        elif e.get("type") == "session.error":
+            message = data.get("message")
+            error = message if isinstance(message, str) else json.dumps(message or data)
+            error = error[:500]
+    return texts, error, session
+
+
+def ask_copilot(conv, meta, text):
+    session = meta.get("respondent_session")
+    model = meta.get("target_model")
     # A Copilot session started from inside the manager's would carry its marker.
     env = dict(os.environ)
     env.pop("COPILOT_AGENT_SESSION_ID", None)
@@ -534,26 +576,25 @@ def ask_copilot(conv, meta, text):
         except (ValueError, AttributeError):
             return True
 
-    p = run_turn(cmd, meta["workdir"], None, os.path.join(conv, "respondent.jsonl"),
+    raw = os.path.join(conv, "respondent.jsonl")
+    p = run_turn(copilot_command(text, model, session), meta["workdir"], None, raw,
                  env=env, keep=keep)
-    texts, error, new_session = [], None, None
-    for line in p.stdout.splitlines():
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        data = e.get("data") if isinstance(e.get("data"), dict) else {}
-        if e.get("type") == "session.start":
-            new_session = new_session or data.get("sessionId")
-        elif e.get("type") == "assistant.message":
-            content = content_text(data.get("content")).strip()
-            if content:
-                texts.append(content)
-        elif e.get("type") == "session.error":
-            error = json.dumps(data.get("message") or data)[:500]
-    if not session and new_session:
+    texts, error, new_session = copilot_answer(p)
+    if not texts and model and error and "is not available" in error:
+        # The run's model names one Copilot will not run. The refused turn made an empty
+        # session, so it goes with the model, and the turn runs again without either.
+        if new_session and new_session != session:
+            remove_copilot_session(new_session)
+        set_meta(conv, "target_model", "")
+        p = run_turn(copilot_command(text, "", session), meta["workdir"], None, raw,
+                     env=env, keep=keep)
+        texts, error, new_session = copilot_answer(p)
+    if texts and not session and new_session:
         set_meta(conv, "respondent_session", new_session)
     if not texts:
+        # A turn that answered nothing leaves no session for a later turn to resume.
+        if new_session and new_session != session:
+            remove_copilot_session(new_session)
         die(f"the respondent gave no answer: {error or p.stderr.strip()[:500] or p.returncode}", 1)
     return texts[-1].strip()
 
@@ -673,11 +714,7 @@ def remove_fork(conv, meta):
                            stdin=subprocess.DEVNULL, cwd=meta.get("workdir") or None)
         removed = p.returncode == 0
     elif meta.get("target_worker") in REPLAYABLE:
-        import haring_homes
-        path = os.path.join(haring_homes.copilot(), "session-state", session)
-        if os.path.basename(session) == session and os.path.isdir(path):
-            shutil.rmtree(path)
-            removed = True
+        removed = remove_copilot_session(session)
     else:
         import haring_homes
         for path in glob.glob(os.path.join(haring_homes.codex(), "sessions", "**",
