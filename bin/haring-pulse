@@ -134,6 +134,13 @@ ended by fifteen minutes of silence, with no end of its own written, gets no rep
 ended line saying it may still be working; its report is written by whichever pulse finds
 it ended for real. Each run is reported ended once.
 
+A subagent of this manager's session that the manager continues after its report is
+taken back: when its transcript grows past the run's events.jsonl and its module reads it
+as alive, the pulse prints that it was continued, follows the new turn from where the
+first one stopped, and prints one line when it is idle again, saying where its answer is.
+A Copilot turn's end is inferred, so that line says "for now". report.json is never
+rewritten, and a turn that ended before the pulse looked is only copied into the run.
+
 Adoption belongs to the manager that is running, chosen once by lib/haring_driver.py and
 the same choice haring-meta and the default driver make. Environment variables pass to
 child processes, so a Codex session started from Claude Code carries both
@@ -370,6 +377,7 @@ settled = set()
 taken = set()          # runs this pulse has taken on: seen live, or adopted
 reported_ended = set() # runs whose ending this pulse has already printed
 unfinished = set()     # subagents read as ended by silence, watched for their real end
+resumable = {}         # reported subagent runs of this manager's session -> their meta
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
@@ -411,10 +419,22 @@ def scan_runs():
             if meta.get("agent_id"):
                 known_agents.add(meta["agent_id"])
         meta, meta_path = info
-        if haring_adopt.landed(run):
+        if haring_adopt.landed(run) and not os.path.exists(os.path.join(run, CONTINUED)):
             settled.add(run)
+            if ADOPTING and subagent(meta) and meta.get("worker") == MANAGER \
+                    and hasattr(ADOPT, "grown"):
+                resumable[run] = meta
             if run in taken:
                 reported.append((run, meta, meta_path))
+            continue
+        if os.path.exists(os.path.join(run, CONTINUED)):
+            # A continued turn of a reported run: live while its worker module says so,
+            # and handed back with the reported runs when it has gone idle.
+            try:
+                going = haring_events.run_alive(run, meta)
+            except Exception:
+                going = False
+            (live if going else reported).append((run, meta, meta_path))
             continue
         # haring-agent writes the meta first and the runner adds pid= a moment later.
         # A run caught in that gap would read as ended and be settled for good, so its
@@ -468,6 +488,106 @@ def adopt_subagents():
     for run in ADOPT.adopt(project, known_agents):
         if haring_events.run_alive(run):
             taken.add(run)
+
+
+def look_continued():
+    """Take back every reported subagent run its manager has continued since.
+
+    Copilot, Claude Code and Codex let a manager give a finished subagent another turn,
+    and SKILL.md asks for that over a fresh worker. A reported run is otherwise settled,
+    so the turn would run with no steps, no quiet line and no stuck warning. The test is
+    the adopter's grown(): the subagent's transcript holds more than the run's
+    events.jsonl. A run that has grown and is alive is reopened: a `continued` marker
+    records the bytes the run already held, which is where its reader starts, so the
+    first turn is not printed again, and the run is followed like a live one until it is
+    idle again. One that has grown but is not alive finished its turn before anyone
+    watched, and only has its events.jsonl made whole. report.json is never touched: it
+    stays the first turn's answer, which every haring command reads.
+
+    Returns the runs reopened on this look, as scan_runs hands runs back: they are live
+    from the next scan, and until then they keep the pulse from ending.
+    """
+    reopened = []
+    for run, meta in list(resumable.items()):
+        try:
+            if not ADOPT.grown(run, meta):
+                continue
+            going = haring_events.run_alive(run, meta)
+        except Exception:
+            resumable.pop(run, None)
+            continue
+        if not going:
+            ADOPT.finish(run, meta)
+            continue
+        try:
+            held = os.path.getsize(os.path.join(run, "events.jsonl"))
+        except OSError:
+            held = 0
+        try:
+            with open(os.path.join(run, CONTINUED), "w") as f:
+                f.write(f"from={held}\nat={int(time.time())}\n")
+        except OSError:
+            resumable.pop(run, None)
+            continue
+        ADOPT.reopen(run, meta)
+        resumable.pop(run, None)
+        settled.discard(run)
+        known_runs.pop(run, None)
+        reported_ended.discard(run)
+        try:
+            os.remove(os.path.join(run, POLL_ENDED))
+        except OSError:
+            pass
+        taken.add(run)
+        output.line(f"{head(run, meta)} continued: following its new turn; "
+                    f"haring-report keeps the first turn's answer")
+        reopened.append((run, meta, os.path.join(run, "meta")))
+    return reopened
+
+
+def end_continued(run, meta, meta_path):
+    """Say that a continued turn has gone idle, and settle the run again.
+
+    Its new steps are printed first, then one line: idle, with where its answer is, since
+    the report keeps the first turn's; or silent for fifteen minutes with no end of its
+    own. The marker goes, so the next scan settles the run and a later turn is caught
+    again. A Copilot turn's end is inferred, so its line says "for now".
+    """
+    feed = take_feed(run, meta)
+    feed.drain()
+    output.rows(*stream_rows(run, meta, feed.take()))
+    surface_asks([(run, meta, meta_path)])
+    if ADOPTING and meta.get("worker") == MANAGER:
+        ADOPT.finish(run, meta)
+    else:
+        haring_adopt.whole_events(run, meta)
+    done = getattr(haring_events.worker_events(run), "completed", None)
+    worker = meta.get("worker")
+    agent = str(meta.get("agent_id") or "").strip("'")
+    if done and done(run, meta):
+        where = {"copilot-cli": f"read_agent {agent}",
+                 "claude": "the message it sent you"}.get(
+                     worker, "what your agent tool returned")
+        state = ("idle for now after its continued turn (Copilot writes no end for one; "
+                 "its last message asked for no tool)" if worker == "copilot-cli"
+                 else "idle again after its continued turn")
+        output.line(f"{head(run, meta)} {state}; its answer is in {where}, not "
+                    f"haring-report, which keeps the first turn's")
+    else:
+        output.line(f"{head(run, meta)} continued turn silent for 15 minutes with no end "
+                    f"of its own; it may still be working and no tool stops it; tell the "
+                    f"client")
+    try:
+        os.remove(os.path.join(run, CONTINUED))
+    except OSError:
+        pass
+    reported_ended.add(run)
+    if once:
+        try:
+            with open(os.path.join(run, POLL_ENDED), "w") as f:
+                f.write(f"at={int(time.time())}\n")
+        except OSError:
+            pass
 
 
 def finish_subagents(ended):
@@ -553,11 +673,13 @@ feeds = {}
 POLL_POS = "pulse.pos"      # <run>/pulse.pos, the poll's printed position
 POLL_ENDED = "pulse.ended"  # <run>/pulse.ended, the poll's printed ending
 UNFINISHED = "unfinished"   # <run>/unfinished, a subagent read as ended with no end of its own
+CONTINUED = "continued"     # <run>/continued, a reported subagent given another turn
 POLL_ASKS = "ask.pos"       # <run>/ask.pos, the poll's ask.jsonl position
 
 
 def new_reader(run):
-    """A reader for one run, starting at its saved poll position under --once."""
+    """A reader for one run, starting at its saved poll position under --once, and
+    never before the bytes it held when its manager continued it."""
     reader = haring_events.RunReader()
     if once:
         try:
@@ -567,6 +689,11 @@ def new_reader(run):
             saved = 0
         if saved > 0:
             reader.pos = saved
+    # A continued turn starts where the run stood when it was continued, so the turn the
+    # report already covers is not printed again.
+    held = marker_value(os.path.join(run, CONTINUED)).get("from", "")
+    if held.isdigit():
+        reader.pos = max(reader.pos, int(held))
     return reader
 
 
@@ -616,7 +743,8 @@ def seed_polls():
         return
     for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "meta")):
         run = os.path.dirname(meta_path)
-        if os.path.exists(os.path.join(run, POLL_POS)):
+        if os.path.exists(os.path.join(run, POLL_POS)) or \
+                os.path.exists(os.path.join(run, CONTINUED)):
             taken.add(run)
         if os.path.exists(os.path.join(run, POLL_ENDED)):
             taken.add(run)
@@ -812,6 +940,10 @@ def report_ended(runs):
     """
     said = False
     for run, meta, meta_path in runs:
+        if os.path.exists(os.path.join(run, CONTINUED)):
+            end_continued(run, meta, meta_path)
+            said = True
+            continue
         if run in unfinished and run in reported_ended and haring_adopt.landed(run):
             unfinished.discard(run)
             output.line(f"{head(run, meta)} finished after all, reported: haring-report "
@@ -1055,6 +1187,11 @@ try:
         live, ended, reported_runs = scan_runs()
         adopt_subagents()
         finish_subagents(ended)
+        reopened = look_continued()
+        if reopened:
+            ever_live = True
+            if once:
+                reported = True
         if report_ended(ended + reported_runs):
             ever_live = True
             if once:
@@ -1098,9 +1235,9 @@ try:
             if surface_questions():
                 reported = True
         if once and reported:
-            end_poll(runs)
+            end_poll(runs + reopened)
         if ever_live:
-            if not runs:
+            if not runs and not reopened:
                 sys.exit(0)
         elif time.time() - start >= FIRST_LIVE_DEADLINE:
             sys.exit(0)
@@ -1130,7 +1267,8 @@ try:
             live, ended, reported_runs = scan_runs()
             adopt_subagents()
             finish_subagents(ended)
-            printed = report_ended(ended + reported_runs)
+            reopened = look_continued()
+            printed = report_ended(ended + reported_runs) or bool(reopened)
             if once and printed:
                 reported = True
             now_live = live_runs(live)
@@ -1147,8 +1285,8 @@ try:
                 reported = True
             output.flush()
             if once and reported:
-                end_poll(now_live)
-            if not now_live:
+                end_poll(now_live + reopened)
+            if not now_live and not reopened:
                 sys.exit(0)
 finally:
     output.flush()

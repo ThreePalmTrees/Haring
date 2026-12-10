@@ -102,10 +102,10 @@ for every launch in it.
 5. Steering is `write_agent` with the agent id and the message. The rules for a steering
    message still hold.
 6. No Copilot tool stops a running subagent. Let it finish. `haring-kill` and
-   `haring-say` exit 1 for this worker, naming the agent id. A subagent cannot be resumed
-   after it ends (`resumable: false`), so continuing after the report is a new subagent
-   with the context it needs in its prompt. While it is still running, `write_agent` is
-   the continuation.
+   `haring-say` exit 1 for this worker, naming the agent id. `write_agent` continues a
+   subagent, while it runs or after its report. After the report, start
+   `haring-pulse --once` as for a new run: it follows the new turn and says when it is
+   idle for now. Its answer is in `read_agent`; `report.json` keeps the first turn's.
 7. When it ends, Copilot's agent-completed notification wakes you, the pulse writes
    `report.json`, and `haring-report <run>` reads it. `read_agent` shows the same final
    message.

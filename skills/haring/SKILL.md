@@ -404,6 +404,8 @@ true as well: a continued worker read 180 fresh input tokens where a new one rea
 
 Start fresh when the subject has genuinely changed, when the worker has gone wrong and
 you want it to forget, or when its context has grown so large that it is losing detail.
+A subagent continued after its report is followed by the pulse like a new run, so start
+one first if none is running; its report keeps the first answer.
 
 ### Do the thinking before you hand the work out
 

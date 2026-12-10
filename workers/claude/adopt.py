@@ -131,3 +131,13 @@ def adopt(project, known):
 def finish(run, meta):
     """Replace the run's link to its transcript with a copy of it."""
     return haring_adopt.copy_transcript(run, meta)
+
+
+def grown(run, meta):
+    """Whether a reported run's transcript has more in it than its copy: a continued turn."""
+    return haring_adopt.copy_grown(run, meta)
+
+
+def reopen(run, meta):
+    """Link the run to its transcript again, so a continued turn is read as it is written."""
+    return haring_adopt.relink(run, meta)

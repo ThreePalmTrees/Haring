@@ -48,6 +48,8 @@ class Log:
         self.prompts = {}   # agent id -> its first user.message event
         self.pending = {}   # agent id -> complete log lines not yet in the agent's run
         self.written = {}   # run -> log lines its events.jsonl is known to hold
+        self.count = {}     # agent id -> how many log lines it has
+        self.held = {}      # run -> lines a reported, unmirrored events.jsonl holds
 
     def look(self):
         """Keep the complete lines added since the last look."""
@@ -64,6 +66,8 @@ class Log:
                     self.prompts.clear()
                     self.pending.clear()
                     self.written.clear()
+                    self.count.clear()
+                    self.held.clear()
                 f.seek(self.pos)
                 data = f.read()
         except OSError:
@@ -91,6 +95,7 @@ class Log:
         elif event.get("type") == "user.message" and agent_id not in self.prompts:
             self.prompts[agent_id] = event
         self.pending.setdefault(agent_id, []).append(line)
+        self.count[agent_id] = self.count.get(agent_id, 0) + 1
 
 
 log = Log(LOG)
@@ -139,14 +144,16 @@ def before_scan(project, settled):
     """Read the log's new lines and mirror every live Copilot run.
 
     The mirror runs before the scan decides what is alive, and skips a run this pulse has
-    already settled and one whose report has landed.
+    already settled and one whose report has landed, unless the manager has continued it:
+    a reported run holding a `continued` marker is mirrored like a live one.
     """
     if not SESSION:
         return
     log.look()
     for meta_path in sorted(glob.glob(os.path.join(project, ".haring", "runs", "*", "meta"))):
         run = os.path.dirname(meta_path)
-        if run in settled or haring_adopt.landed(run):
+        if run in settled or (haring_adopt.landed(run)
+                              and not os.path.exists(os.path.join(run, "continued"))):
             continue
         try:
             with open(meta_path) as f:
@@ -217,3 +224,25 @@ def finish(run, meta):
     log.look()   # a line added since the pass's look still belongs in the run
     mirror_run(run, meta)
     return os.path.isfile(os.path.join(run, "events.jsonl"))
+
+
+def grown(run, meta):
+    """Whether this session's log has more lines for a reported run's agent than its
+    events.jsonl holds: the manager has continued the subagent since. Only a run of this
+    session's log can be continued from here; its line count is read once and kept."""
+    agent_id = str(meta.get("agent_id") or "").strip().strip("'")
+    transcript = str(meta.get("transcript") or "").strip().strip("'")
+    if not SESSION or not agent_id or transcript != LOG:
+        return False
+    held = log.written.get(run)
+    if held is None:
+        held = log.held.get(run)
+        if held is None:
+            held = log.held[run] = agent_line_count(os.path.join(run, "events.jsonl"))
+    return log.count.get(agent_id, 0) > held
+
+
+def reopen(run, meta):
+    """Nothing to relink: the run owns its events.jsonl, and the mirror appends to it."""
+    log.held.pop(run, None)
+    return True

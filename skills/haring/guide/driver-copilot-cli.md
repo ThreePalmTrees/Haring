@@ -3,9 +3,9 @@
 The task can change shape. A worker that checked a claim can be continued with one that
 changes code, and it keeps what it found, including the parts it did not think to report.
 Do that when the work follows directly from what it just looked at. A copilot-cli subagent
-cannot be continued after it ends (`resumable: false`); the next task is a new subagent
-whose prompt carries what the old one found. While it is still running, `write_agent` is
-the continuation.
+is continued with `write_agent`, while it runs or after its report. After the report, start
+`haring-pulse --once` as for a new run: it follows the new turn and says when it is idle
+for now. Its answer is in `read_agent`; `report.json` keeps the first turn's.
 
 **A long command shows nothing new until it ends.** Copilot writes a tool call when it
 starts and its result when it finishes, and OpenCode writes each part of a worker's turn

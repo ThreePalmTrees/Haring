@@ -213,48 +213,31 @@ def summary(events):
             "steps": steps, "tokens": tokens, "cost": 0.0, "first": first, "last": last}
 
 
-def completed(run, meta):
-    """Whether the log carries this subagent's own end: a subagent.completed or
-    subagent.failed line for its agent id. A run that alive() reads as ended without one
-    ended by silence, and may still be working."""
-    meta = meta or {}
-    transcript = str(meta.get("transcript") or "").strip().strip("'")
-    agent_id = str(meta.get("agent_id") or "").strip().strip("'")
-    try:
-        with open(transcript, errors="ignore") as f:
-            for line in f:
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    continue
-                if (isinstance(event, dict) and event.get("agentId") == agent_id
-                        and event.get("type") in ("subagent.completed", "subagent.failed")):
-                    return True
-    except OSError:
-        return False
-    return False
+END_TYPES = ("subagent.completed", "subagent.failed")
 
 
-def alive(run, meta):
-    """Whether the subagent is still working, answered from the manager's session log.
+def agent_state(run, meta):
+    """What the manager's log says about one subagent: (ended, last), or None when the
+    meta names no log or agent, or the log cannot be read.
 
-    A run whose meta names no transcript or no agent id has no evidence that the
-    subagent is going, so it reads as ended. A log that has not been written for
-    STALE_AFTER is ended too, because a session that dies mid-subagent writes no
-    subagent.completed or subagent.failed, and so is a subagent whose own newest
-    timestamped line is STALE_AFTER old while the manager goes on writing the log. A
-    completed or failed line for this agent id is the end, whoever started reading it.
+    ended is True when the agent's own end is the last word: a subagent.completed or
+    subagent.failed line with nothing after it, or, after one, a continued turn that has
+    gone idle. A continued turn — the manager's write_agent to a finished subagent —
+    writes no second end line. Copilot writes an assistant.turn_start and turn_end around
+    every model call, so a turn_end alone is no end; the turn is read as idle when the
+    agent's last line is a turn_end and its last assistant.message asked for no tool,
+    which is when Copilot's own read_agent returned in the one measured continuation. That
+    is an inference, and a later line makes the run live again. last is the newest
+    timestamp of the agent's lines.
     """
     meta = meta or {}
     transcript = str(meta.get("transcript") or "").strip().strip("'")
     agent_id = str(meta.get("agent_id") or "").strip().strip("'")
     if not transcript or not agent_id:
-        return False
-    try:
-        if time.time() - os.path.getmtime(transcript) >= STALE_AFTER:
-            return False
-    except OSError:
-        return False
+        return None
+    ended = after_end = False
+    last_type = None
+    asked_tools = True
     last = None
     try:
         with open(transcript, errors="ignore") as f:
@@ -265,11 +248,53 @@ def alive(run, meta):
                     continue
                 if not isinstance(event, dict) or event.get("agentId") != agent_id:
                     continue
-                if event.get("type") in ("subagent.completed", "subagent.failed"):
-                    return False
+                kind = event.get("type")
+                if kind in END_TYPES:
+                    ended, after_end = True, False
+                elif ended or after_end:
+                    ended, after_end = False, True
+                last_type = kind
+                if kind == "assistant.message":
+                    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+                    asked_tools = bool(data.get("toolRequests"))
                 when = moment(event.get("timestamp"))
                 if when and (last is None or when > last):
                     last = when
     except OSError:
+        return None
+    if after_end and last_type == "assistant.turn_end" and not asked_tools:
+        ended = True
+    return ended, last
+
+
+def completed(run, meta):
+    """Whether the log carries this subagent's own end: a subagent.completed or
+    subagent.failed line for its agent id, or a continued turn after one that has gone
+    idle (see agent_state). A run that alive() reads as ended without one ended by
+    silence, and may still be working."""
+    state = agent_state(run, meta)
+    return bool(state and state[0])
+
+
+def alive(run, meta):
+    """Whether the subagent is still working, answered from the manager's session log.
+
+    A run whose meta names no transcript or no agent id has no evidence that the
+    subagent is going, so it reads as ended. A log that has not been written for
+    STALE_AFTER is ended too, because a session that dies mid-subagent writes no
+    subagent.completed or subagent.failed, and so is a subagent whose own newest
+    timestamped line is STALE_AFTER old while the manager goes on writing the log. Its
+    own end, as agent_state reads it, is the end, whoever started reading it.
+    """
+    meta = meta or {}
+    transcript = str(meta.get("transcript") or "").strip().strip("'")
+    try:
+        if time.time() - os.path.getmtime(transcript) >= STALE_AFTER:
+            return False
+    except OSError:
         return False
+    state = agent_state(run, meta)
+    if state is None or state[0]:
+        return False
+    last = state[1]
     return last is None or time.time() - last.timestamp() < STALE_AFTER

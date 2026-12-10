@@ -1,0 +1,260 @@
+#!/bin/sh
+# checks/subagent-continued — prove the pulse follows a subagent the manager continues
+# after its report: the new turn's steps reach the manager, the first turn is not printed
+# again, its end is said once, and report.json keeps the first turn's answer.
+#
+#     checks/subagent-continued
+#
+# Five cases, one line each — ok, or FAIL and why:
+#   1. copilot-idle: workers/copilot-cli/events.py reads a subagent as ended at its
+#      subagent.completed line, live again once lines follow it, still live at a turn_end
+#      whose message asked for a tool, and ended again at a turn_end whose message asked
+#      for none.
+#   2. copilot-polls: three haring-pulse --once polls in a Copilot session, against a
+#      reported subagent worker whose log then gets a continued turn. The first says the
+#      run was continued and that the poll ends with it live; the second prints the new
+#      tool call and not the first turn's answer; the third, after the turn goes idle,
+#      prints its last words and the "idle for now" line with read_agent.
+#   3. claude-follow: one continuous haring-pulse in a Claude Code session, against a
+#      reported subagent whose sidecar loses "finished" and whose transcript grows: it
+#      says the run was continued, prints the new answer and not the first, says "idle
+#      again" when "finished" returns, and exits; events.jsonl is a copy of the whole
+#      transcript again, not a link.
+#   4. old-turn: in the same pulse, a second reported subagent whose transcript grew
+#      before the pulse began, and has finished, gets its events.jsonl made whole and no
+#      line at all.
+#   5. report-kept: no report.json in either session changed.
+# It takes about thirty seconds, exits 0 only when all pass, 1 otherwise, and 2 when
+# called wrongly. Nothing outside a temporary folder is read or written.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/subagent-continued" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+pulse=$root/bin/haring-pulse
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-subagent-continued.XXXXXX") || exit 2
+pids=
+failed=0
+
+cleanup() {
+  for pid in $pids; do kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; done
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# The fixtures: every line is written by this one helper, stamped now.
+cat > "$scratch/fx.py" <<'PY'
+import datetime, json, os, sys
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+def copilot(log, agent, kind, text="", tools=False, n=[0]):
+    n[0] += 1
+    data = {}
+    if kind == "assistant.message":
+        data = {"messageId": f"m{os.getpid()}-{n[0]}", "content": text,
+                "toolRequests": [{"name": "bash"}] if tools else []}
+    elif kind == "tool.execution_start":
+        data = {"toolCallId": f"t{os.getpid()}-{n[0]}", "toolName": "bash",
+                "arguments": {"command": text}}
+    elif kind == "user.message":
+        data = {"content": text}
+    with open(log, "a") as f:
+        f.write(json.dumps({"type": kind, "agentId": agent, "timestamp": now(),
+                            "data": data}) + "\n")
+
+def claude(path, role, text):
+    line = {"type": role, "timestamp": now(), "uuid": f"u{os.getpid()}-{text}",
+            "cwd": "/tmp"}
+    if role == "user":
+        line["message"] = {"role": "user", "content": text}
+    else:
+        line["message"] = {"model": "check-model",
+                           "content": [{"type": "text", "text": text}]}
+    with open(path, "a") as f:
+        f.write(json.dumps(line) + "\n")
+
+def sidecar(path, finished):
+    state = {"agentType": "haring-worker"}
+    if finished:
+        state["finished"] = True
+    with open(path, "w") as f:
+        json.dump(state, f)
+
+what = sys.argv[1]
+if what == "copilot":
+    copilot(sys.argv[2], sys.argv[3], sys.argv[4], *(sys.argv[5:6]),
+            tools=sys.argv[6:7] == ["tools"])
+elif what == "claude":
+    claude(*sys.argv[2:5])
+elif what == "sidecar":
+    sidecar(sys.argv[2], sys.argv[3] == "finished")
+PY
+fx() { python3 "$scratch/fx.py" "$@"; }
+
+quiet_env() {
+  env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
+      HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
+      HARING_COPILOT_STATE="$scratch/copilot-state" \
+      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= "$@"
+}
+
+# reported_run DIR META_LINES EVENTS_SOURCE — a run whose report has landed.
+reported_run() {
+  mkdir -p "$1" && printf '%b' "$2" > "$1/meta" && cp "$3" "$1/events.jsonl" &&
+    printf '%s\n' '{"structured_output": {"summary": "FIRST"}}' > "$1/report.json"
+}
+
+# wait_for FILE TEXT SECONDS — true once FILE holds TEXT, false after SECONDS.
+wait_for() {
+  n=0
+  while ! grep -q "$2" "$1" 2>/dev/null && [ "$n" -lt "$3" ]; do sleep 1; n=$((n + 1)); done
+  grep -q "$2" "$1" 2>/dev/null
+}
+
+# Case 1, straight from the module.
+python3 - "$root" "$scratch" <<'PY' || failed=1
+import importlib.util, os, subprocess, sys
+root, scratch = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("copilot_events",
+                                              os.path.join(root, "workers", "copilot-cli", "events.py"))
+events = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(events)
+log = os.path.join(scratch, "idle.jsonl")
+meta = {"transcript": log, "agent_id": "a"}
+fx = lambda *a: subprocess.run([sys.executable, os.path.join(scratch, "fx.py"), "copilot", log, "a", *a], check=True)
+steps = [(("subagent.started",), False), (("assistant.message", "FIRST"), True),
+         (("assistant.turn_end",), True), (("subagent.completed",), False),
+         (("user.message", "again"), True), (("assistant.turn_start",), True),
+         (("assistant.message", "", "tools"), True), (("assistant.turn_end",), True),
+         (("assistant.message", "SECOND"), True), (("assistant.turn_end",), False)]
+wrong = []
+for i, (args, want) in enumerate(steps):
+    fx(*args)
+    if i >= 2 and events.alive("", meta) != want:
+        wrong.append(f"after {args[0]} (line {i + 1}) alive is {not want}")
+if wrong:
+    print("FAIL copilot-idle: " + "; ".join(wrong))
+    sys.exit(1)
+print("ok copilot-idle: ended at completed, live in a continued turn, ended at an idle turn_end")
+PY
+
+# Case 2: a Copilot session with a reported worker.
+cp_project=$scratch/copilot-project
+cp_log=$scratch/copilot-state/cp-session/events.jsonl
+cp_run=$cp_project/.haring/runs/2026-01-01-000000-worker-check-copilot
+mkdir -p "$cp_project" "$(dirname "$cp_log")" && git -C "$cp_project" init -q 2>/dev/null || exit 2
+for step in "subagent.started" "user.message task" "assistant.message FIRST" \
+            "assistant.turn_end" "subagent.completed"; do
+  # shellcheck disable=SC2086
+  fx copilot "$cp_log" check-copilot $step
+done
+reported_run "$cp_run" "kind=worker\nworker=copilot-cli\nagent_id=check-copilot\ntranscript=$cp_log\nstarted=$(date +%s)\n" "$cp_log" || exit 2
+cp "$cp_run/report.json" "$scratch/cp-report.before"
+
+poll() {  # poll OUT — one --once poll in the Copilot session, waited for up to 60 s
+  quiet_env env COPILOT_AGENT_SESSION_ID=cp-session "$pulse" "$cp_project" --once \
+    --first 60 --every 60 > "$1" 2>/dev/null &
+  poll_pid=$!
+  pids="$pids $poll_pid"
+}
+
+poll "$scratch/poll1.out"
+sleep 2
+fx copilot "$cp_log" check-copilot user.message "go on"
+fx copilot "$cp_log" check-copilot assistant.turn_start
+fx copilot "$cp_log" check-copilot assistant.message "" tools
+fx copilot "$cp_log" check-copilot tool.execution_start "echo continued-step"
+fx copilot "$cp_log" check-copilot assistant.turn_end
+n=0; while kill -0 "$poll_pid" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+if grep -q "continued: following" "$scratch/poll1.out" &&
+   grep -q "poll ends with 1 still live (worker-check-copilot)" "$scratch/poll1.out"; then
+  poll "$scratch/poll2.out"
+  n=0; while kill -0 "$poll_pid" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+  fx copilot "$cp_log" check-copilot assistant.turn_start
+  fx copilot "$cp_log" check-copilot assistant.message SECOND
+  fx copilot "$cp_log" check-copilot assistant.turn_end
+  poll "$scratch/poll3.out"
+  n=0; while kill -0 "$poll_pid" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+  if ! grep -q "continued-step" "$scratch/poll2.out" || grep -q "FIRST" "$scratch/poll2.out"; then
+    echo "FAIL copilot-polls: the second poll printed: $(cat "$scratch/poll2.out")"
+    failed=1
+  elif ! grep -q "SECOND" "$scratch/poll3.out" ||
+       ! grep -q "idle for now.*read_agent check-copilot" "$scratch/poll3.out" ||
+       grep -q "FIRST" "$scratch/poll3.out" || [ -e "$cp_run/continued" ]; then
+    echo "FAIL copilot-polls: the third poll printed: $(cat "$scratch/poll3.out")"
+    failed=1
+  else
+    echo "ok copilot-polls: continued, then the new step, then idle for now; the first turn not again"
+  fi
+else
+  echo "FAIL copilot-polls: the first poll printed: $(cat "$scratch/poll1.out")"
+  failed=1
+fi
+
+# Cases 3 and 4: a Claude Code session with two reported subagents.
+cl_project=$scratch/claude-project
+agents=$scratch/claude-projects/p/cl-session/subagents
+mkdir -p "$cl_project" "$agents" && git -C "$cl_project" init -q 2>/dev/null || exit 2
+for a in follow old; do
+  fx claude "$agents/agent-$a.jsonl" user task
+  fx claude "$agents/agent-$a.jsonl" assistant FIRST
+  fx sidecar "$agents/agent-$a.meta.json" finished
+  reported_run "$cl_project/.haring/runs/2026-01-01-00000$([ $a = follow ] && echo 0 || echo 1)-worker-$a" \
+    "kind=worker\nworker=claude\nagent_id=$a\ntranscript=$agents/agent-$a.jsonl\nstarted=$(date +%s)\n" \
+    "$agents/agent-$a.jsonl" || exit 2
+done
+follow=$cl_project/.haring/runs/2026-01-01-000000-worker-follow
+old=$cl_project/.haring/runs/2026-01-01-000001-worker-old
+cp "$follow/report.json" "$scratch/follow-report.before"
+cp "$old/report.json" "$scratch/old-report.before"
+# The old one was continued and finished before the pulse began.
+fx claude "$agents/agent-old.jsonl" user "go on"
+fx claude "$agents/agent-old.jsonl" assistant OLDTURN
+
+quiet_env env CLAUDE_CODE_SESSION_ID=cl-session "$pulse" "$cl_project" \
+  > "$scratch/claude.out" 2>/dev/null &
+cl_pid=$!
+pids="$pids $cl_pid"
+sleep 3
+fx sidecar "$agents/agent-follow.meta.json" going
+fx claude "$agents/agent-follow.jsonl" user "go on"
+fx claude "$agents/agent-follow.jsonl" assistant SECOND
+if wait_for "$scratch/claude.out" "continued: following" 15; then
+  fx sidecar "$agents/agent-follow.meta.json" finished
+  n=0; while kill -0 "$cl_pid" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+fi
+if kill -0 "$cl_pid" 2>/dev/null; then
+  echo "FAIL claude-follow: the pulse was still going; it printed: $(cat "$scratch/claude.out")"
+  failed=1
+elif ! grep -q "worker-follow.*continued: following" "$scratch/claude.out" ||
+     ! grep -q "SECOND" "$scratch/claude.out" || grep -q "FIRST" "$scratch/claude.out" ||
+     ! grep -q "worker-follow.*idle again" "$scratch/claude.out" ||
+     [ -L "$follow/events.jsonl" ] || ! cmp -s "$follow/events.jsonl" "$agents/agent-follow.jsonl"; then
+  echo "FAIL claude-follow: the pulse printed: $(cat "$scratch/claude.out")"
+  failed=1
+else
+  echo "ok claude-follow: continued, the new answer and not the first, idle again; the copy is whole"
+fi
+if grep -q "worker-old" "$scratch/claude.out" || ! cmp -s "$old/events.jsonl" "$agents/agent-old.jsonl"; then
+  echo "FAIL old-turn: a line was printed or the copy is not whole: $(grep worker-old "$scratch/claude.out")"
+  failed=1
+else
+  echo "ok old-turn: a turn that ended before the pulse is copied in silence"
+fi
+
+# Case 5.
+if cmp -s "$cp_run/report.json" "$scratch/cp-report.before" &&
+   cmp -s "$follow/report.json" "$scratch/follow-report.before" &&
+   cmp -s "$old/report.json" "$scratch/old-report.before"; then
+  echo "ok report-kept: every report.json is the first turn's"
+else
+  echo "FAIL report-kept: a report.json changed"
+  failed=1
+fi
+exit $failed

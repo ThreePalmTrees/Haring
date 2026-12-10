@@ -98,6 +98,36 @@ def copy_transcript(run, meta):
     return True
 
 
+def copy_grown(run, meta):
+    """Whether a reported run's transcript holds more than the copy its report was made
+    from: the manager has continued the subagent since. The copy is a byte prefix of the
+    transcript, which only grows, so comparing sizes is the whole test."""
+    transcript = str(meta.get("transcript") or "").strip().strip("'")
+    events = os.path.join(run, "events.jsonl")
+    if not transcript or os.path.islink(events):
+        return False
+    try:
+        return os.path.getsize(transcript) > os.path.getsize(events)
+    except OSError:
+        return False
+
+
+def relink(run, meta):
+    """Point a reported run's events.jsonl at its transcript again, so the pulse reads a
+    continued turn as it is written. True when the link was made."""
+    transcript = str(meta.get("transcript") or "").strip().strip("'")
+    events = os.path.join(run, "events.jsonl")
+    if not transcript or not os.path.isfile(transcript):
+        return False
+    try:
+        if os.path.islink(events) or os.path.exists(events):
+            os.remove(events)
+        os.symlink(transcript, events)
+    except OSError:
+        return False
+    return True
+
+
 def whole_events(run, meta):
     """Make a run's events.jsonl whole when its manager's module is not the loaded one.
 
