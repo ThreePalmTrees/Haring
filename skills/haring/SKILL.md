@@ -375,20 +375,16 @@ more than you expect, and the next question is better for having had it. Several
 spends more to learn less, and you cannot read three reports as carefully as you read one.
 
 Sequential is right about ninety-five times in a hundred. Start with one small request,
-let the answer change what you ask next, and keep going. One worker runs in a project at
-a time: `haring-agent` refuses a second while one is live, naming the run that is going
-and the `haring-kill` line that stops it. The two interrogators after a worker run are
-the exception: interrogators do not hold each other back.
+let the answer change what you ask next, and keep going. `haring-agent` allows two runs
+at once in a project and refuses a third, naming the runs that are going and the
+`haring-kill` line that stops each. Interrogators do not hold each other back.
 
 Two is the ceiling, not a habit. Before a second launch, ask one question: if this worker came
 back and contradicted something you assumed, would you have to change the other worker's task?
 If the answer is yes, they were never independent, whatever they look like, and they go one
 after the other. The reason is that the cost of a correction grows with how many workers are in
 flight: one contradicting report forces steering to the others, and their replies force more
-steering. Set `HARING_ALLOW_PARALLEL` for the second launch only; the lift is taken off the
-worker's own environment, so it carries no lift of its own, and `haring-agent` refuses a third
-even with the lift set — the plan allows two requests in flight, and a third is a rate-limit
-failure in every worker already going.
+steering.
 
 The ceiling is the setting `MAX_PARALLEL_WORKERS` in `bin/haring-agent`, and it is 2.
 Measured: two question tasks run together finished in 25 seconds where one alone took 22.
@@ -609,11 +605,9 @@ outlives whatever started it: if your attention is cut short, or you stop the pu
 you go and do something else, the worker keeps working and its report still lands. Start
 the pulse again and read the run with `haring-report <run-folder>`; nothing is lost.
 
-One worker runs in a project at a time. A second `haring-agent` in the same project is
-refused before anything is created, and names the run still going and the `haring-kill`
-line that stops it. That is the rule above made to answer back. `HARING_ALLOW_PARALLEL`
-lifts it for one launch, and only up to two: the plan's concurrency ceiling, which holds
-even under the lift.
+At most two runs go at once in a project. A third `haring-agent` in the same project is
+refused before anything is created, and names the runs still going and the `haring-kill`
+line that stops each. That is the rule above made to answer back.
 
 Recorded evidence from an earlier watcher: `haring-wait 2026-09-09-032301-implement-10209`
 was typed with the whole run folder where the bare run name would have done; the client

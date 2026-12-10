@@ -50,10 +50,9 @@ default_driver() {  # default_driver <kind>
 }
 WORKER_DEFAULT=$(default_driver worker)
 
-# The most workers that may run at once in one project, and only when HARING_ALLOW_PARALLEL
-# is set. The number is the plan's concurrency limit — the most requests the model provider
-# allows in flight at the tier being paid for — and not a guess about the machine: one over
-# it is a rate-limit failure in every worker already going. Raising it is one edit here.
+# The most haring-agent runs that may be live at once in one project. It is a choice, not
+# a measured provider limit: more in flight means more steering when one report changes
+# what the others were told. Raising it is one edit here.
 MAX_PARALLEL_WORKERS=2
 
 # The most workers one worker may start. It is 0, and 0 means a worker starts none: the
@@ -347,9 +346,8 @@ effort_arg=""
 # own pid into <project>/.haring/pulse and touches it every second while it lives, so the
 # test is whether that file is fresh. A file left by a pulse killed hard goes stale within
 # HEARTBEAT_LIMIT seconds and is not a pulse, and the refusal says so rather than taking
-# the file as the guarantee. --no-pulse lifts the check for one launch, as
-# HARING_ALLOW_PARALLEL does; it is consumed here and never reaches the worker or its
-# environment.
+# the file as the guarantee. --no-pulse lifts the check for one launch; it is consumed
+# here and never reaches the worker or its environment.
 if [ -z "$no_pulse" ]; then
   pulse_file="$project/.haring/pulse"
   why=""
@@ -366,19 +364,15 @@ if [ -z "$no_pulse" ]; then
   fi
 fi
 
-# One worker at a time in a project. The manager's own rules say this and broke it anyway,
-# so the limit lives here, next to the nesting guard above, where a rule becomes something
-# that answers back. Live is decided exactly as haring-pulse decides it: a run whose alive
+# At most MAX_PARALLEL_WORKERS runs at once in a project. Managers broke the written limit,
+# so it lives here, next to the nesting guard above, where a rule becomes something that
+# answers back. Live is decided exactly as haring-pulse decides it: a run whose alive
 # file is fresh and whose report.json is still empty. The pid in meta is information about
 # the process and is not a test, because a signal to a process another shell call started
 # is refused under a manager's sandbox; a run that never wrote an alive file reads as not
 # alive. Sitting here the test reads only runs already on disk, and refuses before the
 # .haring/.gitignore below or the run folder below that is written, so a refused start
 # leaves nothing behind.
-#
-# HARING_ALLOW_PARALLEL lifts it for one launch, as HARING_ALLOW_NESTING does, up to
-# MAX_PARALLEL_WORKERS: the plan's concurrency limit, which holds even under the lift. It
-# is unset rather than passed on, so a worker started under it carries no lift of its own.
 live=""
 live_count=0
 for meta in "$project"/.haring/runs/*/meta; do
@@ -398,28 +392,15 @@ for meta in "$project"/.haring/runs/*/meta; do
   live="$live
 $run_dir"
 done
-if [ -n "$live" ] && [ -z "$HARING_ALLOW_PARALLEL" ]; then
-  echo "haring-agent: refused — another worker is already going in this project, and" >&2
-  echo "  only one runs at a time." >&2
-  printf '%s\n' "$live" | sed '/^$/d' | while IFS= read -r other; do
-    echo "  $other" >&2
-    echo "    stop it with: haring-kill $other" >&2
-  done
-  echo "  When two at once is genuinely right, start this one with" >&2
-  echo "  HARING_ALLOW_PARALLEL set, as the nesting lift is set." >&2
-  exit 2
-fi
 if [ "$live_count" -ge "$MAX_PARALLEL_WORKERS" ]; then
-  echo "haring-agent: refused — HARING_ALLOW_PARALLEL is set, and the ceiling still" >&2
-  echo "  holds: $MAX_PARALLEL_WORKERS workers at once is what the plan allows, and" >&2
-  echo "  $live_count are already going in this project." >&2
+  echo "haring-agent: refused — $live_count workers are already going in this project, and" >&2
+  echo "  at most $MAX_PARALLEL_WORKERS run at once (MAX_PARALLEL_WORKERS in bin/haring-agent)." >&2
   printf '%s\n' "$live" | sed '/^$/d' | while IFS= read -r other; do
     echo "  $other" >&2
     echo "    stop it with: haring-kill $other" >&2
   done
   exit 2
 fi
-unset HARING_ALLOW_PARALLEL
 
 # Run records are haring's, not the project's, so the folder ignores itself. The file
 # lives inside .haring/, so the project's own .gitignore is never read or written, and a
