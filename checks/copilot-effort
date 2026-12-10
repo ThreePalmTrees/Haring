@@ -1,0 +1,81 @@
+#!/bin/sh
+# checks/copilot-effort — prove a saved effort reaches the installed Copilot agent file.
+#
+#     checks/copilot-effort
+#
+# It copies this checkout (without .git and .haring) to a temporary folder, points
+# COPILOT_HOME at another, and runs the copy's bin/haring-model from a temporary git
+# project, so neither the real <haring-root>/models nor the real Copilot agents are
+# touched. Four cases, one line each — ok, or FAIL and why:
+#   1. auto-effort: --model auto --effort high installs haring-worker.agent.md with
+#      `reasoning-effort: high` and no model line, so the subagent keeps the manager's model.
+#   2. model-effort: --model check-model --effort low installs `model: check-model`
+#      followed by `reasoning-effort: low`.
+#   3. bad-level: a level workers/copilot-cli/efforts does not name is refused with exit 2.
+#   4. clear: --clear installs the copy with neither a model nor an effort line.
+# It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/copilot-effort" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-copilot-effort.XXXXXX") || exit 2
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+
+copy=$scratch/haring
+project=$scratch/project
+home=$scratch/copilot
+if ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers \
+       "$root/" "$copy/" || ! mkdir -p "$project" "$home" ||
+   ! git -C "$project" init -q 2>/dev/null; then
+  echo "FAIL setup: cannot make the temporary copy in $scratch"
+  exit 1
+fi
+agent=$home/agents/haring-worker.agent.md
+failed=0
+
+model() {  # model <haring-model arguments...> — run the copy's haring-model from the project
+  (cd "$project" && env COPILOT_HOME="$home" "$copy/bin/haring-model" "$@") >/dev/null 2>&1
+}
+
+head_of() {  # the agent file's frontmatter, between the two --- lines
+  sed -n '2,/^---$/p' "$agent"
+}
+
+if model --worker copilot-cli --kind worker --model auto --effort high &&
+   head_of | grep -qx 'reasoning-effort: high' && ! head_of | grep -q '^model:'; then
+  echo "ok auto-effort: reasoning-effort: high and no model line"
+else
+  echo "FAIL auto-effort: the installed frontmatter is: $(head_of 2>&1 | tr '\n' '|')"
+  failed=1
+fi
+
+if model --worker copilot-cli --kind worker --model check-model --effort low &&
+   head_of | grep -A1 -x 'model: check-model' | grep -qx 'reasoning-effort: low'; then
+  echo "ok model-effort: model: check-model, then reasoning-effort: low"
+else
+  echo "FAIL model-effort: the installed frontmatter is: $(head_of 2>&1 | tr '\n' '|')"
+  failed=1
+fi
+
+model --worker copilot-cli --kind worker --model auto --effort extreme
+code=$?
+if [ "$code" = 2 ]; then
+  echo "ok bad-level: a level the efforts file does not name exits 2"
+else
+  echo "FAIL bad-level: exit $code"
+  failed=1
+fi
+
+if model --worker copilot-cli --kind worker --clear &&
+   ! head_of | grep -q '^model:\|^reasoning-effort:'; then
+  echo "ok clear: neither a model nor an effort line is left"
+else
+  echo "FAIL clear: the installed frontmatter is: $(head_of 2>&1 | tr '\n' '|')"
+  failed=1
+fi
+exit $failed

@@ -20,8 +20,11 @@ place of `auto`. The copilot-cli source files say `model: auto`, and `agents-con
 install` leaves that line out of the copy when no models-file line sets it, so the
 subagent takes your model; Copilot turns an agent-file `auto` into a named model, which
 an auto-only plan refuses. A named model line is kept, for a plan that allows it. A
-saved effort is the kind's default effort on every launch, and `--effort` on one launch
-overrides it for that run; without one, the model's own default holds. The levels are
+saved effort is written into the copy as `reasoning-effort:`; save it with
+`--model auto` to keep the subagent on your model, which is the form an auto-only plan
+accepts. A saved effort is the kind's default effort on every launch, and `--effort` on
+one launch overrides it for that run, except for a copilot-cli subagent: `task` starts
+it, so only its saved effort applies. Without one, the model's own default holds. The levels are
 the worker's to name. The OpenCode driver runs every kind
 on `opencode-go/deepseek-v4.1-flash`. The Claude driver runs the worker on
 `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The choice of model is the client's.
@@ -121,7 +124,8 @@ into a task yourself.
 it with `haring-model`, and with none saved, at the model's own default. `--effort` is a
 one-run override of the saved effort. The OpenCode worker takes low, high and max, and
 writes the level as a model variant; the Claude worker takes low, medium, high, xhigh and
-max; the copilot-cli subagent takes no saved effort. Every number below was measured on
+max; the copilot-cli subagent takes low, medium, high, xhigh and max, saved only (on
+the free plan's inherited model, none, minimal and any other word ran at medium). Every number below was measured on
 `glm-5.3-flash` under the earlier Claude Code launcher, and describes that model, not
 necessarily another one.
 Measured on a single-fact extraction, low was correct all three times and twice as fast:

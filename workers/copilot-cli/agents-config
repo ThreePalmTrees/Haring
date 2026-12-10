@@ -12,8 +12,14 @@
 # subagent inherits the manager's model, unless <haring-root>/models has a line for
 # `copilot-cli <kind>`, which replaces it with that model; a link would keep the
 # placeholders and the auto model, and a Copilot subagent cannot read files outside the
-# project. Blank lines and lines whose first word starts with # in the models file are
-# ignored, and the last line for the worker and kind wins. The copy goes stale whenever
+# project. A models line whose model is `auto` keeps the inheriting: no model line is
+# written. When the models line saves an effort as its fourth word, a
+# `reasoning-effort: <level>` line takes the model line's place, after the model when
+# there is one. An effort beside the `auto` model is the form that works on a Copilot
+# plan with no paid models: a subagent naming the free model fails with "400 The
+# requested model is not supported", while one inheriting it runs at the saved effort,
+# which Copilot records as reasoningEffort on the subagent.configured log line. Blank
+# lines and lines whose first word starts with # in the models file are ignored, and the last line for the worker and kind wins. The copy goes stale whenever
 # kinds/rules.md or kinds/<kind>/rules.md changes, so run ./install.sh after editing
 # kinds/. It also carries a marker naming its source file, and remove deletes only
 # regular files whose marker points into this directory's agents/. A marker whose path
@@ -50,6 +56,7 @@ stale_copy() {  # stale_copy <marker path> <path under workers/copilot-cli/>
 
 model_of() {  # model_of <kind>
   model_of_value=""
+  model_of_effort=""
   [ -f "$HARING/models" ] || return 0
   while read -r model_worker model_kind model_name model_rest || [ -n "$model_worker" ]; do
     case "$model_worker" in
@@ -58,6 +65,7 @@ model_of() {  # model_of <kind>
     [ "$model_worker" = copilot-cli ] && [ "$model_kind" = "$1" ] || continue
     [ -n "$model_name" ] || continue
     model_of_value=$model_name
+    model_of_effort=${model_rest%% *}
   done < "$HARING/models"
 }
 
@@ -69,9 +77,11 @@ render() {  # render <source> <destination>
   prompt_tmp=$r_prompt
   "$HARING/bin/haring-prompt" "$r_kind" > "$r_prompt"
   awk -v haring="$HARING" -v prompt="$r_prompt" \
-      -v schema="$HARING/kinds/$r_kind/schema.json" -v model="$model_of_value" '
+      -v schema="$HARING/kinds/$r_kind/schema.json" -v model="$model_of_value" \
+      -v effort="$model_of_effort" '
     $0 == "model: auto" {
-      if (model != "") print "model: " model
+      if (model != "" && model != "auto") print "model: " model
+      if (effort != "") print "reasoning-effort: " effort
       next
     }
     $0 == "@RULES@" {
