@@ -135,7 +135,8 @@ REPLAY_NOTE = (
     "what each tool returned. Answer as the worker who did this work. When the record "
     "does not show why you did something, say it is not in the record."
 )
-REPLAY_LIMIT = 200_000        # characters of record one first prompt may hold
+# The first prompt is one argument, and Linux caps one argument at 128 KiB.
+REPLAY_LIMIT = 100_000        # bytes of record one first prompt may hold
 REPLAY_RESULT_LIMIT = 4_000   # characters of one tool result before its middle is cut
 
 
@@ -500,7 +501,7 @@ def replay_text(run):
     events = replay_events(run)
     limit = REPLAY_RESULT_LIMIT
     record = replay_record(events, limit)
-    while len(record) > REPLAY_LIMIT and limit > 100:
+    while len(record.encode()) > REPLAY_LIMIT and limit > 100:
         limit //= 2
         record = replay_record(events, limit)
     return record
