@@ -111,13 +111,23 @@ def live_rows(tag, start, entries, now):
     return rows
 
 
-def quiet_text(no_step, unwritten, has_thought, thinking_tokens):
+def quiet_text(no_step, unwritten, has_thought, thinking_tokens, subagent=False):
     """What a quiet run is doing, after the head: the one wording both views print.
 
     A stream unwritten for SILENT_AFTER seconds says it has been silent; a run that has
     thought says how many thinking tokens its thoughts have cost; anything else says
     there has been no action, with no claim about thinking.
+
+    A silent subagent is worded apart. haring-agent stops its own runs after fifteen
+    minutes of silence, so "may still be thinking" is safe to read there; a subagent has
+    no such watchdog and no tool stops it, and a manager told it may be thinking waited
+    on a stuck one until the client asked. Its line says it may be thinking or stuck,
+    since from here the two look the same, and that the client is to be told.
     """
+    if unwritten >= SILENT_AFTER and subagent:
+        return (f"silent for {fmt_elapsed(unwritten)}: nothing written to events.jsonl; "
+                f"this subagent may be thinking or stuck, and no watchdog or tool stops "
+                f"it: tell the client now")
     if unwritten >= SILENT_AFTER:
         return (f"silent for {fmt_elapsed(unwritten)}: nothing written to events.jsonl; "
                 f"a thought shows only when it ends, so the worker may still be thinking")

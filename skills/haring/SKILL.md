@@ -542,6 +542,8 @@ conversation while both are open. When the worker was a subagent, only the one q
 because a subagent run cannot be questioned. Answer your interrogator as its questions
 come, read both reports beside the worker's, then decide; a QA pass, when the client
 asked for one, comes after. A qa or interrogator run is not followed by interrogators.
+While an interrogator runs, the pulse reports at least every two minutes; when a line
+says a subagent may be stuck, tell the client then.
 
 The client may switch this to on-request:
 `haring-agent-driver --interrogate on-request`, with `--project` for this project only.

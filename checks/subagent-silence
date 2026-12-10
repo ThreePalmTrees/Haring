@@ -1,0 +1,227 @@
+#!/bin/sh
+# checks/subagent-silence — prove a stuck subagent or interrogator reaches the manager in
+# time: a Copilot subagent silent for fifteen minutes reads as ended even while the
+# manager keeps its log fresh, but gets no report until it really ends; a silent
+# subagent's line says it may be thinking or stuck; and a --once poll with a live
+# interrogator speaks within two minutes and names what is still live.
+#
+#     checks/subagent-silence
+#
+# Six cases, one line each — ok, or FAIL and why:
+#   1. copilot-stale: workers/copilot-cli/events.py alive() on a log written a moment ago,
+#      for a subagent whose own newest line is sixteen minutes old, says ended; the same
+#      log with that line one minute old says live, and so does one with no timestamps.
+#   2. quiet-words: lib/haring_view.py quiet_text() for a subagent silent past
+#      SILENT_AFTER says it may be thinking or stuck and to tell the client; for a
+#      haring-agent run it keeps "may still be thinking".
+#   3. unfinished: bin/haring-pulse, against a project holding a Copilot subagent worker
+#      whose own last line turns fifteen minutes old a few seconds in, prints its ending by
+#      silence with no report and no interrogate line; once the log gets the subagent's
+#      completed line, it prints that the run finished after all and its report lands.
+#   4. pace: bin/haring-pulse --once --first 300 --every 300, against a project holding one
+#      live interrogator run, speaks and exits in about two minutes, not at five.
+#   5. midgap: the same poll against a project where a worker is live from the start, so
+#      the gap is five minutes, and an interrogator starts five seconds in, also speaks in
+#      about two minutes.
+#   6. poll-ends: the pace poll's last line names the run still live and the command that
+#      starts the next poll.
+# Cases 3 to 6 run side by side and take about two minutes. It exits 0 only when all
+# pass, 1 otherwise, and 2 when called wrongly. Nothing outside a temporary folder is read
+# or written.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/subagent-silence" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+pulse=$root/bin/haring-pulse
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-subagent-silence.XXXXXX") || exit 2
+pids=
+beats=
+failed=0
+
+cleanup() {
+  for pid in $pids; do kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; done
+  for pid in $beats; do kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; done
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# Cases 1 and 2 are read straight from the modules.
+python3 - "$root" "$scratch" <<'PY' || failed=1
+import datetime, importlib.util, json, os, sys
+root, scratch = sys.argv[1:]
+sys.path.insert(0, os.path.join(root, "lib"))
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+events = load(os.path.join(root, "workers", "copilot-cli", "events.py"), "copilot_events")
+view = load(os.path.join(root, "lib", "haring_view.py"), "haring_view_check")
+
+def log(minutes_ago, stamped=True):
+    path = os.path.join(scratch, f"log-{minutes_ago}-{stamped}.jsonl")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    then = (now - datetime.timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
+    lines = [{"type": "subagent.started", "agentId": "check-agent"},
+             {"type": "assistant.message", "agentId": "check-agent"},
+             # the manager's own line, written now, keeps the file fresh
+             {"type": "assistant.message", "timestamp": now.isoformat().replace("+00:00", "Z")}]
+    if stamped:
+        for line in lines[:2]:
+            line["timestamp"] = then
+    with open(path, "w") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+    return {"transcript": path, "agent_id": "check-agent"}
+
+ok = True
+if events.alive("", log(16)):
+    print("FAIL copilot-stale: a subagent whose own last line is 16 minutes old reads as live")
+    ok = False
+elif not events.alive("", log(1)):
+    print("FAIL copilot-stale: a subagent whose own last line is 1 minute old reads as ended")
+    ok = False
+elif not events.alive("", log(16, stamped=False)):
+    print("FAIL copilot-stale: a subagent with no timestamps reads as ended on a fresh log")
+    ok = False
+else:
+    print("ok copilot-stale: the subagent's own last line decides, not the log's age")
+
+stuck = view.quiet_text(200, view.SILENT_AFTER + 20, False, 0, subagent=True)
+ours = view.quiet_text(200, view.SILENT_AFTER + 20, False, 0)
+if "thinking or stuck" not in stuck or "tell the client" not in stuck:
+    print(f"FAIL quiet-words: a silent subagent's line is {stuck!r}")
+    ok = False
+elif "may still be thinking" not in ours:
+    print(f"FAIL quiet-words: a silent haring-agent run's line is {ours!r}")
+    ok = False
+else:
+    print("ok quiet-words: a silent subagent may be thinking or stuck; a haring-agent run may be thinking")
+sys.exit(0 if ok else 1)
+PY
+
+# Cases 3 to 6 run side by side, each against its own temporary project.
+quiet_env() {
+  env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
+      HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
+      HARING_COPILOT_STATE="$scratch/copilot-state" \
+      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= "$@"
+}
+
+# live_run PROJECT NAME KIND — a run with a pid whose alive file a background loop keeps fresh.
+live_run() {
+  dir=$1/.haring/runs/$2
+  mkdir -p "$dir" || return 1
+  printf 'kind=%s\nworker=opencode\npid=999999\nstarted=%s\n' "$3" "$(date +%s)" > "$dir/meta"
+  : > "$dir/events.jsonl"
+  : > "$dir/alive"
+  ( while :; do touch "$dir/alive"; sleep 1; done ) &
+  beats="$beats $!"
+}
+
+for p in pace midgap unfinished; do
+  if ! mkdir -p "$scratch/$p" || ! git -C "$scratch/$p" init -q 2>/dev/null; then
+    echo "FAIL $p: cannot make the temporary project $scratch/$p"
+    exit 1
+  fi
+done
+
+# Cases 4 and 6: an interrogator live from the start.
+live_run "$scratch/pace" 2026-01-01-000000-interrogator-check interrogator
+# Case 5: a worker live from the start, so the first gap is five minutes; an interrogator
+# appears a few seconds into it, below.
+live_run "$scratch/midgap" 2026-01-01-000000-worker-check worker
+# Case 3: a Copilot subagent worker whose own last line is 14m57s old, beside a live qa run
+# that keeps the pulse going after the subagent reads as ended.
+live_run "$scratch/unfinished" 2026-01-01-000000-qa-keeper qa
+sub=$scratch/unfinished/.haring/runs/2026-01-01-000001-worker-check-copilot
+log=$scratch/copilot.log
+mkdir -p "$sub" && : > "$sub/events.jsonl"
+python3 - "$sub" "$log" <<'PY' || exit 2
+import datetime, json, sys
+sub, log = sys.argv[1:]
+now = datetime.datetime.now(datetime.timezone.utc)
+stamp = lambda t: t.isoformat().replace("+00:00", "Z")
+with open(f"{sub}/meta", "w") as f:
+    f.write(f"kind=worker\nworker=copilot-cli\nagent_id=check-copilot\ntranscript={log}\n"
+            f"started={now.timestamp()}\n")
+with open(log, "w") as f:
+    old = now - datetime.timedelta(minutes=14, seconds=57)
+    f.write(json.dumps({"type": "subagent.started", "agentId": "check-copilot",
+                        "timestamp": stamp(old)}) + "\n")
+    f.write(json.dumps({"type": "assistant.message", "timestamp": stamp(now)}) + "\n")
+PY
+
+began=$(date +%s)
+quiet_env "$pulse" "$scratch/pace" --once --first 300 --every 300 >"$scratch/pace.out" 2>/dev/null &
+pace_pid=$!
+quiet_env "$pulse" "$scratch/midgap" --once --first 300 --every 300 >"$scratch/midgap.out" 2>/dev/null &
+midgap_pid=$!
+quiet_env "$pulse" "$scratch/unfinished" >"$scratch/unfinished.out" 2>/dev/null &
+unfinished_pid=$!
+pids="$pace_pid $midgap_pid $unfinished_pid"
+sleep 5
+live_run "$scratch/midgap" 2026-01-01-000005-interrogator-check interrogator
+
+# wait_for FILE TEXT SECONDS — true once FILE holds TEXT, false after SECONDS.
+wait_for() {
+  n=0
+  while ! grep -q "$2" "$1" 2>/dev/null && [ "$n" -lt "$3" ]; do sleep 1; n=$((n + 1)); done
+  grep -q "$2" "$1" 2>/dev/null
+}
+
+# Case 3 first, since it is quick: the ending by silence, then the real end.
+if ! wait_for "$scratch/unfinished.out" "ended by silence" 30; then
+  echo "FAIL unfinished: no ending by silence; the pulse printed: $(cat "$scratch/unfinished.out")"
+  failed=1
+elif [ -e "$sub/report.json" ] || grep -q "interrogate now" "$scratch/unfinished.out"; then
+  echo "FAIL unfinished: a report or an interrogate line came with the ending by silence"
+  failed=1
+else
+  printf '%s\n' '{"type": "subagent.completed", "agentId": "check-copilot"}' >> "$log"
+  if wait_for "$scratch/unfinished.out" "finished after all, reported" 15 && [ -e "$sub/report.json" ]; then
+    echo "ok unfinished: no report at the silence, and the real end is reported when it comes"
+  else
+    echo "FAIL unfinished: the real end was not reported; the pulse printed: $(cat "$scratch/unfinished.out")"
+    failed=1
+  fi
+fi
+
+# Cases 4 and 5: each poll must end well inside three minutes, timed on its own.
+pace_took=
+midgap_took=
+while [ -z "$pace_took" ] || [ -z "$midgap_took" ]; do
+  now=$(( $(date +%s) - began ))
+  if [ -z "$pace_took" ] && ! kill -0 "$pace_pid" 2>/dev/null; then pace_took=$now; fi
+  if [ -z "$midgap_took" ] && ! kill -0 "$midgap_pid" 2>/dev/null; then midgap_took=$now; fi
+  if [ "$now" -ge 200 ]; then break; fi
+  sleep 1
+done
+for case_name in pace midgap; do
+  eval "took=\$${case_name}_took"
+  if [ -z "$took" ]; then
+    echo "FAIL $case_name: the poll was still going after 200s"
+    failed=1
+  elif [ "$took" -ge 180 ] || ! grep -q "interrogator-check" "$scratch/$case_name.out"; then
+    echo "FAIL $case_name: after ${took}s the poll printed: $(cat "$scratch/$case_name.out")"
+    failed=1
+  else
+    echo "ok $case_name: the poll spoke and ended after ${took}s"
+  fi
+done
+last=$(tail -n 1 "$scratch/pace.out")
+case $last in
+  "poll ends with 1 still live (interrogator-check): start haring-pulse --once "*"/pace again now"*)
+    echo "ok poll-ends: the last line names the live run and the next poll" ;;
+  *)
+    echo "FAIL poll-ends: the last line is: $last"
+    failed=1 ;;
+esac
+exit $failed

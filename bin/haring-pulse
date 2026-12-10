@@ -109,7 +109,12 @@ than three minutes, the line changes its words instead: the stream has been
 silent that long. It does not say the worker died: a thought is written only when it
 ends, so a worker in one long thought writes nothing until then. The watchdog in
 haring-agent stops a run after fifteen minutes of real silence. A run with nothing new for less than QUIET_AFTER is silent on that pass, which is
-correct output here, not a fault.
+correct output here, not a fault. A subagent the manager started has no such watchdog and
+no tool stops it, so its silent line says instead that it may be thinking or stuck and
+that the client is to be told now.
+
+While an interrogator is live, no gap between passes is longer than INTERROGATOR_PACE,
+two minutes, whatever --first, --every or .haring/cadence say.
 
 A moment carries at most NOTIFY_CHARS characters, shared between the runs, so a pass
 that finds a whole file still shows the newest steps rather than the oldest. The end
@@ -124,8 +129,10 @@ the last. It looks for them between passes rather than only when one is due, so 
 within a second or two of the last one instead of at the next report. When one of them
 stops being live, the pulse first prints whatever its stream added since the last print,
 then one line saying how the run ended: that it reported, was stopped on purpose with
-haring-kill, stopped itself for silence, or is gone with no report. Each run is
-reported ended once.
+haring-kill, stopped itself for silence, or is gone with no report. A subagent read as
+ended by fifteen minutes of silence, with no end of its own written, gets no report and an
+ended line saying it may still be working; its report is written by whichever pulse finds
+it ended for real. Each run is reported ended once.
 
 Adoption belongs to the manager that is running, chosen once by lib/haring_driver.py and
 the same choice haring-meta and the default driver make. Environment variables pass to
@@ -152,8 +159,9 @@ pulse.pos is a run an earlier poll took on, so it is followed to its ended line 
 it ended before this poll began; the poll that prints that line writes <run>/pulse.ended,
 and a later poll reading the marker does not print that ending again. It writes
 <run>/ask.pos the ask.jsonl position it printed to, so each question is printed by one
-poll and not again by the next. Without --once
-nothing about cadence, output or exit changes.
+poll and not again by the next. A poll that exits while runs it took on are still
+live says so on its last line, naming them and the command that starts the next poll.
+Without --once nothing about cadence, output or exit changes.
 
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no
 worker ever appears at all — how long this waits for a first worker is what keeps a
@@ -175,6 +183,7 @@ import haring_events, haring_live, haring_view, haring_driver, haring_adopt, har
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
+INTERROGATOR_PACE = 120  # the longest gap between passes while an interrogator is live
 CEILING = 300        # five minutes is the longest gap the manager may ever choose
 FIRST_CEILING = 300  # an opening look is held to the same floor and ceiling
 CADENCE_FILE = "cadence"   # <project>/.haring/cadence, one number of seconds
@@ -360,6 +369,7 @@ known_runs = {}
 settled = set()
 taken = set()          # runs this pulse has taken on: seen live, or adopted
 reported_ended = set() # runs whose ending this pulse has already printed
+unfinished = set()     # subagents read as ended by silence, watched for their real end
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
@@ -485,6 +495,28 @@ def finish_subagents(ended):
             ready = haring_adopt.whole_events(run, meta)
         if not ready:
             continue
+        # A subagent read as ended by silence, with no end of its own in its transcript,
+        # may still be working: one long tool call writes nothing until it returns. A
+        # report written now would say it gave no answer, and its ended line would read
+        # as done. It gets a marker and no report instead; when it does finish, the next
+        # pulse to look finds it ended with its end written and reports it then.
+        done = getattr(haring_events.worker_events(run), "completed", None)
+        if done and not done(run, meta):
+            if not os.path.exists(os.path.join(run, UNFINISHED)):
+                try:
+                    with open(os.path.join(run, UNFINISHED), "w") as f:
+                        f.write(f"at={int(time.time())}\n")
+                except OSError:
+                    pass
+            # Looked at again on every pass, so its end is reported while this pulse lives.
+            settled.discard(run)
+            known_runs.pop(run, None)
+            unfinished.add(run)
+            continue
+        try:
+            os.remove(os.path.join(run, UNFINISHED))   # it has ended for real now
+        except OSError:
+            pass
         kind = meta.get("kind") or "agent"
         script = os.path.join(HARING, "lib", "haring_report.py")
         if kind in haring_adopt.KINDS:
@@ -520,6 +552,7 @@ feeds = {}
 
 POLL_POS = "pulse.pos"      # <run>/pulse.pos, the poll's printed position
 POLL_ENDED = "pulse.ended"  # <run>/pulse.ended, the poll's printed ending
+UNFINISHED = "unfinished"   # <run>/unfinished, a subagent read as ended with no end of its own
 POLL_ASKS = "ask.pos"       # <run>/ask.pos, the poll's ask.jsonl position
 
 
@@ -639,8 +672,39 @@ class Feed:
             return
         self.waited_at = now
         text = haring_view.quiet_text(now - self.reader.when, now - written,
-                                      self.reader.has_thought, self.reader.thinking_tokens)
+                                      self.reader.has_thought, self.reader.thinking_tokens,
+                                      subagent(self.meta))
         live_line(f"{head(self.run, self.meta)} waiting {text}")
+
+
+def interrogating(runs):
+    """Whether an interrogator is among these live runs, which holds every gap to two minutes.
+
+    An interrogation is short, and a stuck one is what a manager waited on in silence until
+    the client asked; a pass every two minutes is the client's own measure for hearing of
+    it in time.
+    """
+    return any(meta.get("kind") == "interrogator" for _, meta, _ in runs)
+
+
+def end_poll(live):
+    """Leave a --once poll, first naming the runs still going and how to keep hearing them.
+
+    A poll exits after each pass that printed, and nothing reaches the manager about a live
+    run until it starts the next one: a manager that did not was told nothing more about
+    a stuck subagent until the client asked.
+    """
+    if live:
+        tags = ", ".join(haring_view.run_tag(os.path.basename(run)) for run, _, _ in live)
+        output.line(f"poll ends with {len(live)} still live ({tags}): start "
+                    f"haring-pulse --once {project} again now; nothing more about them "
+                    f"reaches you until you do")
+    sys.exit(0)
+
+
+def subagent(meta):
+    """Whether a run is a subagent the manager started: an agent id and no process of ours."""
+    return bool(meta.get("agent_id")) and not str(meta.get("pid") or "").strip()
 
 
 def take_feed(run, meta):
@@ -691,6 +755,11 @@ def end_suffix(run):
         return (f"ended, stopped on purpose with haring-kill at {rec.get('at', '?')} "
                 f"by {rec.get('user', '?')}; no report; read {name}/PROGRESS.md and its "
                 f"events before building on it")
+    if os.path.exists(os.path.join(run, UNFINISHED)):
+        return ("ended by silence: no step and no end of its own for 15 minutes; the "
+                "subagent may still be working and may yet finish, and no tool stops it; no "
+                "report; tell the client, and start nothing on the same work until its "
+                "completion notice comes or the client decides")
     stalled = os.path.join(run, "stalled")
     if os.path.exists(stalled):
         rec = marker_value(stalled)
@@ -708,7 +777,7 @@ def follow_up(run, meta):
     manager. A subagent run, or one with no session to fork, cannot be questioned, so
     then only the manager is.
     """
-    if meta.get("kind") != "worker":
+    if meta.get("kind") != "worker" or os.path.exists(os.path.join(run, UNFINISHED)):
         return
     if haring_driver.settle_interrogate(project, HARING)[0] != "after-worker":
         return
@@ -743,6 +812,12 @@ def report_ended(runs):
     """
     said = False
     for run, meta, meta_path in runs:
+        if run in unfinished and run in reported_ended and haring_adopt.landed(run):
+            unfinished.discard(run)
+            output.line(f"{head(run, meta)} finished after all, reported: haring-report "
+                        f"{os.path.basename(run)}")
+            said = True
+            continue
         if run not in taken or run in reported_ended:
             continue
         # A poll that printed this ending is gone, so its memory of doing it is the
@@ -1013,7 +1088,8 @@ try:
                                else os.path.getmtime(meta_path))
                     output.line(f"{prefix} " + haring_view.quiet_text(
                         time.time() - feed.reader.when, time.time() - written,
-                        feed.reader.has_thought, feed.reader.thinking_tokens))
+                        feed.reader.has_thought, feed.reader.thinking_tokens,
+                        subagent(meta)))
                     reported = True
             # The pass above took a moment to gather; anything asked while it did is
             # caught here rather than held until the next look a whole gap later.
@@ -1022,7 +1098,7 @@ try:
             if surface_questions():
                 reported = True
         if once and reported:
-            sys.exit(0)
+            end_poll(runs)
         if ever_live:
             if not runs:
                 sys.exit(0)
@@ -1040,6 +1116,9 @@ try:
             time.sleep(1)
             continue
         gap = pace if reported else min(first, pace)
+        if interrogating(runs):
+            gap = min(gap, INTERROGATOR_PACE)
+        began = time.time()
         # The gap decides when the next line is due, not when this looks: a worker that ends
         # mid-gap ends the pulse within a tick, since otherwise the last worker of a job
         # leaves this running against an empty project for up to a whole interval.
@@ -1056,6 +1135,8 @@ try:
                 reported = True
             now_live = live_runs(live)
             taken.update(run for run, _, _ in now_live)
+            if interrogating(now_live):
+                deadline = min(deadline, began + INTERROGATOR_PACE)
             for run, meta, meta_path in now_live:
                 feed = take_feed(run, meta)
                 feed.drain()
@@ -1066,7 +1147,7 @@ try:
                 reported = True
             output.flush()
             if once and reported:
-                sys.exit(0)
+                end_poll(now_live)
             if not now_live:
                 sys.exit(0)
 finally:

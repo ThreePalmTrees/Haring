@@ -225,6 +225,31 @@ def summary(events):
             "steps": steps, "tokens": tokens, "cost": 0.0, "first": first, "last": last}
 
 
+def completed(run, meta):
+    """Whether the rollout's last task_started has a task_complete or turn_aborted after it.
+    A run that alive() reads as ended without one ended by silence, and may still be
+    working."""
+    transcript = str((meta or {}).get("transcript") or "").strip().strip("'")
+    done = False
+    try:
+        with open(transcript) as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(d, dict) or d.get("type") != "event_msg":
+                    continue
+                kind = payload(d).get("type")
+                if kind == "task_started":
+                    done = False
+                elif kind in ("task_complete", "turn_aborted"):
+                    done = True
+    except OSError:
+        return False
+    return done
+
+
 def alive(run, meta):
     """Whether the subagent is still working, answered from the rollout itself.
 

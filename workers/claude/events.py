@@ -158,6 +158,20 @@ def summary(events):
             "steps": steps, "tokens": tokens, "cost": 0.0, "first": first, "last": last}
 
 
+def completed(run, meta):
+    """Whether Claude Code marked the agent finished in the file beside its transcript. A
+    run that alive() reads as ended without it ended by silence, and may still be working."""
+    transcript = str((meta or {}).get("transcript") or "").strip().strip("'")
+    if not transcript:
+        return False
+    try:
+        with open(os.path.splitext(transcript)[0] + ".meta.json") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return isinstance(state, dict) and state.get("finished") is True
+
+
 def alive(run, meta):
     """Whether the subagent is still working, answered from the file beside its transcript.
 

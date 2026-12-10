@@ -234,7 +234,9 @@ tell the client one short sentence naming what the worker is doing, and start
 position saved in `pulse.pos`, which is what the last poll printed, so it prints only
 what is new. This is how you see a worker mid-run, at the pulse's pace,
 for this route and every command-line route. The run still stops itself after fifteen
-minutes of silence.
+minutes of silence. A poll that ends while runs are live says so on its last line, with
+the command for the next one. A subagent has no watchdog: when its line says it may be
+stuck, tell the client then, not when they ask.
 
 Each line the pulse prints reaches the manager through the async command's output: its
 `ended` line is how the manager learns a run is over and where its report is: `ended,

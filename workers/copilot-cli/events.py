@@ -125,8 +125,11 @@ def event_entries(event, seen):
 
 
 # A Copilot session that dies mid-subagent writes no subagent.completed or
-# subagent.failed. The manager's log is appended as the subagent works, and fifteen
-# minutes without a write is far past any single step a subagent takes.
+# subagent.failed, and a subagent can stop answering while the session goes on. The log is
+# the manager's as well as the subagent's, so the manager's own writes keep the file fresh
+# while a stuck subagent writes nothing: the age that counts is that of the subagent's own
+# last line. Fifteen minutes without one is far past any single step a subagent takes,
+# and the same silence haring-agent's watchdog stops a run for.
 STALE_AFTER = 15 * 60  # seconds
 
 
@@ -210,14 +213,37 @@ def summary(events):
             "steps": steps, "tokens": tokens, "cost": 0.0, "first": first, "last": last}
 
 
+def completed(run, meta):
+    """Whether the log carries this subagent's own end: a subagent.completed or
+    subagent.failed line for its agent id. A run that alive() reads as ended without one
+    ended by silence, and may still be working."""
+    meta = meta or {}
+    transcript = str(meta.get("transcript") or "").strip().strip("'")
+    agent_id = str(meta.get("agent_id") or "").strip().strip("'")
+    try:
+        with open(transcript, errors="ignore") as f:
+            for line in f:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if (isinstance(event, dict) and event.get("agentId") == agent_id
+                        and event.get("type") in ("subagent.completed", "subagent.failed")):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def alive(run, meta):
     """Whether the subagent is still working, answered from the manager's session log.
 
     A run whose meta names no transcript or no agent id has no evidence that the
     subagent is going, so it reads as ended. A log that has not been written for
     STALE_AFTER is ended too, because a session that dies mid-subagent writes no
-    subagent.completed or subagent.failed. A completed or failed line for this agent id
-    is the end, whoever started reading it.
+    subagent.completed or subagent.failed, and so is a subagent whose own newest
+    timestamped line is STALE_AFTER old while the manager goes on writing the log. A
+    completed or failed line for this agent id is the end, whoever started reading it.
     """
     meta = meta or {}
     transcript = str(meta.get("transcript") or "").strip().strip("'")
@@ -229,6 +255,7 @@ def alive(run, meta):
             return False
     except OSError:
         return False
+    last = None
     try:
         with open(transcript, errors="ignore") as f:
             for line in f:
@@ -240,6 +267,9 @@ def alive(run, meta):
                     continue
                 if event.get("type") in ("subagent.completed", "subagent.failed"):
                     return False
+                when = moment(event.get("timestamp"))
+                if when and (last is None or when > last):
+                    last = when
     except OSError:
         return False
-    return True
+    return last is None or time.time() - last.timestamp() < STALE_AFTER
