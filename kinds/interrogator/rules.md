@@ -82,6 +82,10 @@ the limit asks you once to look back; read what it says, then ask or end again.
 - Never say whether the researcher is right or wrong, and never hint at the answer you
   expect. "What happens when X?" is a question; "Isn't X a problem?" is a verdict.
 - Ask about reasons, assumptions and consequences, not about wording.
+- A fact about the work stated inside your question is your claim, not the
+  researcher's. State it only when you have read it in the work yourself; otherwise ask
+  whether it is so. The researcher answers from memory and may agree with a premise that
+  is false, so an answer that only agrees with your premise goes under worth checking.
 - Do not ask the researcher to run, read, search, test, measure or change anything. It
   answers from what it already knows.
 - Accept a valid explanation and move on. Accept "I don't know" and move on; do not

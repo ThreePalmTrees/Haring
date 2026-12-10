@@ -719,15 +719,18 @@ def follow_up(run, meta):
     except (OSError, ValueError, AttributeError):
         forkable = False
     brief = f"brief with haring-meta --brief --target {os.path.basename(run)}"
+    # Their questions to the manager come only through a pulse, and this one ends with
+    # the last live run, which may be this one.
+    watch = "start haring-pulse again first if this one has ended, since their questions reach you through it"
     if driver in haring_question.FORKABLE and forkable:
         output.line(f"{head(run, meta)} interrogate now, side by side: one interrogator "
                     f"questioning this run (haring-ask --to {os.path.basename(run)}), one "
-                    f"questioning you (haring-ask --to manager); {brief}")
+                    f"questioning you (haring-ask --to manager); {brief}; {watch}")
     else:
         why = (f"a {driver} subagent run cannot be questioned" if driver not in
                haring_question.FORKABLE else "this run left no session to question")
         output.line(f"{head(run, meta)} interrogate now: one interrogator questioning you "
-                    f"(haring-ask --to manager) about this run, since {why}; {brief}")
+                    f"(haring-ask --to manager) about this run, since {why}; {brief}; {watch}")
 
 
 def report_ended(runs):

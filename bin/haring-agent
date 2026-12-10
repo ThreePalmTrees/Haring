@@ -390,6 +390,9 @@ for meta in "$project"/.haring/runs/*/meta; do
   # keeps the python call below to the few runs that could be.
   [ -s "$run_dir/report.json" ] && continue
   [ -f "$run_dir/alive" ] || continue
+  # The two interrogators after a worker run question side by side by design, one the
+  # run and one the manager, so an interrogator does not hold back another.
+  [ "$kind" = interrogator ] && grep -qx 'kind=interrogator' "$meta" && continue
   python3 "$HARING/lib/haring_live.py" fresh "$run_dir/alive" || continue
   live_count=$((live_count + 1))
   live="$live
@@ -658,5 +661,7 @@ done
 # Nothing else names the pulse, and three runs in a row went unwatched for it. The
 # moment a manager would start one is this one: it is reading this launch's output, and
 # the pulse it starts here covers the run it is about to read.
-echo "haring: watch it as it goes — haring-pulse $project" >&2
+# A launch that passed the pulse check above already has one watching, so only one
+# started under --no-pulse is told to start it.
+[ -z "$no_pulse" ] || echo "haring: watch it as it goes — haring-pulse $project" >&2
 echo "$run"

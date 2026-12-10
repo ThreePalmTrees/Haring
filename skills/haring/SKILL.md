@@ -377,7 +377,8 @@ spends more to learn less, and you cannot read three reports as carefully as you
 Sequential is right about ninety-five times in a hundred. Start with one small request,
 let the answer change what you ask next, and keep going. One worker runs in a project at
 a time: `haring-agent` refuses a second while one is live, naming the run that is going
-and the `haring-kill` line that stops it.
+and the `haring-kill` line that stops it. The two interrogators after a worker run are
+the exception: interrogators do not hold each other back.
 
 Two is the ceiling, not a habit. Before a second launch, ask one question: if this worker came
 back and contradicted something you assumed, would you have to change the other worker's task?
@@ -539,8 +540,9 @@ anything about the work:
 - one questioning you about the same work: the task you wrote, how you framed it, and
   how you read the report.
 
-Each questions only its own target, and neither reads the other's conversation while
-both are open. When the worker was a subagent, only the one questioning you starts,
+Start `haring-pulse` again first if it has ended: their questions to you arrive only
+through it. Each questions only its own target, and neither reads the other's
+conversation while both are open. When the worker was a subagent, only the one questioning you starts,
 because a subagent run cannot be questioned. Answer your interrogator as its questions
 come, read both reports beside the worker's, then decide; a QA pass, when the client
 asked for one, comes after. A qa or interrogator run is not followed by interrogators.
