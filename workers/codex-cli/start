@@ -28,7 +28,9 @@ HARING = os.path.dirname(os.path.dirname(HERE))
 # The sandbox is the kind's limit, enforced by Codex rather than by the prompt. A
 # resumed or forked turn takes no -s flag, so it carries the same policy as a config
 # override instead.
-SANDBOX = {"qa": "read-only", "worker": "workspace-write"}
+# The interrogator writes its conversations under .haring/questions in the project, so
+# it needs the workspace; its rules keep it from changing anything else.
+SANDBOX = {"qa": "read-only", "worker": "workspace-write", "interrogator": "workspace-write"}
 
 
 def usage():

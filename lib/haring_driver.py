@@ -32,7 +32,9 @@ def default_driver(kind):
     chosen = manager()
     if chosen != "claude":
         return chosen
-    return "claude" if kind == "qa" else "opencode"
+    # A challenger is independent of what it questions: by default the interrogator
+    # runs where qa does, on a different model from the opencode worker.
+    return "claude" if kind in ("qa", "interrogator") else "opencode"
 
 
 def settle_driver(root, haring, kind):

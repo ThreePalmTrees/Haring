@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""checks/interrogator-questions — prove an interrogator's question reaches the manager
+and the manager's answer comes back, through files alone.
+
+    checks/interrogator-questions
+
+In a temporary git project holding one live interrogator run, it starts bin/haring-pulse
+and plays both sides:
+
+- haring-ask --to manager asks question 1 and waits; the pulse must print it once as an
+  ask line naming the conversation; haring-say <conversation> answers it, and
+  haring-ask must print that answer and exit 0. Question 2 goes --in the same
+  conversation the same way, and the transcript must hold both, word for word.
+- a question with a short --timeout and no answer exits 3; --wait then takes the
+  answer haring-say gives.
+- the first --end before the limit asks to look back and ends nothing; the second ends
+  the conversation, and a question after it is refused.
+- haring-say to a conversation with nothing waiting exits 1, and a subagent run as a
+  target is refused with exit 1.
+
+It prints one line per case, ok or FAIL and why, and stops what it started. It exits 0
+only when every case passes, 1 otherwise, and 2 when called wrongly. Nothing outside the
+temporary folder is read or written.
+"""
+import json, os, shutil, subprocess, sys, tempfile, threading, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/interrogator-questions", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BIN = os.path.join(ROOT, "bin")
+scratch = tempfile.mkdtemp(prefix="haring-interrogator-questions.")
+project = os.path.join(scratch, "project")
+run = os.path.join(project, ".haring", "runs", time.strftime("%Y-%m-%d-%H%M%S") + "-interrogator-check")
+os.makedirs(run)
+subprocess.run(["git", "init", "-q", project], check=True)
+with open(os.path.join(run, "meta"), "w") as f:
+    f.write(f"kind=interrogator\nworker=opencode\npid=999999\nstarted={int(time.time())}\n")
+open(os.path.join(run, "events.jsonl"), "w").close()
+
+stop = threading.Event()
+
+
+def beat():
+    while not stop.is_set():
+        with open(os.path.join(run, "alive"), "w"):
+            pass
+        time.sleep(1)
+
+
+threading.Thread(target=beat, daemon=True).start()
+env = dict(os.environ, HARING_CLAUDE_PROJECTS=os.path.join(scratch, "c"),
+           HARING_CODEX_SESSIONS=os.path.join(scratch, "x"),
+           HARING_COPILOT_STATE=os.path.join(scratch, "p"),
+           CLAUDE_CODE_SESSION_ID="", CODEX_SESSION_ID="", COPILOT_AGENT_SESSION_ID="")
+env.pop("HARING_NESTED", None)
+asker = dict(env, HARING_NESTED=run)
+pulse_out = open(os.path.join(scratch, "pulse.out"), "w")
+pulse = subprocess.Popen([os.path.join(BIN, "haring-pulse"), project], env=env,
+                         stdout=pulse_out, stderr=subprocess.DEVNULL)
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def question(*args, timeout_s=60):
+    return subprocess.Popen([os.path.join(BIN, "haring-ask"), *args], cwd=project,
+                            env=asker, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def say(target, text):
+    return subprocess.run([os.path.join(BIN, "haring-say"), target, text], cwd=project,
+                          env=env, capture_output=True, text=True)
+
+
+def pulse_lines():
+    with open(os.path.join(scratch, "pulse.out")) as f:
+        return f.read().splitlines()
+
+
+def wait_for(predicate, seconds=20):
+    end = time.time() + seconds
+    while time.time() < end:
+        if predicate():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def conversation():
+    folder = os.path.join(project, ".haring", "questions")
+    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    return names[-1] if names else None
+
+
+try:
+    time.sleep(2)
+    # Case 1: two questions to the manager, each printed once and answered.
+    p = question("--to", "manager", "Why this design and not another?", "--timeout", "60")
+    shown = wait_for(lambda: any("ask Q1: Why this design" in l for l in pulse_lines()))
+    name = conversation()
+    check("question 1 is printed as an ask line", shown and name is not None,
+          "the pulse printed no ask line")
+    answered = say(name, "Because the handoff asked for it.")
+    out, err = p.communicate(timeout=30)
+    check("haring-say answers question 1", answered.returncode == 0, answered.stderr.strip())
+    check("haring-ask prints the answer", p.returncode == 0
+          and out.startswith("Because the handoff asked for it.") and name in out,
+          f"exit {p.returncode}, stdout {out!r}, stderr {err!r}")
+    p = question("--in", name, "What does it rest on?", "--timeout", "60")
+    wait_for(lambda: any("ask Q2: What does it rest on?" in l for l in pulse_lines()))
+    say(name, "On one run.")
+    out, _ = p.communicate(timeout=30)
+    check("question 2 in the same conversation", p.returncode == 0 and out.startswith("On one run."),
+          f"exit {p.returncode}, stdout {out!r}")
+    transcript = open(os.path.join(project, ".haring", "questions", name, "transcript.md")).read()
+    check("the transcript holds both, verbatim",
+          all(t in transcript for t in ("**Q1.** Why this design and not another?",
+                                        "**A1.** Because the handoff asked for it.",
+                                        "**Q2.** What does it rest on?", "**A2.** On one run.")),
+          transcript)
+    asks = [l for l in pulse_lines() if " ask Q" in l]
+    check("each question printed once", len(asks) == 2, "\n".join(asks))
+
+    # Case 2: no answer in time, then --wait takes it.
+    p = question("--in", name, "Who chose that?", "--timeout", "2")
+    out, _ = p.communicate(timeout=30)
+    check("an unanswered question exits 3", p.returncode == 3 and "--wait" in out,
+          f"exit {p.returncode}, stdout {out!r}")
+    p = question("--wait", name, "--timeout", "60")
+    time.sleep(1)
+    say(name, "I did.")
+    out, _ = p.communicate(timeout=30)
+    check("--wait takes the late answer", p.returncode == 0 and out.startswith("I did."),
+          f"exit {p.returncode}, stdout {out!r}")
+
+    # Case 3: ending.
+    p = question("--end", name, "The areas are covered.")
+    out, _ = p.communicate(timeout=30)
+    check("the first --end asks to look back", p.returncode == 0 and "Before you end" in out, out)
+    p = question("--end", name, "The areas are covered.")
+    out, _ = p.communicate(timeout=30)
+    check("the second --end ends it", p.returncode == 0 and "ended after 3 questions" in out, out)
+    p = question("--in", name, "One more?")
+    _, err = p.communicate(timeout=30)
+    check("a question after the end is refused", p.returncode == 1 and "ended" in err, err)
+
+    # Case 4: refusals.
+    r = say(name, "Nobody asked.")
+    check("haring-say with nothing waiting exits 1", r.returncode == 1, r.stderr)
+    sub = os.path.join(project, ".haring", "runs", "2026-01-01-000000-worker-sub")
+    os.makedirs(sub)
+    with open(os.path.join(sub, "meta"), "w") as f:
+        f.write("kind=worker\nworker=claude\n")
+    p = question("--to", sub, "Why?")
+    _, err = p.communicate(timeout=30)
+    check("a subagent target is refused", p.returncode == 1 and "subagent" in err, err)
+finally:
+    stop.set()
+    pulse.terminate()
+    try:
+        pulse.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pulse.kill()
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)

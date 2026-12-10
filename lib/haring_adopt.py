@@ -9,7 +9,7 @@ events.jsonl whole before its report is written.
 import os, shutil, time
 from datetime import datetime
 
-KINDS = ("worker", "qa")
+KINDS = ("worker", "qa", "interrogator")
 # The workers whose subagent adoption creates a run folder with an agent_id. A run of any
 # other worker is a normal worker run and does not go through the report handover.
 WORKERS = ("claude", "codex", "copilot-cli")

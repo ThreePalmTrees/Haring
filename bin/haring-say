@@ -2,6 +2,7 @@
 """haring-say — say a word to a worker that is already running.
 
     haring-say <run-folder> "<message>"
+    haring-say <conversation> "<answer>"
 
 The message is posted into the worker's live session with steer delivery, and
 the worker takes it at its next step and answers it before its run ends: steering is for a worker doing the right task by a
@@ -11,6 +12,10 @@ A worker on the wrong task is still a matter for haring-kill.
 Delivery is said only when it happened: when the worker's own program has admitted the
 message into a session that is still working. Each delivered message is written to
 said.jsonl in the run folder, which haring-transcript joins with the stream.
+
+The second form answers the question an interrogator asked the manager with
+haring-ask --to manager: the conversation is the name the pulse's ask line carries, a folder
+under .haring/questions/. The interrogator is waiting on that answer and takes it at once.
 
 Exits 2 when called wrongly: no argument, a missing or empty message, or a path that
 is not a haring run folder. Exits 1 when called rightly but unable to deliver — the
@@ -23,8 +28,9 @@ import sys, os, time, json, subprocess
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
 import haring_events
+import haring_question
 
-USAGE = 'usage: haring-say <run-folder> "<message>"'
+USAGE = 'usage: haring-say <run-folder|conversation> "<message>"'
 STARTUP_WAIT = 5     # seconds to allow a just-started run to begin listening at all
 
 
@@ -68,6 +74,19 @@ def resolve_run(arg):
         die(f"no run named {run} under {runs}", 2)
     return found
 
+
+# An interrogator's question to the manager waits in a conversation folder, and the
+# manager's answer is said to it the same way a word is said to a running worker.
+conversation = haring_question.resolve(sys.argv[1])
+if conversation:
+    if not sys.argv[2].strip():
+        die("an empty answer says nothing", 2)
+    n = haring_question.post_answer(conversation, sys.argv[2])
+    if n is None:
+        die(f"no question is waiting in {os.path.basename(conversation)}", 1)
+    print(f"answered question {n} in {os.path.basename(conversation)}; the interrogator "
+          f"has it now.", file=sys.stderr)
+    sys.exit(0)
 
 run, message = resolve_run(sys.argv[1]), sys.argv[2]
 

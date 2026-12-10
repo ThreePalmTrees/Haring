@@ -101,6 +101,8 @@ Just mention `/haring` in your prompt
       stderr.txt     // only when something went wrong
 
     .haring/FACTS.md // short list of learned facts about the project
+    .haring/briefs/    // what an interrogator was briefed with, one file each
+    .haring/questions/ // an interrogator's conversations, every question and answer verbatim
 
 The `.haring/` folder ignores itself: its own `.gitignore` holds `*`, so the project's `.gitignore` is never touched.<br/>
 Nothing in there needs maintaining. It is a record, not a document.
@@ -209,14 +211,15 @@ It removes that worker's agent files and leaves every other link in place.
 | | `pulse-adopt` | prove `haring-pulse` adopts a subagent only for the manager that is running |
 | | `pulse-asks` | prove `haring-pulse` prints a worker's question once, even when it lands in the run's last second |
 | | `session-managers` | prove `haring-session` reports the running manager's session |
+| | `interrogator-questions` | prove an interrogator's question reaches the manager through the pulse and `haring-say`'s answer comes back |
 | `bin/` | `haring-agent` | start a worker, or continue one |
 | | `haring-agent-driver` | print each kind's driver; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, and `--project` writes the project's choice |
-| | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance |
+| | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance; `--brief` writes an interrogator's briefing |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
 | | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, fast then at a pace you can retune |
 | | `haring-kill` | stop a running worker on purpose |
-| | `haring-say` | say a word to a running worker |
-| | `haring-ask` | a worker's question to its manager, asked at once and answered at the worker's next turn |
+| | `haring-say` | say a word to a running worker, or answer an interrogator's question |
+| | `haring-ask` | a worker's question to its manager, asked at once and answered at the worker's next turn; with `--to`, `--in`, `--wait` and `--end`, an interrogator's question to a finished worker run or to the manager, which waits for the answer |
 | | `haring-report` | print a report, with the empty parts removed, the run's Read, Glob, Grep and Bash calls listed above it, and a warning when it made no such call |
 | | `haring-transcript` | print what a run did, in the order it did it: every tool call, thought and line of speech, read from `events.jsonl` |
 | | `haring-stats` | one line of numbers from a run |
@@ -231,6 +234,7 @@ It removes that worker's agent files and leaves every other link in place.
 | `kinds/` | `rules.md` | the rules every worker gets |
 | | `<kind>/rules.md` | one file per kind of task, added to `rules.md` |
 | | `<kind>/schema.json` | the shape of that kind's report |
+| | `interrogator/respondent.md` | what a finished worker is told when it is forked to answer an interrogator |
 | `lib/` | `haring_driver.py` | the manager running, and each kind's driver when no drivers file names it |
 | | `haring_events.py` | reads a run's stream for every reader |
 | | `haring_live.py` | the one test of whether a heartbeat file was written recently |
@@ -239,6 +243,8 @@ It removes that worker's agent files and leaves every other link in place.
 | | `haring_homes.py` | the folder Codex CLI or Copilot CLI keeps its files in |
 | | `haring_adopt.py` | what each manager's subagent adoption shares |
 | | `haring_view.py` | how one moment of the pulse's output fits in one notification |
+| | `haring_question.py` | an interrogator's conversations: where they live, how a question meets its answer, and `haring-ask`'s forms that carry them |
+| | `haring_brief.py` | what `haring-meta --brief` puts in front of an interrogator |
 | `workers/` | `README.md` | the contract a worker harness must meet, and how a run chooses its worker |
 | `workers/claude/` | `adopt.py` | the parts `haring-pulse` uses to adopt a Claude Code subagent |
 | | `events.py` | reads a Claude Code subagent's transcript and turns it into haring's entries and summary |
@@ -270,6 +276,8 @@ It removes that worker's agent files and leaves every other link in place.
 | | `api.py` | one request to the OpenCode server, used by `steer` and `stop` |
 | | `workers/opencode/agents/worker.md` | the OpenCode agent for worker runs |
 | | `workers/opencode/agents/qa.md` | the read-only OpenCode agent for QA runs |
+| | `workers/opencode/agents/interrogator.md` | the OpenCode agent for interrogator runs, which can change nothing |
+| | `workers/opencode/agents/respondent.md` | the agent with no tools that a finished worker's session is forked under to answer an interrogator |
 
 Everything is linked, not copied, so editing a file here takes effect at once — except an
 agent. Editing a rule or a schema reaches the next worker you start, except the Codex and

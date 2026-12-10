@@ -39,6 +39,11 @@ Without such a request you pass no model: you never choose a model on your own.
   what is wrong. Only when the client asks for it, and it runs on the qa kind's driver,
   `copilot-cli` by default, started as a Copilot subagent with `agent_type: "haring-qa"`
   — see "Run the QA".
+- **interrogator** — question a finished worker run, or you, about a decision already
+  made, one short question at a time, and report what was said. It changes nothing and
+  judges nothing; it is the challenger who asks what nobody examined. Only when the
+  client asks for it, as part of your review of the worker's work — see "Interrogate a
+  decision".
 
 Read the qa kind's driver and model with `haring-model`, or with `haring-meta`, when
 the client asks, never earlier. A QA pass goes to the driver `haring-model` prints for
@@ -152,6 +157,15 @@ haring-stats-page [dir]         every run of the project on one page,
                                 written to .haring/stats.html
 haring-kill <run-folder>        stop a running worker on purpose
 haring-say <run-folder>         say a word to a running worker
+haring-say <conversation> "<answer>"
+                                answer the question an interrogator
+                                asked you
+haring-meta --brief [--target <run>]... [--diff <range>] [--include <file>]...
+                                one briefing file for an interrogator:
+                                the project's facts and instruction
+                                files, your own instructions and
+                                memories, each target's task, answer
+                                and rules, and every file you name
 haring-meta [dir]               project name, date, OS, git state, the drivers and models, a listing of the project, and this guidance
 haring-agent-driver [--kind <kind>] --driver <driver> [--project]
                                 with no argument, each kind's driver.

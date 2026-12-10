@@ -6,7 +6,7 @@ Agent tool.
 
 Each kind's driver is the folder under `workers/` that runs it: `opencode` or `claude`.
 It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the
-default: qa is `claude`, every other kind `opencode`. Set it per kind with
+default: qa and interrogator are `claude`, every other kind `opencode`. Set it per kind with
 `haring-agent-driver --kind <kind> --driver <driver>`, or for all kinds with
 `haring-agent-driver --driver <driver>`; `--project` writes the project's choice.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with
@@ -18,7 +18,7 @@ and the saved effort. A saved effort is the kind's default effort on every launc
 `--effort` on one launch overrides it for that run; without one, the model's own default
 holds. The levels are the worker's to name. The OpenCode driver runs every kind on
 `opencode-go/deepseek-v4.1-flash`. The Claude driver runs
-the worker on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The
+the worker and the interrogator on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The
 choice of model is the client's. `haring-meta` prints each kind's driver, model and
 saved effort, so you have them before you ask. A model for one run, or for the rest of
 the session, is not a settings change: pass it at launch, with the Agent tool's `model`
@@ -36,6 +36,11 @@ Do that when the work follows directly from what it just looked at.
 - **qa** — break what the diff changed, after the manager is satisfied; report only
   what is wrong. Only when the client asks for it, and it runs on the qa kind's driver,
   `claude` by default — see "Run the QA".
+- **interrogator** — question a finished worker run, or you, about a decision already
+  made, one short question at a time, and report what was said. It changes nothing and
+  judges nothing; it is the challenger who asks what nobody examined. Only when the
+  client asks for it, as part of your review of the worker's work — see "Interrogate a
+  decision".
 
 Read the qa kind's driver and model with `haring-model`, or with `haring-meta`, when
 the client asks, never earlier. A QA pass goes to the driver `haring-model` prints for
@@ -64,6 +69,15 @@ haring-stats-page [dir]         every run of the project on one page,
                                 written to .haring/stats.html
 haring-kill <run-folder>        stop a running worker on purpose
 haring-say <run-folder>         say a word to a running worker
+haring-say <conversation> "<answer>"
+                                answer the question an interrogator
+                                asked you
+haring-meta --brief [--target <run>]... [--diff <range>] [--include <file>]...
+                                one briefing file for an interrogator:
+                                the project's facts and instruction
+                                files, your own instructions and
+                                memories, each target's task, answer
+                                and rules, and every file you name
 haring-meta [dir]               project name, date, OS, git state, the drivers and models, a listing of the project, and this guidance
 haring-agent-driver [--kind <kind>] --driver <driver> [--project]
                                 with no argument, each kind's driver.

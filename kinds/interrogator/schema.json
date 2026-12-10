@@ -1,0 +1,157 @@
+{
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "task_as_i_read_it",
+  "conversations",
+  "observations",
+  "topics",
+  "emerged",
+  "uncertain",
+  "worth_checking",
+  "outcome"
+ ],
+ "properties": {
+  "task_as_i_read_it": {
+   "type": "string",
+   "description": "the task as you read it, in your own words, one or two sentences: whom you question, about what."
+  },
+  "conversations": {
+   "type": "array",
+   "description": "every conversation you held, one object each.",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "conversation",
+     "target",
+     "questions",
+     "ended"
+    ],
+    "properties": {
+     "conversation": {
+      "type": "string",
+      "description": "its name, as haring-ask printed it."
+     },
+     "target": {
+      "type": "string",
+      "description": "the run folder you questioned, or manager."
+     },
+     "questions": {
+      "type": "integer",
+      "description": "how many questions were answered."
+     },
+     "ended": {
+      "type": "string",
+      "description": "why it ended, in one sentence."
+     }
+    }
+   }
+  },
+  "observations": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "your starting observations, as you wrote them before the first question."
+  },
+  "topics": {
+   "type": "array",
+   "description": "each topic the conversations explored, in the order it came up.",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "topic",
+     "conversation",
+     "questions",
+     "what_came_out"
+    ],
+    "properties": {
+     "topic": {
+      "type": "string"
+     },
+     "conversation": {
+      "type": "string"
+     },
+     "questions": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      },
+      "description": "the numbers of the questions on this topic."
+     },
+     "what_came_out": {
+      "type": "string",
+      "description": "what the answers established, in the researcher's own terms. No verdict."
+     }
+    }
+   }
+  },
+  "emerged": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "topics that came from an answer rather than from your observations."
+  },
+  "uncertain": {
+   "type": "array",
+   "description": "where the researcher said it did not know, had not considered something, or was unsure.",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "conversation",
+     "question",
+     "what"
+    ],
+    "properties": {
+     "conversation": {
+      "type": "string",
+      "description": "the conversation's name."
+     },
+     "question": {
+      "type": "integer",
+      "description": "the question's number in that conversation."
+     },
+     "what": {
+      "type": "string",
+      "description": "what it was unsure of, in its terms."
+     }
+    }
+   }
+  },
+  "worth_checking": {
+   "type": "array",
+   "description": "statements the researcher made that the manager may want to verify. Not verified here.",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "conversation",
+     "question",
+     "statement"
+    ],
+    "properties": {
+     "conversation": {
+      "type": "string",
+      "description": "the conversation's name."
+     },
+     "question": {
+      "type": "integer",
+      "description": "the question's number in that conversation."
+     },
+     "statement": {
+      "type": "string",
+      "description": "the statement, as it was made."
+     }
+    }
+   }
+  },
+  "outcome": {
+   "type": "string",
+   "description": "two or three sentences: what the conversations showed about the work. Say what was said, not whether it is true."
+  }
+ }
+}

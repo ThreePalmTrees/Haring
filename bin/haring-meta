@@ -2,6 +2,7 @@
 """haring-meta — print a <meta> block describing a project, and nothing else.
 
     haring-meta [--no-guide] [project-dir]
+    haring-meta --brief [--target <run-folder>]... [--diff <base>..<head>] [--include <file>]...
 
 project-dir defaults to the current directory, resolved to its git top level the
 same way haring-agent resolves a workdir. The block hands a worker what it would
@@ -22,12 +23,17 @@ reader that sees no tags at all cannot tell an empty list from a feature that is
 not there.
 
 After the block comes a <guide> section: the guidance for the manager in use, then
-one section for each distinct driver the worker and qa kinds settle on, read from
+one section for each distinct driver the worker, qa and interrogator kinds settle on, read from
 skills/haring/guide/. The manager is the session the environment names (Codex under
 CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code otherwise), as
 lib/haring_driver.py decides. So the manager reads only the text for itself and the
 drivers it uses. --no-guide leaves the <guide> section out; haring-agent passes it,
 because a worker needs the project, not the manager's guidance.
+
+--brief writes one briefing file for an interrogator under <project>/.haring/briefs/
+and prints its path: the project's facts and instruction files, the running manager's
+own instructions and memories, each target's task, final answer and rules, the diff, and
+every file named with --include. lib/haring_brief.py says what goes in and why.
 
 Standard output carries the block and the guide alone, so what a caller pastes into a
 prompt is exactly that.
@@ -42,7 +48,8 @@ nothing, and a project outside git says Git-tracked: No.
 """
 import sys, os, subprocess, platform, datetime
 
-USAGE = "usage: haring-meta [--no-guide] [project-dir]"
+USAGE = ("usage: haring-meta [--no-guide] [project-dir]\n"
+         "       haring-meta --brief [--target <run>]... [--diff <range>] [--include <file>]...")
 
 # The driver default is shared with the shell commands, so the choice is made in one
 # place.
@@ -75,6 +82,12 @@ def die(message, code):
 
 
 argv = sys.argv[1:]
+# --brief writes an interrogator's briefing instead of the block; lib/haring_brief.py
+# says what goes in it.
+if argv[:1] == ["--brief"]:
+    import haring_brief
+    haring_brief.cli(argv[1:])
+    sys.exit(0)
 project_arg = None
 with_guide = True
 for a in argv:
@@ -122,7 +135,7 @@ def ignored(root, path, git):
 
 
 # The kinds in the order the drivers and models line names them.
-KINDS = ("worker", "qa")
+KINDS = ("worker", "qa", "interrogator")
 
 
 def settle_driver(root, haring, kind):

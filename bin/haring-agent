@@ -6,7 +6,7 @@
 #   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file>
 #
-# kind is one of: worker qa
+# kind is one of: worker qa interrogator
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn. A
 # fresh run settles <name> for its kind from <project>/.haring/drivers, then
@@ -259,7 +259,7 @@ fi
 # a one-run override and is passed through unchecked, and a continue already carries the
 # model from its run's meta.
 case "$kind" in
-  worker|qa) ;;
+  worker|qa|interrogator) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
 esac
 model_effort=""

@@ -527,6 +527,56 @@ A QA run that ends with no report is one brief line to the client: the QA tried 
 <exact model name> and didn't work — the reason if the run's stderr names one, and if
 no reason is known, say that too.
 
+
+### Interrogate a decision
+
+**When:** only when the client asks for one — "interrogate it", "have it questioned" —
+as with the QA pass. Never start one on your own, and never offer it as a step the job
+is waiting on. When asked, it is part of your review: once a worker's report has landed
+and before you decide, have the interrogator question that worker, and read what comes
+out beside the report. The client may also ask to have your own plan or framing
+questioned; then you are the researcher.
+**Why:** a model reviewing its own proposal tends to agree with it. An interrogator is
+an independent challenger: it asks one short question at a time and reports what was
+said, and never a verdict, so the researcher examines its own decisions. What to do with
+what comes out is yours, the same as with any finding in your review.
+
+An interrogator is a worker of the `interrogator` kind, started on its kind's driver
+like any other: `haring-agent interrogator <workdir> <prompt-file>`, or the
+`haring-interrogator` agent when the driver is a subagent. It changes nothing. Its one
+channel is `haring-ask --to`, which carries one question and waits for the answer, and
+it can question two kinds of researcher:
+
+- a finished worker run made by `haring-agent` (opencode, codex-cli). The run's session
+  is forked with no tools and answers from what it knows; the run itself is untouched,
+  and you take no part. A subagent run cannot be questioned this way.
+- you. Each question arrives from the pulse as `<conversation> ask Q<n>: <question>`.
+  Answer it at once with `haring-say <conversation> "<answer>"`, in at most three
+  sentences, from what you already know. "I do not know" is an answer, and so is
+  conceding a point. Do not investigate between questions; note what to check instead.
+
+**Brief it with everything.** The interrogator is your partner, not something you test,
+and the large mistakes it finds come from setting one part of the material against
+another. Run `haring-meta --brief` and name its output in the task:
+
+    haring-meta --brief [--target <run-folder>]... [--diff <base>..<head>] [--include <file>]...
+
+It always carries the project's `.haring/FACTS.md` and instruction files, your own
+global instructions and, under Claude Code, your memories for the project, and for each
+target the task, the final answer and the rules that worker ran under. Add with
+`--include` the whole visible conversation with the client, word for word, written to a
+file; any other instructions you work under; and the design documents and README of the
+system the work belongs to. The task's first line names the project, because the
+interrogator keeps its conversations there and the pulse looks for them only there. Hold nothing back to see whether it finds it. Its
+thinking and tool calls are the only thing a target keeps to itself.
+
+The task names the targets and, when you want one, a question limit (`--max`, 15 by
+default per conversation). Two researchers on the same question are two targets of one
+interrogator. The report names every conversation, and
+`.haring/questions/<conversation>/transcript.md` holds every question and answer
+verbatim: quote the transcript, not the report, when you act on something. A statement
+worth checking is unverified until you check it.
+
 ---
 
 ## Starting and watching a worker

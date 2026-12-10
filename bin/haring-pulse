@@ -78,7 +78,12 @@ tag is the run's kind and id — worker-41175 for a run named
 the event happened, counted from the run's start. label is the tool's own name for a
 call, thinking or says for the worker's blocks, ask when the worker has asked its
 manager a question, or api_retry when the endpoint is refusing it, which is therefore
-announced without anything extra. A question does not
+announced without anything extra. An interrogator's question to the manager is an ask
+line too, tagged with its conversation, which is what haring-say answers:
+
+    <conversation> ask Q<n>: <question>
+
+A question does not
 wait for a pass: it is surfaced the moment it lands, from the same one-second looking
 that ends this when the workers end. A pass that has nothing new for a run still says
 so once the run's last step is more than QUIET_AFTER seconds old: one line naming the
@@ -161,7 +166,7 @@ HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers, the adoption helpers and each tool's home folder live in
 # lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore
+import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
@@ -769,6 +774,30 @@ def surface_asks(runs):
     return said
 
 
+def surface_questions():
+    """Add each question an interrogator has put to the manager and the pulse has not
+    printed yet, at once, like a worker's ask.
+
+    The interrogator waits inside haring-ask for the answer, so a question is never
+    held for the next pass. The line's tag is the conversation, which is what haring-say
+    takes; the first question of a conversation says so. Each question is marked shown in
+    its conversation folder, so a later poll does not print it again.
+    """
+    said = False
+    for conv, n, question in haring_question.unshown(project):
+        name = os.path.basename(conv)
+        if n == 1:
+            output.line(f"{name} ask (an interrogator is questioning you; answer each "
+                        f"question with haring-say {name} \"<answer>\")")
+        rest = f"rest in {name}/pending"
+        if len(question) + 1 > haring_view.ROW_CAP:
+            question = haring_view.cut(question, haring_view.ROW_CAP - len(rest) - 1) + " " + rest
+        output.line(f"{name} ask Q{n}: {question}")
+        haring_question.mark_shown(conv, n)
+        said = True
+    return said
+
+
 # The pace in force between passes, and the file content last refused. Refused content
 # is remembered so one bad number is said once rather than on every pass until the file
 # changes — the pulse's silence is its correctness, and a refusal is no exception.
@@ -951,6 +980,8 @@ try:
             # caught here rather than held until the next look a whole gap later.
             if surface_asks(runs):
                 reported = True
+            if surface_questions():
+                reported = True
         if once and reported:
             sys.exit(0)
         if ever_live:
@@ -991,6 +1022,8 @@ try:
                 feed.drain()
                 feed.waiting(meta_path)
             if surface_asks(now_live):
+                reported = True
+            if surface_questions():
                 reported = True
             output.flush()
             if once and reported:

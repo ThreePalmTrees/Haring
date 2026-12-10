@@ -5,7 +5,7 @@
 #   haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]
 #   haring-model --worker <name> --kind <kind> --clear
 #
-# With no argument, prints one line per kind, worker and qa:
+# With no argument, prints one line per kind, worker, qa and interrogator:
 # <kind>: <driver> <model> [effort <level>] (<file the model came from>). A kind's driver
 # settles from <project>/.haring/drivers, then <haring-root>/drivers, then the default:
 # codex under a Codex session, copilot-cli under a Copilot session, else qa is claude and
@@ -27,7 +27,7 @@
 # after saying the models file was written.
 #
 # A worker name with no folder under workers/ is refused. A model write needs a worker
-# name, one of the two kinds, one of --model <model> or --clear, and an effort only
+# name, one of the kinds, one of --model <model> or --clear, and an effort only
 # beside a model.
 #
 # project is the git top level of the current directory, resolved the same way
@@ -41,7 +41,7 @@
 set -e
 
 # The kinds in the order they are printed.
-KINDS="worker qa"
+KINDS="worker qa interrogator"
 
 usage() {
   echo "usage: haring-model" >&2
@@ -257,9 +257,9 @@ fi
 [ -n "$kind_flag" ] || {
   echo "haring-model: a model write needs --kind <kind>" >&2; usage; }
 case "$kind_flag" in
-  worker|qa) ;;
+  worker|qa|interrogator) ;;
   *) echo "haring-model: unknown kind: $kind_flag" >&2
-     echo "  the kinds are: worker qa" >&2
+     echo "  the kinds are: worker qa interrogator" >&2
      usage ;;
 esac
 [ -z "$clear_flag" ] || [ -z "$model_flag" ] || {

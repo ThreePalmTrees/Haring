@@ -15,7 +15,23 @@ This is the worker's side of the channel and nothing else. It takes no run folde
 run it belongs to is the one this worker was started in, named by HARING_NESTED. A
 manager has nobody to ask — its questions belong in the task.
 
-A Claude Code subagent has no run folder and so cannot call this at all.
+A Claude Code subagent has no run folder and so cannot call this form at all.
+
+An interrogator has four more forms, and they wait for the answer:
+
+    haring-ask --to <run-folder|manager> "<question>" [--max N] [--timeout S]
+    haring-ask --in <conversation> "<question>" [--timeout S]
+    haring-ask --wait <conversation> [--timeout S]
+    haring-ask --end <conversation> "<why>"
+
+--to starts a conversation with a finished worker run, whose session is forked with no
+tools to answer, or with the manager, who sees the question as an ask line from
+haring-pulse and answers with haring-say <conversation> "<answer>". Waiting is what lets
+any driver hold a conversation, a subagent included, since a subagent cannot be steered.
+A question to the manager waits --timeout seconds (300 by default) and then exits 3;
+--wait keeps waiting. --end ends the conversation; the first --end before the limit asks
+once to look back. Each conversation is a folder under <project>/.haring/questions/,
+which keeps every question and answer verbatim; lib/haring_question.py has the layout.
 
 Exits 2 when called wrongly: no argument, more than one argument, or a question that is
 empty or longer than 2000 characters. Exits 1 when HARING_NESTED is unset or names no
@@ -24,7 +40,8 @@ once the question is written.
 """
 import sys, os, json, time
 
-USAGE = 'usage: haring-ask "<question>"'
+USAGE = ('usage: haring-ask "<question>"\n'
+         '       haring-ask --to <run-folder|manager> "<question>"   (an interrogator; see above)')
 LIMIT = 2000   # a question that cannot be said in this is a report, not a question
 
 
@@ -34,6 +51,32 @@ def die(message, code):
         print(USAGE, file=sys.stderr)
     sys.exit(code)
 
+
+# An interrogator's conversation forms carry one question to a finished worker run or to
+# the manager and wait for the answer; their code lives in lib/haring_question.py.
+# Which forms a caller may use is checked where the caller is known: a run haring-agent
+# started names itself in HARING_NESTED, and its meta says its kind. A subagent carries no
+# such marker, so for it the split stays a rule of its kind.
+def nested_kind():
+    run = os.environ.get("HARING_NESTED")
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            return dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l).get("kind")
+    except (TypeError, OSError):
+        return None
+
+
+if len(sys.argv) > 1 and sys.argv[1] in ("--to", "--in", "--wait", "--end"):
+    if nested_kind() not in (None, "interrogator"):
+        die(f"the conversation forms are an interrogator's; this is a {nested_kind()} run. "
+            f"Ask the manager with haring-ask \"<question>\".", 1)
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+    import haring_question
+    haring_question.cli(sys.argv[1:])
+
+if nested_kind() == "interrogator":
+    die("an interrogator asks through its conversation forms: haring-ask --to <target> "
+        "\"<question>\".", 1)
 
 if len(sys.argv) != 2:
     die("exactly one argument is needed: the question", 2)

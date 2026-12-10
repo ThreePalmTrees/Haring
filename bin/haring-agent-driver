@@ -8,15 +8,15 @@
 # With no argument, prints each kind and its driver, with the file the driver came
 # from, or default.
 #
-# --driver writes the driver for both kinds, and --kind writes it for one. With
+# --driver writes the driver for every kind, and --kind writes it for one. With
 # --project the write goes to <project>/.haring/drivers, else to <haring-root>/drivers.
 # A drivers file holds one <kind> <driver> per line; blank lines and lines whose first
 # word starts with # are ignored, and the last line for a kind wins. A write replaces
 # that kind's line and keeps every other line.
 #
 # A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, then the
-# default: codex under a Codex session, copilot-cli under a Copilot session, else qa is
-# claude and every other kind is opencode.
+# default: codex under a Codex session, copilot-cli under a Copilot session, else qa and
+# interrogator are claude and every other kind is opencode.
 #
 # A driver is a folder under workers/. A name with no folder is refused, so a typo
 # never becomes the driver.
@@ -29,7 +29,7 @@
 # 1 when haring's own directory could not be found, or a driver could not be written.
 set -e
 
-KINDS="worker qa"
+KINDS="worker qa interrogator"
 
 usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
@@ -139,9 +139,9 @@ fi
 
 if [ -n "$kind_flag" ]; then
   case "$kind_flag" in
-    worker|qa) ;;
+    worker|qa|interrogator) ;;
     *) echo "haring-agent-driver: unknown kind: $kind_flag" >&2
-       echo "  the kinds are: worker qa" >&2
+       echo "  the kinds are: worker qa interrogator" >&2
        usage ;;
   esac
 fi

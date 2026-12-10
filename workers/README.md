@@ -32,8 +32,8 @@ the worker it started, after it sees the request.
 A worker folder lives at `workers/<name>/` under the haring root. A fresh run settles
 its kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then
 the default: under a Codex session `codex` for every kind, under a Copilot session
-`copilot-cli` for every kind, else `claude` for qa and `opencode` for every other kind.
-A continued run uses the `worker=` line in the run it continues, or the default for a
+`copilot-cli` for every kind, else `claude` for qa and interrogator and `opencode` for
+every other kind. A continued run uses the `worker=` line in the run it continues, or the default for a
 worker when that line is absent. Section 6 gives the full rule.
 
 The core uses these files.
@@ -80,8 +80,10 @@ The OpenCode example has this shape.
 - `workers/opencode/agents-config` links `agents/<kind>.md` into
   `~/.config/opencode/agents` as `haring-<kind>.md` and asks OpenCode to reload its
   configuration.
-- `workers/opencode/agents/worker.md` and `qa.md` are the two OpenCode agents, one for
-  each kind.
+- `workers/opencode/agents/worker.md`, `qa.md` and `interrogator.md` are the OpenCode
+  agents, one for each kind. `respondent.md` is the one agent that is not a kind: it has
+  no tools at all, and `haring-ask --to` forks a finished worker's session under it
+  so the worker answers an interrogator from what it already knows.
 - `workers/opencode/api.py` builds the one `opencode api` request used by `steer` and
   `stop`.
 
@@ -92,8 +94,8 @@ tool, and haring reads the transcript the subagent writes.
   assistant turns into haring's entries and summary.
 - `workers/claude/agents-config` links `agents/<kind>.md` into `~/.claude/agents`
   as `haring-<kind>.md`.
-- `workers/claude/agents/worker.md` and `qa.md` are
-  the two Claude Code agents, one for each kind.
+- `workers/claude/agents/worker.md`, `qa.md` and `interrogator.md` are the Claude Code
+  agents, one for each kind.
 - It has no `start`, `steer` or `stop`. The manager starts the subagent with the Agent
   tool, steers it with SendMessage and stops it with TaskStop. `haring-pulse` adopts
   the subagent as a run, and the run has no pid, so its liveness comes from the
@@ -108,8 +110,8 @@ and haring reads the rollout file the subagent writes.
 - `workers/codex/agents-config` writes `agents/<kind>.md` into `<codex home>/agents` as
   generated `haring-<kind>.toml` copies carrying the rules and schema. It also writes
   `haring.config.toml` in that home, the profile the manager starts Codex with.
-- `workers/codex/agents/worker.md` and `qa.md` are the two Codex agents, one for each
-  kind.
+- `workers/codex/agents/worker.md`, `qa.md` and `interrogator.md` are the Codex agents,
+  one for each kind.
 - It has no `start`, `steer` or `stop`. The manager starts the subagent with
   `spawn_agent`, steers it with `send_message`, continues it with `followup_task` and
   stops its current turn with `interrupt_agent`. `haring-pulse` adopts the subagent as a
@@ -125,8 +127,8 @@ tool, and haring reads the lines the subagent writes into the manager's session 
 - `workers/copilot-cli/agents-config` writes `agents/<kind>.md` into
   `<copilot home>/agents` as generated `haring-<kind>.agent.md` copies carrying the rules
   and schema; `lib/haring_homes.py` gives that home as `COPILOT_HOME` or `~/.copilot`.
-- `workers/copilot-cli/agents/worker.md` and `qa.md` are the two Copilot agents, one for
-  each kind.
+- `workers/copilot-cli/agents/worker.md`, `qa.md` and `interrogator.md` are the Copilot
+  agents, one for each kind.
 - It has no `start`, `steer` or `stop`. The manager starts the subagent with the `task`
   tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so
   `haring-kill` and `haring-say` exit 1 and name the agent id. `haring-pulse` adopts the
@@ -352,7 +354,7 @@ For a report retry:
 
 The arguments are:
 
-- `--kind`: one of `worker` or `qa`.
+- `--kind`: one of `worker`, `qa` or `interrogator`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line
   for the driver and kind, else the `model:` line of the driver's `agents/<kind>.md`, or
   the caller's one-run override.
@@ -609,8 +611,8 @@ kind in `<project>/.haring/drivers`, then in `<haring-root>/drivers`; the projec
 wins when it names the kind. A drivers file holds one `<kind> <driver>` per line; blank
 lines and lines whose first word starts with # are ignored, and the last line for a kind
 wins. When neither file names the kind, the default is `codex` under a Codex session,
-`copilot-cli` under a Copilot session, else `claude` for qa and `opencode` for every
-other kind.
+`copilot-cli` under a Copilot session, else `claude` for qa and interrogator and `opencode`
+for every other kind.
 
 The settled name must be a folder under `workers/`. When it is not, `haring-agent`
 stops before it creates the run folder. It exits 2, prints where the name came from,
@@ -635,13 +637,14 @@ reads the `worker=` line, or uses `opencode` when the line is absent. It then lo
 `haring-model` and `haring-meta` answer before a run exists. They settle each kind's
 driver the same way a fresh run does: `<project>/.haring/drivers`, then
 `<haring-root>/drivers`, then `codex` under a Codex session, `copilot-cli` under a
-Copilot session, else `claude` for qa and `opencode` for every other kind. Each kind's
+Copilot session, else `claude` for qa and interrogator and `opencode` for every other
+kind. Each kind's
 model is its line in `<haring-root>/models`, else the `model:` line of
 `workers/<driver>/agents/<kind>.md`. `haring-meta` prints one line, `Drivers and
 models: ...`, with every kind's driver and model.
 
 `haring-agent-driver` prints each kind's driver. `--kind <kind> --driver <driver>`
-sets one kind and `--driver <driver>` sets both; `--project` writes
+sets one kind and `--driver <driver>` sets every kind; `--project` writes
 `<project>/.haring/drivers` instead of `<haring-root>/drivers`. A name with no folder
 under `workers/` is refused.
 
@@ -677,3 +680,31 @@ from an earlier run stays in that record, because its links are still in place.
 no folder with an `agents-config` is refused with exit 2, and the message lists the
 workers that exist. The plain form removes the core's links too; the worker part is
 that loop over worker folders.
+
+## 7. An interrogator's conversations
+
+An interrogator is a worker of the `interrogator` kind, started like any other on its
+kind's driver. Its one way to reach the one it questions is `haring-ask --to`, which
+carries one question and waits for the answer. The waiting is what lets every driver,
+a subagent included, hold a conversation: `haring-ask` returns at once and its answer
+arrives by steering, which a subagent cannot take.
+
+Each conversation is a folder, `<project>/.haring/questions/<name>/`, laid out in
+`lib/haring_question.py`. It keeps every question and answer verbatim in
+`transcript.jsonl` and `transcript.md`.
+
+- A finished run made by `haring-agent` (opencode, codex-cli) is questioned through a
+  fork of its session. OpenCode forks it under the `haring-respondent` agent, which has
+  no tools; Codex forks it in the read-only sandbox. The fork's id is the
+  conversation's `respondent_session=`, and later questions continue it, so the run's
+  own session is never changed. A subagent run cannot be forked from outside the
+  manager's session and is refused.
+- The manager is questioned through files, as the file boundary requires.
+  `haring-ask` writes `pending`; `haring-pulse` prints it as `<conversation> ask
+  Q<n>: <question>` and writes `shown`, so it is printed once even across `--once` polls;
+  `haring-say <conversation> "<answer>"` writes `answer`; `haring-ask` reads it,
+  appends the pair to the transcript and removes both files. A question waits five
+  minutes by default, then exits 3, and `--wait` keeps waiting for the same one.
+
+`checks/interrogator-questions` plays both sides of a conversation with the manager
+offline.

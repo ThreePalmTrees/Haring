@@ -22,12 +22,12 @@ Under Codex CLI it reads the running session's rollout under HARING_CODEX_SESSIO
 and no parent thread. Its subagents have their own rollouts with the same session id and
 a parent thread; one whose agent_role names a haring worker is counted as a worker
 launched, and no subagent's tokens reach the manager's totals. A CommandExecution in the
-manager's own rollout that runs haring-agent worker, qa or continue is also a launch.
+manager's own rollout that runs haring-agent worker, qa, interrogator or continue is also a launch.
 
 Under Copilot CLI it reads HARING_COPILOT_STATE/<COPILOT_AGENT_SESSION_ID>/events.jsonl,
 or under ~/.copilot/session-state. Lines with a top-level agentId are the subagents', not
 the manager's, and a subagent.started line naming a haring- agent is a worker launched. A
-manager tool.execution_start whose command runs haring-agent worker, qa or continue is a
+manager tool.execution_start whose command runs haring-agent worker, qa, interrogator or continue is a
 launch too.
 
 Under Codex or Copilot only the running session exists to read, so -l and -n above 1 say
@@ -51,7 +51,7 @@ MANAGER_LABELS = {"codex": "Codex CLI", "copilot-cli": "Copilot CLI"}
 # text that merely names haring-agent. The old haring-worker name is the same launch in
 # transcripts made before the rename.
 WORKER_LAUNCH = re.compile(
-    r"(?:^|[^\w-])haring-(?:agent|worker)\s+(?:worker|qa|continue)(?:\s|$)")
+    r"(?:^|[^\w-])haring-(?:agent|worker)\s+(?:worker|qa|interrogator|continue)(?:\s|$)")
 
 
 def launches_worker(command):
