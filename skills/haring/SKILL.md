@@ -376,17 +376,27 @@ spends more to learn less, and you cannot read three reports as carefully as you
 
 Sequential is right about ninety-five times in a hundred. Start with one small request,
 let the answer change what you ask next, and keep going. `haring-agent` allows two runs
-at once in a project and refuses a third, naming the runs that are going and the
-`haring-kill` line that stops each. Interrogators do not hold each other back.
+at once in a project by default and refuses the next, naming the runs that are going and
+the `haring-kill` line that stops each. Interrogators do not hold each other back.
 
-Two is the ceiling, not a habit. Before a second launch, ask one question: if this worker came
-back and contradicted something you assumed, would you have to change the other worker's task?
-If the answer is yes, they were never independent, whatever they look like, and they go one
-after the other. The reason is that the cost of a correction grows with how many workers are in
-flight: one contradicting report forces steering to the others, and their replies force more
-steering.
+Two is the default ceiling, not a habit. Before a second launch, ask one question: if this
+worker came back and contradicted something you assumed, would you have to change the other
+worker's task? If the answer is yes, they were never independent, whatever they look like,
+and they go one after the other. The reason is that the cost of a correction grows with how
+many workers are in flight: one contradicting report forces steering to the others, and
+their replies force more steering.
 
-The ceiling is the setting `MAX_PARALLEL_WORKERS` in `bin/haring-agent`, and it is 2.
+The ceiling is `MAX_PARALLEL_WORKERS`, and it is 2 when nothing sets it. For a job that
+needs a temporary limit, pass it in the launching environment on every fresh launch and
+every continuation while the request applies; 1 makes workers run one at a time, and 4 is
+the common raised value:
+
+```
+MAX_PARALLEL_WORKERS=4 haring-agent worker <workdir> <prompt-file>
+MAX_PARALLEL_WORKERS=4 haring-agent continue worker <previous-run-folder> <prompt-file>
+```
+
+It is not a saved setting, so a call that leaves it out gets the default 2.
 Measured: two question tasks run together finished in 25 seconds where one alone took 22.
 
 ### Continue a worker rather than starting a new one
@@ -614,9 +624,18 @@ outlives whatever started it: if your attention is cut short, or you stop the pu
 you go and do something else, the worker keeps working and its report still lands. Start
 the pulse again and read the run with `haring-report <run-folder>`; nothing is lost.
 
-At most two runs go at once in a project. A third `haring-agent` in the same project is
-refused before anything is created, and names the runs still going and the `haring-kill`
-line that stops each. That is the rule above made to answer back.
+At most `MAX_PARALLEL_WORKERS` runs go at once in a project, and that is 2 when nothing
+sets it. A launch past the cap is refused before any run record is created, and names the
+runs still going and the `haring-kill` line that stops each. For a temporary cap, pass it
+on every fresh launch and every continuation while the request applies:
+`MAX_PARALLEL_WORKERS=4 haring-agent ...`. That is the rule above made to answer back.
+
+A native subagent starts in your own tool, not through `haring-agent`: the Agent tool under
+Claude Code, `spawn_agent` under Codex, the task tool under Copilot CLI. Continuing one also
+happens in that tool. `haring-agent` never sees that start, so its cap does not count it.
+Before you use the tool, count the native subagent work you already have running and apply
+the same cap yourself, including a temporary `MAX_PARALLEL_WORKERS` the client asked for.
+Interrogators remain the exception: the two after a run do not hold each other back.
 
 Recorded evidence from an earlier watcher: `haring-wait 2026-09-09-032301-implement-10209`
 was typed with the whole run folder where the bare run name would have done; the client

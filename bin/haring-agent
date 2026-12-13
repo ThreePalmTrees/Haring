@@ -28,6 +28,11 @@
 # with a saved effort.
 # --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
+#
+# MAX_PARALLEL_WORKERS=N in the launching environment sets the project's live-run limit
+# for this launch. N is a whole number of 1 or more, 1 makes workers run one at a time,
+# and unset means 2. It is not saved: a manager that wants a temporary limit passes it on
+# every fresh launch and every continue while the request applies.
 set -e
 
 # Resolve our own real location, following symlinks, so this keeps working when
@@ -52,8 +57,9 @@ WORKER_DEFAULT=$(default_driver worker)
 
 # The most haring-agent runs that may be live at once in one project. It is a choice, not
 # a measured provider limit: more in flight means more steering when one report changes
-# what the others were told. Raising it is one edit here.
-MAX_PARALLEL_WORKERS=2
+# what the others were told. The launching environment may raise or lower it for one
+# launch, and 2 is the default when it names nothing.
+MAX_PARALLEL_WORKERS=${MAX_PARALLEL_WORKERS-2}
 
 # The most workers one worker may start. It is 0, and 0 means a worker starts none: the
 # guard below refuses a caller marked as a worker. Raising it is how the idea of a worker
@@ -86,9 +92,26 @@ if [ -n "$HARING_NESTED" ] && [ "$MAX_NESTED_WORKERS" -eq 0 ]; then
   exit 2
 fi
 
+bad_max_parallel() {
+  echo "haring-agent: MAX_PARALLEL_WORKERS must be a whole number of 1 or more that this launcher can compare; got '$MAX_PARALLEL_WORKERS'." >&2
+  echo "  Set it in the environment for this launch, for example:" >&2
+  echo "    MAX_PARALLEL_WORKERS=4 haring-agent worker <workdir> <prompt-file>" >&2
+  exit 2
+}
+case "$MAX_PARALLEL_WORKERS" in
+  ''|*[!0-9]*) bad_max_parallel ;;
+esac
+# Negating a successful comparison rather than testing for a small value is what catches
+# an all-digit value too large for the shell's integers: that comparison fails with an
+# error instead of answering.
+if ! [ "$MAX_PARALLEL_WORKERS" -ge 1 ] 2>/dev/null; then
+  bad_max_parallel
+fi
+
 usage() {
   echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]" >&2
   echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file>" >&2
+  echo "  MAX_PARALLEL_WORKERS=N sets the live-run limit for this launch (default 2; N is 1 or more)." >&2
   exit 2
 }
 
@@ -370,9 +393,56 @@ fi
 # file is fresh and whose report.json is still empty. The pid in meta is information about
 # the process and is not a test, because a signal to a process another shell call started
 # is refused under a manager's sandbox; a run that never wrote an alive file reads as not
-# alive. Sitting here the test reads only runs already on disk, and refuses before the
-# .haring/.gitignore below or the run folder below that is written, so a refused start
-# leaves nothing behind.
+# alive.
+#
+# The check and the slot it hands out are one step. Two launches reading the same live
+# runs at once would both find room and both start, so the lock below serializes them.
+# It is an flock on a regular file, held through fd 9: the kernel releases it when the
+# last process holding that open file description exits, so a killed launcher cannot
+# leave a lock to steal. The launcher keeps fd 9 until the runner has synchronously
+# written its pid and touched its alive file, which is the point a later launch's check
+# can see this run. The detached runner keeps an inherited copy only until those two
+# exist and then closes it before it invokes the worker, so a launcher cancelled during
+# startup cannot leave the project locked. A cap refusal still creates no run record.
+mkdir -p "$project/.haring" || {
+  echo "haring-agent: cannot make $project/.haring" >&2
+  exit 1
+}
+lock="$project/.haring/admission.lock"
+: >> "$lock" || {
+  echo "haring-agent: cannot write the project launch lock: $lock" >&2
+  exit 1
+}
+exec 9>>"$lock"
+if python3 -c '
+import errno, fcntl, sys, time
+fd = int(sys.argv[1])
+deadline = time.monotonic() + 120
+while True:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno not in (errno.EACCES, errno.EAGAIN):
+            print(exc, file=sys.stderr)
+            sys.exit(2)
+        if time.monotonic() >= deadline:
+            sys.exit(1)
+        time.sleep(0.1)
+        continue
+    break
+' 9; then
+  :
+else
+  lock_rc=$?
+  if [ "$lock_rc" -eq 1 ]; then
+    echo "haring-agent: refused — could not take the project launch lock within two minutes." >&2
+    echo "  Another launch may still be running; the lock is released when its process exits." >&2
+  else
+    echo "haring-agent: cannot use the project launch lock: $lock" >&2
+  fi
+  exit 1
+fi
+
 live=""
 live_count=0
 for meta in "$project"/.haring/runs/*/meta; do
@@ -394,7 +464,8 @@ $run_dir"
 done
 if [ "$live_count" -ge "$MAX_PARALLEL_WORKERS" ]; then
   echo "haring-agent: refused — $live_count workers are already going in this project, and" >&2
-  echo "  at most $MAX_PARALLEL_WORKERS run at once (MAX_PARALLEL_WORKERS in bin/haring-agent)." >&2
+  echo "  at most $MAX_PARALLEL_WORKERS run at once (MAX_PARALLEL_WORKERS, default 2)." >&2
+  echo "  To allow more for this launch, set MAX_PARALLEL_WORKERS=<n> in the environment." >&2
   printf '%s\n' "$live" | sed '/^$/d' | while IFS= read -r other; do
     echo "  $other" >&2
     echo "    stop it with: haring-kill $other" >&2
@@ -404,7 +475,7 @@ fi
 
 # Run records are haring's, not the project's, so the folder ignores itself. The file
 # lives inside .haring/, so the project's own .gitignore is never read or written, and a
-# run the refusals above stopped leaves nothing behind.
+# run the refusals above stopped leaves no run record behind.
 python3 "$HARING/lib/haring_ignore.py" "$project"
 
 # A unique folder every time. The pid is there because seconds are not enough on their own:
@@ -506,6 +577,9 @@ schema="$HARING/kinds/$kind/schema.json"
 # stays in its launcher's process group, so anything that kills that group — a tool
 # timeout, a cancelled command — kills the worker too, and it dies leaving an empty
 # report. Detaching properly is the only way a long run survives the thing that started it.
+# The supervisor passes the admission lock's fd 9 to run.sh, closes its own copy, and only
+# then waits for run.sh: the lock belongs to the run until it publishes pid and heartbeat,
+# never to the supervisor for the worker's lifetime.
 #
 # The three redirections on the python call below are load-bearing. A detached grandchild
 # inherits whatever descriptors it is handed, and if it keeps the caller's stdout then
@@ -545,9 +619,10 @@ schema="$HARING/kinds/$kind/schema.json"
 # launched and not alive once the loop stops. The same loop checks <run>/stopped every
 # second: haring-kill writes that file, and the runner — which started the worker — asks
 # the worker's stop program to interrupt the session and then ends its own process group,
-# exactly as the stall watchdog below does. The loop starts before the worker so the file
-# is already fresh when the meta pid appears, and it is stopped with the runner and with
-# the runner's process group.
+# exactly as the stall watchdog below does. The runner first writes its pid and touches
+# alive synchronously, then closes the admission lock fd it inherited, and only then
+# starts the heartbeat and the worker. The loop is stopped with the runner and with the
+# runner's process group.
 REPORT_RETRIES=2
 stall_limit=${HARING_STALL_SECONDS:-900}
 cat > "$run/run.sh" <<RUNNER
@@ -557,6 +632,15 @@ live_session() {
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_events
 print(haring_events.live_session(sys.argv[2]))' "$HARING/lib" "$run" 2>/dev/null
 }
+# Publish the two facts the admission check reads, then let go of the launcher's lock
+# before the worker starts. report.json is emptied first so the pid, written last, is the
+# publication that lets the checker accept the run; a failed write stops the runner rather
+# than starting a worker nobody can see. The launcher may have been cancelled; this
+# process still holds the inherited lock until the run is visible, and closes it here.
+: > "$run/report.json" || exit 1
+: > "$run/alive" || exit 1
+echo "pid=\$\$" >> "$run/meta" || exit 1
+exec 9>&- || exit 1
 (
   while :; do
     touch "$run/alive"
@@ -570,8 +654,6 @@ print(haring_events.live_session(sys.argv[2]))' "$HARING/lib" "$run" 2>/dev/null
   done
 ) &
 heartbeat=\$!
-echo "pid=\$\$" >> "$run/meta"
-: > "$run/report.json"
 (
   limit=$stall_limit
   while :; do
@@ -626,18 +708,29 @@ import os, sys, subprocess
 if os.fork() > 0: os._exit(0)      # leave the caller
 os.setsid()                        # become our own session, out of the group
 if os.fork() > 0: os._exit(0)      # never reacquire a terminal
-subprocess.run(["/bin/sh", sys.argv[1]],
-               stdin=subprocess.DEVNULL,
-               stdout=subprocess.DEVNULL,
-               stderr=subprocess.DEVNULL)
+child = subprocess.Popen(["/bin/sh", sys.argv[1]],
+                         stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL,
+                         pass_fds=(9,))
+os.close(9)                        # run.sh holds the lock until it publishes
+child.wait()
 ' "$run/run.sh" </dev/null >/dev/null 2>&1
 
-# The runner records its own pid, so give it a moment to appear.
+# The runner records its own pid and touches its alive file, and the admission lock above
+# is held until both are there: that is the moment a later launch's cap check can see this
+# run. A runner that misses ten seconds is a failed launch, not a started one: this exits
+# non-zero and prints no run folder on standard output.
 i=0
-while [ ! -s "$run/meta" ] || ! grep -q '^pid=' "$run/meta"; do
-  i=$((i + 1)); [ "$i" -gt 50 ] && break
+while [ ! -s "$run/meta" ] || ! grep -q '^pid=' "$run/meta" || [ ! -f "$run/alive" ]; do
+  i=$((i + 1)); [ "$i" -gt 100 ] && break
   sleep 0.1
 done
+if [ ! -f "$run/alive" ] || ! grep -q '^pid=' "$run/meta"; then
+  echo "haring-agent: failed to start $run: its runner did not publish a pid and a heartbeat within ten seconds." >&2
+  echo "  Read $run/stderr.txt. If the run appears later, stop it with: haring-kill $run" >&2
+  exit 1
+fi
 
 # Nothing else names the pulse, and three runs in a row went unwatched for it. The
 # moment a manager would start one is this one: it is reading this launch's output, and
