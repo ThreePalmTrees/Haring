@@ -4,6 +4,32 @@ driver is `claude`, it is a Claude Code subagent started with the Agent tool —
 Claude Code agent". Otherwise a worker is started with `haring-agent`, never with the
 Agent tool.
 
+## Watching a run under Monitor
+
+Start the watcher as one Monitor call whose command is exactly
+`cd <project> && haring-pulse`, with stdout and stderr separate. Never start
+`haring-pulse` as Bash with `run_in_background: true`, never pipe it, and never start a
+second Monitor on `tail -f` of a background tool's output or on a file. The pulse's
+lifetime follows the job, and a second watcher outlives it.
+
+When the pulse's `ended` lines for the last job have arrived, check the list of background
+tasks and confirm the pulse has exited. Stop only the Haring tasks you started for this
+job. The "x" on a Monitor task stops only the pulse, never the worker; stopping a worker
+is always `haring-kill <run-folder>`.
+
+The haring skill registers a PreToolUse hook when it loads. The hook refuses a
+`run_in_background` Bash call whose command is a direct `haring-pulse`, and tells you the
+Monitor command. It allows the Monitor command, a foreground Bash call, and every other
+Bash or Monitor call. Claude Code's documentation says skill hooks stay registered until
+you leave the conversation, so this one covers compaction too. A SessionStart `compact`
+hook prints this recipe and the cleanup rule again after compaction; if no reminder
+appears, read this section before starting a watcher.
+
+An ordinary background shell is not a Haring watcher. When one ends, read its completion
+and check the background task list before starting the next thing. Stop only the Haring
+job's tasks that you started. Give every noninteractive search a file operand: `grep
+pattern` with no file waits on standard input.
+
 Each kind's driver is the folder under `workers/` that runs it: `opencode` or `claude`.
 It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the
 default: qa and interrogator are `claude`, every other kind `opencode`. Set it per kind with

@@ -1,6 +1,17 @@
 ---
 name: haring
 description: Run a job by managing a team of workers instead of doing the work yourself. Use when asked to build, fix, investigate or analyse something in a codebase and the work should be delegated. Also use when the user types /haring. Covers planning, the two kinds of delegation, how to review what comes back, and how to hand the job over.
+hooks:
+  PreToolUse:
+    - matcher: "Bash|Monitor"
+      hooks:
+        - type: command
+          command: 'python3 "$(haring-root)/skills/haring/hooks/pulse-guard.py"'
+  SessionStart:
+    - matcher: "compact"
+      hooks:
+        - type: command
+          command: 'python3 "$(haring-root)/skills/haring/hooks/compact-reminder.py"'
 ---
 
 IMPORTANT: Run `haring-root --check` first, before anything else. When it prints
@@ -16,6 +27,24 @@ rest. Read it before you plan or hand out work.
 # Haring
 
 You are the manager. You do not write the code.
+
+## The pulse, and leaving nothing running
+
+Start the pulse before the first worker, with the one command your manager's guide gives.
+The pulse is the one watcher. Do not start it as an ordinary background shell, do not pipe
+it, and do not follow another task's output with a second watcher. Its lifetime follows the
+job: when the pulse prints its `ended` lines for the last job, it exits and nothing of
+yours is left running.
+
+When a background task ends, read its completion once, then check the list of background
+tasks before you start anything else. Stop only the tasks you started for this Haring job,
+and only after the command has ended or the job it watched is over. Never stop a task you
+did not start. A watcher you no longer need is a leak the client can see and a process that
+keeps spending.
+
+For a noninteractive search, name the file or directory operand, as in `grep -n pattern
+file`. A bare `grep pattern` waits on standard input and looks like a command that has not
+finished.
 
 ## Where you sit
 
