@@ -84,11 +84,15 @@ line too, tagged with its conversation, which is what haring-say answers:
 
     <conversation> ask Q<n>: <question>
 
-A run's ended line may be followed by one more for the manager. A worker run's says
-`interrogate now` when the interrogate setting is after-worker, the default (see
-haring-agent-driver): two interrogators side by side, one for the run and one for the
-manager; a copilot-cli run is questioned from a replay of its recorded events. Only the
-one for the manager when the run cannot be questioned at all.
+A run's ended line may be followed by one more for the manager, as the interrogate
+setting asks (see haring-agent-driver). Under both, the default, a worker run's line
+says `interrogate now, side by side`: two interrogators, one for the run and one for the
+manager, and only the one for the manager when the run cannot be questioned at all.
+manager-only asks only the one for the manager. worker-only asks only the one for the
+run when it can be questioned, and says `interrogation skipped` when it cannot, without
+substituting the manager. none adds no automatic line. A copilot-cli run is
+questioned from a replay of its recorded events. The setting never limits an
+interrogation the client asks for.
 
 A question does not
 wait for a pass: it is surfaced the moment it lands, from the same one-second looking
@@ -1053,22 +1057,38 @@ def end_suffix(run):
 def follow_up(run, meta):
     """What an ended run asks of the manager next, said on the line after its ending.
 
-    A worker run, when interrogations run after every worker (the interrogate setting),
-    is followed by two interrogators side by side: one questioning the run, one the
-    manager. A copilot-cli run is questioned from a replay of its recorded events. A run
-    with no record to question, such as a Claude or Codex subagent, is not, so then only
-    the manager is.
+    A worker run's automatic interrogation is the interrogate setting's choice. both
+    starts two interrogators side by side, one questioning the run and one the manager;
+    a run with no record to question, such as a Claude or Codex subagent, gets only the
+    manager's. manager-only starts only the manager's. worker-only starts only the
+    run's when it can be questioned, and says the target was skipped when it cannot,
+    without substituting the manager. none starts none. A copilot-cli run is questioned
+    from a replay of its recorded events. The setting does not limit an interrogation
+    the client asks for.
     """
     if meta.get("kind") != "worker" or os.path.exists(os.path.join(run, UNFINISHED)):
         return
-    if haring_driver.settle_interrogate(project, HARING)[0] != "after-worker":
+    when = haring_driver.settle_interrogate(project, HARING)[0]
+    if when == "none":
         return
-    ok, why = haring_question.questionable(run, meta)
     brief = f"brief with haring-meta --brief --target {os.path.basename(run)}"
     # Their questions to the manager come only through a pulse, and this one ends with
     # the last live run, which may be this one.
     watch = "start haring-pulse again first if this one has ended, since their questions reach you through it"
-    if ok:
+    if when == "manager-only":
+        output.line(f"{head(run, meta)} interrogate now: one interrogator questioning you "
+                    f"(haring-ask --to manager) about this run; {brief}; {watch}")
+        return
+    ok, why = haring_question.questionable(run, meta)
+    if when == "worker-only":
+        if ok:
+            output.line(f"{head(run, meta)} interrogate now: one interrogator questioning "
+                        f"this run (haring-ask --to {os.path.basename(run)}); {brief}; {watch}")
+        else:
+            output.line(f"{head(run, meta)} interrogation skipped: worker-only asks only "
+                        f"this run, and it cannot be questioned since {why}; no interrogator "
+                        f"is started, and it does not fall back to the manager")
+    elif ok:
         output.line(f"{head(run, meta)} interrogate now, side by side: one interrogator "
                     f"questioning this run (haring-ask --to {os.path.basename(run)}), one "
                     f"questioning you (haring-ask --to manager); {brief}; {watch}")

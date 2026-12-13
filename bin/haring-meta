@@ -260,9 +260,13 @@ def build(root):
             entries.append(f"{kind} {driver} none ({path})")
     L.append("Drivers and models: " + ", ".join(entries))
     when, _ = haring_driver.settle_interrogate(root, haring)
-    L.append("Interrogation: " + ("after every worker run, one interrogator questioning the "
-                                  "run and one questioning you" if when == "after-worker"
-                                  else "only when the client asks"))
+    automatic = {
+        "both": "after every worker run, one interrogator questioning the run and one questioning you",
+        "manager-only": "after every worker run, one interrogator questioning you",
+        "worker-only": "after every worker run, one interrogator questioning the run when it can be questioned",
+        "none": "no automatic interrogation; only when the client asks",
+    }[when]
+    L.append(f"Interrogation: {when} ({automatic})")
     L.append("")
     L.append(f"Files and directories, {MAXD} levels deep, {PERDIR} entries per directory,\nnames cut at {NAMEMAX} characters. Anything")
     L.append("not listed says why beside its name. Open what you need yourself, or send a worker.")

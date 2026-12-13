@@ -22,6 +22,12 @@ and plays both sides:
   and the manager, under the default setting.
 - a copilot-cli worker run, which has no session of its own, is followed by the same
   side-by-side line, because it is questioned from a replay of its events.
+- the four interrogate choices, both, manager-only, worker-only and none, each request
+  the right targets; worker-only says an unavailable target was skipped instead of
+  substituting the manager, and none adds no line.
+- the older stored values after-worker and on-request still mean both and none.
+- the setting is global, a project override leaves the global file and another eval copy
+  alone, and haring-meta prints the effective choice.
 - an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as one poll with
   no --once flag: a manager question with no live run is printed on stdout, the poll ends,
   the next poll does not print it again, and answering it releases haring-ask.
@@ -109,6 +115,35 @@ def conversation():
     folder = os.path.join(project, ".haring", "questions")
     names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
     return names[-1] if names else None
+
+
+def one_shot(choice, tag, worker="opencode", report=None):
+    """Run one pulse poll on a separate project whose only worker run has landed.
+
+    The poll's saved position and a landed report make it follow that one ending even
+    though it ended before the poll began. The whole stdout is returned with the short
+    tag, which the follow-up line uses, and the full run folder name, which the ended
+    line uses.
+    """
+    folder = os.path.join(scratch, "mode-" + tag)
+    os.makedirs(folder)
+    subprocess.run(["git", "init", "-q", folder], check=True)
+    haring_folder = os.path.join(folder, ".haring")
+    os.makedirs(haring_folder)
+    with open(os.path.join(haring_folder, "drivers"), "w") as f:
+        f.write(f"interrogate {choice}\n")
+    run = os.path.join(haring_folder, "runs", time.strftime("%Y-%m-%d-%H%M%S") + "-" + tag)
+    os.makedirs(run)
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker={worker}\npid=999990\nstarted={int(time.time())}\n")
+    open(os.path.join(run, "events.jsonl"), "w").close()
+    with open(os.path.join(run, "report.json"), "w") as f:
+        json.dump(report if report is not None else {}, f)
+    with open(os.path.join(run, "pulse.pos"), "w") as f:
+        f.write("0\n")
+    polled = subprocess.run([os.path.join(BIN, "haring-pulse"), folder, "--once"],
+                            env=env, capture_output=True, text=True, timeout=30)
+    return polled.stdout, tag, os.path.basename(run)
 
 
 try:
@@ -220,7 +255,135 @@ try:
     check("an ended copilot-cli run is followed by the side-by-side line", said,
           "\n".join(pulse_lines()[-5:]))
 
-    # Case 8: an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as a
+    # Case 8: manager-only asks the manager and does not need a questionable run.
+    out, tag, full = one_shot("manager-only", "worker-manager-only", worker="claude")
+    line = next((l for l in out.splitlines() if tag in l and "interrogate now" in l), "")
+    check("manager-only asks the manager and works without a questionable run",
+          bool(line) and "--to manager" in line and f"--to {full}" not in line
+          and "side by side" not in line, out)
+
+    # Case 9: worker-only asks the questionable run and not the manager.
+    out, tag, full = one_shot("worker-only", "worker-worker-only",
+                              report={"subtype": "success", "session_id": "ses_worker_only"})
+    line = next((l for l in out.splitlines() if tag in l and "interrogate now" in l), "")
+    check("worker-only asks the run and not the manager",
+          bool(line) and f"--to {full}" in line and "--to manager" not in line, out)
+
+    # Case 10: worker-only explains an unavailable target without a launch trigger,
+    # brief or start command, and does not substitute the manager.
+    out, tag, _ = one_shot("worker-only", "worker-worker-only-skip", worker="claude")
+    line = next((l for l in out.splitlines() if tag in l
+                 and "interrogation skipped" in l), "")
+    check("worker-only explains a skipped unavailable run without a launch trigger",
+          bool(line) and "cannot be questioned" in line
+          and "does not fall back" in line and "interrogate now" not in line
+          and "haring-meta --brief" not in line and "haring-pulse again" not in line
+          and "--to manager" not in line and "--to " not in line, out)
+
+    # Case 11: both asks the run and the manager side by side.
+    out, tag, full = one_shot("both", "worker-both",
+                              report={"subtype": "success", "session_id": "ses_both"})
+    line = next((l for l in out.splitlines() if tag in l
+                 and "interrogate now, side by side" in l), "")
+    check("both asks the run and the manager side by side",
+          bool(line) and f"--to {full}" in line and "--to manager" in line, out)
+
+    # Case 12: none adds no automatic line to a landed worker run.
+    out, tag, full = one_shot("none", "worker-none",
+                              report={"subtype": "success", "session_id": "ses_none"})
+    check("none issues no automatic prompt",
+          full in out and "ended, reported" in out and "interrogat" not in out, out)
+    none_project = os.path.join(scratch, "mode-worker-none")
+    manual = subprocess.run([os.path.join(BIN, "haring-ask"), "--to", "manager",
+                             "check-none: can a client still ask?", "--timeout", "1"],
+                            cwd=none_project, env=env, capture_output=True, text=True)
+    check("none still allows an explicitly requested interrogation",
+          manual.returncode == 3 and "No answer yet" in manual.stdout,
+          f"exit {manual.returncode}, stdout {manual.stdout!r}, stderr {manual.stderr!r}")
+
+    # Case 13: the stored after-worker value still means both.
+    out, tag, full = one_shot("after-worker", "worker-after-worker",
+                              report={"subtype": "success", "session_id": "ses_alias_both"})
+    line = next((l for l in out.splitlines() if tag in l
+                 and "interrogate now, side by side" in l), "")
+    check("stored after-worker means both",
+          bool(line) and f"--to {full}" in line and "--to manager" in line, out)
+
+    # Case 14: the stored on-request value still means none.
+    out, tag, full = one_shot("on-request", "worker-on-request",
+                              report={"subtype": "success", "session_id": "ses_alias_none"})
+    check("stored on-request means none",
+          full in out and "ended, reported" in out and "interrogat" not in out, out)
+
+    # Case 15: haring-agent-driver writes global and project choices separately, accepts
+    # all four canonical values, migrates the older names, and leaves another eval copy
+    # on the global choice.
+    config = os.path.join(scratch, "config")
+    fake_haring = os.path.join(config, "haring")
+    eval_one = os.path.join(config, "eval-one")
+    eval_two = os.path.join(config, "eval-two")
+    for folder in (eval_one, eval_two):
+        os.makedirs(folder)
+        subprocess.run(["git", "init", "-q", folder], check=True)
+    for name, source in (("bin/haring-agent-driver", os.path.join(BIN, "haring-agent-driver")),
+                         ("lib/haring_driver.py", os.path.join(ROOT, "lib", "haring_driver.py")),
+                         ("lib/haring_ignore.py", os.path.join(ROOT, "lib", "haring_ignore.py"))):
+        target = os.path.join(fake_haring, name)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(source, target)
+    driver_cmd = os.path.join(fake_haring, "bin", "haring-agent-driver")
+    global_write = subprocess.run([driver_cmd, "--interrogate", "manager-only"],
+                                  cwd=eval_one, capture_output=True, text=True)
+    accepted = []
+    for choice in ("both", "manager-only", "worker-only", "none"):
+        wrote = subprocess.run([driver_cmd, "--interrogate", choice, "--project"],
+                               cwd=eval_one, capture_output=True, text=True)
+        printed = subprocess.run([driver_cmd], cwd=eval_one,
+                                 capture_output=True, text=True)
+        accepted.append(wrote.returncode == 0 and
+                        f"interrogate {choice}\n" in
+                        open(os.path.join(eval_one, ".haring", "drivers")).read() and
+                        f"interrogate: {choice} " in printed.stdout)
+    global_text = open(os.path.join(fake_haring, "drivers")).read()
+    other_project = subprocess.run([driver_cmd], cwd=eval_two,
+                                   capture_output=True, text=True)
+    check("all four choices write a project override and print as the effective one",
+          all(accepted), f"accepted {accepted}")
+    check("a project override leaves the global file and another eval copy alone",
+          global_write.returncode == 0 and "interrogate manager-only\n" in global_text
+          and not os.path.exists(os.path.join(eval_two, ".haring", "drivers"))
+          and "interrogate: manager-only " in other_project.stdout,
+          f"global {global_text!r}, other {other_project.stdout!r}")
+    alias_write = subprocess.run([driver_cmd, "--interrogate", "after-worker", "--project"],
+                                 cwd=eval_two, capture_output=True, text=True)
+    alias_print = subprocess.run([driver_cmd], cwd=eval_two,
+                                 capture_output=True, text=True)
+    check("the command migrates after-worker to both",
+          alias_write.returncode == 0
+          and "interrogate both\n" in open(os.path.join(eval_two, ".haring", "drivers")).read()
+          and "interrogate: both " in alias_print.stdout,
+          f"write {alias_write.stdout!r}, print {alias_print.stdout!r}")
+
+    # Case 16: haring-meta names the effective choice, including the older values.
+    expected_meta = {"both": "Interrogation: both ",
+                     "manager-only": "Interrogation: manager-only ",
+                     "worker-only": "Interrogation: worker-only ",
+                     "none": "Interrogation: none ",
+                     "after-worker": "Interrogation: both ",
+                     "on-request": "Interrogation: none "}
+    meta_seen = {}
+    for choice in expected_meta:
+        with open(os.path.join(eval_one, ".haring", "drivers"), "w") as f:
+            f.write(f"interrogate {choice}\n")
+        meta = subprocess.run([os.path.join(BIN, "haring-meta"), "--no-guide", eval_one],
+                              capture_output=True, text=True)
+        meta_seen[choice] = next((l for l in meta.stdout.splitlines()
+                                  if l.startswith("Interrogation:")), "")
+    check("haring-meta prints each effective choice",
+          all(meta_seen[choice].startswith(expected_meta[choice]) for choice in expected_meta),
+          f"{meta_seen}")
+
+    # Case 17: an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as a
     # poll without --once. A manager question with no live run must reach stdout and end
     # that poll, and the next poll must not print it again.
     oc_project = os.path.join(scratch, "opencode-project")
@@ -269,7 +432,7 @@ try:
           f"poll {getattr(polled, 'stdout', 'timed out')!r}, "
           f"answer {getattr(answered, 'stderr', '')!r}, second poll {second_out!r}")
 
-    # Case 9: a Claude hand-back still inside its settle window must not delay a manager
+    # Case 18: a Claude hand-back still inside its settle window must not delay a manager
     # question. The ended Claude run is held in `pending`, and the question still ends the
     # poll at once.
     hb_project = os.path.join(scratch, "handback-project")

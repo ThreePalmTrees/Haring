@@ -64,9 +64,10 @@ Do that when the work follows directly from what it just looked at.
   `claude` by default — see "Run the QA".
 - **interrogator** — question a finished worker run, or you, about a decision already
   made, one short question at a time, and report what was said. It changes nothing and
-  judges nothing; it is the challenger who asks what nobody examined. After every
-  worker run, one questioning the run and one questioning you, as part of your review,
-  unless the client set it to on-request — see "Interrogate a decision".
+  judges nothing; it is the challenger who asks what nobody examined. Automatic
+  interrogation after a worker run follows the interrogate setting: both (the default)
+  questions the run and you; manager-only questions you; worker-only questions the run;
+  none starts none — see "Interrogate a decision".
 
 Read the qa kind's driver and model with `haring-model`, or with `haring-meta`, when
 the client asks, never earlier. A QA pass goes to the driver `haring-model` prints for

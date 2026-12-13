@@ -61,13 +61,22 @@ def settle_driver(root, haring, kind):
     return default_driver(kind), None
 
 
-# When an interrogation runs. after-worker: every finished worker run is followed by two
-# interrogators side by side, one questioning the run and one questioning the manager.
-# on-request: only when the client asks. It lives in the drivers files as one line,
-# `interrogate <when>`, settled like a kind's driver: the project's file, then haring's,
-# then the default.
-INTERROGATE = ("after-worker", "on-request")
-INTERROGATE_DEFAULT = "after-worker"
+# Which automatic interrogation follows a finished worker run. both: two interrogators
+# side by side, one questioning the run and one questioning the manager. manager-only:
+# only the one questioning the manager. worker-only: only the one questioning the run,
+# when it can be questioned. none: no automatic interrogation; the client may still ask
+# for one. It lives in the drivers files as one line, `interrogate <choice>`, settled
+# like a kind's driver: the project's file, then haring's, then the default. The older
+# spellings after-worker and on-request mean both and none.
+INTERROGATE = ("both", "manager-only", "worker-only", "none")
+INTERROGATE_ALIASES = {"after-worker": "both", "on-request": "none"}
+INTERROGATE_DEFAULT = "both"
+
+
+def canonical_interrogate(choice):
+    """The canonical choice for a stored or typed interrogate value, or None."""
+    choice = INTERROGATE_ALIASES.get(choice, choice)
+    return choice if choice in INTERROGATE else None
 
 
 def settle_interrogate(root, haring):
@@ -78,9 +87,10 @@ def settle_interrogate(root, haring):
             with open(path) as f:
                 for line in f:
                     fields = line.split()
-                    if len(fields) >= 2 and fields[0] == "interrogate" \
-                            and fields[1] in INTERROGATE:
-                        when = fields[1]
+                    if len(fields) >= 2 and fields[0] == "interrogate":
+                        choice = canonical_interrogate(fields[1])
+                        if choice:
+                            when = choice
         except OSError:
             continue
         if when:

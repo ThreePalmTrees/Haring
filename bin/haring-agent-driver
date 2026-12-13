@@ -4,7 +4,7 @@
 #   haring-agent-driver
 #   haring-agent-driver --driver <driver>
 #   haring-agent-driver --kind <kind> --driver <driver>
-#   haring-agent-driver --interrogate after-worker|on-request
+#   haring-agent-driver --interrogate both|manager-only|worker-only|none
 #
 # With no argument, prints each kind and its driver, with the file the driver came
 # from, or default.
@@ -19,10 +19,14 @@
 # default: codex under a Codex session, copilot-cli under a Copilot session, else qa and
 # interrogator are claude and every other kind is opencode.
 #
-# --interrogate writes when interrogations run, as the line `interrogate <when>` in the
-# same file, settled the same way: after-worker (the default) follows every finished
-# worker run with two interrogators, one questioning the run and one the manager;
-# on-request runs one only when the client asks. With no argument it is printed last.
+# --interrogate writes which automatic interrogation follows a finished worker run, as
+# the line `interrogate <choice>` in the same file, settled the same way. both (the
+# default) starts two interrogators, one questioning the run and one the manager;
+# manager-only starts only the one questioning the manager; worker-only starts only the
+# one questioning the run, when it can be questioned; none starts none, and the client
+# may still ask for one. after-worker means both and on-request means none, so existing
+# settings and scripts keep working. With no argument the effective choice is printed
+# last.
 #
 # A driver is a folder under workers/. A name with no folder is refused, so a typo
 # never becomes the driver.
@@ -39,7 +43,7 @@ KINDS="worker qa interrogator"
 
 usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
-  echo "       haring-agent-driver --interrogate after-worker|on-request [--project]" >&2
+  echo "       haring-agent-driver --interrogate both|manager-only|worker-only|none [--project]" >&2
   echo "       haring-agent-driver" >&2
   exit 2
 }
@@ -84,6 +88,17 @@ require_driver() {  # require_driver <name>
   fi
 }
 
+# The canonical spelling of an interrogate choice. after-worker and on-request are the
+# older names for both and none.
+canonical_interrogate() {  # canonical_interrogate <choice>
+  case "$1" in
+    both|after-worker) echo both ;;
+    manager-only) echo manager-only ;;
+    worker-only) echo worker-only ;;
+    none|on-request) echo none ;;
+  esac
+}
+
 # Write one kind's driver into a drivers file, replacing its line and keeping the rest.
 write_driver() {  # write_driver <file> <kind> <driver>
   drivers_tmp="$1.tmp.$$"
@@ -123,8 +138,9 @@ while [ $# -gt 0 ]; do
                 *) driver_flag=$2; shift 2 ;;
               esac ;;
     --interrogate) case "${2-}" in
-                     after-worker|on-request) interrogate_flag=$2; shift 2 ;;
-                     *) echo "haring-agent-driver: --interrogate is after-worker or on-request" >&2; usage ;;
+                     both|manager-only|worker-only|none|after-worker|on-request)
+                       interrogate_flag=$(canonical_interrogate "$2"); shift 2 ;;
+                     *) echo "haring-agent-driver: --interrogate is both, manager-only, worker-only or none" >&2; usage ;;
                    esac ;;
     -*) echo "haring-agent-driver: unknown option: $1" >&2; usage ;;
     *) echo "haring-agent-driver: takes no bare word: $1" >&2; usage ;;

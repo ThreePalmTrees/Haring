@@ -727,9 +727,13 @@ Each conversation is a folder, `<project>/.haring/questions/<name>/`, laid out i
   minutes by default, then exits 3, and `--wait` keeps waiting for the same one.
 
 One interrogator run questions one target; a `haring-agent` run asking a second is
-refused. Under `interrogate after-worker` (the default, in the drivers files), the pulse
-tells the manager when a worker run ends to start two interrogators: one for the run, one
-for the manager.
+refused. The `interrogate` line in the drivers files chooses the automatic follow-up to
+a finished worker run. `both` (the default) tells the manager to start two interrogators,
+one for the run and one for the manager; `manager-only` starts only the manager's;
+`worker-only` starts only the run's when it can be questioned, and says when it cannot
+without substituting the manager; `none` starts none. `after-worker` and `on-request`
+remain aliases of `both` and `none`. The choice never stops the client from asking for
+an interrogation of either target.
 
 `checks/interrogator-questions` plays both sides of a conversation with the manager
 offline.

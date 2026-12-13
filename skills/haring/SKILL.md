@@ -581,33 +581,45 @@ no reason is known, say that too.
 
 ### Interrogate a decision
 
-**When:** after every worker run, as part of your review, unless the client turned it
-off. When a worker run ends, the pulse says so on the line after its ending:
-`interrogate now`. Start two interrogators at once, side by side, before you decide
-anything about the work:
+**When:** after every worker run, as part of your review, unless the interrogate setting
+is none. The pulse says on the line after a worker run's ending what that setting asks
+for:
 
-- one questioning that run (`haring-ask --to <run>`);
-- one questioning you about the same work: the task you wrote, how you framed it, and
-  how you read the report.
+- **both**, the default (`after-worker` is its older name): start two interrogators at
+  once, side by side, before you decide anything about the work — one questioning that
+  run (`haring-ask --to <run>`), and one questioning you about the same work: the task
+  you wrote, how you framed it, and how you read the report. When the run cannot be
+  questioned, start only the one questioning you.
+- **manager-only**: start only the one questioning you.
+- **worker-only**: start only the one questioning the run, when it can be questioned.
+  The pulse says when that target was skipped; do not substitute the manager.
+- **none** (`on-request` is its older name): start no interrogator automatically.
 
 Start `haring-pulse` again first if it has ended: their questions to you arrive only
 through it. Each questions only its own target, and neither reads the other's
-conversation while both are open. When the worker was a subagent, only the one questioning you starts,
-because a Claude or Codex subagent run cannot be questioned; a copilot-cli subagent run
-is questioned from a replay of its recorded events. Do not pass that interrogator's questions on
+conversation while both are open. A Claude or Codex subagent run cannot be questioned; a
+copilot-cli subagent run is questioned from a replay of its recorded events. Do not pass
+that interrogator's questions on
 to the worker yourself, even when its harness lets you continue it: you would read both
 sides, and the worker would keep the questions for its next task. Answer your interrogator as its questions
-come, read both reports beside the worker's, then decide; a QA pass, when the client
+come, read the reports beside the worker's, then decide; a QA pass, when the client
 asked for one, comes after. A qa or interrogator run is not followed by interrogators.
 While an interrogator runs, the pulse reports at least every two minutes; when a line
 says a subagent may be stuck, tell the client then.
 
-The client may switch this to on-request:
-`haring-agent-driver --interrogate on-request`, with `--project` for this project only.
-Then an interrogation runs only when the client asks for one. `haring-meta` says which
-is in force on its `Interrogation:` line. Under either setting the client may also ask
-to have a decision, a plan or your framing questioned at any time; then you are the
-researcher.
+Choose the setting with `haring-agent-driver --interrogate <choice>`, which writes
+haring's own file; add `--project` to write `<project>/.haring/drivers` instead and keep
+it to the project you are in. For example,
+`haring-agent-driver --interrogate manager-only --project`. The older commands
+still work: `--interrogate after-worker` means both and `--interrogate on-request` means
+none. `haring-meta` says the effective choice on its `Interrogation:` line, and the
+driver command prints it as `interrogate: <choice> (source)`. Do not edit a source file
+or a shared file by hand to change it.
+
+The setting chooses automatic follow-up only. At any time, including under none, the
+client may ask to have a decision, a plan or your framing questioned; then you are the
+researcher, and you may start an interrogator for either target that can be questioned
+(`haring-ask --to <run>` or `--to manager`).
 **Why:** a model reviewing its own proposal tends to agree with it. An interrogator is
 an independent challenger: it asks one short question at a time and reports what was
 said, and never a verdict, so the researcher examines its own decisions. What to do with
