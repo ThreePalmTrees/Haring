@@ -1,0 +1,259 @@
+#!/bin/sh
+# checks/subagent-handback — prove a Claude Code subagent is reported after its sidecar
+# says finished and its hand-back is written a moment later.
+#
+#     checks/subagent-handback
+#
+# Three cases, one line each — ok, or FAIL and why:
+#   1. delayed: one haring-pulse in a Claude Code session against two adopted worker
+#      subagents whose sidecars say finished while their transcripts hold no hand-back.
+#      No ended line may be printed for them yet. A valid SubagentHandback is then written
+#      for one; its report has that hand-back, its ended line says reported once, and its
+#      events.jsonl is the whole transcript.
+#   2. no-answer: the other run gets no hand-back. After the settle it gets one no-answer
+#      report and one ended line naming that, as before.
+#   3. repaired: a reported Claude run whose report is the no-answer fallback and whose
+#      transcript was later given its first hand-back is rewritten from it, with one line
+#      saying the report was repaired.
+# It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly. Nothing outside a
+# temporary folder is read or written.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/subagent-handback" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+pulse=$root/bin/haring-pulse
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-subagent-handback.XXXXXX") || exit 2
+pids=
+failed=0
+
+cleanup() {
+  for pid in $pids; do kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; done
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+quiet_env() {
+  env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
+      HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
+      HARING_COPILOT_STATE="$scratch/copilot-state" \
+      CLAUDE_CODE_SESSION_ID=cl-session \
+      CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= "$@"
+}
+
+wait_for() {
+  n=0
+  while ! grep -q "$2" "$1" 2>/dev/null && [ "$n" -lt "$3" ]; do sleep 1; n=$((n + 1)); done
+  grep -q "$2" "$1" 2>/dev/null
+}
+
+project=$scratch/project
+agents=$scratch/claude-projects/p/cl-session/subagents
+mkdir -p "$project" "$agents" && git -C "$project" init -q 2>/dev/null || exit 2
+
+python3 - "$agents" <<'PY' || exit 2
+import datetime, json, os, sys
+agents = sys.argv[1]
+now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+for agent in ("race", "silent"):
+    base = os.path.join(agents, f"agent-{agent}")
+    lines = [
+        {"type": "user", "timestamp": now, "uuid": f"u-{agent}-1", "cwd": "/tmp",
+         "message": {"role": "user", "content": f"Task for {agent}."}},
+        {"type": "assistant", "timestamp": now, "uuid": f"u-{agent}-2",
+         "message": {"model": "check-model",
+                     "content": [{"type": "tool_use", "name": "Bash",
+                                  "input": {"command": "true"}}]}},
+    ]
+    with open(base + ".jsonl", "w") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+    with open(base + ".meta.json", "w") as f:
+        json.dump({"agentType": "haring-worker"}, f)
+PY
+
+quiet_env "$pulse" "$project" --first 60 --every 60 >"$scratch/pulse.out" 2>/dev/null &
+pid=$!
+pids="$pids $pid"
+
+run_race=
+run_silent=
+n=0
+while [ "$n" -lt 150 ]; do
+  for d in "$project"/.haring/runs/*-worker-race; do [ -s "$d/meta" ] && run_race=$d; done
+  for d in "$project"/.haring/runs/*-worker-silent; do [ -s "$d/meta" ] && run_silent=$d; done
+  [ -n "$run_race" ] && [ -n "$run_silent" ] && break
+  sleep 0.2
+  n=$((n + 1))
+done
+if [ -z "$run_race" ] || [ -z "$run_silent" ]; then
+  echo "FAIL delayed: the pulse adopted no run for one of the subagents"
+  exit 1
+fi
+
+printf '%s' '{"agentType": "haring-worker", "finished": true}' \
+  > "$agents/agent-race.meta.json"
+printf '%s' '{"agentType": "haring-worker", "finished": true}' \
+  > "$agents/agent-silent.meta.json"
+sleep 2
+
+if grep -q "ended," "$scratch/pulse.out"; then
+  echo "FAIL delayed: a run ended before the hand-back was written: $(cat "$scratch/pulse.out")"
+  failed=1
+else
+  python3 - "$agents/agent-race.jsonl" <<'PY'
+import datetime, json, sys
+report = {
+    "task_as_i_read_it": "delayed hand-back",
+    "narrowest_reading": "",
+    "followups": [],
+    "answers": [],
+    "files_changed": [],
+    "verification": [{"command": "true", "output": ""}],
+    "commit": "",
+    "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+    "redacted": False,
+}
+now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+line = {"type": "assistant", "timestamp": now, "uuid": "u-race-3",
+        "message": {"model": "check-model",
+                    "content": [{"type": "tool_use", "name": "SubagentHandback",
+                                 "input": {"message": json.dumps(report)}}]}}
+with open(sys.argv[1], "a") as f:
+    f.write(json.dumps(line) + "\n")
+PY
+  n=0
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 45 ]; do sleep 1; n=$((n + 1)); done
+  kill -TERM "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  pids=
+
+  race_ended=$(grep -Ec "^worker-race [^ ]+ ended," "$scratch/pulse.out")
+  silent_ended=$(grep -Ec "^worker-silent [^ ]+ ended," "$scratch/pulse.out")
+  if [ "$race_ended" -ne 1 ] ||
+     ! grep -q "worker-race.*ended, reported: haring-report" "$scratch/pulse.out"; then
+    echo "FAIL delayed: race ended line count $race_ended; the pulse printed: $(cat "$scratch/pulse.out")"
+    failed=1
+  elif ! python3 - "$run_race" <<'PY'
+import json, sys
+report = json.load(open(sys.argv[1] + "/report.json"))
+assert report["structured_output"]["task_as_i_read_it"] == "delayed hand-back", report
+assert "report_problems" not in report, report
+PY
+  then
+    echo "FAIL delayed: the report is not the late hand-back: $(cat "$run_race/report.json")"
+    failed=1
+  elif ! cmp -s "$run_race/events.jsonl" "$agents/agent-race.jsonl"; then
+    echo "FAIL delayed: the run's events.jsonl is not the whole transcript"
+    failed=1
+  else
+    echo "ok delayed: no ending before the hand-back, then one reported ending and its report"
+  fi
+
+  if [ "$silent_ended" -ne 1 ] ||
+     ! grep -q "worker-silent.*does not fit its schema.*the run ended with no answer" \
+       "$scratch/pulse.out"; then
+    echo "FAIL no-answer: silent ended line count $silent_ended; the pulse printed: $(cat "$scratch/pulse.out")"
+    failed=1
+  elif ! python3 - "$run_silent" <<'PY'
+import json, sys
+report = json.load(open(sys.argv[1] + "/report.json"))
+assert report["result"] == "", report
+assert report["report_problems"] == ["the run ended with no answer"], report
+PY
+  then
+    echo "FAIL no-answer: the report is not the no-answer fallback: $(cat "$run_silent/report.json")"
+    failed=1
+  else
+    echo "ok no-answer: a run with no hand-back still gets one no-answer report and ending"
+  fi
+fi
+
+# Case 3: a reported Claude run whose no-answer report is older than its first hand-back.
+python3 - "$agents" "$project" <<'PY' || exit 2
+import datetime, json, os, sys, time
+agents, project = sys.argv[1:]
+base = os.path.join(agents, "agent-repair")
+moment = datetime.datetime.now(datetime.timezone.utc)
+now = moment.isoformat().replace("+00:00", "Z")
+started = moment.timestamp()
+stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
+run = os.path.join(project, ".haring", "runs", f"{stamp}-worker-repair")
+os.makedirs(run, exist_ok=True)
+partial = [
+    {"type": "user", "timestamp": now, "uuid": "u-repair-1", "cwd": "/tmp",
+     "message": {"role": "user", "content": "Task for repair."}},
+    {"type": "assistant", "timestamp": now, "uuid": "u-repair-2",
+     "message": {"model": "check-model",
+                 "content": [{"type": "tool_use", "name": "Bash",
+                              "input": {"command": "true"}}]}},
+]
+with open(base + ".jsonl", "w") as f:
+    for line in partial:
+        f.write(json.dumps(line) + "\n")
+with open(base + ".meta.json", "w") as f:
+    json.dump({"agentType": "haring-worker", "finished": True}, f)
+with open(os.path.join(run, "events.jsonl"), "w") as f:
+    for line in partial:
+        f.write(json.dumps(line) + "\n")
+with open(os.path.join(run, "meta"), "w") as f:
+    f.write(f"kind=worker\nworker=claude\nagent_id=repair\ntranscript={base}.jsonl\n"
+            f"started={started:.3f}\n")
+report = {
+    "type": "result", "subtype": "error", "is_error": True,
+    "session_id": "repair", "result": "", "num_turns": 1, "duration_ms": 0,
+    "stop_reason": None, "modelUsage": {}, "usage": {},
+    "report_problems": ["the run ended with no answer"],
+}
+with open(os.path.join(run, "report.json"), "w") as f:
+    json.dump(report, f)
+handback = {
+    "task_as_i_read_it": "repaired hand-back",
+    "narrowest_reading": "", "followups": [], "answers": [], "files_changed": [],
+    "verification": [], "commit": "",
+    "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+    "redacted": False,
+}
+line = {"type": "assistant", "timestamp": now, "uuid": "u-repair-3",
+        "message": {"model": "check-model",
+                    "content": [{"type": "tool_use", "name": "SubagentHandback",
+                                 "input": {"message": json.dumps(handback)}}]}}
+with open(base + ".jsonl", "a") as f:
+    f.write(json.dumps(line) + "\n")
+PY
+repair_run=$project/.haring/runs/$(cd "$project/.haring/runs" && ls -d *-worker-repair | head -n 1)
+
+quiet_env "$pulse" "$project" --first 60 --every 60 >"$scratch/repair.out" 2>/dev/null &
+pid=$!
+pids="$pids $pid"
+if wait_for "$scratch/repair.out" "report repaired" 10; then
+  sleep 2
+  kill -TERM "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  pids=
+  repaired=$(grep -c "report repaired" "$scratch/repair.out")
+  if [ "$repaired" -ne 1 ]; then
+    echo "FAIL repaired: the repair line printed $repaired times"
+    failed=1
+  elif ! python3 - "$repair_run" <<'PY'
+import json, sys
+report = json.load(open(sys.argv[1] + "/report.json"))
+assert report["structured_output"]["task_as_i_read_it"] == "repaired hand-back", report
+assert "report_problems" not in report, report
+PY
+  then
+    echo "FAIL repaired: the report is not the late hand-back: $(cat "$repair_run/report.json")"
+    failed=1
+  else
+    echo "ok repaired: a no-answer report is rewritten once from its first hand-back"
+  fi
+else
+  echo "FAIL repaired: no repair line; the pulse printed: $(cat "$scratch/repair.out")"
+  failed=1
+fi
+
+[ "$failed" -eq 0 ] || exit 1

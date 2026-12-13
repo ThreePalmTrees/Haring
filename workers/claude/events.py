@@ -95,6 +95,38 @@ def entries(event, seen):
     return out
 
 
+def handback_message(event):
+    """The message a SubagentHandback call in one assistant event carries, or None.
+
+    summary() and handed_back() both read the hand-back through this one test, so an
+    event that is not an assistant turn or a call whose input has no message cannot make
+    a run look reported.
+    """
+    if not isinstance(event, dict) or event.get("type") != "assistant":
+        return None
+    message = event.get("message") if isinstance(event.get("message"), dict) else {}
+    content = message.get("content")
+    if not isinstance(content, list):
+        return None
+    found = None
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if (block.get("type") == "tool_use"
+                and block.get("name") == "SubagentHandback"):
+            inp = block.get("input")
+            if isinstance(inp, dict) and "message" in inp:
+                value = inp.get("message")
+                if isinstance(value, str):
+                    found = value
+                else:
+                    try:
+                        found = json.dumps(value)
+                    except (TypeError, ValueError):
+                        pass
+    return found
+
+
 def summary(events):
     """What the transcript says about the run: the session it ended in, its report, and
     the numbers.
@@ -135,6 +167,9 @@ def summary(events):
             tokens["cache_read"] += usage.get("cache_read_input_tokens") or 0
             tokens["cache_write"] += usage.get("cache_creation_input_tokens") or 0
         reason = message.get("stop_reason") or reason
+        found = handback_message(d)
+        if found is not None:
+            handback = found
         content = message.get("content")
         if not isinstance(content, list):
             continue
@@ -146,16 +181,32 @@ def summary(events):
                     texts[mid] = []
                     order.append(mid)
                 texts[mid].append(block.get("text") or "")
-            elif (block.get("type") == "tool_use"
-                  and block.get("name") == "SubagentHandback"):
-                inp = block.get("input")
-                if isinstance(inp, dict) and "message" in inp:
-                    value = inp.get("message")
-                    handback = value if isinstance(value, str) else json.dumps(value)
     final = handback if handback is not None else (
         "".join(texts[order[-1]]) if order else "")
     return {"session": sid, "final": final, "error": None, "reason": reason,
             "steps": steps, "tokens": tokens, "cost": 0.0, "first": first, "last": last}
+
+
+def handed_back(run, meta):
+    """Whether the transcript already holds the SubagentHandback call that is the report.
+
+    Claude Code writes the sidecar's "finished": true before the last transcript line is
+    on disk, so an ended run read in that gap has no hand-back yet. The call is the last
+    tool use a subagent makes; a run without one so far may still be writing it.
+    """
+    path = os.path.join(run, "events.jsonl")
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if handback_message(d) is not None:
+                    return True
+    except OSError:
+        return False
+    return False
 
 
 def completed(run, meta):

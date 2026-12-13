@@ -135,6 +135,13 @@ ended by fifteen minutes of silence, with no end of its own written, gets no rep
 ended line saying it may still be working; its report is written by whichever pulse finds
 it ended for real. Each run is reported ended once.
 
+A Claude Code subagent can say finished in its sidecar before the transcript's last line
+is on disk. An adopted run this pulse took on, read as ended without its SubagentHandback
+call, is held for a short settle, and the pulse stays up for it: the hand-back is reported
+when it arrives, or a run that really has none gets its no-answer report after the settle.
+The ending is printed once, after the report is written. A no-answer report that later
+gets its first hand-back is repaired the same way, with one line saying so.
+
 A subagent of this manager's session that the manager continues after its report is
 taken back: when its transcript grows past the run's events.jsonl and its module reads it
 as alive, the pulse prints that it was continued, follows the new turn from where the
@@ -190,6 +197,10 @@ sys.path.insert(0, os.path.join(HARING, "lib"))
 import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
+# Claude Code writes the sidecar's "finished": true before the last transcript line is on
+# disk; the SubagentHandback call carrying the report can follow seconds later. An ended
+# adopted run is held this long for that call before a report is written without it.
+CLAUDE_SETTLE = 15
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
 INTERROGATOR_PACE = 120  # the longest gap between passes while an interrogator is live
 CEILING = 300        # five minutes is the longest gap the manager may ever choose
@@ -379,6 +390,7 @@ taken = set()          # runs this pulse has taken on: seen live, or adopted
 reported_ended = set() # runs whose ending this pulse has already printed
 unfinished = set()     # subagents read as ended by silence, watched for their real end
 resumable = {}         # reported subagent runs of this manager's session -> their meta
+pending = {}           # Claude runs held for a hand-back that may still be flushing -> monotonic since
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
@@ -421,6 +433,7 @@ def scan_runs():
                 known_agents.add(meta["agent_id"])
         meta, meta_path = info
         if haring_adopt.landed(run) and not os.path.exists(os.path.join(run, CONTINUED)):
+            pending.pop(run, None)
             settled.add(run)
             if ADOPTING and subagent(meta) and meta.get("worker") == MANAGER \
                     and hasattr(ADOPT, "grown"):
@@ -502,8 +515,11 @@ def look_continued():
     records the bytes the run already held, which is where its reader starts, so the
     first turn is not printed again, and the run is followed like a live one until it is
     idle again. One that has grown but is not alive finished its turn before anyone
-    watched, and only has its events.jsonl made whole. report.json is never touched: it
-    stays the first turn's answer, which every haring command reads.
+    watched, and only has its events.jsonl made whole. report.json is never touched for a
+    finished turn: it stays the first turn's answer, which every haring command reads. The
+    one exception is a Claude report that is exactly the no-answer fallback: when the
+    grown transcript now holds its first hand-back, the report is rewritten from it and
+    one line says so, because the fallback was written before that hand-back landed.
 
     Returns the runs reopened on this look, as scan_runs hands runs back: they are live
     from the next scan, and until then they keep the pulse from ending.
@@ -519,6 +535,16 @@ def look_continued():
             continue
         if not going:
             ADOPT.finish(run, meta)
+            if meta.get("worker") == "claude" and no_answer_report(run):
+                events = haring_events.worker_events(run)
+                handback = getattr(events, "handed_back", None)
+                if handback and handback(run, meta):
+                    pending.pop(run, None)
+                    write_subagent_report(run, meta)
+                    if not no_answer_report(run):
+                        output.line(f"{head(run, meta)} report repaired: its first "
+                                    f"hand-back arrived after a no-answer report; "
+                                    f"haring-report {os.path.basename(run)}")
             continue
         try:
             held = os.path.getsize(os.path.join(run, "events.jsonl"))
@@ -591,6 +617,39 @@ def end_continued(run, meta, meta_path):
             pass
 
 
+def no_answer_report(run):
+    """Whether a run's report is exactly the fallback written when it had no answer."""
+    try:
+        with open(os.path.join(run, "report.json")) as f:
+            report = json.load(f)
+    except (OSError, ValueError, AttributeError):
+        return False
+    return (report.get("result") == "" and report.get("is_error") is True
+            and report.get("report_problems") == ["the run ended with no answer"])
+
+
+def write_subagent_report(run, meta):
+    """Write the report and stats for an adopted run from its whole events.jsonl."""
+    kind = meta.get("kind") or "agent"
+    script = os.path.join(HARING, "lib", "haring_report.py")
+    if kind in haring_adopt.KINDS:
+        schema = os.path.join(HARING, "kinds", kind, "schema.json")
+        command = [sys.executable, script, run, schema]
+        wrote = subprocess.run(command, capture_output=True, text=True)
+        if wrote.returncode != 0:
+            subprocess.run(command + ["--final"], capture_output=True, text=True)
+        if not haring_adopt.landed(run):
+            subprocess.run([sys.executable, script, run, "--no-answer"],
+                           capture_output=True, text=True)
+    else:
+        subprocess.run([sys.executable, script, run, "-"],
+                       capture_output=True, text=True)
+    stats = subprocess.run([os.path.join(HARING, "bin", "haring-stats"), run],
+                           capture_output=True, text=True)
+    with open(os.path.join(run, "stats.txt"), "w") as f:
+        f.write(stats.stdout)
+
+
 def finish_subagents(ended):
     """Finish every ended adopted run that scan_runs handed over and has no report yet.
 
@@ -604,6 +663,14 @@ def finish_subagents(ended):
     saying so, so it is not looked at again. stats.txt is what haring-stats printed for
     the finished run. A run whose transcript is unavailable is set aside with the other
     ended runs rather than looked at again.
+
+    A Claude run this pulse took on is held for CLAUDE_SETTLE when its sidecar says
+    finished but its transcript does not yet hold the SubagentHandback call. The sidecar
+    can run ahead of the transcript's last line, and a report written from that partial
+    copy would say the run gave no answer and end the pulse before the hand-back lands.
+    The run stays out of `settled` while it is held, so every look copies it again and
+    writes the report once the hand-back is there. A run with none after the settle gets
+    the same no-answer report as before.
     """
     for run, meta, meta_path in ended:
         settled.add(run)
@@ -615,13 +682,15 @@ def finish_subagents(ended):
         else:
             ready = haring_adopt.whole_events(run, meta)
         if not ready:
+            pending.pop(run, None)
             continue
+        events = haring_events.worker_events(run)
         # A subagent read as ended by silence, with no end of its own in its transcript,
         # may still be working: one long tool call writes nothing until it returns. A
         # report written now would say it gave no answer, and its ended line would read
         # as done. It gets a marker and no report instead; when it does finish, the next
         # pulse to look finds it ended with its end written and reports it then.
-        done = getattr(haring_events.worker_events(run), "completed", None)
+        done = getattr(events, "completed", None)
         if done and not done(run, meta):
             if not os.path.exists(os.path.join(run, UNFINISHED)):
                 try:
@@ -632,30 +701,27 @@ def finish_subagents(ended):
             # Looked at again on every pass, so its end is reported while this pulse lives.
             settled.discard(run)
             known_runs.pop(run, None)
+            pending.pop(run, None)
             unfinished.add(run)
             continue
+        # Claude Code's sidecar can say finished before the transcript's final hand-back
+        # is written. A run this pulse watched live is held for that line; one adopted
+        # after it ended is a record and gets its report as it stands.
+        if worker == "claude" and run in taken:
+            handback = getattr(events, "handed_back", None)
+            if handback and not handback(run, meta):
+                since = pending.setdefault(run, time.monotonic())
+                if time.monotonic() - since < CLAUDE_SETTLE:
+                    settled.discard(run)
+                    continue
+                pending.pop(run, None)
+            else:
+                pending.pop(run, None)
         try:
             os.remove(os.path.join(run, UNFINISHED))   # it has ended for real now
         except OSError:
             pass
-        kind = meta.get("kind") or "agent"
-        script = os.path.join(HARING, "lib", "haring_report.py")
-        if kind in haring_adopt.KINDS:
-            schema = os.path.join(HARING, "kinds", kind, "schema.json")
-            command = [sys.executable, script, run, schema]
-            wrote = subprocess.run(command, capture_output=True, text=True)
-            if wrote.returncode != 0:
-                subprocess.run(command + ["--final"], capture_output=True, text=True)
-            if not haring_adopt.landed(run):
-                subprocess.run([sys.executable, script, run, "--no-answer"],
-                               capture_output=True, text=True)
-        else:
-            subprocess.run([sys.executable, script, run, "-"],
-                           capture_output=True, text=True)
-        stats = subprocess.run([os.path.join(HARING, "bin", "haring-stats"), run],
-                               capture_output=True, text=True)
-        with open(os.path.join(run, "stats.txt"), "w") as f:
-            f.write(stats.stdout)
+        write_subagent_report(run, meta)
 
 
 def live_runs(live):
@@ -961,6 +1027,8 @@ def report_ended(runs):
     """
     said = False
     for run, meta, meta_path in runs:
+        if run in pending:
+            continue
         if os.path.exists(os.path.join(run, CONTINUED)):
             end_continued(run, meta, meta_path)
             said = True
@@ -1255,10 +1323,10 @@ try:
                 reported = True
             if surface_questions():
                 reported = True
-        if once and reported:
+        if once and reported and not pending:
             end_poll(runs + reopened)
         if ever_live:
-            if not runs and not reopened:
+            if not runs and not reopened and not pending:
                 sys.exit(0)
         elif time.time() - start >= FIRST_LIVE_DEADLINE:
             sys.exit(0)
@@ -1305,9 +1373,9 @@ try:
             if surface_questions():
                 reported = True
             output.flush()
-            if once and reported:
+            if once and reported and not pending:
                 end_poll(now_live + reopened)
-            if not now_live and not reopened:
+            if not now_live and not reopened and not pending:
                 sys.exit(0)
 finally:
     output.flush()
