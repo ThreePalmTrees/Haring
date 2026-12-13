@@ -526,7 +526,25 @@ so a restarted poll prints only what is new. It keeps the ask position in `<run>
 so a question is printed by one poll. A question written in the run's last second is
 read before the run's ended line, so it is printed once and not lost;
 `checks/pulse-asks` holds that case and a question written while the run is live.
-Without `--once` the pulse keeps its cadence, output and exit as before.
+A manager-target question is surfaced on a look that sees no run at all, because it
+belongs to a conversation folder rather than to a run. A pulse started in an OpenCode
+manager shell, named by `OPENCODE_SESSION_ID`, is a poll without the flag, since an
+OpenCode background shell notifies only when its command exits; the manager starts the
+next poll after reading the one that just ended. An explicit `--once` is a poll whatever
+the environment names, including when another manager's session variable is inherited
+beside `OPENCODE_SESSION_ID`. A Claude Code, Codex or Copilot session keeps the ordinary
+pulse and its output modes. A poll that ends for a manager question while a Claude
+hand-back is still pending names that held run and asks for the next poll, without
+calling it a live worker. Without `--once` the pulse keeps its cadence, output and exit
+as before.
+
+A command-line run this pulse watched live is held through a heartbeat gap of up to
+`HEARTBEAT_GRACE` seconds before it is called gone. A heartbeat that comes back on a
+later look puts the run back among the live ones under the reader it already had, so its
+steps continue in the same pulse. A report, a `stopped` marker or a `stalled` marker ends
+it by the ordinary path at once, and a run an earlier poll already ended is not held
+again; the latest still-fresh heartbeat governs that ordinary path. `checks/pulse-asks`
+holds both a recovered gap and a genuinely dead run.
 
 ### agents-config
 

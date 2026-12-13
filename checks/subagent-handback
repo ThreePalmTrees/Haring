@@ -42,7 +42,7 @@ quiet_env() {
       HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
       HARING_COPILOT_STATE="$scratch/copilot-state" \
       CLAUDE_CODE_SESSION_ID=cl-session \
-      CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= "$@"
+      CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= OPENCODE_SESSION_ID= "$@"
 }
 
 wait_for() {

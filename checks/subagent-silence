@@ -112,7 +112,8 @@ quiet_env() {
   env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
       HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
       HARING_COPILOT_STATE="$scratch/copilot-state" \
-      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= "$@"
+      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
+      OPENCODE_SESSION_ID= "$@"
 }
 
 # live_run PROJECT NAME KIND — a run with a pid whose alive file a background loop keeps fresh.

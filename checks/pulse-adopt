@@ -151,6 +151,7 @@ check() {
       CLAUDE_CODE_SESSION_ID="$sid_claude" \
       CODEX_SESSION_ID="$sid_codex" \
       COPILOT_AGENT_SESSION_ID="$sid_copilot" \
+      OPENCODE_SESSION_ID= \
       "$pulse" "$project" >"$out" 2>"$err" &
   pulse_pid=$!
 

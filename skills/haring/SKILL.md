@@ -31,10 +31,23 @@ You are the manager. You do not write the code.
 ## The pulse, and leaving nothing running
 
 Start the pulse before the first worker, with the one command your manager's guide gives.
-The pulse is the one watcher. Do not start it as an ordinary background shell, do not pipe
-it, and do not follow another task's output with a second watcher. Its lifetime follows the
-job: when the pulse prints its `ended` lines for the last job, it exits and nothing of
-yours is left running.
+The pulse is the one watcher. Do not start a continuous pulse as an ordinary background
+shell, do not pipe it, and do not follow another task's output with a second watcher. Its
+lifetime follows the job: when the pulse prints its `ended` lines for the last job, it
+exits and nothing of yours is left running.
+
+**In an OpenCode manager shell, run the pulse as a bounded poll and re-arm it.** An
+OpenCode background shell notifies you only when its command exits, not for each line it
+prints. Start `haring-pulse --once <project>` as a background shell; that bounded poll is
+the exception to the ban on an ordinary background pulse, because it is meant to exit and
+be started again, not to watch continuously. Read what it printed when it completes, and
+start the next poll while a worker is live or a held hand-back still needs its report. A
+question to the manager ends the poll with the question on stdout, and the next poll
+starts at the saved positions, so nothing is printed twice. A pulse started in an
+OpenCode shell is already a poll when `OPENCODE_SESSION_ID` is set and no other manager's
+session variable is inherited, but `--once` is explicit and always works, even when
+another manager's session variable is inherited; name it so the command shows what it
+does.
 
 When a background task ends, read its completion once, then check the list of background
 tasks before you start anything else. Stop only the tasks you started for this Haring job,

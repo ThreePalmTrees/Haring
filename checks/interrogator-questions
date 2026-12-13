@@ -22,6 +22,11 @@ and plays both sides:
   and the manager, under the default setting.
 - a copilot-cli worker run, which has no session of its own, is followed by the same
   side-by-side line, because it is questioned from a replay of its events.
+- an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as one poll with
+  no --once flag: a manager question with no live run is printed on stdout, the poll ends,
+  the next poll does not print it again, and answering it releases haring-ask.
+- a manager question is not held by a Claude hand-back still inside its settle window: the
+  poll ends with the question rather than waiting for the unrelated run.
 
 It prints one line per case, ok or FAIL and why, and stops what it started. It exits 0
 only when every case passes, 1 otherwise, and 2 when called wrongly. Nothing outside the
@@ -60,7 +65,8 @@ threading.Thread(target=beat, daemon=True).start()
 env = dict(os.environ, HARING_CLAUDE_PROJECTS=os.path.join(scratch, "c"),
            HARING_CODEX_SESSIONS=os.path.join(scratch, "x"),
            HARING_COPILOT_STATE=os.path.join(scratch, "p"),
-           CLAUDE_CODE_SESSION_ID="", CODEX_SESSION_ID="", COPILOT_AGENT_SESSION_ID="")
+           CLAUDE_CODE_SESSION_ID="", CODEX_SESSION_ID="", COPILOT_AGENT_SESSION_ID="",
+           OPENCODE_SESSION_ID="")
 env.pop("HARING_NESTED", None)
 asker = dict(env, HARING_NESTED=run)
 pulse_out = open(os.path.join(scratch, "pulse.out"), "w")
@@ -213,6 +219,128 @@ try:
                                 "worker-copilot-check" in l for l in pulse_lines()))
     check("an ended copilot-cli run is followed by the side-by-side line", said,
           "\n".join(pulse_lines()[-5:]))
+
+    # Case 8: an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as a
+    # poll without --once. A manager question with no live run must reach stdout and end
+    # that poll, and the next poll must not print it again.
+    oc_project = os.path.join(scratch, "opencode-project")
+    os.makedirs(oc_project)
+    subprocess.run(["git", "init", "-q", oc_project], check=True)
+    oc_env = dict(env, OPENCODE_SESSION_ID="check-opencode-manager")
+    oc_question = "check-opencode: is the manager woken without a live run?"
+    asked = subprocess.Popen([os.path.join(BIN, "haring-ask"), "--to", "manager",
+                              oc_question, "--timeout", "60"],
+                             cwd=oc_project, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+    oc_name = None
+    for _ in range(50):
+        question_root = os.path.join(oc_project, ".haring", "questions")
+        names = sorted(os.listdir(question_root)) if os.path.isdir(question_root) else []
+        if names:
+            oc_name = names[0]
+            break
+        time.sleep(0.2)
+    polled = None
+    if oc_name is not None:
+        try:
+            polled = subprocess.run([os.path.join(BIN, "haring-pulse"), oc_project],
+                                    env=oc_env, capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            polled = None
+    answered = None
+    if oc_name is not None:
+        answered = subprocess.run([os.path.join(BIN, "haring-say"), oc_name,
+                                   "Yes, the poll ended with the question."],
+                                  cwd=oc_project, env=oc_env, capture_output=True,
+                                  text=True)
+    if asked.poll() is None:
+        asked.communicate(timeout=30)
+    second = subprocess.Popen([os.path.join(BIN, "haring-pulse"), oc_project],
+                             env=oc_env, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True)
+    time.sleep(2)
+    second.terminate()
+    second_out, _ = second.communicate(timeout=10)
+    check("an OpenCode manager shell polls without --once and re-arms",
+          polled is not None and polled.returncode == 0
+          and oc_question in polled.stdout
+          and answered is not None and answered.returncode == 0
+          and oc_question not in second_out,
+          f"poll {getattr(polled, 'stdout', 'timed out')!r}, "
+          f"answer {getattr(answered, 'stderr', '')!r}, second poll {second_out!r}")
+
+    # Case 9: a Claude hand-back still inside its settle window must not delay a manager
+    # question. The ended Claude run is held in `pending`, and the question still ends the
+    # poll at once.
+    hb_project = os.path.join(scratch, "handback-project")
+    os.makedirs(hb_project)
+    subprocess.run(["git", "init", "-q", hb_project], check=True)
+    hb_transcript = os.path.join(scratch, "agent-hb.jsonl")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    with open(hb_transcript, "w") as f:
+        for line in (
+            {"type": "user", "timestamp": stamp, "cwd": hb_project,
+             "message": {"role": "user", "content": "check the hand-back hold"}},
+            {"type": "assistant", "timestamp": stamp, "cwd": hb_project,
+             "message": {"role": "assistant", "model": "check-model",
+                         "content": [{"type": "text", "text": "finished"}]}},
+        ):
+            f.write(json.dumps(line) + "\n")
+    with open(os.path.splitext(hb_transcript)[0] + ".meta.json", "w") as f:
+        json.dump({"agentType": "haring-worker", "finished": True}, f)
+    hb_run = os.path.join(hb_project, ".haring", "runs",
+                          time.strftime("%Y-%m-%d-%H%M%S") + "-worker-hb")
+    os.makedirs(hb_run)
+    with open(os.path.join(hb_run, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker=claude\nagent_id=hb\n"
+                f"transcript={hb_transcript}\nstarted={int(time.time())}\n")
+    os.symlink(hb_transcript, os.path.join(hb_run, "events.jsonl"))
+    with open(os.path.join(hb_run, "pulse.pos"), "w") as f:
+        f.write("0\n")
+    hb_question = "check-handback: does the question wait for the settle?"
+    hb_asked = subprocess.Popen([os.path.join(BIN, "haring-ask"), "--to", "manager",
+                                 hb_question, "--timeout", "60"],
+                                cwd=hb_project, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+    hb_name = None
+    for _ in range(50):
+        question_root = os.path.join(hb_project, ".haring", "questions")
+        names = sorted(os.listdir(question_root)) if os.path.isdir(question_root) else []
+        if names:
+            hb_name = names[0]
+            break
+        time.sleep(0.2)
+    hb_env = dict(env, CLAUDE_CODE_SESSION_ID="check-claude-manager")
+    began = time.time()
+    hb_polled = None
+    if hb_name is not None:
+        try:
+            hb_polled = subprocess.run([os.path.join(BIN, "haring-pulse"), hb_project,
+                                        "--once"], env=hb_env, capture_output=True,
+                                       text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            hb_polled = None
+    took = time.time() - began
+    hb_answered = None
+    if hb_name is not None:
+        hb_answered = subprocess.run([os.path.join(BIN, "haring-say"), hb_name,
+                                      "It does not."], cwd=hb_project, env=hb_env,
+                                     capture_output=True, text=True)
+    if hb_asked.poll() is None:
+        hb_answer_text, _ = hb_asked.communicate(timeout=30)
+    else:
+        hb_answer_text, _ = hb_asked.communicate()
+    check("a pending hand-back does not delay a manager question",
+          hb_polled is not None and hb_polled.returncode == 0
+          and hb_question in hb_polled.stdout and took < 10
+          and "awaiting a Claude hand-back" in hb_polled.stdout
+          and "still live" not in hb_polled.stdout
+          and hb_answered is not None and hb_answered.returncode == 0
+          and "It does not." in hb_answer_text,
+          f"after {took:.1f}s the poll printed "
+          f"{getattr(hb_polled, 'stdout', 'nothing; it timed out')!r}, "
+          f"answer {getattr(hb_answered, 'stderr', '')!r} "
+          f"and haring-ask printed {hb_answer_text!r}")
 
 finally:
     stop.set()

@@ -1,6 +1,7 @@
 #!/bin/sh
 # checks/pulse-asks — prove haring-pulse prints a worker's question once, even when it
-# lands in the run's last second.
+# lands in the run's last second, and keeps a live command-line run through a heartbeat
+# gap before calling it gone.
 #
 #     checks/pulse-asks
 #
@@ -9,9 +10,12 @@
 # gets a question and the run's report.json in one moment while the run is live, and the
 # pulse must print the question exactly once, before that run's ended line. In the second
 # case the question is written while the run is live and the report a few seconds later,
-# and the question must be printed once and not again at the end. It prints one line per
-# case — ok, or FAIL and why — and stops the processes it started. It exits 0 only when
-# both pass, 1 otherwise, and 2 when called wrongly.
+# and the question must be printed once and not again at the end. A third case stops the
+# heartbeat for longer than its freshness limit and then touches it again: the run must
+# not be called gone, and its report still ends it. A fourth case stops the heartbeat for
+# good: the run must be called gone once, after the grace. It prints one line per case —
+# ok, or FAIL and why — and stops the processes it started. It exits 0 only when all pass,
+# 1 otherwise, and 2 when called wrongly.
 #
 # Nothing outside the temporary folder is read or written: the project is a temporary git
 # repository, the run lives inside it, and every session root and session id the pulse is
@@ -74,6 +78,7 @@ start_case() {
       CLAUDE_CODE_SESSION_ID= \
       CODEX_SESSION_ID= \
       COPILOT_AGENT_SESSION_ID= \
+      OPENCODE_SESSION_ID= \
       "$pulse" "$project" >"$out" 2>"$err" &
   pulse_pid=$!
 }
@@ -166,5 +171,45 @@ sleep 2
 write_report "$run"
 stop_pulse
 verify live-question "$out" "$question_two" || failed=1
+
+# Case 3: the heartbeat goes stale for longer than the freshness limit, then comes back.
+# The run was live under this pulse, so it must be held through the gap, and its report
+# must end it by the ordinary path rather than a "gone without a report" line.
+start_case heartbeat-gap "$(date +%Y-%m-%d-%H%M%S)" || exit 1
+sleep 2
+kill "$beat_pid" 2>/dev/null
+wait "$beat_pid" 2>/dev/null
+beat_pid=
+sleep 7
+: > "$run/alive"
+sleep 3
+write_report "$run"
+stop_pulse
+if grep -q "gone without a report" "$out"; then
+  echo "FAIL heartbeat-gap: a recovered heartbeat was called gone: $(tail -n 3 "$out")"
+  failed=1
+elif ! grep -q "ended, reported" "$out"; then
+  echo "FAIL heartbeat-gap: the recovered run did not end with its report: $(tail -n 3 "$out")"
+  failed=1
+else
+  echo "ok heartbeat-gap: a stale heartbeat was followed by recovery and its report"
+fi
+
+# Case 4: the heartbeat stops for good. The run is still called gone, exactly once, after
+# the grace.
+start_case heartbeat-dead "$(date +%Y-%m-%d-%H%M%S)" || exit 1
+sleep 2
+kill "$beat_pid" 2>/dev/null
+wait "$beat_pid" 2>/dev/null
+beat_pid=
+sleep 22
+stop_pulse
+dead_seen=$(grep -c "gone without a report" "$out")
+if [ "$dead_seen" -eq 1 ]; then
+  echo "ok heartbeat-dead: a run that stayed dead was called gone once"
+else
+  echo "FAIL heartbeat-dead: the gone line was printed $dead_seen times: $(tail -n 3 "$out")"
+  failed=1
+fi
 
 [ "$failed" -eq 0 ] || exit 1

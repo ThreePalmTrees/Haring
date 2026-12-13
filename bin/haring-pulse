@@ -32,9 +32,10 @@ folded it, a thinking or speech block cut to its last few lines, and a "waiting"
 once a minute while a live run has not moved. The live view is on only when stderr is
 not the same file as stdout, the pulse is not a --once poll, and it does not belong to a
 Codex or Copilot session. A --once poll is read through one command's output, so a live
-view would wake the manager on every step; a Codex manager reads one exec_command session
-carrying both streams, and a Copilot manager has no panel beside that output, so neither
-has anywhere to show it. Started as `cd <project> && haring-pulse` by a Claude Code
+view would wake the manager on every step; an OpenCode background shell also completes
+before the manager reads its output, a Codex manager reads one exec_command session
+carrying both streams, and a Copilot manager has no panel beside that output, so none of
+them has anywhere to show it. Started as `cd <project> && haring-pulse` by a Claude Code
 manager, the client sees the live lines; under 2>&1 the two are one stream, every live
 line would wake the manager, and the pulse says so once and shows none. When the live view
 is on, a pass that prints step rows carries one header line before them, "── update sent
@@ -130,7 +131,11 @@ the last. It looks for them between passes rather than only when one is due, so 
 within a second or two of the last one instead of at the next report. When one of them
 stops being live, the pulse first prints whatever its stream added since the last print,
 then one line saying how the run ended: that it reported, was stopped on purpose with
-haring-kill, stopped itself for silence, or is gone with no report. A subagent read as
+haring-kill, stopped itself for silence, or is gone with no report. A command-line run
+this pulse watched live is held through a short heartbeat gap before it is called gone,
+and a heartbeat that comes back puts it back among the live runs under the same reader.
+A report, a stopped marker or a stalled marker still ends it at once, and a run an
+earlier poll already ended is not held again. A subagent read as
 ended by fifteen minutes of silence, with no end of its own written, gets no report and an
 ended line saying it may still be working; its report is written by whichever pulse finds
 it ended for real. Each run is reported ended once.
@@ -166,7 +171,13 @@ with a report from lib/haring_report.py and stats.txt, and its module makes the 
 events.jsonl whole first.
 
 With --once the pulse is a poll. It exits 0 after the first pass that printed anything,
-and as a plain pulse does when no worker it would take on is live. It writes to
+and as a plain pulse does when no worker it would take on is live. A pulse started from
+an OpenCode manager shell, named by OPENCODE_SESSION_ID, is a poll without the flag: an
+OpenCode background shell notifies only when its command exits, so the pulse must exit
+on the question or step that should wake the manager, and the manager starts the next
+poll. Claude Code, Codex and Copilot sessions keep their ordinary pulse and live view.
+An explicit --once is a poll whatever the environment names, including when another
+manager's session variable is inherited beside OPENCODE_SESSION_ID. It writes to
 <run>/pulse.pos the byte position of the steps that poll printed to stdout, and a later
 --once starts its reader there, so a restarted poll prints only what is new; entries a
 poll drained but did not print are read again by the next poll. A run folder holding a
@@ -201,6 +212,7 @@ QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says
 # disk; the SubagentHandback call carrying the report can follow seconds later. An ended
 # adopted run is held this long for that call before a report is written without it.
 CLAUDE_SETTLE = 15
+HEARTBEAT_GRACE = 15  # a live command-line run may miss its heartbeat this long
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
 INTERROGATOR_PACE = 120  # the longest gap between passes while an interrogator is live
 CEILING = 300        # five minutes is the longest gap the manager may ever choose
@@ -332,6 +344,16 @@ while i < len(argv):
         die("haring-pulse takes at most one project directory", 2)
     i += 1
 
+# An OpenCode background shell notifies the manager only when the command exits. A pulse
+# started there is therefore a poll, so the question or step it prints is followed by the
+# shell's completion notification and the manager can start the next poll. The other
+# managers name their sessions too and keep the ordinary pulse they start themselves.
+OPENCODE_SHELL = bool(os.environ.get("OPENCODE_SESSION_ID"))
+if OPENCODE_SHELL and not any(os.environ.get(name) for name in
+                              ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                               "COPILOT_AGENT_SESSION_ID")):
+    once = True
+
 project_arg = project_arg or os.getcwd()
 if not os.path.isdir(project_arg):
     die(f"not a directory: {project_arg}", 2)
@@ -391,6 +413,7 @@ reported_ended = set() # runs whose ending this pulse has already printed
 unfinished = set()     # subagents read as ended by silence, watched for their real end
 resumable = {}         # reported subagent runs of this manager's session -> their meta
 pending = {}           # Claude runs held for a hand-back that may still be flushing -> monotonic since
+heartbeat_gaps = {}    # command-line runs held through a stale heartbeat -> monotonic first seen stale
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
@@ -401,6 +424,29 @@ def warn_unloadable(run):
     path = os.path.join(haring_events.worker_dir(run), "events.py")
     output.line(f"warning {os.path.basename(run)}: cannot load its worker events module "
                 f"{path}; ignoring this run for the rest of this pulse")
+
+
+def in_heartbeat_gap(run, meta):
+    """Whether a command-line run this pulse watched live may be alive through a stale
+    heartbeat.
+
+    The runner touches <run>/alive every second, but a loaded machine can leave a gap
+    longer than haring_live's freshness limit. A run this pulse already saw live, has a
+    pid, has no report and no explicit stop or stall marker is held for HEARTBEAT_GRACE
+    seconds from the first stale look. A run whose ending an earlier poll already printed
+    is not held again: the ordinary stale-heartbeat path settles it. A heartbeat that
+    comes back on a later look puts it among the live runs again under the reader it
+    already had. The first time its stale look is seen, the start of the gap is remembered.
+    """
+    if not str(meta.get("pid") or "").strip() or run not in taken:
+        return False
+    if run in reported_ended:
+        return False
+    if haring_adopt.landed(run) or os.path.exists(os.path.join(run, "stopped")) \
+            or os.path.exists(os.path.join(run, "stalled")):
+        return False
+    since = heartbeat_gaps.setdefault(run, time.monotonic())
+    return time.monotonic() - since < HEARTBEAT_GRACE
 
 
 def scan_runs():
@@ -434,6 +480,7 @@ def scan_runs():
         meta, meta_path = info
         if haring_adopt.landed(run) and not os.path.exists(os.path.join(run, CONTINUED)):
             pending.pop(run, None)
+            heartbeat_gaps.pop(run, None)
             settled.add(run)
             if ADOPTING and subagent(meta) and meta.get("worker") == MANAGER \
                     and hasattr(ADOPT, "grown"):
@@ -474,6 +521,13 @@ def scan_runs():
             warn_unloadable(run)
             settled.add(run)
             continue
+        if going:
+            heartbeat_gaps.pop(run, None)
+        elif in_heartbeat_gap(run, meta):
+            live.append((run, meta, meta_path))
+            continue
+        else:
+            heartbeat_gaps.pop(run, None)
         (live if going else ended).append((run, meta, meta_path))
     return live, ended, reported
 
@@ -882,18 +936,24 @@ def interrogating(runs):
     return any(meta.get("kind") == "interrogator" for _, meta, _ in runs)
 
 
-def end_poll(live):
+def end_poll(live, awaiting=()):
     """Leave a --once poll, first naming the runs still going and how to keep hearing them.
 
     A poll exits after each pass that printed, and nothing reaches the manager about a live
     run until it starts the next one: a manager that did not was told nothing more about
-    a stuck subagent until the client asked.
+    a stuck subagent until the client asked. A held Claude hand-back is not live, but it
+    still needs the next poll to write its report, so its ending names that poll too.
     """
     if live:
         tags = ", ".join(haring_view.run_tag(os.path.basename(run)) for run, _, _ in live)
         output.line(f"poll ends with {len(live)} still live ({tags}): start "
                     f"haring-pulse --once {project} again now; nothing more about them "
                     f"reaches you until you do")
+    elif awaiting:
+        tags = ", ".join(haring_view.run_tag(os.path.basename(run)) for run in awaiting)
+        output.line(f"poll ends with {len(awaiting)} awaiting a Claude hand-back "
+                    f"({tags}): start haring-pulse --once {project} again now to report "
+                    f"it; it is not a live worker")
     sys.exit(0)
 
 
@@ -1268,6 +1328,7 @@ try:
     # makes the first words arrive after the route they name has already been paid for.
     # The file may shorten the opening look but never lengthen it.
     reported = False
+    asked_manager = False
     ever_live = False
     seed_polls()
     while True:
@@ -1286,6 +1347,12 @@ try:
             if once:
                 reported = True
         runs = live_runs(live)
+        # A manager-target question is not attached to a run folder: it is surfaced even
+        # on a look that sees no worker, so a waiting interrogator is not left silent
+        # until some run happens to appear.
+        if surface_questions():
+            reported = True
+            asked_manager = True
         if runs:
             ever_live = True
             taken.update(run for run, _, _ in runs)
@@ -1321,10 +1388,8 @@ try:
             # caught here rather than held until the next look a whole gap later.
             if surface_asks(runs):
                 reported = True
-            if surface_questions():
-                reported = True
-        if once and reported and not pending:
-            end_poll(runs + reopened)
+        if once and reported and (not pending or asked_manager):
+            end_poll(runs + reopened, pending)
         if ever_live:
             if not runs and not reopened and not pending:
                 sys.exit(0)
@@ -1372,9 +1437,10 @@ try:
                 reported = True
             if surface_questions():
                 reported = True
+                asked_manager = True
             output.flush()
-            if once and reported and not pending:
-                end_poll(now_live + reopened)
+            if once and reported and (not pending or asked_manager):
+                end_poll(now_live + reopened, pending)
             if not now_live and not reopened and not pending:
                 sys.exit(0)
 finally:
