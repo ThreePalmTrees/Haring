@@ -1,0 +1,135 @@
+{
+ "type": "object",
+ "additionalProperties": false,
+ "properties": {
+  "task_as_i_read_it": {
+   "type": "string",
+   "description": "the decision as you understood it, in your own words, at most two sentences."
+  },
+  "verdict": {
+   "type": "string",
+   "enum": [
+    "keep",
+    "change",
+    "replace",
+    "no-plan"
+   ],
+   "description": "one of keep, change, replace or no-plan, with nothing else. keep: the proposal should stand. change: keep its direction but change something named in challenges or alternatives. replace: a different approach should be taken. no-plan: the manager gave no proposal."
+  },
+  "recommendation": {
+   "type": "string",
+   "description": "the decision you recommend, the reasoning behind it, the answers to the manager's questions, and what it means for the plan. The decisive trade-off and the strongest reason it might be wrong belong here."
+  },
+  "challenges": {
+   "type": "array",
+   "description": "what is wrong, missing, overbuilt or risky in the proposal or in the code it rests on. May be empty.",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "where": {
+      "type": "string",
+      "description": "the place in the proposal or the code that the challenge is about."
+     },
+     "what": {
+      "type": "string",
+      "description": "what is wrong, missing, overbuilt or risky there."
+     },
+     "why": {
+      "type": "string",
+      "description": "why it matters to the decision or its outcome."
+     }
+    },
+    "required": [
+     "where",
+     "what",
+     "why"
+    ]
+   }
+  },
+  "alternatives": {
+   "type": "array",
+   "description": "credible competing approaches, each compared with the recommendation. May be empty. Only approaches worth comparing, not a survey of everything possible.",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "approach": {
+      "type": "string",
+      "description": "the competing approach."
+     },
+     "kept": {
+      "type": "boolean",
+      "description": "true when your recommendation keeps this approach, false when it sets it aside."
+     },
+     "why": {
+      "type": "string",
+      "description": "why it is kept or set aside."
+     }
+    },
+    "required": [
+     "approach",
+     "kept",
+     "why"
+    ]
+   }
+  },
+  "checked": {
+   "type": "array",
+   "description": "the facts your advice depends on, and how you know each. May be empty only when the advice depends on no supplied fact.",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "fact": {
+      "type": "string",
+      "description": "the fact your advice depends on."
+     },
+     "how": {
+      "type": "string",
+      "enum": [
+       "read",
+       "trusted"
+      ],
+      "description": "read when you opened the code or history yourself; trusted when you took the fact from the manager or the brief."
+     },
+     "where": {
+      "type": "string",
+      "description": "the file and line when read, or the source when trusted. Empty when there is no place to name."
+     },
+     "result": {
+      "type": "string",
+      "enum": [
+       "held",
+       "did_not_hold",
+       "partly"
+      ],
+      "description": "what you found: held, did_not_hold or partly."
+     }
+    },
+    "required": [
+     "fact",
+     "how",
+     "where",
+     "result"
+    ]
+   }
+  },
+  "assumptions": {
+   "type": "array",
+   "description": "what you assumed instead of reading, and what would change your advice. May be empty.",
+   "items": {
+    "type": "string"
+   }
+  }
+ },
+ "required": [
+  "task_as_i_read_it",
+  "verdict",
+  "recommendation",
+  "challenges",
+  "alternatives",
+  "checked",
+  "assumptions"
+ ]
+}

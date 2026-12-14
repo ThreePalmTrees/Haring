@@ -3,7 +3,8 @@
 #
 #   haring-prompt <kind>
 #
-# The rules for every worker, then the rules for this kind of task.
+# The rules for every worker, then the rules for this kind. The chief gets its kind's
+# rules alone: the shared rules are written for workers who change code.
 set -e
 self=$0
 while [ -L "$self" ]; do
@@ -25,6 +26,13 @@ kind=$1
 [ -n "$kind" ] || usage
 [ -f "$HARING/kinds/$kind/rules.md" ] || { echo "unknown kind: $kind" >&2; usage; }
 
-cat "$HARING/kinds/rules.md"
-printf '\n\n---\n\n'
-cat "$HARING/kinds/$kind/rules.md"
+case "$kind" in
+  chief)
+    cat "$HARING/kinds/chief/rules.md"
+    ;;
+  *)
+    cat "$HARING/kinds/rules.md"
+    printf '\n\n---\n\n'
+    cat "$HARING/kinds/$kind/rules.md"
+    ;;
+esac
