@@ -30,7 +30,7 @@ import sys, os, time, subprocess
 
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
-import haring_events, haring_live
+import haring_events, haring_live, haring_runs
 
 USAGE = "usage: haring-kill <run-folder>"
 STOP_WAIT = 15   # seconds a requested stop is given for the run to read as not alive
@@ -61,23 +61,13 @@ if len(sys.argv) != 2:
 def resolve_run(arg):
     """The run folder named by the argument: a path as given, or a bare run name.
 
-    A path is used as it stands, relative ones included, and is known by its meta file.
-    A name with no slash is looked up under the current project's runs folder, the
-    project being the git top level of the working directory, as haring-pulse resolves
-    it. Each way of failing says which way it was.
+    The rule lives in lib/haring_runs.py, shared with every command that names a run: a
+    path with meta as it stands, or a bare name under any manager run's agents folder.
     """
-    run = arg.rstrip("/")
-    if os.path.isdir(run) and os.path.isfile(os.path.join(run, "meta")):
-        return run
-    if "/" in run:
-        die(f"not a haring run folder: {run}", 2)
-    top = subprocess.run(["git", "-C", os.getcwd(), "rev-parse", "--show-toplevel"],
-                         capture_output=True, text=True).stdout.strip()
-    runs = os.path.join(top or os.getcwd(), ".haring", "runs")
-    found = os.path.join(runs, run)
-    if not os.path.isdir(found) or not os.path.isfile(os.path.join(found, "meta")):
-        die(f"no run named {run} under {runs}", 2)
-    return found
+    try:
+        return haring_runs.resolve_run(arg)
+    except haring_runs.RunError as exc:
+        die(str(exc), 2)
 
 
 # A run folder is known by its meta file, the same marker `haring-agent continue` uses;

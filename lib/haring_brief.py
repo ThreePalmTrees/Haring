@@ -40,6 +40,7 @@ HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import haring_driver
 import haring_homes
 import haring_question as hq
+import haring_runs
 from haring_ignore import ignore_folder
 
 USAGE = ("usage: haring-meta --brief [--target <run-folder>]... [--diff <base>..<head>] "
@@ -126,13 +127,13 @@ def parse(argv):
         if a in ("--target", "--diff", "--include") and i + 1 < len(argv):
             value = argv[i + 1]
             if a == "--target":
-                run = value.rstrip("/")
-                if not os.path.isfile(os.path.join(run, "meta")):
-                    found = os.path.join(hq.project_of(os.getcwd()), ".haring", "runs", run)
-                    if "/" in run or not os.path.isfile(os.path.join(found, "meta")):
-                        die(f"not a haring run folder: {value}")
-                    run = found
-                args["targets"].append(os.path.abspath(run))
+                try:
+                    run = haring_runs.resolve_run(value)
+                except haring_runs.RunError as exc:
+                    if "ambiguous" in str(exc):
+                        die(str(exc))
+                    die(f"not a haring run folder: {value}")
+                args["targets"].append(run)
             elif a == "--diff":
                 args["diff"] = value
             else:

@@ -84,8 +84,8 @@ run_race=
 run_silent=
 n=0
 while [ "$n" -lt 150 ]; do
-  for d in "$project"/.haring/runs/*-worker-race; do [ -s "$d/meta" ] && run_race=$d; done
-  for d in "$project"/.haring/runs/*-worker-silent; do [ -s "$d/meta" ] && run_silent=$d; done
+  for d in "$project"/.haring/runs/*/agents/*-worker-race; do [ -s "$d/meta" ] && run_race=$d; done
+  for d in "$project"/.haring/runs/*/agents/*-worker-silent; do [ -s "$d/meta" ] && run_silent=$d; done
   [ -n "$run_race" ] && [ -n "$run_silent" ] && break
   sleep 0.2
   n=$((n + 1))
@@ -182,8 +182,11 @@ moment = datetime.datetime.now(datetime.timezone.utc)
 now = moment.isoformat().replace("+00:00", "Z")
 started = moment.timestamp()
 stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
-run = os.path.join(project, ".haring", "runs", f"{stamp}-worker-repair")
+manager = os.path.join(project, ".haring", "runs", "check-manager")
+run = os.path.join(manager, "agents", f"{stamp}-worker-repair")
 os.makedirs(run, exist_ok=True)
+with open(os.path.join(manager, "manager"), "w") as f:
+    f.write("id=check-manager\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
 partial = [
     {"type": "user", "timestamp": now, "uuid": "u-repair-1", "cwd": "/tmp",
      "message": {"role": "user", "content": "Task for repair."}},
@@ -225,7 +228,7 @@ line = {"type": "assistant", "timestamp": now, "uuid": "u-repair-3",
 with open(base + ".jsonl", "a") as f:
     f.write(json.dumps(line) + "\n")
 PY
-repair_run=$project/.haring/runs/$(cd "$project/.haring/runs" && ls -d *-worker-repair | head -n 1)
+repair_run=$(echo "$project"/.haring/runs/*/agents/*-worker-repair)
 
 quiet_env "$pulse" "$project" --first 60 --every 60 >"$scratch/repair.out" 2>/dev/null &
 pid=$!

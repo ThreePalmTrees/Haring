@@ -12,11 +12,11 @@ or empty with the worker gone. Exits 3 while the worker is still alive and has n
 which is an answer rather than a failure, and says so on standard error: a busy run must not
 read as a dead one, and must not read as numbers either.
 """
-import sys, json, os, time, subprocess
+import sys, json, os, time
 
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
-import haring_events, haring_live, haring_run
+import haring_events, haring_live, haring_run, haring_runs
 
 USAGE = "usage: haring-stats <run-folder>"
 
@@ -38,23 +38,13 @@ if len(sys.argv) != 2:
 def resolve_run(arg):
     """The run folder named by the argument: a path as given, or a bare run name.
 
-    A path is used as it stands, relative ones included, and is known by its meta file.
-    A name with no slash is looked up under the current project's runs folder, the
-    project being the git top level of the working directory, as haring-pulse resolves
-    it. Each way of failing says which way it was.
+    The rule lives in lib/haring_runs.py, shared with every command that names a run: a
+    path with meta as it stands, or a bare name under any manager run's agents folder.
     """
-    run = arg.rstrip("/")
-    if os.path.isdir(run) and os.path.isfile(os.path.join(run, "meta")):
-        return run
-    if "/" in run:
-        die(f"not a haring run folder: {run}", 2)
-    top = subprocess.run(["git", "-C", os.getcwd(), "rev-parse", "--show-toplevel"],
-                         capture_output=True, text=True).stdout.strip()
-    runs = os.path.join(top or os.getcwd(), ".haring", "runs")
-    found = os.path.join(runs, run)
-    if not os.path.isdir(found) or not os.path.isfile(os.path.join(found, "meta")):
-        die(f"no run named {run} under {runs}", 2)
-    return found
+    try:
+        return haring_runs.resolve_run(arg)
+    except haring_runs.RunError as exc:
+        die(str(exc), 2)
 
 
 # Every haring command that acts on a run takes the run folder, and only the run
@@ -82,7 +72,7 @@ def live_worker(run):
 # sandbox, while a signal or ps against another shell's process may be refused there. A
 # missing or stale file is omitted rather than guessed at.
 def watching_pulse(run):
-    pulse_file = os.path.join(os.path.dirname(os.path.dirname(run)), "pulse")
+    pulse_file = os.path.join(haring_runs.project_of_run(run), ".haring", "pulse")
     if not haring_live.fresh(pulse_file):
         return None
     try:

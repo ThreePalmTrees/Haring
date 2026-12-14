@@ -47,10 +47,22 @@ if len(sys.argv) != 1:
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BIN = os.path.join(ROOT, "bin")
 scratch = tempfile.mkdtemp(prefix="haring-challenger-questions.")
+
+
+def run_folder(where, name):
+    """A run folder under a manager run in the new layout, with its manager file."""
+    manager = os.path.join(where, ".haring", "runs", "check-manager")
+    run = os.path.join(manager, "agents", name)
+    os.makedirs(run, exist_ok=True)
+    with open(os.path.join(manager, "manager"), "w") as f:
+        f.write("id=check-manager\nlabel=check\nharness=opencode\nsession=\ncreated=0\n")
+    return run
+
+
 project = os.path.join(scratch, "project")
-run = os.path.join(project, ".haring", "runs", time.strftime("%Y-%m-%d-%H%M%S") + "-challenger-check")
-os.makedirs(run)
+os.makedirs(project)
 subprocess.run(["git", "init", "-q", project], check=True)
+run = run_folder(project, time.strftime("%Y-%m-%d-%H%M%S") + "-challenger-check")
 with open(os.path.join(run, "meta"), "w") as f:
     f.write(f"kind=challenger\nworker=opencode\npid=999999\nstarted={int(time.time())}\n")
 open(os.path.join(run, "events.jsonl"), "w").close()
@@ -132,8 +144,7 @@ def one_shot(choice, tag, worker="opencode", report=None):
     os.makedirs(haring_folder)
     with open(os.path.join(haring_folder, "drivers"), "w") as f:
         f.write(f"challenge {choice}\n")
-    run = os.path.join(haring_folder, "runs", time.strftime("%Y-%m-%d-%H%M%S") + "-" + tag)
-    os.makedirs(run)
+    run = run_folder(folder, time.strftime("%Y-%m-%d-%H%M%S") + "-" + tag)
     with open(os.path.join(run, "meta"), "w") as f:
         f.write(f"kind=worker\nworker={worker}\npid=999990\nstarted={int(time.time())}\n")
     open(os.path.join(run, "events.jsonl"), "w").close()
@@ -201,8 +212,7 @@ try:
     # Case 4: refusals.
     r = say(name, "Nobody asked.")
     check("haring-say with nothing waiting exits 1", r.returncode == 1, r.stderr)
-    sub = os.path.join(project, ".haring", "runs", "2026-01-01-000000-worker-sub")
-    os.makedirs(sub)
+    sub = run_folder(project, "2026-01-01-000000-worker-sub")
     with open(os.path.join(sub, "meta"), "w") as f:
         f.write("kind=worker\nworker=claude\n")
     p = question("--to", sub, "Why?")
@@ -210,8 +220,7 @@ try:
     check("a subagent target is refused", p.returncode == 1 and "subagent" in err, err)
 
     # Case 5: one challenger run, one target.
-    forkable = os.path.join(project, ".haring", "runs", "2026-01-01-000001-worker-fork")
-    os.makedirs(forkable)
+    forkable = run_folder(project, "2026-01-01-000001-worker-fork")
     with open(os.path.join(forkable, "meta"), "w") as f:
         f.write("kind=worker\nworker=opencode\n")
     with open(os.path.join(forkable, "report.json"), "w") as f:
@@ -221,9 +230,7 @@ try:
     check("a second target is refused", p.returncode == 1 and "already questions" in err, err)
 
     # Case 6: a worker run ends, and the default manager-only adds no challenge line.
-    worker = os.path.join(project, ".haring", "runs",
-                          time.strftime("%Y-%m-%d-%H%M%S") + "-worker-check")
-    os.makedirs(worker)
+    worker = run_folder(project, time.strftime("%Y-%m-%d-%H%M%S") + "-worker-check")
     with open(os.path.join(worker, "meta"), "w") as f:
         f.write(f"kind=worker\nworker=opencode\npid=999998\nstarted={int(time.time())}\n")
     open(os.path.join(worker, "events.jsonl"), "w").close()
@@ -450,9 +457,7 @@ try:
             f.write(json.dumps(line) + "\n")
     with open(os.path.splitext(hb_transcript)[0] + ".meta.json", "w") as f:
         json.dump({"agentType": "haring-worker", "finished": True}, f)
-    hb_run = os.path.join(hb_project, ".haring", "runs",
-                          time.strftime("%Y-%m-%d-%H%M%S") + "-worker-hb")
-    os.makedirs(hb_run)
+    hb_run = run_folder(hb_project, time.strftime("%Y-%m-%d-%H%M%S") + "-worker-hb")
     with open(os.path.join(hb_run, "meta"), "w") as f:
         f.write(f"kind=worker\nworker=claude\nagent_id=hb\n"
                 f"transcript={hb_transcript}\nstarted={int(time.time())}\n")

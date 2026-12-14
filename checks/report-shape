@@ -50,8 +50,11 @@ fi
 # Case 2: a challenger subagent whose last words are its own schema.
 project=$scratch/project
 agents=$scratch/claude-projects/p/session/subagents
-run=$project/.haring/runs/2026-01-01-000000-challenger-echo
+manager=$project/.haring/runs/check-manager
+run=$manager/agents/2026-01-01-000000-challenger-echo
 mkdir -p "$project" "$agents" "$run" && git -C "$project" init -q 2>/dev/null || exit 2
+printf 'id=check-manager\nlabel=check\nharness=claude\nsession=\ncreated=0\n' \
+  > "$manager/manager"
 python3 - "$root/kinds/challenger/schema.json" "$agents/agent-echo" "$run" <<'PY' || exit 2
 import datetime, json, os, sys
 schema_path, base, run = sys.argv[1:]

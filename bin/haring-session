@@ -42,7 +42,7 @@ HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The manager that is running and each tool's home folder live in lib/, shared with the
 # pulse and the installers.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_driver, haring_homes
+import haring_driver, haring_homes, haring_runs
 
 MANAGER_LABELS = {"codex": "Codex CLI", "copilot-cli": "Copilot CLI"}
 
@@ -301,8 +301,8 @@ if listing:
 top = subprocess.run(["git", "-C", proj, "rev-parse", "--show-toplevel"],
                      capture_output=True, text=True).stdout.strip() or proj
 workers = set()
-for meta in glob.glob(os.path.join(top, ".haring", "runs", "*", "meta")):
-    for ln in open(meta, errors="replace"):
+for run in haring_runs.agent_runs(top):
+    for ln in open(os.path.join(run, "meta"), errors="replace"):
         for key in ("session_id", "resumed_session"):
             if ln.startswith(key + "="):
                 workers.add(ln[len(key) + 1:].strip().strip("'\""))

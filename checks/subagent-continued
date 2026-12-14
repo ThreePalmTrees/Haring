@@ -148,8 +148,11 @@ PY
 # Case 2: a Copilot session with a reported worker.
 cp_project=$scratch/copilot-project
 cp_log=$scratch/copilot-state/cp-session/events.jsonl
-cp_run=$cp_project/.haring/runs/2026-01-01-000000-worker-check-copilot
-mkdir -p "$cp_project" "$(dirname "$cp_log")" && git -C "$cp_project" init -q 2>/dev/null || exit 2
+cp_manager=$cp_project/.haring/runs/check-manager
+cp_run=$cp_manager/agents/2026-01-01-000000-worker-check-copilot
+mkdir -p "$cp_run" "$(dirname "$cp_log")" && git -C "$cp_project" init -q 2>/dev/null || exit 2
+printf 'id=check-manager\nlabel=check\nharness=copilot-cli\nsession=\ncreated=0\n' \
+  > "$cp_manager/manager"
 for step in "subagent.started" "user.message task" "assistant.message FIRST" \
             "assistant.turn_end" "subagent.completed"; do
   # shellcheck disable=SC2086
@@ -200,18 +203,22 @@ fi
 
 # Cases 3 and 4: a Claude Code session with two reported subagents.
 cl_project=$scratch/claude-project
+cl_manager=$cl_project/.haring/runs/check-manager
 agents=$scratch/claude-projects/p/cl-session/subagents
 mkdir -p "$cl_project" "$agents" && git -C "$cl_project" init -q 2>/dev/null || exit 2
+mkdir -p "$cl_manager"
+printf 'id=check-manager\nlabel=check\nharness=claude\nsession=\ncreated=0\n' \
+  > "$cl_manager/manager"
 for a in follow old; do
   fx claude "$agents/agent-$a.jsonl" user task
   fx claude "$agents/agent-$a.jsonl" assistant FIRST
   fx sidecar "$agents/agent-$a.meta.json" finished
-  reported_run "$cl_project/.haring/runs/2026-01-01-00000$([ $a = follow ] && echo 0 || echo 1)-worker-$a" \
+  reported_run "$cl_manager/agents/2026-01-01-00000$([ $a = follow ] && echo 0 || echo 1)-worker-$a" \
     "kind=worker\nworker=claude\nagent_id=$a\ntranscript=$agents/agent-$a.jsonl\nstarted=$(date +%s)\n" \
     "$agents/agent-$a.jsonl" || exit 2
 done
-follow=$cl_project/.haring/runs/2026-01-01-000000-worker-follow
-old=$cl_project/.haring/runs/2026-01-01-000001-worker-old
+follow=$cl_manager/agents/2026-01-01-000000-worker-follow
+old=$cl_manager/agents/2026-01-01-000001-worker-old
 cp "$follow/report.json" "$scratch/follow-report.before"
 cp "$old/report.json" "$scratch/old-report.before"
 # The old one was continued and finished before the pulse began.

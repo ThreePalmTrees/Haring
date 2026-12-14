@@ -61,11 +61,14 @@ start_case() {
   project=$scratch/$case_name/project
   out=$scratch/$case_name/pulse.out
   err=$scratch/$case_name/pulse.err
-  run=$project/.haring/runs/$stamp-worker-check-ask-$case_name
+  manager=$project/.haring/runs/check-manager
+  run=$manager/agents/$stamp-worker-check-ask-$case_name
   if ! mkdir -p "$run" || ! git -C "$project" init -q 2>/dev/null; then
     echo "FAIL $case_name: cannot make the temporary project $project"
     return 1
   fi
+  printf 'id=check-manager\nlabel=check\nharness=opencode\nsession=\ncreated=0\n' \
+    > "$manager/manager"
   printf 'kind=worker\nworker=opencode\npid=999999\nstarted=%s\n' "$(date +%s)" \
     > "$run/meta"
   : > "$run/events.jsonl"

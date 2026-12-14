@@ -53,8 +53,11 @@ fi
 
 if command -v codex >/dev/null 2>&1; then
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-no-signals.XXXXXX") || exit 2
-  run="$scratch/project/.haring/runs/stand-in"
+  manager="$scratch/project/.haring/runs/stand-in-manager"
+  run="$manager/agents/stand-in"
   mkdir -p "$run" || exit 2
+  printf 'id=stand-in-manager\nlabel=stand-in\nharness=opencode\nsession=\ncreated=0\n' \
+    > "$manager/manager"
   printf 'kind=worker\nworker=opencode\npid=1\n' > "$run/meta"
   : > "$run/report.json"
   ( while :; do touch "$run/alive"; sleep 1; done ) &

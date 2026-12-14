@@ -158,7 +158,7 @@ check() {
   run=
   waited=0
   while [ "$waited" -lt 75 ]; do
-    for dir in "$project"/.haring/runs/*-"$agent"; do
+    for dir in "$project"/.haring/runs/*/agents/*-"$agent"; do
       [ -s "$dir/meta" ] && run=$dir
     done
     [ -n "$run" ] && break
@@ -172,7 +172,7 @@ check() {
     # A second manager's adoption runs on the same one-second look as the wanted one, so
     # after another pass the folder would already be there if the pulse adopted it.
     sleep 2
-    for dir in "$project"/.haring/runs/*-"$ignored"; do
+    for dir in "$project"/.haring/runs/*/agents/*-"$ignored"; do
       [ -d "$dir" ] && ignored_run=$dir
     done
   fi
@@ -188,7 +188,7 @@ check() {
     if [ -n "$said" ]; then
       said="; pulse said: $said"
     fi
-    echo "FAIL $name: no run folder for agent $agent under $project/.haring/runs after 15s (pulse exit $rc)$said"
+    echo "FAIL $name: no run folder for agent $agent under $project/.haring/runs/*/agents after 15s (pulse exit $rc)$said"
     return 1
   fi
 

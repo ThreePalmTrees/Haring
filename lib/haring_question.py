@@ -21,6 +21,7 @@ boundary in workers/README.md requires.
 """
 import glob, json, os, shutil, subprocess, sys, time
 from haring_ignore import ignore_folder
+import haring_runs
 
 PENDING, SHOWN, ANSWER, ENDED = "pending", "shown", "answer", "ended"
 
@@ -210,14 +211,12 @@ def read_run_meta(run):
 
 def find_run(name):
     """A run folder from a path or a bare name under the current project."""
-    run = name.rstrip("/")
-    if os.path.isfile(os.path.join(run, "meta")):
-        return os.path.abspath(run)
-    if "/" not in run:
-        found = os.path.join(project_of(os.getcwd()), ".haring", "runs", run)
-        if os.path.isfile(os.path.join(found, "meta")):
-            return found
-    die(f"not a haring run folder, and not `manager`: {name}", 1)
+    try:
+        return haring_runs.resolve_run(name)
+    except haring_runs.RunError as exc:
+        if "ambiguous" in str(exc):
+            die(str(exc), 1)
+        die(f"not a haring run folder, and not `manager`: {name}", 1)
 
 
 def run_report(run):
@@ -259,8 +258,7 @@ def questionable(run, meta):
 def start(args):
     nested = os.environ.get("HARING_NESTED") or ""
     if args["target"] == "manager":
-        project = project_of(os.path.dirname(os.path.dirname(os.path.dirname(nested)))
-                                if nested else os.getcwd())
+        project = haring_runs.project_of_run(nested) if nested else project_of(os.getcwd())
         meta = {"target": "manager"}
         tag = "manager"
     else:
@@ -270,7 +268,7 @@ def start(args):
         ok, why = questionable(run, rmeta)
         if not ok:
             die(why, 1)
-        project = os.path.dirname(os.path.dirname(os.path.dirname(run)))
+        project = haring_runs.project_of_run(run)
         meta = {"target": run, "target_worker": worker,
                 "target_model": rmeta.get("model", ""),
                 "workdir": rmeta.get("workdir") or project}

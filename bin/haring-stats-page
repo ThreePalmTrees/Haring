@@ -17,7 +17,7 @@ import html, json, math, os, subprocess, sys, time
 
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
-import haring_events, haring_run
+import haring_events, haring_run, haring_runs
 
 USAGE = "usage: haring-stats-page [project] [--out file]"
 
@@ -166,6 +166,7 @@ def row_for(run, name):
         "start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)),
         "day": time.strftime("%Y-%m-%d", time.localtime(started)),
         "kind": meta.get("kind") or kind_from_name(name),
+        "job": str(meta.get("parent_run_id") or "").strip("'"),
         # Runs from before worker= was recorded: an opencode-go model ran on OpenCode,
         # anything else on the Claude Code CLI worker haring used before OpenCode.
         "worker": meta.get("worker") or ("opencode" if str(meta.get("model") or "").startswith("opencode-go/")
@@ -181,16 +182,9 @@ def row_for(run, name):
 
 
 def collect(project):
-    runs_dir = os.path.join(project, ".haring", "runs")
-    try:
-        names = sorted(os.listdir(runs_dir))
-    except OSError:
-        return []
     rows = []
-    for name in names:
-        run = os.path.join(runs_dir, name)
-        if not os.path.isdir(run):
-            continue
+    for run in haring_runs.agent_runs(project):
+        name = os.path.basename(run)
         try:
             rows.append(row_for(run, name))
         except (Exception, SystemExit):
@@ -203,6 +197,7 @@ def collect(project):
                 "start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)),
                 "day": time.strftime("%Y-%m-%d", time.localtime(started)),
                 "kind": kind_from_name(name),
+                "job": "",
                 "worker": "unknown",
                 "model": "unknown",
                 "durationSecs": None,
@@ -391,6 +386,7 @@ noscript { display: block; margin: 1rem 0; color: var(--muted); }
           <tr>
             <th data-key="started"><button class="sort" type="button">Started <span class="mark"></span></button></th>
             <th data-key="kind"><button class="sort" type="button">Kind <span class="mark"></span></button></th>
+            <th data-key="job"><button class="sort" type="button">Job <span class="mark"></span></button></th>
             <th data-key="worker"><button class="sort" type="button">Worker <span class="mark"></span></button></th>
             <th data-key="model"><button class="sort" type="button">Model <span class="mark"></span></button></th>
             <th class="num" data-key="durationSecs"><button class="sort" type="button">Duration <span class="mark"></span></button></th>
@@ -532,6 +528,7 @@ noscript { display: block; margin: 1rem 0; color: var(--muted); }
     body.innerHTML = rows.length ? rows.map(function (r) {
       return '<tr><td class="mono" title="' + esc(r.run) + '">' + esc(r.start) + "</td>" +
         "<td>" + esc(r.kind) + "</td>" +
+        '<td class="mono">' + esc(r.job) + "</td>" +
         "<td>" + esc(r.worker) + "</td>" +
         '<td class="mono">' + esc(r.model) + "</td>" +
         '<td class="num">' + duration(r.durationSecs) + "</td>" +
@@ -541,7 +538,7 @@ noscript { display: block; margin: 1rem 0; color: var(--muted); }
         '<td class="num">' + num(r.cacheRead) + "</td>" +
         '<td class="outcome outcome-' + esc(outcomeClass(r.outcome)) + '">' +
         esc(r.outcome) + "</td></tr>";
-    }).join("") : '<tr><td colspan="10" class="empty">No runs yet.</td></tr>';
+    }).join("") : '<tr><td colspan="11" class="empty">No runs yet.</td></tr>';
     document.querySelectorAll("#runs-table th").forEach(function (th) {
       var active = th.getAttribute("data-key") === sortKey;
       th.setAttribute("aria-sort", active ? (sortDir === 1 ? "ascending" : "descending") : "none");
