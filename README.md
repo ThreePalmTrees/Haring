@@ -89,6 +89,88 @@ Just mention `/haring` in your prompt
 
     /haring The app is crashing. Fix it.
 
+<details>
+<summary>How a job runs (flowchart)</summary>
+
+```mermaid
+flowchart TD
+    U[User request]
+
+    subgraph P["01 — PLANNING"]
+        M1["Manager<br/>Research and draft plan"]
+        I1["Interrogator<br/>Challenge draft plan"]
+        M2["Manager<br/>Evaluate findings and revise"]
+        D1{Consultation needed?}
+        C["Chief<br/>Read-only"]
+        M3["Manager<br/>Evaluate advice"]
+        D2{Plan updated?}
+        I2["Interrogator<br/>Challenge updated plan"]
+        M4["Manager<br/>Finalize plan and create tasks"]
+
+        M1 --> I1 --> M2 --> D1
+        D1 -->|Yes| C
+        D1 -->|No| M4
+        C --> M3 --> D2
+        D2 -->|Yes| I2
+        D2 -->|No| M4
+        I2 --> M4
+    end
+
+    subgraph E["02 — IMPLEMENTATION"]
+        W1["Worker<br/>Implement task"]
+        M5["Manager<br/>Review implementation"]
+        D3{Changes needed?}
+        D4{Cheaper to fix directly?}
+        F1["Manager applies corrections"]
+
+        W1 --> M5 --> D3
+        D3 -->|Yes| D4
+        D4 -->|No| W1
+        D4 -->|Yes| F1
+    end
+
+    subgraph V["03 — VALIDATION"]
+        Q[QA]
+        M6["Manager<br/>Evaluate QA findings"]
+        D5{Changes needed?}
+        D6{Cheaper to fix directly?}
+        W2["Worker<br/>Implement corrections"]
+        M7["Manager<br/>Review worker corrections"]
+        F2["Manager applies corrections"]
+        D7{Further changes needed?}
+
+        Q --> M6 --> D5
+        D5 -->|Yes| D6
+        D6 -->|Yes| F2
+        D6 -->|No| W2
+        W2 --> M7 --> D7
+        D7 -->|Yes| D6
+    end
+
+    U --> M1
+    M4 --> W1
+    D3 -->|No| Q
+    F1 --> Q
+    D5 -->|No| END[Done]
+    D7 -->|No| END
+    F2 --> END
+
+    classDef manager fill:#e66a1618,stroke:#e66a16,color:#e66a16
+    classDef interrogator fill:#a855f718,stroke:#a855f7,color:#a855f7
+    classDef worker fill:#3b82f618,stroke:#3b82f6,color:#3b82f6
+    classDef consultant fill:#05966918,stroke:#059669,color:#059669
+    classDef decision fill:#88888810,stroke:#888888
+    class M1,M2,M3,M4,M5,M6,M7,F1,F2 manager
+    class I1,I2,Q interrogator
+    class W1,W2 worker
+    class C consultant
+    class D1,D2,D3,D4,D5,D6,D7 decision
+```
+
+The interrogator and QA steps follow the interrogate and qa-pass settings (both on by default).
+
+</details>
+
 ## What Haring writes into your project
 
     .haring/runs/{stamp}-{kind}-{id}/

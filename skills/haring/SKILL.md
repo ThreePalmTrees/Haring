@@ -89,9 +89,8 @@ to start, and "Read before you build" says how. Write the plan yourself, in the 
 terms: "The plan is yours to write" says why that stays with you.
 
 When the interrogate setting includes the manager, start one interrogator on the draft
-plan. "Interrogate a decision" says how to brief it. Evaluate what it found and decide
-whether the plan changes. If it does, update the plan and interrogate the updated plan
-again.
+plan. "Interrogate a decision" says how to brief it. Evaluate what it found and revise the
+plan if it needs it; that revision is not interrogated again.
 
 Then decide whether the decision needs the Chief. "Consult the Chief" says when that is
 worth its scarcity and how to brief it. A factual doubt that reading answers is not a
@@ -702,10 +701,11 @@ the conversation with the client:
 
     haring-meta --brief --include <plan file> --include <conversation file>
 
-Then evaluate what it found and decide whether the plan changes. The client's rule: "you
-decide if the plan should be updated, if so, you update and interrogate the updated plan
-again". A changed scope, design, task split or verification counts as an update; a wording
-fix does not.
+Then evaluate what it found and revise the plan if it needs it, without a second
+interrogation. The second one belongs after the Chief: the client's rule for the advice is
+"you decide if the plan should be updated, if so, you update and interrogate the updated
+plan again". A changed scope, design, task split or verification counts as an update; a
+wording fix does not. With no consultation, there is no second interrogation.
 
 After a worker run, when the setting includes the worker, brief its interrogator with
 `haring-meta --brief --target <run>` and target the run with `haring-ask --to <run>`.
