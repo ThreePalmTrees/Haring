@@ -18,6 +18,8 @@
 # the worker and kind wins. The copy goes
 # stale whenever kinds/rules.md or kinds/<kind>/rules.md changes, so run ./install.sh
 # after editing kinds/.
+# A chief is installed only when <haring-root>/models has a codex chief line; without one
+# install prints a skip line and removes a chief copy a previous install left.
 #
 # install also writes haring.config.toml in $CODEX_HOME when it is set and ~/.codex
 # otherwise. The manager starts Codex with `codex -p haring` to read it, which keeps the
@@ -180,6 +182,19 @@ do_install() {
     [ -f "$f" ] || continue
     kind=$(basename "$f" .md)
     dest=$AGENTS/haring-$kind.toml
+    model_of "$kind"
+    if [ "$kind" = chief ] && [ -z "$model_of_value" ]; then
+      if [ -L "$dest" ]; then
+        rm -f "$dest"
+      elif [ -f "$dest" ]; then
+        marker=$(marker_source "$dest")
+        if [ "$marker" = "$f" ] || stale_copy "$marker" "agents/chief.md"; then
+          rm -f "$dest"
+        fi
+      fi
+      printf '  skip    haring-chief: no model saved; run haring-model --worker codex --kind chief --model <model>\n'
+      continue
+    fi
     if [ -L "$dest" ]; then rm -f "$dest"; fi
     stale=""
     if [ -e "$dest" ] && [ ! -f "$dest" ]; then
@@ -245,6 +260,12 @@ do_remove() {
 
 do_check() {  # do_check <kind>
   kind=$1
+  if [ "$kind" = chief ]; then
+    model_of chief
+    [ -n "$model_of_value" ] || {
+      echo "haring-agent: haring-chief: no model saved; run haring-model --worker codex --kind chief --model <model>" >&2
+      exit 1; }
+  fi
   command -v codex >/dev/null 2>&1 || {
     echo "haring-agent: codex is not on PATH. Install Codex CLI, then run ./install.sh again." >&2; exit 1; }
   src=$HERE/agents/$kind.md

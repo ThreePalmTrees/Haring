@@ -13,6 +13,9 @@
 # an effort as its fourth word, whose next line is `effort: <level>`. The copy ends with
 # a blank line and a marker naming its source; otherwise the installed file is a link to
 # the source, so a copy carrying the marker becomes a link again when the line goes.
+# A chief is installed only when such a line exists; without one install prints a skip
+# line and removes a chief copy a previous install left. The generated copy also fills
+# every @HARING@ with this installation's root, so the chief's Read paths find the rules.
 # Blank lines and lines whose first word starts with # in the models file are ignored, and
 # the last line for a worker and kind wins. A plain file without the marker is a SKIP. The
 # link rules and messages are the ones install.sh uses for every link, and copy installs
@@ -68,9 +71,9 @@ model_of() {  # model_of <kind>
 
 render() {  # render <source> <destination> <model> <effort>
   r_src=$1; r_dest=$2; r_model=$3; r_effort=$4
-  awk -v model="$r_model" -v effort="$r_effort" '
+  awk -v model="$r_model" -v effort="$r_effort" -v haring="$HARING" '
     !done && /^model:/ { print "model: " model; if (effort != "") print "effort: " effort; done = 1; next }
-    { print }
+    { gsub("@HARING@", haring); print }
   ' "$r_src" > "$r_dest"
   printf '\n<!-- haring source: %s -->\n' "$r_src" >> "$r_dest"
 }
@@ -132,6 +135,20 @@ do_install() {
     kind=$(basename "$f" .md)
     dest=$AGENTS/haring-$kind.md
     model_of "$kind"
+    if [ "$kind" = chief ] && [ -z "$model_of_value" ]; then
+      if [ -L "$dest" ]; then
+        case "$(readlink "$dest")" in
+          "$HERE"/agents/*) rm -f "$dest" ;;
+        esac
+      elif [ -f "$dest" ]; then
+        marker=$(marker_source "$dest")
+        if [ "$marker" = "$f" ] || stale_copy "$marker" "agents/chief.md"; then
+          rm -f "$dest"
+        fi
+      fi
+      printf '  skip    haring-chief: no model saved; run haring-model --worker claude --kind chief --model <model>\n'
+      continue
+    fi
     if [ -n "$model_of_value" ]; then
       install_copy "$f" "$dest" "$model_of_value" "$model_of_effort"
     else
@@ -183,6 +200,12 @@ do_remove() {
 
 do_check() {  # do_check <kind>
   kind=$1
+  if [ "$kind" = chief ]; then
+    model_of chief
+    [ -n "$model_of_value" ] || {
+      echo "haring-agent: haring-chief: no model saved; run haring-model --worker claude --kind chief --model <model>" >&2
+      exit 1; }
+  fi
   command -v claude >/dev/null 2>&1 || {
     echo "haring-agent: claude is not on PATH. Install Claude Code, then run ./install.sh again." >&2; exit 1; }
   [ -e "$AGENTS/haring-$kind.md" ] || {

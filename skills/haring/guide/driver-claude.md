@@ -31,3 +31,9 @@ folder is read with the same haring commands as any other run.
 
 A `haring-agent` launch of this worker is refused: it has no `start` program, because
 the manager starts it with the Agent tool.
+
+**The chief is installed only when a model is saved** for `claude` and chief; without one
+the install prints a skip line and removes any chief agent an earlier install left. Its
+agent has only `Read`, `Glob` and `Grep`, with no shell or edit tool, and its rules and
+schema paths are filled in at install, so the missing tools themselves are its read-only
+means.

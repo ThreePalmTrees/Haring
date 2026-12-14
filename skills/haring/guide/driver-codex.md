@@ -59,3 +59,8 @@ first line must be the method the worker means to use, so the plan is on disk be
 anything else happens. A killed worker still leaves the question, the progress, and the
 events it got to. One stopped with `haring-kill` also leaves `stopped`, which is what tells it
 apart from a crash.
+
+**The chief is installed only when a model is saved** for `codex` and chief; without one
+the install prints a skip line and removes any chief agent an earlier install left. Codex
+cannot enforce a read-only sandbox per agent, so a Codex chief is read-only by its
+instructions: no file changes, no `apply_patch`, and the shell only for reading.
