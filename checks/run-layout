@@ -9,8 +9,11 @@
 # characters, an ambiguous bare run name refused, project_of_run, and a manager folder
 # never listed by agent_runs. The command cases run this checkout's bin/haring-agent
 # --job: a new label and the same label again, none, a label reselected after none, an
-# existing manager-run id, and a bad label refused. --module-only runs just the module
-# cases, for a caller inside a worker that may not start haring-agent.
+# existing manager-run id, and a bad label refused. Further cases cover delayed adoption
+# under the selection at its start, a real fresh and continued haring-agent launch under
+# the current selection, the stats page listing only agent runs with their job, and a
+# question in a project with no git. --module-only runs just the module cases, for a
+# caller inside a worker that may not start haring-agent.
 #
 # It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
 # it ran passes, 1 otherwise, and 2 when called wrongly.
@@ -31,6 +34,7 @@ esac
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
 module=$root/lib/haring_runs.py
 agent=$root/bin/haring-agent
+stats_page=$root/bin/haring-stats-page
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-run-layout.XXXXXX") || exit 2
 scratch=$(CDPATH= cd "$scratch" && pwd) || exit 2
@@ -153,8 +157,96 @@ else
   no "manager-folder-not-an-agent-run" "listed '$listing'"
 fi
 
+delayed_project=$scratch/delayed-project
+mkdir -p "$delayed_project"
+delayed_alpha=$(module_run session-delayed select "$delayed_project" alpha 1000000000)
+delayed_beta=$(module_run session-delayed select "$delayed_project" beta 1000000200)
+delayed_mid=$(CLAUDE_CODE_SESSION_ID=session-delayed python3 - "$root/lib" "$delayed_project" 1000000100 <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import haring_adopt
+print(haring_adopt.run_path(sys.argv[2], float(sys.argv[3]), "worker", "agent-mid"))
+PY
+)
+delayed_after=$(CLAUDE_CODE_SESSION_ID=session-delayed python3 - "$root/lib" "$delayed_project" 1000000300 <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import haring_adopt
+print(haring_adopt.run_path(sys.argv[2], float(sys.argv[3]), "worker", "agent-after"))
+PY
+)
+if [ -n "$delayed_mid" ] && [ -n "$delayed_after" ] \
+        && [ "$(dirname "$(dirname "$delayed_mid")")" = "$delayed_alpha" ] \
+        && [ "$(dirname "$(dirname "$delayed_after")")" = "$delayed_beta" ]; then
+  ok "delayed-adoption-lands-under-the-selection-at-its-start"
+else
+  no "delayed-adoption-lands-under-the-selection-at-its-start" \
+     "alpha=$delayed_alpha beta=$delayed_beta mid=$delayed_mid after=$delayed_after"
+fi
+
+question_project=$scratch/question-project
+question_asker=$question_project/.haring/runs/manager/agents/2026-01-01-000000-challenger-q
+mkdir -p "$question_asker"
+: > "$question_asker/meta"
+question_conv=$(HARING_NESTED="$question_asker" python3 - "$root/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import haring_question
+print(haring_question.start({"target": "manager", "max": 5}))
+PY
+)
+if [ -n "$question_conv" ] \
+        && case $question_conv in "$question_project"/.haring/questions/*) true ;; *) false ;; esac \
+        && [ -f "$question_conv/meta" ]; then
+  ok "question-without-git-settles-the-fixture-project"
+else
+  no "question-without-git-settles-the-fixture-project" "conversation '$question_conv'"
+fi
+
 # --------------------------------------------------------------- command cases
 [ -n "$module_only" ] || {
+  page_project=$scratch/page-project
+  page_manager_one=$page_project/.haring/runs/2026-01-01-000000-page-one
+  page_manager_two=$page_project/.haring/runs/2026-01-01-000001-page-two
+  for page_manager in "$page_manager_one" "$page_manager_two"; do
+    mkdir -p "$page_manager/agents"
+    printf 'id=%s\nlabel=page\nharness=claude\nsession=\ncreated=0\n' \
+      "$(basename "$page_manager")" > "$page_manager/manager"
+  done
+  for page_agent in "$page_manager_one/agents/2026-01-01-000000-worker-one" \
+                    "$page_manager_one/agents/2026-01-01-000001-worker-two" \
+                    "$page_manager_two/agents/2026-01-01-000000-worker-three"; do
+    mkdir -p "$page_agent"
+    printf 'kind=worker\nworker=opencode\nparent_run_id=%s\nstarted=0\n' \
+      "$(basename "$(dirname "$(dirname "$page_agent")")")" > "$page_agent/meta"
+  done
+  "$stats_page" "$page_project" >/dev/null 2>&1
+  page_out=$(python3 - "$page_project/.haring/stats.html" "$page_manager_one" "$page_manager_two" <<'PY'
+import json, sys
+page, manager_one, manager_two = sys.argv[1:]
+text = open(page).read()
+start = text.index('<script id="run-data" type="application/json">')
+start = text.index(">", start) + 1
+end = text.index("</script>", start)
+rows = json.loads(text[start:end])["runs"]
+names = sorted(row["run"] for row in rows)
+jobs = sorted(row["job"] for row in rows)
+manager_one = manager_one.rsplit("/", 1)[-1]
+manager_two = manager_two.rsplit("/", 1)[-1]
+ok = (len(rows) == 3
+      and names == ["2026-01-01-000000-worker-one", "2026-01-01-000000-worker-three",
+                    "2026-01-01-000001-worker-two"]
+      and manager_one not in names and manager_two not in names
+      and jobs == [manager_one, manager_one, manager_two])
+print("ok" if ok else f"rows={rows!r} names={names!r} jobs={jobs!r}")
+PY
+)
+  if [ "$page_out" = "ok" ]; then
+    ok "stats-page-lists-three-agent-runs-with-their-job"
+  else
+    no "stats-page-lists-three-agent-runs-with-their-job" "$page_out"
+  fi
+
   agent_project=$scratch/agent-project
   mkdir -p "$agent_project"
   git -C "$agent_project" init -q
@@ -223,6 +315,67 @@ fi
     ok "job-bad-label-refused"
   else
     no "job-bad-label-refused" "exit $bad_rc: $bad_out"
+  fi
+
+  # A real haring-agent launch and continue, in a copied tree whose OpenCode start is a
+  # stub. Nothing outside the scratch folder is written: HOME is a fake, the pulse is a
+  # touched file, and no model runs.
+  tree=$scratch/tree
+  mkdir -p "$tree"
+  cp -R "$root/bin" "$root/lib" "$root/workers" "$root/kinds" "$tree/" || exit 2
+  printf '#!/bin/sh\nexit 0\n' > "$tree/workers/opencode/start"
+  chmod +x "$tree/workers/opencode/start"
+  fake_home=$scratch/home
+  mkdir -p "$fake_home/.config/opencode/agents"
+  : > "$fake_home/.config/opencode/agents/haring-worker.md"
+  fake_bin=$scratch/fake-bin
+  mkdir -p "$fake_bin"
+  printf '#!/bin/sh\nexit 0\n' > "$fake_bin/opencode"
+  chmod +x "$fake_bin/opencode"
+  tree_session=check-run-layout-continue
+  run_tree_agent() {
+    HOME="$fake_home" PATH="$fake_bin:$PATH" CLAUDE_CODE_SESSION_ID="$tree_session" \
+      "$tree/bin/haring-agent" "$@"
+  }
+  continue_project=$scratch/continue-project
+  mkdir -p "$continue_project/.haring"
+  git -C "$continue_project" init -q
+  : > "$continue_project/.haring/pulse"
+  printf 'task for the continue case\n' > "$scratch/continue-task.md"
+  continue_alpha=$(cd "$continue_project" && run_tree_agent --job alpha "$continue_project")
+  : > "$continue_project/.haring/pulse"
+  continue_first=$(cd "$continue_project" && run_tree_agent worker "$continue_project" \
+                   "$scratch/continue-task.md")
+  first_rc=$?
+  n=0
+  while [ -n "$continue_first" ] && [ -e "$continue_first/run.sh" ] && [ "$n" -lt 100 ]; do
+    sleep 0.2; n=$((n + 1))
+  done
+  if [ -n "$continue_first" ]; then
+    printf '{"session_id":"ses_continue_fixture"}\n' > "$continue_first/report.json"
+  fi
+  continue_beta=$(cd "$continue_project" && run_tree_agent --job beta "$continue_project")
+  : > "$continue_project/.haring/pulse"
+  continue_second=$(cd "$continue_project" && run_tree_agent continue worker \
+                    "$(basename "$continue_first")" "$scratch/continue-task.md" 2>&1)
+  second_rc=$?
+  n=0
+  while [ -n "$continue_second" ] && [ -e "$continue_second/run.sh" ] && [ "$n" -lt 100 ]; do
+    sleep 0.2; n=$((n + 1))
+  done
+  continue_first_parent=$(dirname "$(dirname "$continue_first")")
+  continue_second_parent=$(dirname "$(dirname "$continue_second")")
+  if [ "$first_rc" -eq 0 ] && [ "$second_rc" -eq 0 ] \
+          && [ "$continue_first_parent" = "$continue_alpha" ] \
+          && [ "$continue_second_parent" = "$continue_beta" ] \
+          && grep -qx "parent_run_id=$(basename "$continue_alpha")" "$continue_first/meta" \
+          && grep -qx "parent_run_id=$(basename "$continue_beta")" "$continue_second/meta" \
+          && grep -qx "resumed_from='$continue_first'" "$continue_second/meta" \
+          && grep -qx "resumed_session='ses_continue_fixture'" "$continue_second/meta"; then
+    ok "continue-under-current-selection"
+  else
+    no "continue-under-current-selection" \
+       "first=$continue_first ($first_rc) second=$continue_second ($second_rc) alpha=$continue_alpha beta=$continue_beta"
   fi
 }
 
