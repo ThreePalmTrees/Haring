@@ -208,7 +208,7 @@ fi
   } > "$manual/manager"
   by_id=$(agent_run "$agent_session" --job manual-manager "$agent_project" 2>&1)
   by_id_rc=$?
-  if [ "$by_id_rc" -eq 0 ] && [ "$by_id" = "$manual" ]; then
+  if [ "$by_id_rc" -eq 0 ] && [ "$(cd "$by_id" 2>/dev/null && pwd -P)" = "$(cd "$manual" && pwd -P)" ]; then
     ok "job-existing-manager-run-id"
   else
     no "job-existing-manager-run-id" "exit $by_id_rc: $by_id"

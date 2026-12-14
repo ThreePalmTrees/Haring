@@ -218,7 +218,9 @@ def select(project, arg, now=None):
     Any other valid label creates a new manager run.
     """
     project = project_of(project)
-    when = time.time() if now is None else float(now)
+    # Rounded to the precision the selection file keeps, so the line written for this
+    # selection is never later than the moment it is read back at.
+    when = round(time.time() if now is None else float(now), 3)
     harness, session = harness_session()
 
     if arg == "none":
