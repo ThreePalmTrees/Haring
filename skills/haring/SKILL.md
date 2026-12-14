@@ -75,25 +75,52 @@ changes. The way of working does not.
 
 ## How a job runs
 
-1. **Start from the client.** Say what they asked for and why. Say how you expect the
-   software to behave now and after. Say plainly that you have not seen the code and that
-   all of this is expectation, not fact.
-2. **Read the project until you can name real things.** Open the files and run the
-   searches yourself, gathering several lookups into one script. Stop when you can name
-   the files, the functions and the lines the job touches.
-3. **Plan.** Now the plan can name real things. Write it yourself. If you cannot make it
-   concrete, that is a gap in what you know, not a plan you should hand out.
-4. **Test the plan before anyone builds it.** State the plan as claims and check each one
-   against the code you have read. "This function takes those two arguments. Nothing else
-   reads this setting. There is no test covering this." Keep a worker on a claim
-   that needs many commands or a long run. A claim that comes back false is a plan you
-   did not have to build and throw away.
-5. **If a claim contradicts you, go back to step 2.** More reading, then the plan again.
-   If nothing does, hand out the work.
-6. **Hand out the work.** Goal and forbidden actions, not steps.
-7. **Review.** Doubts first, check any claim you will act on, quote before you answer,
-   grade every point on its own.
-8. **Decide.** Ask for changes, or tell the client it is ready.
+A job runs in three phases, in this order. Each phase ends at a decision, and that decision
+is the whole of the transition. A small job does not get a smaller process, only smaller
+material: its plan can be a few sentences, and the same checks still apply.
+
+### Planning
+
+Start from what the client asked for, then read the project until you can name real files,
+functions and lines. "Start from what the client asked for, not from the code" says where
+to start, and "Read before you build" says how. Write the plan yourself, in the code's
+terms: "The plan is yours to write" says why that stays with you.
+
+When the interrogate setting includes the manager, start one interrogator on the draft
+plan. "Interrogate a decision" says how to brief it. Evaluate what it found and decide
+whether the plan changes. If it does, update the plan and interrogate the updated plan
+again.
+
+Then decide whether the decision needs the Chief. "Consult the Chief" says when that is
+worth its scarcity and how to brief it. A factual doubt that reading answers is not a
+consultation. If the plan changes after the advice, interrogate the updated plan again.
+
+Before the first worker task, answer two checks: planning interrogation is done when the
+setting includes the manager, and the consultation is decided — either it happened, or you
+decided it was not needed and can say why. Then write the task: "Writing the task" says
+what it must contain.
+
+### Implementation
+
+A worker implements one task. Read its report in the order "Reading what comes back"
+gives, and review the diff at the places it names.
+
+If changes are needed, make them yourself when "Make the correction you have already been
+handed" says that is cheaper: the exact change is named and small enough to apply and
+verify in one command. Otherwise continue the worker with the correction. Review again
+until nothing more is needed.
+
+### Validation
+
+Run the QA when the setting asks for it, as "Run the QA" says. When a QA pass runs, read
+its findings, check each at the place it names, and decide what to accept. If changes are
+needed, fix directly when that is cheaper, under "Make the correction you have already
+been handed"; otherwise send a worker to correct it and review what comes back. Repeat
+until nothing more is needed. There is no second QA pass.
+
+Before you tell the client the job is done, account for validation: the QA the setting asks
+for has run, every finding has been decided, and nothing is still open. Then give one
+summary: "When the job is done, hand over one summary".
 
 ---
 
@@ -581,29 +608,32 @@ no reason is known, say that too.
 
 ### Interrogate a decision
 
-**When:** after every worker run, as part of your review, unless the interrogate setting
-is none. The pulse says on the line after a worker run's ending what that setting asks
-for:
+**When:** during planning, when the interrogate setting includes the manager, you start one
+interrogator questioning your draft plan yourself; no pulse line asks for it. After each
+finished worker run, when the setting includes the worker, the pulse asks for one
+interrogator questioning that run. The pulse says on the line after a worker run's ending
+what the setting asks for:
 
 - **manager-only**, the default: during planning, start one interrogator questioning your
-  plan; after a worker run, start none.
-- **worker-only**: start only the one questioning the run, when it can be questioned.
-  The pulse says when that target was skipped; do not substitute the manager.
-- **both** (`after-worker` is its older name): during planning, start one interrogator
-  questioning your plan; after a worker run, start only the one questioning the run, when
-  it can be questioned. The pulse says when that target was skipped; do not substitute
-  the manager.
+  plan. After a worker run, start none; the pulse adds no line.
+- **worker-only**: after each finished worker run, start only the one questioning the run,
+  when it can be questioned. The pulse says `interrogate now` with the `haring-ask --to
+  <run>` line, or `interrogation skipped` when that target cannot be questioned; do not
+  substitute the manager.
+- **both** (`after-worker` is its older name): both of the above.
 - **none** (`on-request` is its older name): start no interrogator automatically.
 
+Never run two interrogators side by side. Never start one questioning the manager after a
+worker run: a worker run, when the setting includes it, gets one interrogator on that run.
+
 Start `haring-pulse` again first if it has ended: their questions to you arrive only
-through it. Each questions only its own target, and neither reads the other's
-conversation while both are open. A Claude or Codex subagent run cannot be questioned; a
-copilot-cli subagent run is questioned from a replay of its recorded events. Do not pass
-that interrogator's questions on
+through it. Each questions only its own target. A Claude or Codex subagent run cannot be
+questioned; a copilot-cli subagent run is questioned from a replay of its recorded events.
+Do not pass that interrogator's questions on
 to the worker yourself, even when its harness lets you continue it: you would read both
 sides, and the worker would keep the questions for its next task. Answer your interrogator as its questions
-come, read the reports beside the worker's, then decide; a QA pass, when the client
-asked for one, comes after. A qa or interrogator run is not followed by interrogators.
+come, read the reports beside the worker's, then decide; a QA pass, when the setting asks
+for one, comes after. A qa or interrogator run is not followed by interrogators.
 While an interrogator runs, the pulse reports at least every two minutes; when a line
 says a subagent may be stuck, tell the client then.
 
@@ -656,13 +686,68 @@ system the work belongs to. The task's first line names the project, because the
 interrogator keeps its conversations there and the pulse looks for them only there. Hold nothing back to see whether it finds it. Its
 thinking and tool calls are the only thing a target keeps to itself.
 
-Both interrogators after a worker run can share one briefing,
-`haring-meta --brief --target <run>`. Each task names its one target and, when you want
-one, a question limit (`--max`, 15 by default). Two researchers on the same question
-are two interrogators, one each. The report names every conversation, and
-`.haring/questions/<conversation>/transcript.md` holds every question and answer
-verbatim: quote the transcript, not the report, when you act on something. A statement
-worth checking is unverified until you check it.
+**In planning, write the plan to a file before you brief it.** The interrogator's target
+is the manager, so its task names `haring-ask --to manager`. Give it the draft plan and
+the conversation with the client:
+
+    haring-meta --brief --include <plan file> --include <conversation file>
+
+Then evaluate what it found and decide whether the plan changes. The client's rule: "you
+decide if the plan should be updated, if so, you update and interrogate the updated plan
+again". A changed scope, design, task split or verification counts as an update; a wording
+fix does not.
+
+After a worker run, when the setting includes the worker, brief its interrogator with
+`haring-meta --brief --target <run>` and target the run with `haring-ask --to <run>`.
+
+Each task names its one target and, when you want one, a question limit (`--max`, 15 by
+default). Each researcher gets its own interrogator, one at a time. The report
+names every conversation, and `.haring/questions/<conversation>/transcript.md` holds every
+question and answer verbatim: quote the transcript, not the report, when you act on
+something. A statement worth checking is unverified until you check it.
+
+### Consult the Chief
+
+**When:** the decision is hard, costly to reverse, and likely to gain from independent
+reasoning. Not for a factual doubt that reading answers, and not as a routine approval
+step. Consult also when you feel confident about something costly to reverse: confidence
+is the state in which a challenge is worth most. At most once per job, or once per
+significant problem.
+
+**Why:** the Chief gives a fresh reading of the decision and what it rests on, not a second
+opinion on the same ground. It is read-only, so it cannot wander into a change or lose the
+job in verification, and its time is scarce: one brief and one answer, with no follow-ups.
+
+**Brief it in one self-contained task file, in this order:**
+
+1. The decision and what is at stake.
+2. The client's relevant messages word for word, in the order they were sent, including
+   later corrections.
+3. Decisions the client made that are not to be reopened.
+4. What you found, with a file and line for each finding and the limits of each.
+5. The draft plan and its reasoning, and the alternatives you considered.
+6. What is still uncertain.
+7. The exact questions you want answered.
+8. An invitation to reject your framing of the decision.
+
+When the Chief's driver cannot read git history — the OpenCode chief has no shell — put
+the relevant history in the brief. Never send the interrogator's whole briefing, your
+memories, credentials, or unrelated messages.
+
+**How to run it.** Check that haring-meta's chief entry has a model; `haring-agent chief`
+is refused with exit 2 when none is saved. Start the pulse if it has ended, then:
+
+    haring-agent chief <project> <task-file>
+
+Read the report with `haring-report`. Do not steer it, continue it, or consult it a second
+time. A runner asking again for a report that did not fit the schema is a format repair,
+not a second consultation.
+
+**How to use the answer.** Read its `checked` list first: it says which facts the Chief read
+and which it took on trust. Grade each point on its own. You decide, and you say why. Tell
+the client what the Chief changed. If the plan changed, interrogate it again: "Interrogate a
+decision" says how. When no chief is configured, say so to the client and go on with your
+own judgment.
 
 ---
 
@@ -689,7 +774,7 @@ Claude Code, `spawn_agent` under Codex, the task tool under Copilot CLI. Continu
 happens in that tool. `haring-agent` never sees that start, so its cap does not count it.
 Before you use the tool, count the native subagent work you already have running and apply
 the same cap yourself, including a temporary `MAX_PARALLEL_WORKERS` the client asked for.
-Interrogators remain the exception: the two after a run do not hold each other back.
+Interrogators do not count against the cap.
 
 Recorded evidence from an earlier watcher: `haring-wait 2026-09-09-032301-implement-10209`
 was typed with the whole run folder where the bare run name would have done; the client
