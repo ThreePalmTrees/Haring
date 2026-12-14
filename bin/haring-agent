@@ -176,12 +176,34 @@ if [ "$1" = "continue" ]; then
     echo "Read its PROGRESS.md and its transcript, then start a fresh one." >&2; exit 1; }
   resume_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("session_id") or "")' "$prev/report.json")
   [ -n "$resume_id" ] || { echo "no session_id in $prev/report.json" >&2; exit 1; }
-  # workdir and model come from the run being continued; the kind comes from the caller.
-  want_kind=$kind
-  worker=""
-  # shellcheck disable=SC1090
-  . "$prev/meta"
-  kind=$want_kind
+  # workdir, model, worker and effort come from the run being continued; the kind comes
+  # from the caller. The meta is read as data rather than sourced: a value is never run
+  # as code, and a transcript path with a space in it stays one path. Each of those keys
+  # has one pair of surrounding single quotes removed. The last line is a sentinel, so
+  # command substitution keeps an empty effort.
+  {
+    IFS= read -r workdir
+    IFS= read -r model
+    IFS= read -r worker
+    IFS= read -r effort
+  } <<EOF
+$(python3 -c '
+import sys
+wanted = ("workdir", "model", "worker", "effort")
+values = {key: "" for key in wanted}
+with open(sys.argv[1]) as meta:
+    for line in meta:
+        key, sep, value = line.rstrip("\n").partition("=")
+        if sep and key in values:
+            value = value.strip()
+            if len(value) > 1 and value[0] == value[-1] == chr(39):
+                value = value[1:-1]
+            values[key] = value
+for key in wanted:
+    print(values[key])
+print("haring-meta-end")
+' "$prev/meta")
+EOF
   shift 4
 else
   kind=$1; workdir=$2; promptfile=$3

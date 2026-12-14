@@ -353,6 +353,8 @@ PY
   done
   if [ -n "$continue_first" ]; then
     printf '{"session_id":"ses_continue_fixture"}\n' > "$continue_first/report.json"
+    printf 'transcript=%s\nagent_type=$(touch %s)\n' \
+      "$scratch/a b/t.jsonl" "$scratch/sourced" >> "$continue_first/meta"
   fi
   continue_beta=$(cd "$continue_project" && run_tree_agent --job beta "$continue_project")
   : > "$continue_project/.haring/pulse"
@@ -365,17 +367,27 @@ PY
   done
   continue_first_parent=$(dirname "$(dirname "$continue_first")")
   continue_second_parent=$(dirname "$(dirname "$continue_second")")
+  first_workdir=$(sed -n 's/^workdir=//p' "$continue_first/meta" 2>/dev/null || :)
+  first_model=$(sed -n 's/^model=//p' "$continue_first/meta" 2>/dev/null || :)
+  first_worker=$(sed -n 's/^worker=//p' "$continue_first/meta" 2>/dev/null || :)
+  second_workdir=$(sed -n 's/^workdir=//p' "$continue_second/meta" 2>/dev/null || :)
+  second_model=$(sed -n 's/^model=//p' "$continue_second/meta" 2>/dev/null || :)
+  second_worker=$(sed -n 's/^worker=//p' "$continue_second/meta" 2>/dev/null || :)
   if [ "$first_rc" -eq 0 ] && [ "$second_rc" -eq 0 ] \
           && [ "$continue_first_parent" = "$continue_alpha" ] \
           && [ "$continue_second_parent" = "$continue_beta" ] \
           && grep -qx "parent_run_id=$(basename "$continue_alpha")" "$continue_first/meta" \
           && grep -qx "parent_run_id=$(basename "$continue_beta")" "$continue_second/meta" \
           && grep -qx "resumed_from='$continue_first'" "$continue_second/meta" \
-          && grep -qx "resumed_session='ses_continue_fixture'" "$continue_second/meta"; then
+          && grep -qx "resumed_session='ses_continue_fixture'" "$continue_second/meta" \
+          && [ -n "$first_workdir" ] && [ "$second_workdir" = "$first_workdir" ] \
+          && [ -n "$first_model" ] && [ "$second_model" = "$first_model" ] \
+          && [ -n "$first_worker" ] && [ "$second_worker" = "$first_worker" ] \
+          && [ ! -e "$scratch/sourced" ]; then
     ok "continue-under-current-selection"
   else
     no "continue-under-current-selection" \
-       "first=$continue_first ($first_rc) second=$continue_second ($second_rc) alpha=$continue_alpha beta=$continue_beta"
+       "first=$continue_first ($first_rc) second=$continue_second ($second_rc) alpha=$continue_alpha beta=$continue_beta kept=$first_workdir/$first_model/$first_worker -> $second_workdir/$second_model/$second_worker sourced=$(ls "$scratch/sourced" 2>/dev/null)"
   fi
 }
 
