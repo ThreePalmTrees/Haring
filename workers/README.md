@@ -481,8 +481,8 @@ whose module cannot be loaded gets one warning naming the run and the file, and 
 keeps reporting the other runs.
 
 For each subagent the pulse creates
-`<project>/.haring/runs/<stamp>-<kind>-<agent id>/`. Its `meta` holds `kind`,
-`workdir`, `model`, `worker=claude`, `agent_id`, `agent_type`, `transcript` and
+`<project>/.haring/runs/<job>/agents/<stamp>-<kind>-<agent id>/`, under the job selected when the subagent started. Its `meta` holds `kind`,
+`workdir`, `model`, `worker=claude`, `parent_run_id`, `agent_id`, `agent_type`, `transcript` and
 `started`. Its `prompt.md` holds the first user message. Its `events.jsonl` is a link to
 the transcript. A subagent still going is reported like any other live run.
 
@@ -510,7 +510,7 @@ subagents. It reads the manager's log at
 `$HARING_COPILOT_STATE/<session>/events.jsonl`, where `HARING_COPILOT_STATE` defaults to
 `<copilot home>/session-state`; `lib/haring_homes.py` gives that home as `COPILOT_HOME` or
 `~/.copilot`. Each `subagent.started` with a `user.message` becomes
-`<project>/.haring/runs/<stamp>-<kind>-<agent id>/`, with
+`<project>/.haring/runs/<job>/agents/<stamp>-<kind>-<agent id>/`, with
 `worker=copilot-cli` and the started event's time. Its `events.jsonl` is a real file
 holding only that agent's lines, appended in log order as the log grows; it is never a
 copy of the whole session log. An ended Copilot run is finished with `report.json` and

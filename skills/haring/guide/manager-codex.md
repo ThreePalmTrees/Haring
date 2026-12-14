@@ -100,7 +100,7 @@ for every launch in it.
    every launch in the session when the client says so. The saved model, which
    `haring-model` prints, is installed in the agent. `spawn_agent` returns the thread id.
 3. The pulse adopts the subagent as the run `<stamp>-<kind>-<thread id>` under
-   `.haring/runs`. Find it with `ls .haring/runs | grep <thread id>`. For this route
+   the job's folder in `.haring/runs`. Find it with `ls -d .haring/runs/*/agents/*<thread id>`. For this route
    the pulse is what follows it: start no separate wait.
 4. Follow it in a loop: read the pulse session with `write_stdin`, empty chars and
    `yield_time_ms: 300000`. When the call runs inside a code cell, wait on the cell with

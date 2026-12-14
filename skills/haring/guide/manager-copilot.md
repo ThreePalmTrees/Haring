@@ -97,7 +97,7 @@ for every launch in it.
    `auto` into a named model, which an auto-only plan refuses. A named model line is
    kept, for a plan that allows it. `task` returns the agent id.
 3. The pulse adopts the subagent as the run `<stamp>-<kind>-<agent id>` under
-   `.haring/runs`. Find it with `ls .haring/runs | grep <agent id>`; the poll follows
+   the job's folder in `.haring/runs`. Find it with `ls -d .haring/runs/*/agents/*<agent id>`; the poll follows
    it, and its ended line names `haring-report <run>` when the run ends.
 4. Each time the `--once` pulse exits, Copilot wakes you. Read its output with
    `read_bash`, tell the client one sentence naming what the worker is doing, and start

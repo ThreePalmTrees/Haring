@@ -83,7 +83,9 @@ material: its plan can be a few sentences, and the same checks still apply.
 
 ### Planning
 
-Start from what the client asked for, then read the project until you can name real files,
+Name the job first with `haring-agent --job <ticket or short name>`, so every run of the job,
+native subagents included, lands in one folder; with no job named, the runs go in a folder
+for the session. Start from what the client asked for, then read the project until you can name real files,
 functions and lines. "Start from what the client asked for, not from the code" says where
 to start, and "Read before you build" says how. Write the plan yourself, in the code's
 terms: "The plan is yours to write" says why that stays with you.

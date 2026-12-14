@@ -177,7 +177,7 @@ The challenger and QA steps follow the challenge and qa-pass settings (both on b
 
 ## What Haring writes into your project
 
-    .haring/runs/{stamp}-{kind}-{id}/
+    .haring/runs/{job}/agents/{stamp}-{kind}-{id}/
       prompt.md      // what the worker was asked to do
       report.json    // what the worker returned
       events.jsonl   // the run's events, from the worker's own stream
@@ -205,7 +205,7 @@ somewhere else, and naming a project writes the page for that project.
 
 When the manager is a Claude Code, Codex CLI or Copilot CLI session and starts a
 subagent while `haring-pulse` is running, the pulse records the subagent as a run under
-`.haring/runs/`. When the subagent ends, the pulse writes `report.json` and `stats.txt`
+`.haring/runs/`. Each job's runs sit in its own folder: `haring-agent --job <name>` names the job, and a session with no named job gets a folder of its own. When the subagent ends, the pulse writes `report.json` and `stats.txt`
 from its transcript.
 
 ## Choose a different worker
