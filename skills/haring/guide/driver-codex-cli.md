@@ -1,8 +1,8 @@
 # The codex-cli driver
 
 `haring-agent` starts this worker the same way it starts the OpenCode one: each start is
-one `codex exec` turn in the foreground. The prompt is `bin/haring-prompt <kind>`, the kind's
-schema in a json fence, then the message, and it is written to Codex's standard input.
+one `codex exec` turn in the foreground. The core's message is the prompt, sent as it is to
+Codex's standard input: it already carries the kind's rules and the report schema.
 `codex` must be on `PATH` and `workers/codex-cli/agents/<kind>.md` must exist.
 `workers/codex-cli/agents-config install` has nothing to install: this worker has no
 harness-side files, because the rules and the schema travel in the prompt.
