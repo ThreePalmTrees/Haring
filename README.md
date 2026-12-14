@@ -159,7 +159,7 @@ flowchart TD
     classDef interrogator fill:#a855f718,stroke:#a855f7,color:#a855f7
     classDef worker fill:#3b82f618,stroke:#3b82f6,color:#3b82f6
     classDef consultant fill:#05966918,stroke:#059669,color:#059669
-    classDef decision fill:#88888810,stroke:#888888
+    classDef decision fill:#88888810,stroke:#888888,stroke-dasharray:5 4
     class M1,M2,M3,M4,M5,M6,M7,F1,F2 manager
     class I1,I2,Q interrogator
     class W1,W2 worker
