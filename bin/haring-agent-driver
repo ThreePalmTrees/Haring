@@ -19,11 +19,10 @@
 # default: codex under a Codex session, copilot-cli under a Copilot session, else qa and
 # interrogator are claude and every other kind is opencode.
 #
-# --interrogate writes which automatic interrogation follows a finished worker run, as
-# the line `interrogate <choice>` in the same file, settled the same way. both (the
-# default) starts two interrogators, one questioning the run and one the manager;
-# manager-only starts only the one questioning the manager; worker-only starts only the
-# one questioning the run, when it can be questioned; none starts none, and the client
+# --interrogate writes the interrogate setting, as the line `interrogate <choice>` in the
+# same file, settled the same way. manager-only (the default) questions the manager's plan
+# during planning and nothing after a worker run; worker-only questions each finished
+# worker run, when it can be questioned; both does both; none starts none, and the client
 # may still ask for one. after-worker means both and on-request means none, so existing
 # settings and scripts keep working. With no argument the effective choice is printed
 # last.

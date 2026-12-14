@@ -585,14 +585,14 @@ no reason is known, say that too.
 is none. The pulse says on the line after a worker run's ending what that setting asks
 for:
 
-- **both**, the default (`after-worker` is its older name): start two interrogators at
-  once, side by side, before you decide anything about the work — one questioning that
-  run (`haring-ask --to <run>`), and one questioning you about the same work: the task
-  you wrote, how you framed it, and how you read the report. When the run cannot be
-  questioned, start only the one questioning you.
-- **manager-only**: start only the one questioning you.
+- **manager-only**, the default: during planning, start one interrogator questioning your
+  plan; after a worker run, start none.
 - **worker-only**: start only the one questioning the run, when it can be questioned.
   The pulse says when that target was skipped; do not substitute the manager.
+- **both** (`after-worker` is its older name): during planning, start one interrogator
+  questioning your plan; after a worker run, start only the one questioning the run, when
+  it can be questioned. The pulse says when that target was skipped; do not substitute
+  the manager.
 - **none** (`on-request` is its older name): start no interrogator automatically.
 
 Start `haring-pulse` again first if it has ended: their questions to you arrive only

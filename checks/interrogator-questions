@@ -18,13 +18,13 @@ and plays both sides:
 - haring-say to a conversation with nothing waiting exits 1, and a subagent run as a
   target is refused with exit 1.
 - the interrogator run, which questions the manager, is refused a second target.
-- a worker run that ends is followed by the pulse's line to interrogate now, both the run
-  and the manager, under the default setting.
-- a copilot-cli worker run, which has no session of its own, is followed by the same
-  side-by-side line, because it is questioned from a replay of its events.
+- a worker run that ends under the default manager-only setting adds no interrogation line.
+- under both, a copilot-cli worker run, which has no session of its own, is followed by
+  the line asking for one interrogator for the run, because it is questioned from a
+  replay of its events.
 - the four interrogate choices, both, manager-only, worker-only and none, each request
-  the right targets; worker-only says an unavailable target was skipped instead of
-  substituting the manager, and none adds no line.
+  the right targets; worker-only and both say an unavailable target was skipped instead
+  of substituting the manager; manager-only adds no line after a run; none adds no line.
 - the older stored values after-worker and on-request still mean both and none.
 - the setting is global, a project override leaves the global file and another eval copy
   alone, and haring-meta prints the effective choice.
@@ -220,7 +220,7 @@ try:
     _, err = p.communicate(timeout=30)
     check("a second target is refused", p.returncode == 1 and "already questions" in err, err)
 
-    # Case 6: a worker run ends, and the pulse says to interrogate it and the manager.
+    # Case 6: a worker run ends, and the default manager-only adds no interrogation line.
     worker = os.path.join(project, ".haring", "runs",
                           time.strftime("%Y-%m-%d-%H%M%S") + "-worker-check")
     os.makedirs(worker)
@@ -232,35 +232,26 @@ try:
     beating.discard(worker)
     with open(os.path.join(worker, "report.json"), "w") as f:
         json.dump({"subtype": "success", "session_id": "ses_worker"}, f)
-    said = wait_for(lambda: any("interrogate now, side by side" in l and
-                                "worker-check" in l for l in pulse_lines()))
-    check("an ended worker run is followed by the interrogate line", said,
+    said = wait_for(lambda: any("worker-check" in l and "ended, reported" in l
+                                for l in pulse_lines()))
+    time.sleep(1)
+    quiet = not any("worker-check" in l and "interrogat" in l for l in pulse_lines())
+    check("the default manager-only adds no line after an ended worker run", said and quiet,
           "\n".join(pulse_lines()[-5:]))
 
-    # Case 7: a copilot-cli worker run has no session of its own, so it is questioned
-    # from a replay of its events, and the line is still side by side.
-    copilot = os.path.join(project, ".haring", "runs",
-                           time.strftime("%Y-%m-%d-%H%M%S") + "-worker-copilot-check")
-    os.makedirs(copilot)
-    with open(os.path.join(copilot, "meta"), "w") as f:
-        f.write(f"kind=worker\nworker=copilot-cli\npid=999997\nstarted={int(time.time())}\n")
-    open(os.path.join(copilot, "events.jsonl"), "w").close()
-    beating.add(copilot)
-    time.sleep(3)
-    beating.discard(copilot)
-    with open(os.path.join(copilot, "report.json"), "w") as f:
-        json.dump({"subtype": "success"}, f)
-    said = wait_for(lambda: any("interrogate now, side by side" in l and
-                                "worker-copilot-check" in l for l in pulse_lines()))
-    check("an ended copilot-cli run is followed by the side-by-side line", said,
-          "\n".join(pulse_lines()[-5:]))
-
-    # Case 8: manager-only asks the manager and does not need a questionable run.
-    out, tag, full = one_shot("manager-only", "worker-manager-only", worker="claude")
+    # Case 7: under both, a copilot-cli worker run has no session of its own, so it is
+    # questioned from a replay of its events, and asks for the run only.
+    out, tag, full = one_shot("both", "worker-copilot-check", worker="copilot-cli",
+                              report={"subtype": "success"})
     line = next((l for l in out.splitlines() if tag in l and "interrogate now" in l), "")
-    check("manager-only asks the manager and works without a questionable run",
-          bool(line) and "--to manager" in line and f"--to {full}" not in line
+    check("both asks a copilot-cli run from its replay, not the manager",
+          bool(line) and f"--to {full}" in line and "--to manager" not in line
           and "side by side" not in line, out)
+
+    # Case 8: manager-only adds no line after a landed worker run.
+    out, tag, full = one_shot("manager-only", "worker-manager-only", worker="claude")
+    check("manager-only adds no line after a worker run",
+          full in out and "ended, reported" in out and "interrogat" not in out, out)
 
     # Case 9: worker-only asks the questionable run and not the manager.
     out, tag, full = one_shot("worker-only", "worker-worker-only",
@@ -280,13 +271,22 @@ try:
           and "haring-meta --brief" not in line and "haring-pulse again" not in line
           and "--to manager" not in line and "--to " not in line, out)
 
-    # Case 11: both asks the run and the manager side by side.
+    # Case 11: both asks only the run, not the manager.
     out, tag, full = one_shot("both", "worker-both",
                               report={"subtype": "success", "session_id": "ses_both"})
+    line = next((l for l in out.splitlines() if tag in l and "interrogate now" in l), "")
+    check("both asks the run and not the manager",
+          bool(line) and f"--to {full}" in line and "--to manager" not in line
+          and "side by side" not in line, out)
+
+    # Case 11b: both skips a run that cannot be questioned, with no manager fallback.
+    out, tag, _ = one_shot("both", "worker-both-skip", worker="claude")
     line = next((l for l in out.splitlines() if tag in l
-                 and "interrogate now, side by side" in l), "")
-    check("both asks the run and the manager side by side",
-          bool(line) and f"--to {full}" in line and "--to manager" in line, out)
+                 and "interrogation skipped" in l), "")
+    check("both explains a skipped unavailable run and does not substitute the manager",
+          bool(line) and "cannot be questioned" in line
+          and "does not fall back" in line and "interrogate now" not in line
+          and "--to manager" not in line and "--to " not in line, out)
 
     # Case 12: none adds no automatic line to a landed worker run.
     out, tag, full = one_shot("none", "worker-none",
@@ -304,10 +304,9 @@ try:
     # Case 13: the stored after-worker value still means both.
     out, tag, full = one_shot("after-worker", "worker-after-worker",
                               report={"subtype": "success", "session_id": "ses_alias_both"})
-    line = next((l for l in out.splitlines() if tag in l
-                 and "interrogate now, side by side" in l), "")
+    line = next((l for l in out.splitlines() if tag in l and "interrogate now" in l), "")
     check("stored after-worker means both",
-          bool(line) and f"--to {full}" in line and "--to manager" in line, out)
+          bool(line) and f"--to {full}" in line and "--to manager" not in line, out)
 
     # Case 14: the stored on-request value still means none.
     out, tag, full = one_shot("on-request", "worker-on-request",

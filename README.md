@@ -129,11 +129,13 @@ from its transcript.
 
 - `haring-agent-driver` prints each kind's driver and the effective interrogate choice.
   `--kind <kind> --driver <driver>` sets one; `--driver <driver>` sets all.
-  `--interrogate both|manager-only|worker-only|none` chooses what follows a finished
-  worker run automatically (default: `both`); `after-worker` still means `both` and
-  `on-request` still means `none`. `--project` writes for this project only, and never
-  changes haring's own file or another project. An interrogation asked for by hand can
-  still target either side under every choice.
+  `--interrogate both|manager-only|worker-only|none` chooses automatic interrogation
+  (default: `manager-only`). `manager-only` questions the manager's plan during planning
+  and nothing after worker runs; `worker-only` questions each finished worker run when it
+  can be questioned; `both` does both; `none` does neither. `after-worker` still means
+  `both` and `on-request` still means `none`. `--project` writes for this project only,
+  and never changes haring's own file or another project. An interrogation asked for by
+  hand can still target either side under every choice.
 - `haring-model` prints each kind's driver and model and where the model comes from.
   `--worker <name> --kind <kind> --model <model>` writes a saved model; `--clear` in
   place of `--model` removes it.

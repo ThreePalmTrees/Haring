@@ -454,8 +454,8 @@ for meta in "$project"/.haring/runs/*/meta; do
   # keeps the python call below to the few runs that could be.
   [ -s "$run_dir/report.json" ] && continue
   [ -f "$run_dir/alive" ] || continue
-  # The two interrogators after a worker run question side by side by design, one the
-  # run and one the manager, so an interrogator does not hold back another.
+  # An interrogator is a reviewer rather than a worker, so it does not count against the
+  # limit or hold back another.
   [ "$kind" = interrogator ] && grep -qx 'kind=interrogator' "$meta" && continue
   python3 "$HARING/lib/haring_live.py" fresh "$run_dir/alive" || continue
   live_count=$((live_count + 1))

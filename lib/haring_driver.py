@@ -61,16 +61,17 @@ def settle_driver(root, haring, kind):
     return default_driver(kind), None
 
 
-# Which automatic interrogation follows a finished worker run. both: two interrogators
-# side by side, one questioning the run and one questioning the manager. manager-only:
-# only the one questioning the manager. worker-only: only the one questioning the run,
-# when it can be questioned. none: no automatic interrogation; the client may still ask
-# for one. It lives in the drivers files as one line, `interrogate <choice>`, settled
-# like a kind's driver: the project's file, then haring's, then the default. The older
-# spellings after-worker and on-request mean both and none.
+# Which automatic interrogation the interrogate setting asks for. manager-only: the
+# manager's plan, during planning, and nothing after a worker run. worker-only: each
+# finished worker run, when it can be questioned. both: the manager's plan during
+# planning, and each finished worker run when it can be questioned. none: no automatic
+# interrogation; the client may still ask for one. It lives in the drivers files as one
+# line, `interrogate <choice>`, settled like a kind's driver: the project's file, then
+# haring's, then the default. The older spellings after-worker and on-request mean both
+# and none.
 INTERROGATE = ("both", "manager-only", "worker-only", "none")
 INTERROGATE_ALIASES = {"after-worker": "both", "on-request": "none"}
-INTERROGATE_DEFAULT = "both"
+INTERROGATE_DEFAULT = "manager-only"
 
 
 def canonical_interrogate(choice):

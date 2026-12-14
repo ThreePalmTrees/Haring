@@ -261,9 +261,9 @@ def build(root):
     L.append("Drivers and models: " + ", ".join(entries))
     when, _ = haring_driver.settle_interrogate(root, haring)
     automatic = {
-        "both": "after every worker run, one interrogator questioning the run and one questioning you",
-        "manager-only": "after every worker run, one interrogator questioning you",
-        "worker-only": "after every worker run, one interrogator questioning the run when it can be questioned",
+        "both": "the manager's plan during planning, and each finished worker run when it can be questioned",
+        "manager-only": "the manager's plan, during planning; nothing after worker runs",
+        "worker-only": "each finished worker run, when it can be questioned",
         "none": "no automatic interrogation; only when the client asks",
     }[when]
     L.append(f"Interrogation: {when} ({automatic})")
