@@ -683,6 +683,32 @@ PY
   fi
 }
 
+# A second run of an observed kind takes a step an earlier Haring run completed, the
+# earlier run's late report completes nothing, and the manager's completed or skipped
+# is never taken.
+wf_second=$(python3 -c '
+import json, os, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import haring_workflow as w
+d = tempfile.mkdtemp(dir=sys.argv[2])
+w.init(d)
+def qa():
+    return json.load(open(os.path.join(d, "workflow-state.json")))["validation"]["qa"]
+seen = []
+w.claim(d, "validation.qa", "qa1"); w.complete(d, "validation.qa", "qa1"); seen.append(qa())
+w.claim(d, "validation.qa", "qa2"); seen.append(qa())
+w.complete(d, "validation.qa", "qa1"); seen.append(qa())
+w.complete(d, "validation.qa", "qa2"); seen.append(qa())
+w.update(d, {"validation.qa": "skipped"}); w.claim(d, "validation.qa", "qa3"); seen.append(qa())
+w.update(d, {"validation.qa": "completed"}); w.claim(d, "validation.qa", "qa4"); seen.append(qa())
+print(" ".join(seen))
+' "$root/lib" "$scratch")
+if [ "$wf_second" = "completed in_progress in_progress completed skipped completed" ]; then
+  ok "workflow-second-run-of-a-kind"
+else
+  no "workflow-second-run-of-a-kind" "got: $wf_second"
+fi
+
 if [ "$failed" -ne 0 ]; then
   exit 1
 fi

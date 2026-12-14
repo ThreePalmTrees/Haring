@@ -279,16 +279,19 @@ def claim(folder, step, run_id, resumed_from=None):
     """Take an observed step for a run, when Haring's rule lets this run take it.
 
     It takes the step when the step is pending, or in_progress with the manager as its
-    owner (the manager reopened it), or owned by the run this one continues. It never
-    takes a step the manager marked completed or skipped.
+    owner (the manager reopened it), or owned by the run this one continues, or completed
+    by an earlier Haring run (a second run of the kind). It never takes a step the manager
+    marked completed or skipped.
     """
     def change(state, owners):
         status = _status(state, step)
         owner = owners.get(step)
-        if status in ("completed", "skipped"):
+        by_haring = bool(owner) and owner[0] == "haring"
+        if status == "skipped" or (status == "completed" and not by_haring):
             return False
         if not (status == "pending"
                 or (status == "in_progress" and owner == ("manager", None))
+                or (status == "completed" and by_haring)
                 or (resumed_from and owner == ("haring", resumed_from))):
             return False
         _set(state, step, "in_progress")
