@@ -28,6 +28,7 @@ standard error.
 import glob, os, re, subprocess, sys, time
 
 import haring_driver
+from haring_ignore import ignore_folder
 
 HARNESS_VARS = (
     ("opencode", "OPENCODE_SESSION_ID"),
@@ -145,6 +146,7 @@ def selections(project, harness, session):
 
 
 def _write_selection(project, harness, session, run_id, when):
+    ignore_folder(project)
     path = selection_file(project, harness, session)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a") as f:
@@ -184,6 +186,7 @@ def _make_manager(project, label, harness, session, when):
     get <name>, <name>-2 and so on rather than sharing a folder.
     """
     runs = runs_root(project)
+    ignore_folder(project)
     os.makedirs(runs, exist_ok=True)
     base = f"{_stamp(when)}-{label}"
     n = 1

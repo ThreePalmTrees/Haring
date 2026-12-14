@@ -18,6 +18,7 @@ import html, json, math, os, subprocess, sys, time
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
 import haring_events, haring_run, haring_runs
+from haring_ignore import ignore_folder
 
 USAGE = "usage: haring-stats-page [project] [--out file]"
 
@@ -63,6 +64,7 @@ def parse_args(argv):
         die(f"not a directory: {project}", 2)
     if out is None:
         out = os.path.join(project, ".haring", "stats.html")
+        ignore_folder(project)
     else:
         out = os.path.abspath(os.path.expanduser(out))
     return project, out
