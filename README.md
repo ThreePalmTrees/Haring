@@ -98,13 +98,13 @@ flowchart TD
 
     subgraph P["01 — PLANNING"]
         M1["Manager<br/>Research and draft plan"]
-        I1["Interrogator<br/>Challenge draft plan"]
+        I1["Challenger<br/>Challenge draft plan"]
         M2["Manager<br/>Evaluate findings and revise"]
         D1{Consultation needed?}
         C["Chief<br/>Read-only"]
         M3["Manager<br/>Evaluate advice"]
         D2{Plan updated?}
-        I2["Interrogator<br/>Challenge updated plan"]
+        I2["Challenger<br/>Challenge updated plan"]
         M4["Manager<br/>Finalize plan and create tasks"]
 
         M1 --> I1 --> M2 --> D1
@@ -156,12 +156,12 @@ flowchart TD
     F2 --> END
 
     classDef manager fill:#e66a1618,stroke:#e66a16,color:#e66a16
-    classDef interrogator fill:#a855f718,stroke:#a855f7,color:#a855f7
+    classDef challenger fill:#a855f718,stroke:#a855f7,color:#a855f7
     classDef worker fill:#3b82f618,stroke:#3b82f6,color:#3b82f6
     classDef consultant fill:#05966918,stroke:#059669,color:#059669
     classDef decision fill:#88888810,stroke:#888888,stroke-dasharray:5 4
     class M1,M2,M3,M4,M5,M6,M7,F1,F2 manager
-    class I1,I2,Q interrogator
+    class I1,I2,Q challenger
     class W1,W2 worker
     class C consultant
     class D1,D2,D3,D4,D5,D6,D7 decision
@@ -171,7 +171,7 @@ flowchart TD
     linkStyle 4,8,13,19,25,27,28 stroke:#dc2626,color:#dc2626
 ```
 
-The interrogator and QA steps follow the interrogate and qa-pass settings (both on by default).
+The challenger and QA steps follow the challenge and qa-pass settings (both on by default).
 
 </details>
 
@@ -187,8 +187,8 @@ The interrogator and QA steps follow the interrogate and qa-pass settings (both 
       stderr.txt     // only when something went wrong
 
     .haring/FACTS.md // short list of learned facts about the project
-    .haring/briefs/    // what an interrogator was briefed with, one file each
-    .haring/questions/ // an interrogator's conversations, every question and answer verbatim
+    .haring/briefs/    // what a challenger was briefed with, one file each
+    .haring/questions/ // a challenger's conversations, every question and answer verbatim
 
 The `.haring/` folder ignores itself: its own `.gitignore` holds `*`, so the project's `.gitignore` is never touched.<br/>
 Nothing in there needs maintaining. It is a record, not a document.
@@ -213,14 +213,14 @@ from its transcript.
 <details>
 <summary>Read how to choose a driver or a model (optional)</summary>
 
-- `haring-agent-driver` prints each kind's driver and the effective interrogate and QA
+- `haring-agent-driver` prints each kind's driver and the effective challenge and QA
   choices. `--kind <kind> --driver <driver>` sets one; `--driver <driver>` sets all.
-  `--interrogate both|manager-only|worker-only|none` chooses automatic interrogation
+  `--challenge both|manager-only|worker-only|none` chooses automatic challenge
   (default: `manager-only`). `manager-only` questions the manager's plan during planning
   and nothing after worker runs; `worker-only` questions each finished worker run when it
   can be questioned; `both` does both; `none` does neither. `after-worker` still means
   `both` and `on-request` still means `none`. `--project` writes for this project only,
-  and never changes haring's own file or another project. An interrogation asked for by
+  and never changes haring's own file or another project. A challenge asked for by
   hand can still target either side under every choice.
 - `--qa-pass every-job|on-request` chooses whether QA runs in every job (default:
   `every-job`) or only when the client asks; `--project` writes for this project only.
@@ -236,7 +236,7 @@ the `codex-cli` worker.
 Each kind's driver is the folder under `workers/` that runs it: `opencode`, `claude`,
 `codex`, `codex-cli` or `copilot-cli`. It settles from `<project>/.haring/drivers`, then
 `<haring-root>/drivers`, then the default: `codex` under a Codex CLI manager, `copilot-cli`
-under a Copilot CLI manager, and under a Claude Code manager `claude` for qa, interrogator
+under a Copilot CLI manager, and under a Claude Code manager `claude` for qa, challenger
 and chief and `opencode` for every other kind. Each kind's model is a line in the
 untracked `<haring-root>/models`, written with
 `haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear`
@@ -253,7 +253,7 @@ settings change, and a session request holds for every launch in that session.
 A fresh run settles each kind's driver from
 `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: `codex` under
 a Codex CLI manager, `copilot-cli` under a Copilot CLI manager, and under a Claude Code
-manager `claude` for qa, interrogator and chief and `opencode` for every other kind. A
+manager `claude` for qa, challenger and chief and `opencode` for every other kind. A
 continue keeps the driver recorded in the run's `meta`. A QA pass follows the qa-pass
 setting: every job by default, or only when you ask. `workers/README.md` section 6 gives
 the full rule.
@@ -310,20 +310,20 @@ It removes that worker's agent files and leaves every other link in place.
 | | `pulse-asks` | prove `haring-pulse` prints a worker's question once, even when it lands in the run's last second |
 | | `session-managers` | prove `haring-session` reports the running manager's session |
 | | `front-matter` | prove every skill and agent header parses as YAML |
-| | `subagent-silence` | prove a stuck subagent or interrogator is reported within minutes |
+| | `subagent-silence` | prove a stuck subagent or challenger is reported within minutes |
 | | `copilot-effort` | prove a saved effort reaches the installed Copilot agent file |
 | | `subagent-continued` | prove the pulse follows a subagent continued after its report |
 | | `report-shape` | prove a report that does not fit its schema is named as such |
-| | `interrogator-questions` | prove an interrogator's question reaches the manager through the pulse and `haring-say`'s answer comes back, and the interrogate choices request the right targets |
+| | `challenger-questions` | prove a challenger's question reaches the manager through the pulse and `haring-say`'s answer comes back, and the challenge choices request the right targets |
 | | `qa-pass` | prove the QA setting settles from the project then haring, refuses a bad value, and leaves the qa driver line alone |
 | `bin/` | `haring-agent` | start a worker, or continue one |
-| | `haring-agent-driver` | print each kind's driver and the effective interrogate and QA choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--interrogate both\|manager-only\|worker-only\|none` chooses automatic interrogation (`after-worker` and `on-request` remain aliases), `--qa-pass every-job\|on-request` chooses whether QA runs in every job, and `--project` writes the project's choice only |
-| | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance; `--brief` writes an interrogator's briefing |
+| | `haring-agent-driver` | print each kind's driver and the effective challenge and QA choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|manager-only\|worker-only\|none` chooses automatic challenge (`after-worker` and `on-request` remain aliases), `--qa-pass every-job\|on-request` chooses whether QA runs in every job, and `--project` writes the project's choice only |
+| | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance; `--brief` writes a challenger's briefing |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
 | | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, fast then at a pace you can retune |
 | | `haring-kill` | stop a running worker on purpose |
-| | `haring-say` | say a word to a running worker, or answer an interrogator's question |
-| | `haring-ask` | a worker's question to its manager, asked at once and answered at the worker's next turn; with `--to`, `--in`, `--wait` and `--end`, an interrogator's question to a finished worker run or to the manager, which waits for the answer |
+| | `haring-say` | say a word to a running worker, or answer a challenger's question |
+| | `haring-ask` | a worker's question to its manager, asked at once and answered at the worker's next turn; with `--to`, `--in`, `--wait` and `--end`, a challenger's question to a finished worker run or to the manager, which waits for the answer |
 | | `haring-report` | print a report, with the empty parts removed, the run's Read, Glob, Grep and Bash calls listed above it, and a warning when it made no such call |
 | | `haring-transcript` | print what a run did, in the order it did it: every tool call, thought and line of speech, read from `events.jsonl` |
 | | `haring-stats` | one line of numbers from a run |
@@ -338,7 +338,7 @@ It removes that worker's agent files and leaves every other link in place.
 | `kinds/` | `rules.md` | the rules every worker gets |
 | | `<kind>/rules.md` | one file per kind of task, added to `rules.md` |
 | | `<kind>/schema.json` | the shape of that kind's report |
-| | `interrogator/respondent.md` | what a finished worker is told when it is forked to answer an interrogator |
+| | `challenger/respondent.md` | what a finished worker is told when it is forked to answer a challenger |
 | `lib/` | `haring_driver.py` | the manager running, and each kind's driver when no drivers file names it |
 | | `haring_events.py` | reads a run's stream for every reader |
 | | `haring_live.py` | the one test of whether a heartbeat file was written recently |
@@ -347,8 +347,8 @@ It removes that worker's agent files and leaves every other link in place.
 | | `haring_homes.py` | the folder Codex CLI or Copilot CLI keeps its files in |
 | | `haring_adopt.py` | what each manager's subagent adoption shares |
 | | `haring_view.py` | how one moment of the pulse's output fits in one notification |
-| | `haring_question.py` | an interrogator's conversations: where they live, how a question meets its answer, and `haring-ask`'s forms that carry them |
-| | `haring_brief.py` | what `haring-meta --brief` puts in front of an interrogator |
+| | `haring_question.py` | a challenger's conversations: where they live, how a question meets its answer, and `haring-ask`'s forms that carry them |
+| | `haring_brief.py` | what `haring-meta --brief` puts in front of a challenger |
 | `workers/` | `README.md` | the contract a worker harness must meet, and how a run chooses its worker |
 | `workers/claude/` | `adopt.py` | the parts `haring-pulse` uses to adopt a Claude Code subagent |
 | | `events.py` | reads a Claude Code subagent's transcript and turns it into haring's entries and summary |
@@ -381,8 +381,8 @@ It removes that worker's agent files and leaves every other link in place.
 | | `api.py` | one request to the OpenCode server, used by `steer` and `stop` |
 | | `workers/opencode/agents/worker.md` | the OpenCode agent for worker runs |
 | | `workers/opencode/agents/qa.md` | the read-only OpenCode agent for QA runs |
-| | `workers/opencode/agents/interrogator.md` | the OpenCode agent for interrogator runs, which can change nothing |
-| | `workers/opencode/agents/respondent.md` | the agent with no tools that a finished worker's session is forked under to answer an interrogator |
+| | `workers/opencode/agents/challenger.md` | the OpenCode agent for challenger runs, which can change nothing |
+| | `workers/opencode/agents/respondent.md` | the agent with no tools that a finished worker's session is forked under to answer a challenger |
 
 </details>
 

@@ -1,9 +1,9 @@
 #!/bin/sh
-# checks/subagent-silence — prove a stuck subagent or interrogator reaches the manager in
+# checks/subagent-silence — prove a stuck subagent or challenger reaches the manager in
 # time: a Copilot subagent silent for fifteen minutes reads as ended even while the
 # manager keeps its log fresh, but gets no report until it really ends; a silent
 # subagent's line says it may be thinking or stuck; and a --once poll with a live
-# interrogator speaks within two minutes and names what is still live.
+# challenger speaks within two minutes and names what is still live.
 #
 #     checks/subagent-silence
 #
@@ -16,12 +16,12 @@
 #      haring-agent run it keeps "may still be thinking".
 #   3. unfinished: bin/haring-pulse, against a project holding a Copilot subagent worker
 #      whose own last line turns fifteen minutes old a few seconds in, prints its ending by
-#      silence with no report and no interrogate line; once the log gets the subagent's
+#      silence with no report and no challenge line; once the log gets the subagent's
 #      completed line, it prints that the run finished after all and its report lands.
 #   4. pace: bin/haring-pulse --once --first 300 --every 300, against a project holding one
-#      live interrogator run, speaks and exits in about two minutes, not at five.
+#      live challenger run, speaks and exits in about two minutes, not at five.
 #   5. midgap: the same poll against a project where a worker is live from the start, so
-#      the gap is five minutes, and an interrogator starts five seconds in, also speaks in
+#      the gap is five minutes, and a challenger starts five seconds in, also speaks in
 #      about two minutes.
 #   6. poll-ends: the pace poll's last line names the run still live and the command that
 #      starts the next poll.
@@ -134,9 +134,9 @@ for p in pace midgap unfinished; do
   fi
 done
 
-# Cases 4 and 6: an interrogator live from the start.
-live_run "$scratch/pace" 2026-01-01-000000-interrogator-check interrogator
-# Case 5: a worker live from the start, so the first gap is five minutes; an interrogator
+# Cases 4 and 6: a challenger live from the start.
+live_run "$scratch/pace" 2026-01-01-000000-challenger-check challenger
+# Case 5: a worker live from the start, so the first gap is five minutes; a challenger
 # appears a few seconds into it, below.
 live_run "$scratch/midgap" 2026-01-01-000000-worker-check worker
 # Case 3: a Copilot subagent worker whose own last line is 14m57s old, beside a live qa run
@@ -169,7 +169,7 @@ quiet_env "$pulse" "$scratch/unfinished" >"$scratch/unfinished.out" 2>/dev/null 
 unfinished_pid=$!
 pids="$pace_pid $midgap_pid $unfinished_pid"
 sleep 5
-live_run "$scratch/midgap" 2026-01-01-000005-interrogator-check interrogator
+live_run "$scratch/midgap" 2026-01-01-000005-challenger-check challenger
 
 # wait_for FILE TEXT SECONDS — true once FILE holds TEXT, false after SECONDS.
 wait_for() {
@@ -182,8 +182,8 @@ wait_for() {
 if ! wait_for "$scratch/unfinished.out" "ended by silence" 30; then
   echo "FAIL unfinished: no ending by silence; the pulse printed: $(cat "$scratch/unfinished.out")"
   failed=1
-elif [ -e "$sub/report.json" ] || grep -q "interrogate now" "$scratch/unfinished.out"; then
-  echo "FAIL unfinished: a report or an interrogate line came with the ending by silence"
+elif [ -e "$sub/report.json" ] || grep -q "challenge now" "$scratch/unfinished.out"; then
+  echo "FAIL unfinished: a report or a challenge line came with the ending by silence"
   failed=1
 else
   printf '%s\n' '{"type": "subagent.completed", "agentId": "check-copilot"}' >> "$log"
@@ -210,7 +210,7 @@ for case_name in pace midgap; do
   if [ -z "$took" ]; then
     echo "FAIL $case_name: the poll was still going after 200s"
     failed=1
-  elif [ "$took" -ge 180 ] || ! grep -q "interrogator-check" "$scratch/$case_name.out"; then
+  elif [ "$took" -ge 180 ] || ! grep -q "challenger-check" "$scratch/$case_name.out"; then
     echo "FAIL $case_name: after ${took}s the poll printed: $(cat "$scratch/$case_name.out")"
     failed=1
   else
@@ -219,7 +219,7 @@ for case_name in pace midgap; do
 done
 last=$(tail -n 1 "$scratch/pace.out")
 case $last in
-  "poll ends with 1 still live (interrogator-check): start haring-pulse --once "*"/pace again now"*)
+  "poll ends with 1 still live (challenger-check): start haring-pulse --once "*"/pace again now"*)
     echo "ok poll-ends: the last line names the live run and the next poll" ;;
   *)
     echo "FAIL poll-ends: the last line is: $last"

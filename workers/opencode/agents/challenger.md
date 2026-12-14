@@ -1,5 +1,5 @@
 ---
-description: haring interrogator — started by haring-agent, not for direct use
+description: haring challenger — started by haring-agent, not for direct use
 mode: primary
 hidden: true
 model: opencode-go/deepseek-v4.1-flash

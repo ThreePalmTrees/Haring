@@ -1,6 +1,6 @@
-"""The interrogator's conversations: where they live and how a question meets its answer.
+"""The challenger's conversations: where they live and how a question meets its answer.
 
-An interrogator reaches the one it questions only through the conversation forms of
+A challenger reaches the one it questions only through the conversation forms of
 bin/haring-ask (--to, --in, --wait, --end), whose code is cli() below. Each
 conversation is a folder, <project>/.haring/questions/<name>/, holding:
 
@@ -12,7 +12,7 @@ conversation is a folder, <project>/.haring/questions/<name>/, holding:
     pending           the question the manager has not answered yet, as JSON {n, question}
     shown             the n of the last pending question the pulse printed
     answer            the manager's answer to the pending question, as JSON {n, answer}
-    ended             why the interrogator ended the conversation
+    ended             why the challenger ended the conversation
 
 A question to the manager is the only one that waits on a person: haring-ask writes
 `pending` and waits for `answer`; haring-pulse prints the pending question as an ask line;
@@ -125,7 +125,7 @@ DEFAULT_LIMIT = 15
 QUESTION_LIMIT = 600      # characters: a question longer than this is a speech
 TURN_LIMIT = 600          # seconds one respondent turn may take
 HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESPONDENT_BRIEF = os.path.join(HARING, "kinds", "interrogator", "respondent.md")
+RESPONDENT_BRIEF = os.path.join(HARING, "kinds", "challenger", "respondent.md")
 
 # The replay a copilot-cli respondent gets: its own session lives inside the manager's
 # Copilot session, so a fresh one is told what the record holds and what it cannot answer.
@@ -281,13 +281,13 @@ def start(args):
         tag = os.path.basename(run).split("-", 4)[-1] if os.path.basename(run).count("-") >= 4 \
             else os.path.basename(run)
     if nested:
-        # One interrogator run questions one target, so two threads never mix. Known for a
+        # One challenger run questions one target, so two threads never mix. Known for a
         # run haring-agent started; a subagent carries no marker, and keeps it by its rules.
         for other in owned(project, nested):
             if read_meta(other).get("target") != meta["target"]:
-                die(f"this interrogator run already questions {read_meta(other).get('target')} "
+                die(f"this challenger run already questions {read_meta(other).get('target')} "
                     f"in {os.path.basename(other)}. One run questions one target; the manager "
-                    f"starts another interrogator for a second.", 1)
+                    f"starts another challenger for a second.", 1)
     ignore_folder(project)
     name = time.strftime("%Y-%m-%d-%H%M%S") + f"-{tag}-{os.getpid()}"
     conv = os.path.join(questions_dir(project), name)
@@ -299,7 +299,7 @@ def start(args):
     open(os.path.join(conv, "transcript.jsonl"), "w").close()
     with open(os.path.join(conv, "transcript.md"), "w") as f:
         who = "the manager" if meta["target"] == "manager" else f"the worker run {meta['target']}"
-        f.write(f"# Interrogation {name}\n\nQuestioning {who}.\n\n")
+        f.write(f"# Challenge {name}\n\nQuestioning {who}.\n\n")
         if meta.get("respondent") == "replay":
             f.write("The answers come from a replay of the run's recorded events, not "
                     "the worker's own session.\n\n")
@@ -739,7 +739,7 @@ def end(conv, why):
     meta = read_meta(conv)
     n = len(history(conv))
     if n < int(meta.get("limit", DEFAULT_LIMIT)) and meta.get("end_checked") != "yes":
-        # One look back before an early end: a narrow interrogation reads as finished to
+        # One look back before an early end: a narrow challenge reads as finished to
         # the one running it. Asked once, so a real end is never argued with.
         set_meta(conv, "end_checked", "yes")
         print("Before you end: look at the whole work and the request once more. Is there a "

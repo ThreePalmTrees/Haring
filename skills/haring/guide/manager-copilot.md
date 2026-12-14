@@ -42,13 +42,13 @@ Without such a request you pass no model: you never choose a model on your own.
   what is wrong. It runs as the qa-pass setting asks: in every job by default, or only
   when the client asks, on the qa kind's driver, `copilot-cli` by default, started as a
   Copilot subagent with `agent_type: "haring-qa"` — see "Run the QA".
-- **interrogator** — question a finished worker run, or you, about a decision already
+- **challenger** — question a finished worker run, or you, about a decision already
   made, one short question at a time, and report what was said. It changes nothing and
   judges nothing; it is the challenger who asks what nobody examined. Automatic
-  interrogation follows the interrogate setting: manager-only (the default) questions
+  challenge follows the setting: manager-only (the default) questions
   your plan during planning and nothing after a worker run; worker-only questions each
   finished worker run, when it can be questioned; both does both; none starts none — see
-  "Interrogate a decision".
+  "Challenge a decision".
 - **chief** — read-only advice at one hard, costly decision: it reads the code and
   reasons from it, with one brief and no follow-ups. Consult it at most once per job or
   significant problem, on the chief kind's driver — see "Consult the Chief".
@@ -167,10 +167,10 @@ haring-stats-page [dir]         every run of the project on one page,
 haring-kill <run-folder>        stop a running worker on purpose
 haring-say <run-folder>         say a word to a running worker
 haring-say <conversation> "<answer>"
-                                answer the question an interrogator
+                                answer the question a challenger
                                 asked you
 haring-meta --brief [--target <run>]... [--diff <range>] [--include <file>]...
-                                one briefing file for an interrogator:
+                                one briefing file for a challenger:
                                 the project's facts and instruction
                                 files, your own instructions and
                                 memories, each target's task, answer

@@ -5,7 +5,7 @@ manager, and the environment names the session: CODEX_SESSION_ID under Codex CLI
 COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code.
 Under a Codex session every kind runs on codex, and under a Copilot session every kind
 runs on copilot-cli. Otherwise the defaults are the ones main has always had: qa,
-interrogator and chief run on claude and every other kind on opencode. A continued run
+challenger and chief run on claude and every other kind on opencode. A continued run
 whose meta names no worker uses the default for a worker. When more than one session
 variable is set, CODEX wins over COPILOT, and both win over the Claude defaults; the
 environment is not expected to name two managers at once.
@@ -32,9 +32,9 @@ def default_driver(kind):
     chosen = manager()
     if chosen != "claude":
         return chosen
-    # The interrogator and chief review the manager's work: by default they run where
+    # The challenger and chief review the manager's work: by default they run where
     # qa does, on a different model from the opencode worker.
-    return "claude" if kind in ("qa", "interrogator", "chief") else "opencode"
+    return "claude" if kind in ("qa", "challenger", "chief") else "opencode"
 
 
 def settle_driver(root, haring, kind):
@@ -61,26 +61,26 @@ def settle_driver(root, haring, kind):
     return default_driver(kind), None
 
 
-# Which automatic interrogation the interrogate setting asks for. manager-only: the
+# Which automatic challenge the setting asks for. manager-only: the
 # manager's plan, during planning, and nothing after a worker run. worker-only: each
 # finished worker run, when it can be questioned. both: the manager's plan during
 # planning, and each finished worker run when it can be questioned. none: no automatic
-# interrogation; the client may still ask for one. It lives in the drivers files as one
-# line, `interrogate <choice>`, settled like a kind's driver: the project's file, then
+# challenge; the client may still ask for one. It lives in the drivers files as one
+# line, `challenge <choice>`, settled like a kind's driver: the project's file, then
 # haring's, then the default. The older spellings after-worker and on-request mean both
 # and none.
-INTERROGATE = ("both", "manager-only", "worker-only", "none")
-INTERROGATE_ALIASES = {"after-worker": "both", "on-request": "none"}
-INTERROGATE_DEFAULT = "manager-only"
+CHALLENGE = ("both", "manager-only", "worker-only", "none")
+CHALLENGE_ALIASES = {"after-worker": "both", "on-request": "none"}
+CHALLENGE_DEFAULT = "manager-only"
 
 
-def canonical_interrogate(choice):
-    """The canonical choice for a stored or typed interrogate value, or None."""
-    choice = INTERROGATE_ALIASES.get(choice, choice)
-    return choice if choice in INTERROGATE else None
+def canonical_challenge(choice):
+    """The canonical choice for a stored or typed challenge value, or None."""
+    choice = CHALLENGE_ALIASES.get(choice, choice)
+    return choice if choice in CHALLENGE else None
 
 
-def settle_interrogate(root, haring):
+def settle_challenge(root, haring):
     for path in (os.path.join(root, ".haring", "drivers"),
                  os.path.join(haring, "drivers")):
         when = None
@@ -88,15 +88,15 @@ def settle_interrogate(root, haring):
             with open(path) as f:
                 for line in f:
                     fields = line.split()
-                    if len(fields) >= 2 and fields[0] == "interrogate":
-                        choice = canonical_interrogate(fields[1])
+                    if len(fields) >= 2 and fields[0] == "challenge":
+                        choice = canonical_challenge(fields[1])
                         if choice:
                             when = choice
         except OSError:
             continue
         if when:
             return when, path
-    return INTERROGATE_DEFAULT, None
+    return CHALLENGE_DEFAULT, None
 
 
 # Whether QA runs in every job. every-job: a QA pass in every job's validation, unless
@@ -141,8 +141,8 @@ if __name__ == "__main__":
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             sys.argv[3])
         print(driver + "\t" + (source or ""))
-    elif len(sys.argv) == 3 and sys.argv[1] == "interrogate":
-        when, source = settle_interrogate(
+    elif len(sys.argv) == 3 and sys.argv[1] == "challenge":
+        when, source = settle_challenge(
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         print(when + "\t" + (source or ""))
     elif len(sys.argv) == 3 and sys.argv[1] == "qa-pass":
@@ -154,6 +154,6 @@ if __name__ == "__main__":
     else:
         print("usage: haring_driver.py <kind>", file=sys.stderr)
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
-        print("       haring_driver.py interrogate <project>", file=sys.stderr)
+        print("       haring_driver.py challenge <project>", file=sys.stderr)
         print("       haring_driver.py qa-pass <project>", file=sys.stderr)
         sys.exit(2)

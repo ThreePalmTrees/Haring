@@ -8,7 +8,7 @@ project-dir defaults to the current directory, resolved to its git top level the
 same way haring-agent resolves a workdir. The block hands a worker what it would
 otherwise spend turns finding out: the project's own name, the date and time with
 timezone, the operating system, whether the project is in git, each kind's driver,
-model and saved effort, when interrogations and QA passes run, and a listing of the
+model and saved effort, when challenges and QA passes run, and a listing of the
 files and directories under the limits the block itself names — four levels deep, fifty
 entries per directory, names cut at fifty characters.
 Two kinds of directory are named and never walked, each with the reason beside its
@@ -23,14 +23,14 @@ reader that sees no tags at all cannot tell an empty list from a feature that is
 not there.
 
 After the block comes a <guide> section: the guidance for the manager in use, then
-one section for each distinct driver the worker, qa, interrogator and chief kinds settle on, read from
+one section for each distinct driver the worker, qa, challenger and chief kinds settle on, read from
 skills/haring/guide/. The manager is the session the environment names (Codex under
 CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code otherwise), as
 lib/haring_driver.py decides. So the manager reads only the text for itself and the
 drivers it uses. --no-guide leaves the <guide> section out; haring-agent passes it,
 because a worker needs the project, not the manager's guidance.
 
---brief writes one briefing file for an interrogator under <project>/.haring/briefs/
+--brief writes one briefing file for a challenger under <project>/.haring/briefs/
 and prints its path: the project's facts and instruction files, the running manager's
 own instructions and memories, each target's task, final answer and rules, the diff, and
 every file named with --include. lib/haring_brief.py says what goes in and why.
@@ -82,7 +82,7 @@ def die(message, code):
 
 
 argv = sys.argv[1:]
-# --brief writes an interrogator's briefing instead of the block; lib/haring_brief.py
+# --brief writes a challenger's briefing instead of the block; lib/haring_brief.py
 # says what goes in it.
 if argv[:1] == ["--brief"]:
     import haring_brief
@@ -135,7 +135,7 @@ def ignored(root, path, git):
 
 
 # The kinds in the order the drivers and models line names them.
-KINDS = ("worker", "qa", "interrogator", "chief")
+KINDS = ("worker", "qa", "challenger", "chief")
 
 
 def settle_driver(root, haring, kind):
@@ -263,14 +263,14 @@ def build(root):
         else:
             entries.append(f"{kind} {driver} none ({path})")
     L.append("Drivers and models: " + ", ".join(entries))
-    when, _ = haring_driver.settle_interrogate(root, haring)
+    when, _ = haring_driver.settle_challenge(root, haring)
     automatic = {
         "both": "the manager's plan during planning, and each finished worker run when it can be questioned",
         "manager-only": "the manager's plan, during planning; nothing after worker runs",
         "worker-only": "each finished worker run, when it can be questioned",
-        "none": "no automatic interrogation; only when the client asks",
+        "none": "no automatic challenge; only when the client asks",
     }[when]
-    L.append(f"Interrogation: {when} ({automatic})")
+    L.append(f"Challenge: {when} ({automatic})")
     qa_when, _ = haring_driver.settle_qa_pass(root, haring)
     qa_words = {
         "every-job": "a QA pass in every job's validation, unless the client says to skip it",

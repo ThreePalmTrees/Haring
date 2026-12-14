@@ -1,5 +1,5 @@
 A worker runs on its kind's driver. By default the worker is an OpenCode
-session, started with `opencode run`, and qa, interrogator and chief are Claude Code
+session, started with `opencode run`, and qa, challenger and chief are Claude Code
 subagents. When a kind's
 driver is `claude`, it is a Claude Code subagent started with the Agent tool — see "Run a
 Claude Code agent". Otherwise a worker is started with `haring-agent`, never with the
@@ -33,7 +33,7 @@ pattern` with no file waits on standard input.
 
 Each kind's driver is the folder under `workers/` that runs it: `opencode` or `claude`.
 It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the
-default: qa, interrogator and chief are `claude`, every other kind `opencode`. Set it per kind with
+default: qa, challenger and chief are `claude`, every other kind `opencode`. Set it per kind with
 `haring-agent-driver --kind <kind> --driver <driver>`, or for all kinds with
 `haring-agent-driver --driver <driver>`; `--project` writes the project's choice.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with
@@ -45,7 +45,7 @@ and the saved effort. A saved effort is the kind's default effort on every launc
 `--effort` on one launch overrides it for that run; without one, the model's own default
 holds. The levels are the worker's to name. The OpenCode driver runs every kind on
 `opencode-go/deepseek-v4.1-flash`. The Claude driver runs
-the worker and the interrogator on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The
+the worker and the challenger on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`. The
 choice of model is the client's. `haring-meta` prints each kind's driver, model and
 saved effort, so you have them before you ask. A model for one run, or for the rest of
 the session, is not a settings change: pass it at launch, with the Agent tool's `model`
@@ -63,13 +63,13 @@ Do that when the work follows directly from what it just looked at.
 - **qa** — break what the diff changed, after the manager is satisfied; report only
   what is wrong. It runs as the qa-pass setting asks: in every job by default, or only
   when the client asks, on the qa kind's driver, `claude` by default — see "Run the QA".
-- **interrogator** — question a finished worker run, or you, about a decision already
+- **challenger** — question a finished worker run, or you, about a decision already
   made, one short question at a time, and report what was said. It changes nothing and
   judges nothing; it is the challenger who asks what nobody examined. Automatic
-  interrogation follows the interrogate setting: manager-only (the default) questions
+  challenge follows the setting: manager-only (the default) questions
   your plan during planning and nothing after a worker run; worker-only questions each
   finished worker run, when it can be questioned; both does both; none starts none — see
-  "Interrogate a decision".
+  "Challenge a decision".
 - **chief** — read-only advice at one hard, costly decision: it reads the code and
   reasons from it, with one brief and no follow-ups. Consult it at most once per job or
   significant problem, on the chief kind's driver — see "Consult the Chief".
@@ -102,10 +102,10 @@ haring-stats-page [dir]         every run of the project on one page,
 haring-kill <run-folder>        stop a running worker on purpose
 haring-say <run-folder>         say a word to a running worker
 haring-say <conversation> "<answer>"
-                                answer the question an interrogator
+                                answer the question a challenger
                                 asked you
 haring-meta --brief [--target <run>]... [--diff <range>] [--include <file>]...
-                                one briefing file for an interrogator:
+                                one briefing file for a challenger:
                                 the project's facts and instruction
                                 files, your own instructions and
                                 memories, each target's task, answer

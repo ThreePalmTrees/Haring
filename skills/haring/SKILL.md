@@ -88,15 +88,15 @@ functions and lines. "Start from what the client asked for, not from the code" s
 to start, and "Read before you build" says how. Write the plan yourself, in the code's
 terms: "The plan is yours to write" says why that stays with you.
 
-When the interrogate setting includes the manager, start one interrogator on the draft
-plan. "Interrogate a decision" says how to brief it. Evaluate what it found and revise the
-plan if it needs it; that revision is not interrogated again.
+When the challenge setting includes the manager, start one challenger on the draft
+plan. "Challenge a decision" says how to brief it. Evaluate what it found and revise the
+plan if it needs it; that revision is not challenged again.
 
 Then decide whether the decision needs the Chief. "Consult the Chief" says when that is
 worth its scarcity and how to brief it. A factual doubt that reading answers is not a
-consultation. If the plan changes after the advice, interrogate the updated plan again.
+consultation. If the plan changes after the advice, challenge the updated plan again.
 
-Before the first worker task, answer two checks: planning interrogation is done when the
+Before the first worker task, answer two checks: planning challenge is done when the
 setting includes the manager, and the consultation is decided — either it happened, or you
 decided it was not needed and can say why. Then write the task: "Writing the task" says
 what it must contain.
@@ -447,7 +447,7 @@ spends more to learn less, and you cannot read three reports as carefully as you
 Sequential is right about ninety-five times in a hundred. Start with one small request,
 let the answer change what you ask next, and keep going. `haring-agent` allows two runs
 at once in a project by default and refuses the next, naming the runs that are going and
-the `haring-kill` line that stops each. Interrogators do not hold each other back.
+the `haring-kill` line that stops each. Challengers do not hold each other back.
 
 Two is the default ceiling, not a habit. Before a second launch, ask one question: if this
 worker came back and contradicted something you assumed, would you have to change the other
@@ -615,58 +615,58 @@ client: the QA tried with <exact model name> and didn't work — the reason if t
 stderr names one, and if no reason is known, say that too.
 
 
-### Interrogate a decision
+### Challenge a decision
 
-**When:** during planning, when the interrogate setting includes the manager, you start one
-interrogator questioning your draft plan yourself; no pulse line asks for it. After each
+**When:** during planning, when the challenge setting includes the manager, you start one
+challenger questioning your draft plan yourself; no pulse line asks for it. After each
 finished worker run, when the setting includes the worker, the pulse asks for one
-interrogator questioning that run. The pulse says on the line after a worker run's ending
+challenger questioning that run. The pulse says on the line after a worker run's ending
 what the setting asks for:
 
-- **manager-only**, the default: during planning, start one interrogator questioning your
+- **manager-only**, the default: during planning, start one challenger questioning your
   plan. After a worker run, start none; the pulse adds no line.
 - **worker-only**: after each finished worker run, start only the one questioning the run,
-  when it can be questioned. The pulse says `interrogate now` with the `haring-ask --to
-  <run>` line, or `interrogation skipped` when that target cannot be questioned; do not
+  when it can be questioned. The pulse says `challenge now` with the `haring-ask --to
+  <run>` line, or `challenge skipped` when that target cannot be questioned; do not
   substitute the manager.
 - **both** (`after-worker` is its older name): both of the above.
-- **none** (`on-request` is its older name): start no interrogator automatically.
+- **none** (`on-request` is its older name): start no challenger automatically.
 
-Never run two interrogators side by side. Never start one questioning the manager after a
-worker run: a worker run, when the setting includes it, gets one interrogator on that run.
+Never run two challengers side by side. Never start one questioning the manager after a
+worker run: a worker run, when the setting includes it, gets one challenger on that run.
 
 Start `haring-pulse` again first if it has ended: their questions to you arrive only
 through it. Each questions only its own target. A Claude or Codex subagent run cannot be
 questioned; a copilot-cli subagent run is questioned from a replay of its recorded events.
-Do not pass that interrogator's questions on
+Do not pass that challenger's questions on
 to the worker yourself, even when its harness lets you continue it: you would read both
-sides, and the worker would keep the questions for its next task. Answer your interrogator as its questions
+sides, and the worker would keep the questions for its next task. Answer your challenger as its questions
 come, read the reports beside the worker's, then decide; a QA pass, when the setting asks
-for one, comes after. A qa or interrogator run is not followed by interrogators.
-While an interrogator runs, the pulse reports at least every two minutes; when a line
+for one, comes after. A qa or challenger run is not followed by challengers.
+While a challenger runs, the pulse reports at least every two minutes; when a line
 says a subagent may be stuck, tell the client then.
 
-Choose the setting with `haring-agent-driver --interrogate <choice>`, which writes
+Choose the setting with `haring-agent-driver --challenge <choice>`, which writes
 haring's own file; add `--project` to write `<project>/.haring/drivers` instead and keep
 it to the project you are in. For example,
-`haring-agent-driver --interrogate manager-only --project`. The older commands
-still work: `--interrogate after-worker` means both and `--interrogate on-request` means
-none. `haring-meta` says the effective choice on its `Interrogation:` line, and the
-driver command prints it as `interrogate: <choice> (source)`. Do not edit a source file
+`haring-agent-driver --challenge manager-only --project`. The older commands
+still work: `--challenge after-worker` means both and `--challenge on-request` means
+none. `haring-meta` says the effective choice on its `Challenge:` line, and the
+driver command prints it as `challenge: <choice> (source)`. Do not edit a source file
 or a shared file by hand to change it.
 
 The setting chooses automatic follow-up only. At any time, including under none, the
 client may ask to have a decision, a plan or your framing questioned; then you are the
-researcher, and you may start an interrogator for either target that can be questioned
+researcher, and you may start a challenger for either target that can be questioned
 (`haring-ask --to <run>` or `--to manager`).
-**Why:** a model reviewing its own proposal tends to agree with it. An interrogator is
-an independent challenger: it asks one short question at a time and reports what was
+**Why:** a model reviewing its own proposal tends to agree with it. A challenger is
+independent: it asks one short question at a time and reports what was
 said, and never a verdict, so the researcher examines its own decisions. What to do with
 what comes out is yours, the same as with any finding in your review.
 
-An interrogator is a worker of the `interrogator` kind, started on its kind's driver
-like any other: `haring-agent interrogator <workdir> <prompt-file>`, or the
-`haring-interrogator` agent when the driver is a subagent. It changes nothing. Its one
+A challenger is a worker of the `challenger` kind, started on its kind's driver
+like any other: `haring-agent challenger <workdir> <prompt-file>`, or the
+`haring-challenger` agent when the driver is a subagent. It changes nothing. Its one
 channel is `haring-ask --to`, which carries one question and waits for the answer, and
 it can question two kinds of researcher:
 
@@ -680,7 +680,7 @@ it can question two kinds of researcher:
   sentences, from what you already know. "I do not know" is an answer, and so is
   conceding a point. Do not investigate between questions; note what to check instead.
 
-**Brief it with everything.** The interrogator is your partner, not something you test,
+**Brief it with everything.** The challenger is your partner, not something you test,
 and the large mistakes it finds come from setting one part of the material against
 another. Run `haring-meta --brief` and name its output in the task:
 
@@ -692,26 +692,26 @@ target the task, the final answer and the rules that worker ran under. Add with
 `--include` the whole visible conversation with the client, word for word, written to a
 file; any other instructions you work under; and the design documents and README of the
 system the work belongs to. The task's first line names the project, because the
-interrogator keeps its conversations there and the pulse looks for them only there. Hold nothing back to see whether it finds it. Its
+challenger keeps its conversations there and the pulse looks for them only there. Hold nothing back to see whether it finds it. Its
 thinking and tool calls are the only thing a target keeps to itself.
 
-**In planning, write the plan to a file before you brief it.** The interrogator's target
+**In planning, write the plan to a file before you brief it.** The challenger's target
 is the manager, so its task names `haring-ask --to manager`. Give it the draft plan and
 the conversation with the client:
 
     haring-meta --brief --include <plan file> --include <conversation file>
 
 Then evaluate what it found and revise the plan if it needs it, without a second
-interrogation. The second one belongs after the Chief: the client's rule for the advice is
-"you decide if the plan should be updated, if so, you update and interrogate the updated
+challenge. The second one belongs after the Chief: the client's rule for the advice is
+"you decide if the plan should be updated, if so, you update and challenge the updated
 plan again". A changed scope, design, task split or verification counts as an update; a
-wording fix does not. With no consultation, there is no second interrogation.
+wording fix does not. With no consultation, there is no second challenge.
 
-After a worker run, when the setting includes the worker, brief its interrogator with
+After a worker run, when the setting includes the worker, brief its challenger with
 `haring-meta --brief --target <run>` and target the run with `haring-ask --to <run>`.
 
 Each task names its one target and, when you want one, a question limit (`--max`, 15 by
-default). Each researcher gets its own interrogator, one at a time. The report
+default). Each researcher gets its own challenger, one at a time. The report
 names every conversation, and `.haring/questions/<conversation>/transcript.md` holds every
 question and answer verbatim: quote the transcript, not the report, when you act on
 something. A statement worth checking is unverified until you check it.
@@ -721,7 +721,7 @@ something. A statement worth checking is unverified until you check it.
 **When:** the decision is hard, costly to reverse, and likely to gain from independent
 reasoning. Not for a factual doubt that reading answers, and not as a routine approval
 step. Consult also when you feel confident about something costly to reverse: confidence
-is the state in which a challenge is worth most. At most once per job, or once per
+is the state in which a second view is worth most. At most once per job, or once per
 significant problem.
 
 **Why:** the Chief gives a fresh reading of the decision and what it rests on, not a second
@@ -741,7 +741,7 @@ job in verification, and its time is scarce: one brief and one answer, with no f
 8. An invitation to reject your framing of the decision.
 
 When the Chief has no shell it cannot read git history, so put the relevant history in
-the brief: only the codex-cli and codex chiefs hold a shell. Never send the interrogator's whole briefing, your
+the brief: only the codex-cli and codex chiefs hold a shell. Never send the challenger's whole briefing, your
 memories, credentials, or unrelated messages.
 
 **How to run it.** Check that haring-meta's chief entry has a model; a chief runs only on a
@@ -761,7 +761,7 @@ not a second consultation.
 
 **How to use the answer.** Read its `checked` list first: it says which facts the Chief read
 and which it took on trust. Grade each point on its own. You decide, and you say why. Tell
-the client what the Chief changed. If the plan changed, interrogate it again: "Interrogate a
+the client what the Chief changed. If the plan changed, challenge it again: "Challenge a
 decision" says how. When no chief is configured, say so to the client and go on with your
 own judgment.
 
@@ -790,7 +790,7 @@ Claude Code, `spawn_agent` under Codex, the task tool under Copilot CLI. Continu
 happens in that tool. `haring-agent` never sees that start, so its cap does not count it.
 Before you use the tool, count the native subagent work you already have running and apply
 the same cap yourself, including a temporary `MAX_PARALLEL_WORKERS` the client asked for.
-Interrogators do not count against the cap.
+Challengers do not count against the cap.
 
 Recorded evidence from an earlier watcher: `haring-wait 2026-09-09-032301-implement-10209`
 was typed with the whole run folder where the bare run name would have done; the client

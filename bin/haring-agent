@@ -6,12 +6,12 @@
 #   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file>
 #
-# kind is one of: worker qa interrogator chief
+# kind is one of: worker qa challenger chief
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn. A
 # fresh run settles <name> for its kind from <project>/.haring/drivers, then
 # <haring-root>/drivers, then the kind's default: codex under a Codex session,
-# copilot-cli under a Copilot session, else qa, interrogator and chief are claude and
+# copilot-cli under a Copilot session, else qa, challenger and chief are claude and
 # every other kind is opencode. A continue keeps the worker recorded in the run it
 # continues.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models,
@@ -282,7 +282,7 @@ fi
 # a one-run override and is passed through unchecked, and a continue already carries the
 # model from its run's meta.
 case "$kind" in
-  worker|qa|interrogator|chief) ;;
+  worker|qa|challenger|chief) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
 esac
 model_effort=""
@@ -458,9 +458,9 @@ for meta in "$project"/.haring/runs/*/meta; do
   # keeps the python call below to the few runs that could be.
   [ -s "$run_dir/report.json" ] && continue
   [ -f "$run_dir/alive" ] || continue
-  # An interrogator is a reviewer rather than a worker, so it does not count against the
+  # A challenger is a reviewer rather than a worker, so it does not count against the
   # limit or hold back another.
-  [ "$kind" = interrogator ] && grep -qx 'kind=interrogator' "$meta" && continue
+  [ "$kind" = challenger ] && grep -qx 'kind=challenger' "$meta" && continue
   python3 "$HARING/lib/haring_live.py" fresh "$run_dir/alive" || continue
   live_count=$((live_count + 1))
   live="$live

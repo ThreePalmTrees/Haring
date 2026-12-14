@@ -32,7 +32,7 @@ the worker it started, after it sees the request.
 A worker folder lives at `workers/<name>/` under the haring root. A fresh run settles
 its kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then
 the default: under a Codex session `codex` for every kind, under a Copilot session
-`copilot-cli` for every kind, else `claude` for qa, interrogator and chief and `opencode`
+`copilot-cli` for every kind, else `claude` for qa, challenger and chief and `opencode`
 for every other kind. A continued run uses the `worker=` line in the run it continues, or the default for a
 worker when that line is absent. Section 6 gives the full rule.
 
@@ -80,10 +80,10 @@ The OpenCode example has this shape.
 - `workers/opencode/agents-config` links `agents/<kind>.md` into
   `~/.config/opencode/agents` as `haring-<kind>.md` and asks OpenCode to reload its
   configuration.
-- `workers/opencode/agents/worker.md`, `qa.md` and `interrogator.md` are the OpenCode
+- `workers/opencode/agents/worker.md`, `qa.md` and `challenger.md` are the OpenCode
   agents, one for each kind. `respondent.md` is the one agent that is not a kind: it has
   no tools at all, and `haring-ask --to` forks a finished worker's session under it
-  so the worker answers an interrogator from what it already knows.
+  so the worker answers a challenger from what it already knows.
 - `workers/opencode/api.py` builds the one `opencode api` request used by `steer` and
   `stop`.
 
@@ -94,7 +94,7 @@ tool, and haring reads the transcript the subagent writes.
   assistant turns into haring's entries and summary.
 - `workers/claude/agents-config` links `agents/<kind>.md` into `~/.claude/agents`
   as `haring-<kind>.md`.
-- `workers/claude/agents/worker.md`, `qa.md` and `interrogator.md` are the Claude Code
+- `workers/claude/agents/worker.md`, `qa.md` and `challenger.md` are the Claude Code
   agents, one for each kind.
 - It has no `start`, `steer` or `stop`. The manager starts the subagent with the Agent
   tool, steers it with SendMessage and stops it with TaskStop. `haring-pulse` adopts
@@ -110,7 +110,7 @@ and haring reads the rollout file the subagent writes.
 - `workers/codex/agents-config` writes `agents/<kind>.md` into `<codex home>/agents` as
   generated `haring-<kind>.toml` copies carrying the rules and schema. It also writes
   `haring.config.toml` in that home, the profile the manager starts Codex with.
-- `workers/codex/agents/worker.md`, `qa.md` and `interrogator.md` are the Codex agents,
+- `workers/codex/agents/worker.md`, `qa.md` and `challenger.md` are the Codex agents,
   one for each kind.
 - It has no `start`, `steer` or `stop`. The manager starts the subagent with
   `spawn_agent`, steers it with `send_message`, continues it with `followup_task` and
@@ -127,7 +127,7 @@ tool, and haring reads the lines the subagent writes into the manager's session 
 - `workers/copilot-cli/agents-config` writes `agents/<kind>.md` into
   `<copilot home>/agents` as generated `haring-<kind>.agent.md` copies carrying the rules
   and schema; `lib/haring_homes.py` gives that home as `COPILOT_HOME` or `~/.copilot`.
-- `workers/copilot-cli/agents/worker.md`, `qa.md` and `interrogator.md` are the Copilot
+- `workers/copilot-cli/agents/worker.md`, `qa.md` and `challenger.md` are the Copilot
   agents, one for each kind.
 - It has no `start`, `steer` or `stop`. The manager starts the subagent with the `task`
   tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so
@@ -354,7 +354,7 @@ For a report retry:
 
 The arguments are:
 
-- `--kind`: one of `worker`, `qa`, `interrogator` or `chief`.
+- `--kind`: one of `worker`, `qa`, `challenger` or `chief`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line
   for the driver and kind, else the `model:` line of the driver's `agents/<kind>.md`, or
   the caller's one-run override.
@@ -629,7 +629,7 @@ kind in `<project>/.haring/drivers`, then in `<haring-root>/drivers`; the projec
 wins when it names the kind. A drivers file holds one `<kind> <driver>` per line; blank
 lines and lines whose first word starts with # are ignored, and the last line for a kind
 wins. When neither file names the kind, the default is `codex` under a Codex session,
-`copilot-cli` under a Copilot session, else `claude` for qa, interrogator and chief and
+`copilot-cli` under a Copilot session, else `claude` for qa, challenger and chief and
 `opencode` for every other kind.
 
 The settled name must be a folder under `workers/`. When it is not, `haring-agent`
@@ -655,7 +655,7 @@ reads the `worker=` line, or uses `opencode` when the line is absent. It then lo
 `haring-model` and `haring-meta` answer before a run exists. They settle each kind's
 driver the same way a fresh run does: `<project>/.haring/drivers`, then
 `<haring-root>/drivers`, then `codex` under a Codex session, `copilot-cli` under a
-Copilot session, else `claude` for qa, interrogator and chief and `opencode` for every
+Copilot session, else `claude` for qa, challenger and chief and `opencode` for every
 other kind. Each kind's
 model is its line in `<haring-root>/models`, else the `model:` line of
 `workers/<driver>/agents/<kind>.md`. `haring-meta` prints one line, `Drivers and
@@ -699,9 +699,9 @@ no folder with an `agents-config` is refused with exit 2, and the message lists 
 workers that exist. The plain form removes the core's links too; the worker part is
 that loop over worker folders.
 
-## 7. An interrogator's conversations
+## 7. A challenger's conversations
 
-An interrogator is a worker of the `interrogator` kind, started like any other on its
+A challenger is a worker of the `challenger` kind, started like any other on its
 kind's driver. Its one way to reach the one it questions is `haring-ask --to`, which
 carries one question and waits for the answer. The waiting is what lets every driver,
 a subagent included, hold a conversation: `haring-ask` returns at once and its answer
@@ -726,16 +726,16 @@ Each conversation is a folder, `<project>/.haring/questions/<name>/`, laid out i
   appends the pair to the transcript and removes both files. A question waits five
   minutes by default, then exits 3, and `--wait` keeps waiting for the same one.
 
-One interrogator run questions one target; a `haring-agent` run asking a second is
-refused. The `interrogate` line in the drivers files chooses automatic interrogation.
+One challenger run questions one target; a `haring-agent` run asking a second is
+refused. The `challenge` line in the drivers files chooses whether automatic challenge runs.
 `manager-only` (the default) questions the manager's plan during planning and nothing
 after a worker run; `worker-only` questions each finished worker run when it can be
 questioned, and says when it cannot without substituting the manager; `both` does both;
 `none` starts none. `after-worker` and `on-request` remain aliases of `both` and `none`.
-The choice never stops the client from asking for an interrogation of either target.
+The choice never stops the client from asking for a challenge of either target.
 The `qa-pass` setting chooses whether QA runs in every job: `every-job` (the default)
 runs a QA pass in every job's validation unless the client says to skip it, and
 `on-request` runs one only when the client asks.
 
-`checks/interrogator-questions` plays both sides of a conversation with the manager
+`checks/challenger-questions` plays both sides of a conversation with the manager
 offline.

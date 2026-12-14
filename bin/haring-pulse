@@ -79,19 +79,19 @@ tag is the run's kind and id — worker-41175 for a run named
 the event happened, counted from the run's start. label is the tool's own name for a
 call, thinking or says for the worker's blocks, ask when the worker has asked its
 manager a question, or api_retry when the endpoint is refusing it, which is therefore
-announced without anything extra. An interrogator's question to the manager is an ask
+announced without anything extra. A challenger's question to the manager is an ask
 line too, tagged with its conversation, which is what haring-say answers:
 
     <conversation> ask Q<n>: <question>
 
-A run's ended line may be followed by one more for the manager, as the interrogate
+A run's ended line may be followed by one more for the manager, as the challenge
 setting asks (see haring-agent-driver). worker-only and both ask for the run: the line
-says `interrogate now`, for one interrogator questioning the run, when it can be
-questioned, and `interrogation skipped` when it cannot, without substituting the
-manager. manager-only adds nothing after a worker run; its interrogation is the
+says `challenge now`, for one challenger questioning the run, when it can be
+questioned, and `challenge skipped` when it cannot, without substituting the
+manager. manager-only adds nothing after a worker run; its challenge is the
 manager's plan, during planning. none adds no automatic line. A copilot-cli run is
 questioned from a replay of its recorded events. The setting never limits an
-interrogation the client asks for.
+challenge the client asks for.
 
 A question does not
 wait for a pass: it is surfaced the moment it lands, from the same one-second looking
@@ -118,7 +118,7 @@ correct output here, not a fault. A subagent the manager started has no such wat
 no tool stops it, so its silent line says instead that it may be thinking or stuck and
 that the client is to be told now.
 
-While an interrogator is live, no gap between passes is longer than INTERROGATOR_PACE,
+While a challenger is live, no gap between passes is longer than CHALLENGER_PACE,
 two minutes, whatever --first, --every or .haring/cadence say.
 
 A moment carries at most NOTIFY_CHARS characters, shared between the runs, so a pass
@@ -217,7 +217,7 @@ QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says
 CLAUDE_SETTLE = 15
 HEARTBEAT_GRACE = 15  # a live command-line run may miss its heartbeat this long
 FLOOR = 60           # one minute is the shortest gap the manager may ever choose
-INTERROGATOR_PACE = 120  # the longest gap between passes while an interrogator is live
+CHALLENGER_PACE = 120  # the longest gap between passes while a challenger is live
 CEILING = 300        # five minutes is the longest gap the manager may ever choose
 FIRST_CEILING = 300  # an opening look is held to the same floor and ceiling
 CADENCE_FILE = "cadence"   # <project>/.haring/cadence, one number of seconds
@@ -929,14 +929,14 @@ class Feed:
         live_line(f"{head(self.run, self.meta)} waiting {text}")
 
 
-def interrogating(runs):
-    """Whether an interrogator is among these live runs, which holds every gap to two minutes.
+def challenging(runs):
+    """Whether a challenger is among these live runs, which holds every gap to two minutes.
 
-    An interrogation is short, and a stuck one is what a manager waited on in silence until
+    A challenge is short, and a stuck one is what a manager waited on in silence until
     the client asked; a pass every two minutes is the client's own measure for hearing of
     it in time.
     """
-    return any(meta.get("kind") == "interrogator" for _, meta, _ in runs)
+    return any(meta.get("kind") == "challenger" for _, meta, _ in runs)
 
 
 def end_poll(live, awaiting=()):
@@ -1056,17 +1056,17 @@ def end_suffix(run):
 def follow_up(run, meta):
     """What an ended run asks of the manager next, said on the line after its ending.
 
-    A worker run's automatic interrogation is the interrogate setting's choice.
-    worker-only and both start one interrogator questioning the run when it can be
+    A worker run's automatic challenge is the setting's choice.
+    worker-only and both start one challenger questioning the run when it can be
     questioned, and say the target was skipped when it cannot, without substituting
     the manager. manager-only and none add nothing after a worker run: manager-only's
-    interrogation is the manager's plan, during planning. A copilot-cli run is
+    challenge is the manager's plan, during planning. A copilot-cli run is
     questioned from a replay of its recorded events. The setting does not limit an
-    interrogation the client asks for.
+    challenge the client asks for.
     """
     if meta.get("kind") != "worker" or os.path.exists(os.path.join(run, UNFINISHED)):
         return
-    when = haring_driver.settle_interrogate(project, HARING)[0]
+    when = haring_driver.settle_challenge(project, HARING)[0]
     if when in ("none", "manager-only"):
         return
     brief = f"brief with haring-meta --brief --target {os.path.basename(run)}"
@@ -1075,11 +1075,11 @@ def follow_up(run, meta):
     watch = "start haring-pulse again first if this one has ended, since their questions reach you through it"
     ok, why = haring_question.questionable(run, meta)
     if not ok:
-        output.line(f"{head(run, meta)} interrogation skipped: the setting asks only for "
-                    f"this run, and it cannot be questioned since {why}; no interrogator "
+        output.line(f"{head(run, meta)} challenge skipped: the setting asks only for "
+                    f"this run, and it cannot be questioned since {why}; no challenger "
                     f"is started, and it does not fall back to the manager")
         return
-    output.line(f"{head(run, meta)} interrogate now: one interrogator questioning this "
+    output.line(f"{head(run, meta)} challenge now: one challenger questioning this "
                 f"run (haring-ask --to {os.path.basename(run)}); {brief}; {watch}")
 
 
@@ -1176,10 +1176,10 @@ def surface_asks(runs):
 
 
 def surface_questions():
-    """Add each question an interrogator has put to the manager and the pulse has not
+    """Add each question a challenger has put to the manager and the pulse has not
     printed yet, at once, like a worker's ask.
 
-    The interrogator waits inside haring-ask for the answer, so a question is never
+    The challenger waits inside haring-ask for the answer, so a question is never
     held for the next pass. The line's tag is the conversation, which is what haring-say
     takes; the first question of a conversation says so. Each question is marked shown in
     its conversation folder, so a later poll does not print it again.
@@ -1188,7 +1188,7 @@ def surface_questions():
     for conv, n, question in haring_question.unshown(project):
         name = os.path.basename(conv)
         if n == 1:
-            output.line(f"{name} ask (an interrogator is questioning you; answer each "
+            output.line(f"{name} ask (a challenger is questioning you; answer each "
                         f"question with haring-say {name} \"<answer>\")")
         rest = f"rest in {name}/pending"
         if len(question) + 1 > haring_view.ROW_CAP:
@@ -1354,7 +1354,7 @@ try:
                 reported = True
         runs = live_runs(live)
         # A manager-target question is not attached to a run folder: it is surfaced even
-        # on a look that sees no worker, so a waiting interrogator is not left silent
+        # on a look that sees no worker, so a waiting challenger is not left silent
         # until some run happens to appear.
         if surface_questions():
             reported = True
@@ -1413,8 +1413,8 @@ try:
             time.sleep(1)
             continue
         gap = pace if reported else min(first, pace)
-        if interrogating(runs):
-            gap = min(gap, INTERROGATOR_PACE)
+        if challenging(runs):
+            gap = min(gap, CHALLENGER_PACE)
         began = time.time()
         # The gap decides when the next line is due, not when this looks: a worker that ends
         # mid-gap ends the pulse within a tick, since otherwise the last worker of a job
@@ -1433,8 +1433,8 @@ try:
                 reported = True
             now_live = live_runs(live)
             taken.update(run for run, _, _ in now_live)
-            if interrogating(now_live):
-                deadline = min(deadline, began + INTERROGATOR_PACE)
+            if challenging(now_live):
+                deadline = min(deadline, began + CHALLENGER_PACE)
             for run, meta, meta_path in now_live:
                 feed = take_feed(run, meta)
                 feed.drain()

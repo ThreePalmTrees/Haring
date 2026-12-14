@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""checks/interrogator-questions — prove an interrogator's question reaches the manager
+"""checks/challenger-questions — prove a challenger's question reaches the manager
 and the manager's answer comes back, through files alone.
 
-    checks/interrogator-questions
+    checks/challenger-questions
 
-In a temporary git project holding one live interrogator run, it starts bin/haring-pulse
+In a temporary git project holding one live challenger run, it starts bin/haring-pulse
 and plays both sides:
 
 - haring-ask --to manager asks question 1 and waits; the pulse must print it once as an
@@ -17,12 +17,12 @@ and plays both sides:
   the conversation, and a question after it is refused.
 - haring-say to a conversation with nothing waiting exits 1, and a subagent run as a
   target is refused with exit 1.
-- the interrogator run, which questions the manager, is refused a second target.
-- a worker run that ends under the default manager-only setting adds no interrogation line.
+- the challenger run, which questions the manager, is refused a second target.
+- a worker run that ends under the default manager-only setting adds no challenge line.
 - under both, a copilot-cli worker run, which has no session of its own, is followed by
-  the line asking for one interrogator for the run, because it is questioned from a
+  the line asking for one challenger for the run, because it is questioned from a
   replay of its events.
-- the four interrogate choices, both, manager-only, worker-only and none, each request
+- the four challenge choices, both, manager-only, worker-only and none, each request
   the right targets; worker-only and both say an unavailable target was skipped instead
   of substituting the manager; manager-only adds no line after a run; none adds no line.
 - the older stored values after-worker and on-request still mean both and none.
@@ -41,18 +41,18 @@ temporary folder is read or written.
 import json, os, shutil, subprocess, sys, tempfile, threading, time
 
 if len(sys.argv) != 1:
-    print("usage: checks/interrogator-questions", file=sys.stderr)
+    print("usage: checks/challenger-questions", file=sys.stderr)
     sys.exit(2)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BIN = os.path.join(ROOT, "bin")
-scratch = tempfile.mkdtemp(prefix="haring-interrogator-questions.")
+scratch = tempfile.mkdtemp(prefix="haring-challenger-questions.")
 project = os.path.join(scratch, "project")
-run = os.path.join(project, ".haring", "runs", time.strftime("%Y-%m-%d-%H%M%S") + "-interrogator-check")
+run = os.path.join(project, ".haring", "runs", time.strftime("%Y-%m-%d-%H%M%S") + "-challenger-check")
 os.makedirs(run)
 subprocess.run(["git", "init", "-q", project], check=True)
 with open(os.path.join(run, "meta"), "w") as f:
-    f.write(f"kind=interrogator\nworker=opencode\npid=999999\nstarted={int(time.time())}\n")
+    f.write(f"kind=challenger\nworker=opencode\npid=999999\nstarted={int(time.time())}\n")
 open(os.path.join(run, "events.jsonl"), "w").close()
 
 stop = threading.Event()
@@ -131,7 +131,7 @@ def one_shot(choice, tag, worker="opencode", report=None):
     haring_folder = os.path.join(folder, ".haring")
     os.makedirs(haring_folder)
     with open(os.path.join(haring_folder, "drivers"), "w") as f:
-        f.write(f"interrogate {choice}\n")
+        f.write(f"challenge {choice}\n")
     run = os.path.join(haring_folder, "runs", time.strftime("%Y-%m-%d-%H%M%S") + "-" + tag)
     os.makedirs(run)
     with open(os.path.join(run, "meta"), "w") as f:
@@ -209,7 +209,7 @@ try:
     _, err = p.communicate(timeout=30)
     check("a subagent target is refused", p.returncode == 1 and "subagent" in err, err)
 
-    # Case 5: one interrogator run, one target.
+    # Case 5: one challenger run, one target.
     forkable = os.path.join(project, ".haring", "runs", "2026-01-01-000001-worker-fork")
     os.makedirs(forkable)
     with open(os.path.join(forkable, "meta"), "w") as f:
@@ -220,7 +220,7 @@ try:
     _, err = p.communicate(timeout=30)
     check("a second target is refused", p.returncode == 1 and "already questions" in err, err)
 
-    # Case 6: a worker run ends, and the default manager-only adds no interrogation line.
+    # Case 6: a worker run ends, and the default manager-only adds no challenge line.
     worker = os.path.join(project, ".haring", "runs",
                           time.strftime("%Y-%m-%d-%H%M%S") + "-worker-check")
     os.makedirs(worker)
@@ -235,7 +235,7 @@ try:
     said = wait_for(lambda: any("worker-check" in l and "ended, reported" in l
                                 for l in pulse_lines()))
     time.sleep(1)
-    quiet = not any("worker-check" in l and "interrogat" in l for l in pulse_lines())
+    quiet = not any("worker-check" in l and "challenge" in l for l in pulse_lines())
     check("the default manager-only adds no line after an ended worker run", said and quiet,
           "\n".join(pulse_lines()[-5:]))
 
@@ -243,7 +243,7 @@ try:
     # questioned from a replay of its events, and asks for the run only.
     out, tag, full = one_shot("both", "worker-copilot-check", worker="copilot-cli",
                               report={"subtype": "success"})
-    line = next((l for l in out.splitlines() if tag in l and "interrogate now" in l), "")
+    line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
     check("both asks a copilot-cli run from its replay, not the manager",
           bool(line) and f"--to {full}" in line and "--to manager" not in line
           and "side by side" not in line, out)
@@ -251,12 +251,12 @@ try:
     # Case 8: manager-only adds no line after a landed worker run.
     out, tag, full = one_shot("manager-only", "worker-manager-only", worker="claude")
     check("manager-only adds no line after a worker run",
-          full in out and "ended, reported" in out and "interrogat" not in out, out)
+          full in out and "ended, reported" in out and "challenge" not in out, out)
 
     # Case 9: worker-only asks the questionable run and not the manager.
     out, tag, full = one_shot("worker-only", "worker-worker-only",
                               report={"subtype": "success", "session_id": "ses_worker_only"})
-    line = next((l for l in out.splitlines() if tag in l and "interrogate now" in l), "")
+    line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
     check("worker-only asks the run and not the manager",
           bool(line) and f"--to {full}" in line and "--to manager" not in line, out)
 
@@ -264,17 +264,17 @@ try:
     # brief or start command, and does not substitute the manager.
     out, tag, _ = one_shot("worker-only", "worker-worker-only-skip", worker="claude")
     line = next((l for l in out.splitlines() if tag in l
-                 and "interrogation skipped" in l), "")
+                 and "challenge skipped" in l), "")
     check("worker-only explains a skipped unavailable run without a launch trigger",
           bool(line) and "cannot be questioned" in line
-          and "does not fall back" in line and "interrogate now" not in line
+          and "does not fall back" in line and "challenge now" not in line
           and "haring-meta --brief" not in line and "haring-pulse again" not in line
           and "--to manager" not in line and "--to " not in line, out)
 
     # Case 11: both asks only the run, not the manager.
     out, tag, full = one_shot("both", "worker-both",
                               report={"subtype": "success", "session_id": "ses_both"})
-    line = next((l for l in out.splitlines() if tag in l and "interrogate now" in l), "")
+    line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
     check("both asks the run and not the manager",
           bool(line) and f"--to {full}" in line and "--to manager" not in line
           and "side by side" not in line, out)
@@ -282,29 +282,29 @@ try:
     # Case 11b: both skips a run that cannot be questioned, with no manager fallback.
     out, tag, _ = one_shot("both", "worker-both-skip", worker="claude")
     line = next((l for l in out.splitlines() if tag in l
-                 and "interrogation skipped" in l), "")
+                 and "challenge skipped" in l), "")
     check("both explains a skipped unavailable run and does not substitute the manager",
           bool(line) and "cannot be questioned" in line
-          and "does not fall back" in line and "interrogate now" not in line
+          and "does not fall back" in line and "challenge now" not in line
           and "--to manager" not in line and "--to " not in line, out)
 
     # Case 12: none adds no automatic line to a landed worker run.
     out, tag, full = one_shot("none", "worker-none",
                               report={"subtype": "success", "session_id": "ses_none"})
     check("none issues no automatic prompt",
-          full in out and "ended, reported" in out and "interrogat" not in out, out)
+          full in out and "ended, reported" in out and "challenge" not in out, out)
     none_project = os.path.join(scratch, "mode-worker-none")
     manual = subprocess.run([os.path.join(BIN, "haring-ask"), "--to", "manager",
                              "check-none: can a client still ask?", "--timeout", "1"],
                             cwd=none_project, env=env, capture_output=True, text=True)
-    check("none still allows an explicitly requested interrogation",
+    check("none still allows an explicitly requested challenge",
           manual.returncode == 3 and "No answer yet" in manual.stdout,
           f"exit {manual.returncode}, stdout {manual.stdout!r}, stderr {manual.stderr!r}")
 
     # Case 13: the stored after-worker value still means both.
     out, tag, full = one_shot("after-worker", "worker-after-worker",
                               report={"subtype": "success", "session_id": "ses_alias_both"})
-    line = next((l for l in out.splitlines() if tag in l and "interrogate now" in l), "")
+    line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
     check("stored after-worker means both",
           bool(line) and f"--to {full}" in line and "--to manager" not in line, out)
 
@@ -312,7 +312,7 @@ try:
     out, tag, full = one_shot("on-request", "worker-on-request",
                               report={"subtype": "success", "session_id": "ses_alias_none"})
     check("stored on-request means none",
-          full in out and "ended, reported" in out and "interrogat" not in out, out)
+          full in out and "ended, reported" in out and "challenge" not in out, out)
 
     # Case 15: haring-agent-driver writes global and project choices separately, accepts
     # all four canonical values, migrates the older names, and leaves another eval copy
@@ -331,53 +331,53 @@ try:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(source, target)
     driver_cmd = os.path.join(fake_haring, "bin", "haring-agent-driver")
-    global_write = subprocess.run([driver_cmd, "--interrogate", "manager-only"],
+    global_write = subprocess.run([driver_cmd, "--challenge", "manager-only"],
                                   cwd=eval_one, capture_output=True, text=True)
     accepted = []
     for choice in ("both", "manager-only", "worker-only", "none"):
-        wrote = subprocess.run([driver_cmd, "--interrogate", choice, "--project"],
+        wrote = subprocess.run([driver_cmd, "--challenge", choice, "--project"],
                                cwd=eval_one, capture_output=True, text=True)
         printed = subprocess.run([driver_cmd], cwd=eval_one,
                                  capture_output=True, text=True)
         accepted.append(wrote.returncode == 0 and
-                        f"interrogate {choice}\n" in
+                        f"challenge {choice}\n" in
                         open(os.path.join(eval_one, ".haring", "drivers")).read() and
-                        f"interrogate: {choice} " in printed.stdout)
+                        f"challenge: {choice} " in printed.stdout)
     global_text = open(os.path.join(fake_haring, "drivers")).read()
     other_project = subprocess.run([driver_cmd], cwd=eval_two,
                                    capture_output=True, text=True)
     check("all four choices write a project override and print as the effective one",
           all(accepted), f"accepted {accepted}")
     check("a project override leaves the global file and another eval copy alone",
-          global_write.returncode == 0 and "interrogate manager-only\n" in global_text
+          global_write.returncode == 0 and "challenge manager-only\n" in global_text
           and not os.path.exists(os.path.join(eval_two, ".haring", "drivers"))
-          and "interrogate: manager-only " in other_project.stdout,
+          and "challenge: manager-only " in other_project.stdout,
           f"global {global_text!r}, other {other_project.stdout!r}")
-    alias_write = subprocess.run([driver_cmd, "--interrogate", "after-worker", "--project"],
+    alias_write = subprocess.run([driver_cmd, "--challenge", "after-worker", "--project"],
                                  cwd=eval_two, capture_output=True, text=True)
     alias_print = subprocess.run([driver_cmd], cwd=eval_two,
                                  capture_output=True, text=True)
     check("the command migrates after-worker to both",
           alias_write.returncode == 0
-          and "interrogate both\n" in open(os.path.join(eval_two, ".haring", "drivers")).read()
-          and "interrogate: both " in alias_print.stdout,
+          and "challenge both\n" in open(os.path.join(eval_two, ".haring", "drivers")).read()
+          and "challenge: both " in alias_print.stdout,
           f"write {alias_write.stdout!r}, print {alias_print.stdout!r}")
 
     # Case 16: haring-meta names the effective choice, including the older values.
-    expected_meta = {"both": "Interrogation: both ",
-                     "manager-only": "Interrogation: manager-only ",
-                     "worker-only": "Interrogation: worker-only ",
-                     "none": "Interrogation: none ",
-                     "after-worker": "Interrogation: both ",
-                     "on-request": "Interrogation: none "}
+    expected_meta = {"both": "Challenge: both ",
+                     "manager-only": "Challenge: manager-only ",
+                     "worker-only": "Challenge: worker-only ",
+                     "none": "Challenge: none ",
+                     "after-worker": "Challenge: both ",
+                     "on-request": "Challenge: none "}
     meta_seen = {}
     for choice in expected_meta:
         with open(os.path.join(eval_one, ".haring", "drivers"), "w") as f:
-            f.write(f"interrogate {choice}\n")
+            f.write(f"challenge {choice}\n")
         meta = subprocess.run([os.path.join(BIN, "haring-meta"), "--no-guide", eval_one],
                               capture_output=True, text=True)
         meta_seen[choice] = next((l for l in meta.stdout.splitlines()
-                                  if l.startswith("Interrogation:")), "")
+                                  if l.startswith("Challenge:")), "")
     check("haring-meta prints each effective choice",
           all(meta_seen[choice].startswith(expected_meta[choice]) for choice in expected_meta),
           f"{meta_seen}")

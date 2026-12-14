@@ -6,11 +6,11 @@
 #
 # Two cases, one line each — ok, or FAIL and why:
 #   1. agent-label: workers/copilot-cli/agents-config install, into a temporary Copilot
-#      home, writes haring-interrogator.agent.md with the line saying the schema below is
+#      home, writes haring-challenger.agent.md with the line saying the schema below is
 #      not the report right before the schema block, and a closing line saying "never
 #      the schema itself".
-#   2. schema-echo: haring-pulse in a Claude Code session, against an interrogator
-#      subagent whose final message is the interrogator schema itself, prints an ended
+#   2. schema-echo: haring-pulse in a Claude Code session, against a challenger
+#      subagent whose final message is the challenger schema itself, prints an ended
 #      line saying its report does not fit its schema and naming haring-transcript, not a
 #      plain "ended, reported".
 # It takes a few seconds, exits 0 only when both pass, 1 otherwise, and 2 when called
@@ -34,7 +34,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 # Case 1.
-agent=$scratch/copilot/agents/haring-interrogator.agent.md
+agent=$scratch/copilot/agents/haring-challenger.agent.md
 if ! env COPILOT_HOME="$scratch/copilot" "$root/workers/copilot-cli/agents-config" install \
      >/dev/null 2>&1 || [ ! -f "$agent" ]; then
   echo "FAIL agent-label: agents-config install did not write $agent"
@@ -47,12 +47,12 @@ else
   echo "ok agent-label: the schema is labelled as not the report, before and after"
 fi
 
-# Case 2: an interrogator subagent whose last words are its own schema.
+# Case 2: a challenger subagent whose last words are its own schema.
 project=$scratch/project
 agents=$scratch/claude-projects/p/session/subagents
-run=$project/.haring/runs/2026-01-01-000000-interrogator-echo
+run=$project/.haring/runs/2026-01-01-000000-challenger-echo
 mkdir -p "$project" "$agents" "$run" && git -C "$project" init -q 2>/dev/null || exit 2
-python3 - "$root/kinds/interrogator/schema.json" "$agents/agent-echo" "$run" <<'PY' || exit 2
+python3 - "$root/kinds/challenger/schema.json" "$agents/agent-echo" "$run" <<'PY' || exit 2
 import datetime, json, os, sys
 schema_path, base, run = sys.argv[1:]
 now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
@@ -65,10 +65,10 @@ with open(base + ".jsonl", "w") as f:
     for line in lines:
         f.write(json.dumps(line) + "\n")
 with open(base + ".meta.json", "w") as f:
-    json.dump({"agentType": "haring-interrogator"}, f)
+    json.dump({"agentType": "haring-challenger"}, f)
 with open(os.path.join(run, "meta"), "w") as f:
-    f.write(f"kind=interrogator\nworker=claude\nagent_id=echo\n"
-            f"agent_type=haring-interrogator\ntranscript={base}.jsonl\nstarted=0\n")
+    f.write(f"kind=challenger\nworker=claude\nagent_id=echo\n"
+            f"agent_type=haring-challenger\ntranscript={base}.jsonl\nstarted=0\n")
 with open(os.path.join(run, "prompt.md"), "w") as f:
     f.write("Your task is in a file.\n")
 os.symlink(base + ".jsonl", os.path.join(run, "events.jsonl"))
@@ -78,9 +78,9 @@ env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" CLAUDE_CODE_SESSION_ID=ses
     "$root/bin/haring-pulse" "$project" > "$scratch/pulse.out" 2>/dev/null &
 pid=$!
 sleep 3
-printf '%s' '{"agentType": "haring-interrogator", "finished": true}' > "$agents/agent-echo.meta.json"
+printf '%s' '{"agentType": "haring-challenger", "finished": true}' > "$agents/agent-echo.meta.json"
 n=0; while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
-if grep -q "interrogator-echo.*does not fit its schema.*haring-transcript" "$scratch/pulse.out" &&
+if grep -q "challenger-echo.*does not fit its schema.*haring-transcript" "$scratch/pulse.out" &&
    ! grep -q "ended, reported: haring-report" "$scratch/pulse.out"; then
   echo "ok schema-echo: the ended line says the report does not fit and names the transcript"
 else

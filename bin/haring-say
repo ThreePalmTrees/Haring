@@ -13,9 +13,9 @@ Delivery is said only when it happened: when the worker's own program has admitt
 message into a session that is still working. Each delivered message is written to
 said.jsonl in the run folder, which haring-transcript joins with the stream.
 
-The second form answers the question an interrogator asked the manager with
+The second form answers the question a challenger asked the manager with
 haring-ask --to manager: the conversation is the name the pulse's ask line carries, a folder
-under .haring/questions/. The interrogator is waiting on that answer and takes it at once.
+under .haring/questions/. The challenger is waiting on that answer and takes it at once.
 
 Exits 2 when called wrongly: no argument, a missing or empty message, or a path that
 is not a haring run folder. Exits 1 when called rightly but unable to deliver — the
@@ -75,7 +75,7 @@ def resolve_run(arg):
     return found
 
 
-# An interrogator's question to the manager waits in a conversation folder, and the
+# A challenger's question to the manager waits in a conversation folder, and the
 # manager's answer is said to it the same way a word is said to a running worker.
 conversation = haring_question.resolve(sys.argv[1])
 if conversation:
@@ -84,7 +84,7 @@ if conversation:
     n = haring_question.post_answer(conversation, sys.argv[2])
     if n is None:
         die(f"no question is waiting in {os.path.basename(conversation)}", 1)
-    print(f"answered question {n} in {os.path.basename(conversation)}; the interrogator "
+    print(f"answered question {n} in {os.path.basename(conversation)}; the challenger "
           f"has it now.", file=sys.stderr)
     sys.exit(0)
 

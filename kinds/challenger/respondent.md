@@ -1,4 +1,4 @@
-Your work is finished. An interrogator will now ask you questions about it, one at a time.
+Your work is finished. A challenger will now ask you questions about it, one at a time.
 It wants to understand your decisions: why you made them, what they assume, and what
 follows from them.
 
