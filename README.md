@@ -150,8 +150,8 @@ the `codex-cli` worker.
 Each kind's driver is the folder under `workers/` that runs it: `opencode`, `claude`,
 `codex`, `codex-cli` or `copilot-cli`. It settles from `<project>/.haring/drivers`, then
 `<haring-root>/drivers`, then the default: `codex` under a Codex CLI manager, `copilot-cli`
-under a Copilot CLI manager, and under a Claude Code manager `claude` for qa and
-`opencode` for every other kind. Each kind's model is a line in the
+under a Copilot CLI manager, and under a Claude Code manager `claude` for qa, interrogator
+and chief and `opencode` for every other kind. Each kind's model is a line in the
 untracked `<haring-root>/models`, written with
 `haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear`
 in place of `--model`, so changing it leaves the repo untouched; without a line, it is
@@ -167,9 +167,10 @@ settings change, and a session request holds for every launch in that session.
 A fresh run settles each kind's driver from
 `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: `codex` under
 a Codex CLI manager, `copilot-cli` under a Copilot CLI manager, and under a Claude Code
-manager `claude` for qa and `opencode` for every other kind. A continue keeps the driver
-recorded in the run's `meta`. A QA pass runs only when you ask for one, and its kind
-settles like every other. `workers/README.md` section 6 gives the full rule.
+manager `claude` for qa, interrogator and chief and `opencode` for every other kind. A
+continue keeps the driver recorded in the run's `meta`. A QA pass follows the qa-pass
+setting: every job by default, or only when you ask. `workers/README.md` section 6 gives
+the full rule.
 
 Another worker harness is added with the `add-haring-worker` skill and `workers/README.md`.
 Another manager harness is added with the `add-haring-manager` skill.

@@ -255,7 +255,6 @@ Write it yourself, naming real files and real functions you have read. If you ca
 it concrete and actionable, you do not have a planning problem, you have a gap in what you
 know. Name the gap and read the code until it closes. Send a worker to check only when
 closing it needs many commands or a long run.
-Then write the plan.
 
 A worker will sometimes tell you the plan cannot be right, because it is working in the
 code and seeing what a plan cannot see from the outside. That is the arrangement working,
@@ -838,6 +837,9 @@ the decision was only ever about the minutes from then on.
 
 ### A steering message names what is still unfinished
 
+Name what it is to keep doing, what it is to do instead, and what is still left of the
+original task. The last of those is what keeps the run going to the end.
+
 ### A correction after the report is not a steering message
 
 **When:** the worker has reported finished and one item is wrong.
@@ -883,6 +885,9 @@ Read what it found at the place it names. Then do one of three things and say wh
 further yourself, change the task, or tell it to go ahead as written and say why.
 
 ### An ask from a worker is the arrangement working
+
+A worker that asks has found a decision its task left open and cannot settle alone. That is
+the arrangement working, not a worker failing to cope.
 
 ### Read the doubts before the findings
 
@@ -1066,8 +1071,8 @@ worker, with the exact change named in the task.
 Every correction is reviewed, yours or a worker's. Apply yours with a script, print the
 diff, read it, run the check that shows it, and commit it, so QA sees it. It must contain
 the named change and nothing else; if it contains anything else, put the file back and
-send a worker. For a worker's correction, review its diff, run the check that shows it,
-and commit it.
+send a worker. For a worker's correction, the worker commits it, and you review its diff
+and run the check that shows it.
 
 The boundary does not move: you never open a file to work out what to write. The moment
 you are investigating rather than applying, it is a worker's job. This does not soften
@@ -1202,6 +1207,9 @@ line that says nothing at all; this is about a line that says something real tha
 client can do nothing with, and that turns out to be nothing at all once checked.
 
 ### A system message is never repeated to the client
+
+A system message is the harness talking to you, not the client. When a notification wakes
+you and there is nothing worth saying, say nothing about it.
 
 ### A command the client ran themselves is not a question to you
 

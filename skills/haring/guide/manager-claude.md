@@ -1,5 +1,6 @@
 A worker runs on its kind's driver. By default the worker is an OpenCode
-session, started with `opencode run`, and qa is a Claude Code subagent. When a kind's
+session, started with `opencode run`, and qa, interrogator and chief are Claude Code
+subagents. When a kind's
 driver is `claude`, it is a Claude Code subagent started with the Agent tool — see "Run a
 Claude Code agent". Otherwise a worker is started with `haring-agent`, never with the
 Agent tool.
@@ -32,7 +33,7 @@ pattern` with no file waits on standard input.
 
 Each kind's driver is the folder under `workers/` that runs it: `opencode` or `claude`.
 It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the
-default: qa and interrogator are `claude`, every other kind `opencode`. Set it per kind with
+default: qa, interrogator and chief are `claude`, every other kind `opencode`. Set it per kind with
 `haring-agent-driver --kind <kind> --driver <driver>`, or for all kinds with
 `haring-agent-driver --driver <driver>`; `--project` writes the project's choice.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with
@@ -60,8 +61,8 @@ Do that when the work follows directly from what it just looked at.
 - **worker** — does any task: answers a question, checks a claim, or changes code on a
   branch. It holds a shell and an edit tool on every driver.
 - **qa** — break what the diff changed, after the manager is satisfied; report only
-  what is wrong. Only when the client asks for it, and it runs on the qa kind's driver,
-  `claude` by default — see "Run the QA".
+  what is wrong. It runs as the qa-pass setting asks: in every job by default, or only
+  when the client asks, on the qa kind's driver, `claude` by default — see "Run the QA".
 - **interrogator** — question a finished worker run, or you, about a decision already
   made, one short question at a time, and report what was said. It changes nothing and
   judges nothing; it is the challenger who asks what nobody examined. Automatic
@@ -69,9 +70,12 @@ Do that when the work follows directly from what it just looked at.
   your plan during planning and nothing after a worker run; worker-only questions each
   finished worker run, when it can be questioned; both does both; none starts none — see
   "Interrogate a decision".
+- **chief** — read-only advice at one hard, costly decision: it reads the code and
+  reasons from it, with one brief and no follow-ups. Consult it at most once per job or
+  significant problem, on the chief kind's driver — see "Consult the Chief".
 
 Read the qa kind's driver and model with `haring-model`, or with `haring-meta`, when
-the client asks, never earlier. A QA pass goes to the driver `haring-model` prints for
+a QA pass is due. A QA pass goes to the driver `haring-model` prints for
 qa: `claude` by default.
 
 ```

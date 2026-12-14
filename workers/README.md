@@ -32,8 +32,8 @@ the worker it started, after it sees the request.
 A worker folder lives at `workers/<name>/` under the haring root. A fresh run settles
 its kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then
 the default: under a Codex session `codex` for every kind, under a Copilot session
-`copilot-cli` for every kind, else `claude` for qa and interrogator and `opencode` for
-every other kind. A continued run uses the `worker=` line in the run it continues, or the default for a
+`copilot-cli` for every kind, else `claude` for qa, interrogator and chief and `opencode`
+for every other kind. A continued run uses the `worker=` line in the run it continues, or the default for a
 worker when that line is absent. Section 6 gives the full rule.
 
 The core uses these files.
@@ -354,7 +354,7 @@ For a report retry:
 
 The arguments are:
 
-- `--kind`: one of `worker`, `qa` or `interrogator`.
+- `--kind`: one of `worker`, `qa`, `interrogator` or `chief`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line
   for the driver and kind, else the `model:` line of the driver's `agents/<kind>.md`, or
   the caller's one-run override.
@@ -629,8 +629,8 @@ kind in `<project>/.haring/drivers`, then in `<haring-root>/drivers`; the projec
 wins when it names the kind. A drivers file holds one `<kind> <driver>` per line; blank
 lines and lines whose first word starts with # are ignored, and the last line for a kind
 wins. When neither file names the kind, the default is `codex` under a Codex session,
-`copilot-cli` under a Copilot session, else `claude` for qa and interrogator and `opencode`
-for every other kind.
+`copilot-cli` under a Copilot session, else `claude` for qa, interrogator and chief and
+`opencode` for every other kind.
 
 The settled name must be a folder under `workers/`. When it is not, `haring-agent`
 stops before it creates the run folder. It exits 2, prints where the name came from,
@@ -655,8 +655,8 @@ reads the `worker=` line, or uses `opencode` when the line is absent. It then lo
 `haring-model` and `haring-meta` answer before a run exists. They settle each kind's
 driver the same way a fresh run does: `<project>/.haring/drivers`, then
 `<haring-root>/drivers`, then `codex` under a Codex session, `copilot-cli` under a
-Copilot session, else `claude` for qa and interrogator and `opencode` for every other
-kind. Each kind's
+Copilot session, else `claude` for qa, interrogator and chief and `opencode` for every
+other kind. Each kind's
 model is its line in `<haring-root>/models`, else the `model:` line of
 `workers/<driver>/agents/<kind>.md`. `haring-meta` prints one line, `Drivers and
 models: ...`, with every kind's driver and model.
