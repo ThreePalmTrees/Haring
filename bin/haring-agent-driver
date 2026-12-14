@@ -5,6 +5,7 @@
 #   haring-agent-driver --driver <driver>
 #   haring-agent-driver --kind <kind> --driver <driver>
 #   haring-agent-driver --interrogate both|manager-only|worker-only|none
+#   haring-agent-driver --qa-pass every-job|on-request
 #
 # With no argument, prints each kind and its driver, with the file the driver came
 # from, or default.
@@ -24,8 +25,14 @@
 # during planning and nothing after a worker run; worker-only questions each finished
 # worker run, when it can be questioned; both does both; none starts none, and the client
 # may still ask for one. after-worker means both and on-request means none, so existing
-# settings and scripts keep working. With no argument the effective choice is printed
+# settings and scripts keep working. With no argument the effective choices are printed
 # last.
+#
+# --qa-pass writes whether QA runs in every job, as the line `qa-pass <choice>` in the
+# same file, settled the same way. every-job (the default) runs a QA pass in every job's
+# validation, unless the client says to skip it; on-request runs one only when the client
+# asks. The key is qa-pass, never qa, because `qa <driver>` already names the qa kind's
+# driver.
 #
 # A driver is a folder under workers/. A name with no folder is refused, so a typo
 # never becomes the driver.
@@ -43,6 +50,7 @@ KINDS="worker qa interrogator"
 usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
   echo "       haring-agent-driver --interrogate both|manager-only|worker-only|none [--project]" >&2
+  echo "       haring-agent-driver --qa-pass every-job|on-request [--project]" >&2
   echo "       haring-agent-driver" >&2
   exit 2
 }
@@ -125,6 +133,7 @@ project_flag=""
 kind_flag=""
 driver_flag=""
 interrogate_flag=""
+qa_pass_flag=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) project_flag=1; shift ;;
@@ -141,6 +150,11 @@ while [ $# -gt 0 ]; do
                        interrogate_flag=$(canonical_interrogate "$2"); shift 2 ;;
                      *) echo "haring-agent-driver: --interrogate is both, manager-only, worker-only or none" >&2; usage ;;
                    esac ;;
+    --qa-pass) case "${2-}" in
+                 every-job|on-request)
+                   qa_pass_flag=$2; shift 2 ;;
+                 *) echo "haring-agent-driver: --qa-pass is every-job or on-request" >&2; usage ;;
+               esac ;;
     -*) echo "haring-agent-driver: unknown option: $1" >&2; usage ;;
     *) echo "haring-agent-driver: takes no bare word: $1" >&2; usage ;;
   esac
@@ -151,8 +165,8 @@ if [ -n "$kind_flag" ] && [ -z "$driver_flag" ]; then
   usage
 fi
 
-if [ -z "$driver_flag" ] && [ -z "$interrogate_flag" ]; then
-  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver or --interrogate" >&2; usage; }
+if [ -z "$driver_flag" ] && [ -z "$interrogate_flag" ] && [ -z "$qa_pass_flag" ]; then
+  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver, --interrogate or --qa-pass" >&2; usage; }
   for kind in $KINDS; do
     driver_of "$kind"
     if [ -n "$driver_source" ]; then
@@ -165,6 +179,10 @@ if [ -z "$driver_flag" ] && [ -z "$interrogate_flag" ]; then
   when=${when_settled%%	*}
   when_source=${when_settled#*	}
   echo "interrogate: $when (${when_source:-default})"
+  qa_settled=$(python3 "$HARING/lib/haring_driver.py" qa-pass "$project")
+  qa_choice=${qa_settled%%	*}
+  qa_source=${qa_settled#*	}
+  echo "qa-pass: $qa_choice (${qa_source:-default})"
   exit 0
 fi
 
@@ -189,6 +207,7 @@ else
 fi
 
 [ -z "$interrogate_flag" ] || write_driver "$drivers_file" interrogate "$interrogate_flag"
+[ -z "$qa_pass_flag" ] || write_driver "$drivers_file" qa-pass "$qa_pass_flag"
 if [ -z "$driver_flag" ]; then
   :
 elif [ -n "$kind_flag" ]; then

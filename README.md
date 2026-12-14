@@ -127,8 +127,8 @@ from its transcript.
 <details>
 <summary>Read how to choose a driver or a model (optional)</summary>
 
-- `haring-agent-driver` prints each kind's driver and the effective interrogate choice.
-  `--kind <kind> --driver <driver>` sets one; `--driver <driver>` sets all.
+- `haring-agent-driver` prints each kind's driver and the effective interrogate and QA
+  choices. `--kind <kind> --driver <driver>` sets one; `--driver <driver>` sets all.
   `--interrogate both|manager-only|worker-only|none` chooses automatic interrogation
   (default: `manager-only`). `manager-only` questions the manager's plan during planning
   and nothing after worker runs; `worker-only` questions each finished worker run when it
@@ -136,6 +136,8 @@ from its transcript.
   `both` and `on-request` still means `none`. `--project` writes for this project only,
   and never changes haring's own file or another project. An interrogation asked for by
   hand can still target either side under every choice.
+- `--qa-pass every-job|on-request` chooses whether QA runs in every job (default:
+  `every-job`) or only when the client asks; `--project` writes for this project only.
 - `haring-model` prints each kind's driver and model and where the model comes from.
   `--worker <name> --kind <kind> --model <model>` writes a saved model; `--clear` in
   place of `--model` removes it.
@@ -226,8 +228,9 @@ It removes that worker's agent files and leaves every other link in place.
 | | `subagent-continued` | prove the pulse follows a subagent continued after its report |
 | | `report-shape` | prove a report that does not fit its schema is named as such |
 | | `interrogator-questions` | prove an interrogator's question reaches the manager through the pulse and `haring-say`'s answer comes back, and the interrogate choices request the right targets |
+| | `qa-pass` | prove the QA setting settles from the project then haring, refuses a bad value, and leaves the qa driver line alone |
 | `bin/` | `haring-agent` | start a worker, or continue one |
-| | `haring-agent-driver` | print each kind's driver and interrogate choice; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--interrogate both\|manager-only\|worker-only\|none` chooses automatic interrogation (`after-worker` and `on-request` remain aliases), and `--project` writes the project's choice only |
+| | `haring-agent-driver` | print each kind's driver and the effective interrogate and QA choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--interrogate both\|manager-only\|worker-only\|none` chooses automatic interrogation (`after-worker` and `on-request` remain aliases), `--qa-pass every-job\|on-request` chooses whether QA runs in every job, and `--project` writes the project's choice only |
 | | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance; `--brief` writes an interrogator's briefing |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
 | | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, fast then at a pace you can retune |

@@ -733,6 +733,9 @@ after a worker run; `worker-only` questions each finished worker run when it can
 questioned, and says when it cannot without substituting the manager; `both` does both;
 `none` starts none. `after-worker` and `on-request` remain aliases of `both` and `none`.
 The choice never stops the client from asking for an interrogation of either target.
+The `qa-pass` setting chooses whether QA runs in every job: `every-job` (the default)
+runs a QA pass in every job's validation unless the client says to skip it, and
+`on-request` runs one only when the client asks.
 
 `checks/interrogator-questions` plays both sides of a conversation with the manager
 offline.

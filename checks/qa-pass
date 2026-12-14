@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""checks/qa-pass — prove the QA setting settles and writes as the drivers file says.
+
+    checks/qa-pass
+
+It copies bin/haring-agent-driver and the lib modules it needs into a temporary haring
+root, so the real <haring-root>/drivers is never read or written. In that root it proves:
+
+- with no setting, qa-pass is every-job and the source is the default;
+- a write without --project sets the global value;
+- a write with --project wins over the global value, while another project keeps the
+  global one;
+- an unknown value is refused with exit 2 and changes no file;
+- writing qa-pass leaves a `qa claude` driver line untouched;
+- haring-meta prints the effective QA choice.
+
+It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
+1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
+"""
+import os, shutil, subprocess, sys, tempfile
+
+if len(sys.argv) != 1:
+    print("usage: checks/qa-pass", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BIN = os.path.join(ROOT, "bin")
+scratch = tempfile.mkdtemp(prefix="haring-qa-pass.")
+haring = os.path.join(scratch, "haring")
+project = os.path.join(scratch, "project")
+other = os.path.join(scratch, "other")
+for folder in (project, other):
+    os.makedirs(folder)
+    subprocess.run(["git", "init", "-q", folder], check=True)
+for name, source in (("bin/haring-agent-driver", os.path.join(BIN, "haring-agent-driver")),
+                     ("lib/haring_driver.py", os.path.join(ROOT, "lib", "haring_driver.py")),
+                     ("lib/haring_ignore.py", os.path.join(ROOT, "lib", "haring_ignore.py"))):
+    target = os.path.join(haring, name)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    shutil.copy2(source, target)
+driver = os.path.join(haring, "bin", "haring-agent-driver")
+global_file = os.path.join(haring, "drivers")
+project_file = os.path.join(project, ".haring", "drivers")
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def run(*args, cwd=project):
+    return subprocess.run([driver, *args], cwd=cwd, capture_output=True, text=True)
+
+
+def printed(result):
+    return next((l for l in result.stdout.splitlines() if l.startswith("qa-pass:")), "")
+
+
+try:
+    # Case 1: no file, the default.
+    r = run()
+    check("with no setting, qa-pass is every-job from the default",
+          r.returncode == 0 and printed(r) == "qa-pass: every-job (default)",
+          f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+    # Case 2: the global file.
+    r = run("--qa-pass", "on-request")
+    check("a write without --project sets the global value",
+          r.returncode == 0 and "qa-pass on-request\n" in open(global_file).read()
+          and printed(run()) == f"qa-pass: on-request ({global_file})",
+          f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+    # Case 3: the project wins, and another project keeps the global value.
+    r = run("--qa-pass", "every-job", "--project")
+    project_source = os.path.realpath(project_file)
+    check("a project value wins over the global one",
+          r.returncode == 0 and "qa-pass every-job\n" in open(project_file).read()
+          and printed(run()) == f"qa-pass: every-job ({project_source})"
+          and printed(run(cwd=other)) == f"qa-pass: on-request ({global_file})",
+          f"project {printed(run())!r}, other {printed(run(cwd=other))!r}, "
+          f"stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+    # Case 4: a bad value is refused and changes nothing.
+    before = open(project_file).read()
+    r = run("--qa-pass", "sometimes", "--project")
+    check("a bad value is refused with exit 2 and changes no file",
+          r.returncode == 2 and open(project_file).read() == before
+          and "every-job or on-request" in r.stderr,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    # Case 5: a qa-pass write leaves the qa driver line alone.
+    with open(project_file, "a") as f:
+        f.write("qa claude\n")
+    r = run("--qa-pass", "on-request", "--project")
+    text = open(project_file).read()
+    check("a qa-pass write leaves the qa driver line untouched",
+          r.returncode == 0 and "qa claude\n" in text
+          and "qa-pass on-request\n" in text,
+          f"exit {r.returncode}, file {text!r}")
+
+    # Case 6: haring-meta prints the effective QA choice.
+    meta = subprocess.run([os.path.join(BIN, "haring-meta"), "--no-guide", project],
+                          capture_output=True, text=True)
+    line = next((l for l in meta.stdout.splitlines() if l.startswith("QA:")), "")
+    check("haring-meta prints the effective QA choice",
+          line == "QA: on-request (a QA pass only when the client asks)", line)
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)

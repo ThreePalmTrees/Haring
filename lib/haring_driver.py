@@ -99,6 +99,39 @@ def settle_interrogate(root, haring):
     return INTERROGATE_DEFAULT, None
 
 
+# Whether QA runs in every job. every-job: a QA pass in every job's validation, unless
+# the client says to skip it. on-request: a QA pass only when the client asks. It lives
+# in the drivers files as one line, `qa-pass <choice>`, settled like a kind's driver:
+# the project's file, then haring's, then the default. The key is qa-pass, never qa,
+# because `qa <driver>` already names the qa kind's driver.
+QA_PASS = ("every-job", "on-request")
+QA_PASS_DEFAULT = "every-job"
+
+
+def canonical_qa_pass(choice):
+    """The canonical choice for a stored or typed qa-pass value, or None."""
+    return choice if choice in QA_PASS else None
+
+
+def settle_qa_pass(root, haring):
+    for path in (os.path.join(root, ".haring", "drivers"),
+                 os.path.join(haring, "drivers")):
+        choice = None
+        try:
+            with open(path) as f:
+                for line in f:
+                    fields = line.split()
+                    if len(fields) >= 2 and fields[0] == "qa-pass":
+                        candidate = canonical_qa_pass(fields[1])
+                        if candidate:
+                            choice = candidate
+        except OSError:
+            continue
+        if choice:
+            return choice, path
+    return QA_PASS_DEFAULT, None
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "settle":
         # Print the driver and the file that named it on one line, separated by a tab,
@@ -112,10 +145,15 @@ if __name__ == "__main__":
         when, source = settle_interrogate(
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         print(when + "\t" + (source or ""))
+    elif len(sys.argv) == 3 and sys.argv[1] == "qa-pass":
+        choice, source = settle_qa_pass(
+            sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        print(choice + "\t" + (source or ""))
     elif len(sys.argv) == 2:
         print(default_driver(sys.argv[1]))
     else:
         print("usage: haring_driver.py <kind>", file=sys.stderr)
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
         print("       haring_driver.py interrogate <project>", file=sys.stderr)
+        print("       haring_driver.py qa-pass <project>", file=sys.stderr)
         sys.exit(2)
