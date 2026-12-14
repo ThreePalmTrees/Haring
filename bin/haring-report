@@ -46,7 +46,7 @@ def prune(x, depth=0):
         out = {}
         for k, v in x.items():
             v = prune(v, depth + 1)
-            if v in (None, "", [], {}, False) and k not in ("found", "passed", "all_passed"):
+            if v in (None, "", [], {}):
                 continue
             out[k] = v
         return out
