@@ -109,6 +109,12 @@ agent_model_of() {  # agent_model_of <worker> <kind>
     agent_file="$HARING/models"
     return 0
   fi
+  # A chief runs only on a model the client saved, so its agent file's model: line (a
+  # placeholder the subagent generators fill) never counts as one.
+  if [ "$2" = chief ]; then
+    agent_file="$HARING/models"
+    return 0
+  fi
   if [ -f "$agent_file" ]; then
     agent_model=$(sed -n 's/^model:[[:space:]]*//p' "$agent_file" | sed -n 1p | tr -d '[:space:]')
   fi

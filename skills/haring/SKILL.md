@@ -740,14 +740,20 @@ job in verification, and its time is scarce: one brief and one answer, with no f
 7. The exact questions you want answered.
 8. An invitation to reject your framing of the decision.
 
-When the Chief's driver cannot read git history — the OpenCode chief has no shell — put
-the relevant history in the brief. Never send the interrogator's whole briefing, your
+When the Chief has no shell it cannot read git history, so put the relevant history in
+the brief: only the codex-cli and codex chiefs hold a shell. Never send the interrogator's whole briefing, your
 memories, credentials, or unrelated messages.
 
-**How to run it.** Check that haring-meta's chief entry has a model; `haring-agent chief`
-is refused with exit 2 when none is saved. Start the pulse if it has ended, then:
+**How to run it.** Check that haring-meta's chief entry has a model; a chief runs only on a
+model saved with `haring-model --worker <driver> --kind chief --model <model>`, and its
+driver comes from `haring-agent-driver` like any kind's. Start the pulse if it has ended.
+On opencode or codex-cli:
 
     haring-agent chief <project> <task-file>
+
+which is refused with exit 2 when no model is saved. On claude, codex or copilot-cli, start
+the `haring-chief` subagent with the pointer to the task file, as your driver guide says;
+it is installed only once a model is saved.
 
 Read the report with `haring-report`. Do not steer it, continue it, or consult it a second
 time. A runner asking again for a report that did not fit the schema is a format repair,

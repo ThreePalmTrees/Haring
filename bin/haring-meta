@@ -176,6 +176,10 @@ def agent_model(haring, worker, kind):
     model, effort, models_path = models_model(haring, worker, kind)
     if model:
         return model, effort, models_path
+    # A chief runs only on a model the client saved, so its agent file's model: line
+    # (a placeholder the subagent generators fill) never counts as one.
+    if kind == "chief":
+        return None, None, models_path
     path = os.path.join(haring, "workers", worker, "agents", kind + ".md")
     try:
         with open(path) as f:
