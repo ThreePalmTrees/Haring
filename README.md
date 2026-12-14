@@ -344,6 +344,9 @@ It removes that worker's agent files and leaves every other link in place.
 | | `haring_live.py` | the one test of whether a heartbeat file was written recently |
 | | `haring_report.py` | turns the stream into `report.json`, and checks the report against its schema |
 | | `haring_run.py` | the numbers a run's report holds, shared by `haring-stats` and `haring-stats-page` |
+| | `haring_runs.py` | where runs live, and which manager run a new agent run belongs under |
+| | `haring_workflow.py` | where a job stands: the workflow record of one manager run |
+| | `haring_ignore.py` | the folder haring writes into a project, kept out of the project's history |
 | | `haring_homes.py` | the folder Codex CLI or Copilot CLI keeps its files in |
 | | `haring_adopt.py` | what each manager's subagent adoption shares |
 | | `haring_view.py` | how one moment of the pulse's output fits in one notification |

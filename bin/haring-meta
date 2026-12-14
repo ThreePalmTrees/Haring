@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""haring-meta — print a <meta> block describing a project, and nothing else.
+"""haring-meta — print a project's <meta> block and <guide>, or write a challenger's briefing.
 
     haring-meta [--no-guide] [project-dir]
     haring-meta --brief [--target <run-folder>]... [--diff <base>..<head>] [--include <file>]...

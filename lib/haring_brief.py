@@ -39,7 +39,6 @@ import glob, json, os, re, subprocess, sys, time
 HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import haring_driver
 import haring_homes
-import haring_question as hq
 import haring_runs
 from haring_ignore import ignore_folder
 
@@ -176,7 +175,7 @@ def target_part(run):
 
 def cli(argv):
     args = parse(argv)
-    project = hq.project_of(os.getcwd())
+    project = haring_runs.project_of(os.getcwd())
     parts = ["# Briefing for a challenger",
              f"Project: {project}. Written {time.strftime('%Y-%m-%d %H:%M %Z')} by the manager. "
              "Everything below is given to help you; nothing was held back."]
