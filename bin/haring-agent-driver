@@ -17,8 +17,8 @@
 # that kind's line and keeps every other line.
 #
 # A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, then the
-# default: codex under a Codex session, copilot-cli under a Copilot session, else qa and
-# interrogator are claude and every other kind is opencode.
+# default: codex under a Codex session, copilot-cli under a Copilot session, else qa,
+# interrogator and chief are claude and every other kind is opencode.
 #
 # --interrogate writes the interrogate setting, as the line `interrogate <choice>` in the
 # same file, settled the same way. manager-only (the default) questions the manager's plan
@@ -45,7 +45,7 @@
 # 1 when haring's own directory could not be found, or a driver could not be written.
 set -e
 
-KINDS="worker qa interrogator"
+KINDS="worker qa interrogator chief"
 
 usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
@@ -188,9 +188,9 @@ fi
 
 if [ -n "$kind_flag" ]; then
   case "$kind_flag" in
-    worker|qa|interrogator) ;;
+    worker|qa|interrogator|chief) ;;
     *) echo "haring-agent-driver: unknown kind: $kind_flag" >&2
-       echo "  the kinds are: worker qa interrogator" >&2
+       echo "  the kinds are: worker qa interrogator chief" >&2
        usage ;;
   esac
 fi

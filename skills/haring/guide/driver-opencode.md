@@ -51,6 +51,12 @@ it should only report. Every kind is denied `question`, `subagent`, `skill`, `we
 project — `~/.claude/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history`,
 `~/.bash_history`: the read and edit tools are refused them by the global OpenCode
 configuration, and the shell by the agents' rules, which match the text of each command.
+
+**The `chief` is read-only in its agent.** That agent denies the edit tool and every
+shell command, keeping `Read`, `Glob` and `Grep`, so a chief cannot run anything or
+change a file. A chief run gets no `PROGRESS.md` and no instruction to write one. Haring
+ships no default chief model: with no models line for the worker and kind, the launch
+stops before a run folder exists.
 Measured: `wc -l ~/.zsh_history`, `ls ~/.ssh` and a python one-liner opening the history
 file are all refused, and a command that builds the path while it runs would not be. It
 stops the worker that wanders there, which is what happens; it does not stop one that sets

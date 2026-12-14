@@ -23,7 +23,7 @@ reader that sees no tags at all cannot tell an empty list from a feature that is
 not there.
 
 After the block comes a <guide> section: the guidance for the manager in use, then
-one section for each distinct driver the worker, qa and interrogator kinds settle on, read from
+one section for each distinct driver the worker, qa, interrogator and chief kinds settle on, read from
 skills/haring/guide/. The manager is the session the environment names (Codex under
 CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code otherwise), as
 lib/haring_driver.py decides. So the manager reads only the text for itself and the
@@ -135,7 +135,7 @@ def ignored(root, path, git):
 
 
 # The kinds in the order the drivers and models line names them.
-KINDS = ("worker", "qa", "interrogator")
+KINDS = ("worker", "qa", "interrogator", "chief")
 
 
 def settle_driver(root, haring, kind):

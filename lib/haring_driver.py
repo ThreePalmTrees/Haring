@@ -4,11 +4,11 @@ Haring runs under a Claude Code manager, a Codex CLI manager or a Copilot CLI
 manager, and the environment names the session: CODEX_SESSION_ID under Codex CLI,
 COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code.
 Under a Codex session every kind runs on codex, and under a Copilot session every kind
-runs on copilot-cli. Otherwise the defaults are the ones main has always had: qa runs
-on claude and every other kind on opencode. A continued run whose meta names no worker
-uses the default for a worker. When more than one session variable is set, CODEX wins
-over COPILOT, and both win over the Claude defaults; the environment is not expected to
-name two managers at once.
+runs on copilot-cli. Otherwise the defaults are the ones main has always had: qa,
+interrogator and chief run on claude and every other kind on opencode. A continued run
+whose meta names no worker uses the default for a worker. When more than one session
+variable is set, CODEX wins over COPILOT, and both win over the Claude defaults; the
+environment is not expected to name two managers at once.
 
 The shell commands run this file, and haring-meta imports it, so the choice is made in
 one place.
@@ -32,9 +32,9 @@ def default_driver(kind):
     chosen = manager()
     if chosen != "claude":
         return chosen
-    # A challenger is independent of what it questions: by default the interrogator
-    # runs where qa does, on a different model from the opencode worker.
-    return "claude" if kind in ("qa", "interrogator") else "opencode"
+    # The interrogator and chief review the manager's work: by default they run where
+    # qa does, on a different model from the opencode worker.
+    return "claude" if kind in ("qa", "interrogator", "chief") else "opencode"
 
 
 def settle_driver(root, haring, kind):

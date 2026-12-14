@@ -6,13 +6,14 @@
 #   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file>
 #
-# kind is one of: worker qa interrogator
+# kind is one of: worker qa interrogator chief
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn. A
 # fresh run settles <name> for its kind from <project>/.haring/drivers, then
 # <haring-root>/drivers, then the kind's default: codex under a Codex session,
-# copilot-cli under a Copilot session, else qa is claude and every other kind is
-# opencode. A continue keeps the worker recorded in the run it continues.
+# copilot-cli under a Copilot session, else qa, interrogator and chief are claude and
+# every other kind is opencode. A continue keeps the worker recorded in the run it
+# continues.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models,
 # <worker> <kind> <model> [<effort>], else the model: line of the worker's agent file
 # for the kind, workers/<worker>/agents/<kind>.md. A missing model in both stops the
@@ -281,7 +282,7 @@ fi
 # a one-run override and is passed through unchecked, and a continue already carries the
 # model from its run's meta.
 case "$kind" in
-  worker|qa|interrogator) ;;
+  worker|qa|interrogator|chief) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
 esac
 model_effort=""
@@ -304,6 +305,9 @@ if [ -z "$model" ]; then
   fi
   if [ -z "$model" ]; then
     echo "haring-agent: the $kind kind has no model: $models_file has no $worker $kind line and $agent_file is missing or has no model: line." >&2
+    if [ "$kind" = chief ]; then
+      echo "  Set one with: haring-model --worker $worker --kind chief --model <model>" >&2
+    fi
     exit 2
   fi
 fi
@@ -527,6 +531,8 @@ fi
   # "Quick: " opens every prompt, fresh or continued; the manager never writes it.
   printf 'Quick: '
   cat "$promptfile"
+  # A chief is read-only and answers once, so it gets no progress file and no
+  # instruction to write one.
   case "$kind" in
     worker|qa)
       : > "$run/PROGRESS.md"

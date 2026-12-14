@@ -19,6 +19,11 @@ cannot change a file whatever its prompt says, and a `worker` turn can. What the
 rules say besides that — the client's private paths, where it may read and write — is
 prompt text here, not a deny rule: nothing but the sandbox withholds a tool.
 
+**The `chief` runs `read-only` too**, enforced by the sandbox as for qa, and its shell
+is for reading only. A chief run gets no `PROGRESS.md` and no instruction to write one.
+It has no default model: a launch with no chief models line stops before a run folder
+exists.
+
 **`haring-say` cannot reach a running turn.** `codex exec` reads its prompt from standard
 input once, before the turn starts, and has no session server that takes a later message.
 `workers/codex-cli/steer` exits 1 and says so, so `haring-say` exits 1 for a codex-cli run.

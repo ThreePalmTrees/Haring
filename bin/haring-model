@@ -5,11 +5,12 @@
 #   haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]
 #   haring-model --worker <name> --kind <kind> --clear
 #
-# With no argument, prints one line per kind, worker, qa and interrogator:
+# With no argument, prints one line per kind, worker, qa, interrogator and chief:
 # <kind>: <driver> <model> [effort <level>] (<file the model came from>). A kind's driver
 # settles from <project>/.haring/drivers, then <haring-root>/drivers, then the default:
-# codex under a Codex session, copilot-cli under a Copilot session, else qa is claude and
-# every other kind is opencode. A kind's model is its line in <haring-root>/models,
+# codex under a Codex session, copilot-cli under a Copilot session, else qa, interrogator
+# and chief are claude and every other kind is opencode. A kind's model is its line in
+# <haring-root>/models,
 # <worker> <kind> <model> [<effort>], one setting per line; else the model: line of
 # workers/<worker>/agents/<kind>.md. A missing model prints none with the agent file
 # path; a model from the models file prints that file's path. The effort is printed only
@@ -41,7 +42,7 @@
 set -e
 
 # The kinds in the order they are printed.
-KINDS="worker qa interrogator"
+KINDS="worker qa interrogator chief"
 
 usage() {
   echo "usage: haring-model" >&2
@@ -257,9 +258,9 @@ fi
 [ -n "$kind_flag" ] || {
   echo "haring-model: a model write needs --kind <kind>" >&2; usage; }
 case "$kind_flag" in
-  worker|qa|interrogator) ;;
+  worker|qa|interrogator|chief) ;;
   *) echo "haring-model: unknown kind: $kind_flag" >&2
-     echo "  the kinds are: worker qa interrogator" >&2
+     echo "  the kinds are: worker qa interrogator chief" >&2
      usage ;;
 esac
 [ -z "$clear_flag" ] || [ -z "$model_flag" ] || {
