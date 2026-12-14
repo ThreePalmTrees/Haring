@@ -9,11 +9,16 @@
 # characters, an ambiguous bare run name refused, project_of_run, and a manager folder
 # never listed by agent_runs. The command cases run this checkout's bin/haring-agent
 # --job: a new label and the same label again, none, a label reselected after none, an
-# existing manager-run id, and a bad label refused. Further cases cover delayed adoption
-# under the selection at its start, a real fresh and continued haring-agent launch under
-# the current selection, the stats page listing only agent runs with their job, and a
-# question in a project with no git. --module-only runs just the module cases, for a
-# caller inside a worker that may not start haring-agent.
+# existing manager-run id, and a bad label refused; and --step/--phase: the initial
+# record, a write, an unknown step and status refused, and a write with no session
+# refused. The workflow record is also checked from the three places that write it: a
+# qa launch under the current selection takes validation.qa, a matching report completes
+# a step and a failed one does not, and no late report replaces a later manager decision
+# or a newer run's take. Further cases cover delayed adoption under the selection at its
+# start, a real fresh and continued haring-agent launch under the current selection, the
+# stats page listing only agent runs with their job, and a question in a project with no
+# git. --module-only runs just the module cases, for a caller inside a worker that may
+# not start haring-agent.
 #
 # It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
 # it ran passes, 1 otherwise, and 2 when called wrongly.
@@ -262,6 +267,36 @@ PY
     no "job-new-label" "exit $alpha_rc: $alpha"
   fi
 
+  wf_init=$(python3 - "$alpha" <<'PY'
+import json, os, sys
+folder = sys.argv[1]
+steps = {"planning": ["research", "draft", "challenge", "challengeEvaluation", "chief",
+                      "chiefEvaluation", "revisedPlanChallenge", "revisedPlanEvaluation",
+                      "finalization", "taskCreation"],
+         "implementation": ["execution", "managerReview"],
+         "validation": ["qa", "findingsEvaluation", "corrections", "finalReview"]}
+try:
+    state = json.load(open(os.path.join(folder, "workflow-state.json")))
+except (OSError, ValueError) as exc:
+    print(f"no readable workflow-state.json: {exc}")
+    sys.exit(0)
+pending = all(state.get(section, {}).get(step) == "pending"
+              for section, names in steps.items() for step in names)
+if (state.get("phase") == "planning" and pending and state.get("updatedAt") is None
+        and set(state) == {"phase", "planning", "implementation", "validation",
+                           "updatedAt"}):
+    print("ok")
+else:
+    print(f"phase={state.get('phase')!r} updatedAt={state.get('updatedAt')!r} "
+          f"keys={sorted(state)} all-pending={pending}")
+PY
+)
+  if [ "$wf_init" = "ok" ]; then
+    ok "job-init-workflow-state"
+  else
+    no "job-init-workflow-state" "$wf_init"
+  fi
+
   alpha_again=$(agent_run "$agent_session" --job alpha "$agent_project" 2>&1)
   alpha_again_rc=$?
   if [ "$alpha_again_rc" -eq 0 ] && [ "$alpha_again" = "$alpha" ]; then
@@ -287,6 +322,75 @@ PY
     ok "job-label-reselected-after-none"
   else
     no "job-label-reselected-after-none" "exit $reselected_rc: $reselected"
+  fi
+
+  wf_read_state() {  # wf_read_state <manager folder> <section> <step>
+    python3 - "$1" "$2" "$3" <<'PY'
+import json, os, sys
+folder, section, step = sys.argv[1:]
+state = json.load(open(os.path.join(folder, "workflow-state.json")))
+owners = {}
+try:
+    for line in open(os.path.join(folder, "workflow-state.owners")):
+        fields = line.split()
+        if len(fields) >= 2:
+            owners[fields[0]] = " ".join(fields[1:])
+except OSError:
+    pass
+print(state[section][step], owners.get(f"{section}.{step}", "none"),
+      state["phase"], "set" if state["updatedAt"] else "null")
+PY
+  }
+
+  wf_write=$(agent_run "$agent_session" --step planning.research=completed \
+             --step planning.draft=in_progress --phase implementation \
+             "$agent_project" 2>&1)
+  wf_write_rc=$?
+  wf_research=$(wf_read_state "$alpha" planning research)
+  wf_draft=$(wf_read_state "$alpha" planning draft)
+  if [ "$wf_write_rc" -eq 0 ] \
+          && printf '%s\n' "$wf_write" | grep -q 'phase implementation' \
+          && printf '%s\n' "$wf_write" | grep -q 'planning.draft in_progress' \
+          && [ "$wf_research" = "completed manager implementation set" ] \
+          && [ "$wf_draft" = "in_progress manager implementation set" ]; then
+    ok "step-write-phase-and-step"
+  else
+    no "step-write-phase-and-step" \
+       "exit $wf_write_rc: $wf_write / research=$wf_research draft=$wf_draft"
+  fi
+
+  wf_bad_step=$(agent_run "$agent_session" --step planning.nope=completed \
+                "$agent_project" 2>&1)
+  wf_bad_step_rc=$?
+  wf_bad_status=$(agent_run "$agent_session" --step planning.draft=done \
+                  "$agent_project" 2>&1)
+  wf_bad_status_rc=$?
+  wf_after_bad=$(wf_read_state "$alpha" planning draft)
+  if [ "$wf_bad_step_rc" -eq 2 ] && [ "$wf_bad_status_rc" -eq 2 ] \
+          && printf '%s\n' "$wf_bad_step" | grep -q 'unknown step' \
+          && printf '%s\n' "$wf_bad_status" | grep -q 'bad status' \
+          && [ "$wf_after_bad" = "in_progress manager implementation set" ]; then
+    ok "step-unknown-name-and-status-refused"
+  else
+    no "step-unknown-name-and-status-refused" \
+       "step exit $wf_bad_step_rc: $wf_bad_step / status exit $wf_bad_status_rc: $wf_bad_status / draft=$wf_after_bad"
+  fi
+
+  wf_runs_before=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 \
+                   -type d | wc -l | tr -d ' ')
+  wf_no_session=$(env -u HARING_NESTED -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID \
+                  -u COPILOT_AGENT_SESSION_ID -u OPENCODE_SESSION_ID \
+                  "$agent" --step planning.research=completed "$agent_project" 2>&1)
+  wf_no_session_rc=$?
+  wf_runs_after=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 \
+                  -type d | wc -l | tr -d ' ')
+  if [ "$wf_no_session_rc" -eq 2 ] \
+          && printf '%s\n' "$wf_no_session" | grep -q 'no manager session' \
+          && [ "$wf_runs_before" = "$wf_runs_after" ]; then
+    ok "step-refused-without-a-session"
+  else
+    no "step-refused-without-a-session" \
+       "exit $wf_no_session_rc: $wf_no_session / runs $wf_runs_before -> $wf_runs_after"
   fi
 
   manual=$agent_project/.haring/runs/manual-manager
@@ -325,9 +429,13 @@ PY
   cp -R "$root/bin" "$root/lib" "$root/workers" "$root/kinds" "$tree/" || exit 2
   printf '#!/bin/sh\nexit 0\n' > "$tree/workers/opencode/start"
   chmod +x "$tree/workers/opencode/start"
+  # The qa launch below settles on opencode, whose start is the stub above.
+  printf 'qa opencode\nchief opencode\n' > "$tree/drivers"
   fake_home=$scratch/home
   mkdir -p "$fake_home/.config/opencode/agents"
   : > "$fake_home/.config/opencode/agents/haring-worker.md"
+  : > "$fake_home/.config/opencode/agents/haring-qa.md"
+  : > "$fake_home/.config/opencode/agents/haring-chief.md"
   fake_bin=$scratch/fake-bin
   mkdir -p "$fake_bin"
   printf '#!/bin/sh\nexit 0\n' > "$fake_bin/opencode"
@@ -388,6 +496,144 @@ PY
   else
     no "continue-under-current-selection" \
        "first=$continue_first ($first_rc) second=$continue_second ($second_rc) alpha=$continue_alpha beta=$continue_beta kept=$first_workdir/$first_model/$first_worker -> $second_workdir/$second_model/$second_worker sourced=$(ls "$scratch/sourced" 2>/dev/null)"
+  fi
+
+  # A qa launch is one of Haring's two observed steps: it takes validation.qa for the run
+  # it starts, under the job in effect, before the worker is launched.
+  wf_project=$scratch/workflow-project
+  mkdir -p "$wf_project/.haring"
+  git -C "$wf_project" init -q
+  : > "$wf_project/.haring/pulse"
+  wf_job=$(cd "$wf_project" && run_tree_agent --job alpha "$wf_project")
+  : > "$wf_project/.haring/pulse"
+  wf_qa=$(cd "$wf_project" && run_tree_agent qa "$wf_project" "$scratch/continue-task.md" 2>&1)
+  wf_qa_rc=$?
+  n=0
+  while [ -n "$wf_qa" ] && [ -e "$wf_qa/run.sh" ] && [ "$n" -lt 100 ]; do
+    sleep 0.2; n=$((n + 1))
+  done
+  wf_qa_id=$(basename "$wf_qa" 2>/dev/null || :)
+  wf_qa_line=$(wf_read_state "$wf_job" validation qa 2>/dev/null || :)
+  if [ "$wf_qa_rc" -eq 0 ] && [ -n "$wf_qa_id" ] \
+          && [ "$wf_qa_line" = "in_progress haring $wf_qa_id planning set" ]; then
+    ok "qa-launch-takes-its-step"
+  else
+    no "qa-launch-takes-its-step" \
+       "exit $wf_qa_rc: $wf_qa / state=$wf_qa_line"
+  fi
+
+  # The report side of the rule: a matching report completes the step, a failed or
+  # unstructured one does not, and no late report replaces a later manager decision, a
+  # newer run's take, or the step of the run a continued run continues.
+  wf_rules=$(python3 - "$root/lib" "$scratch" <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import haring_report, haring_workflow
+
+scratch = sys.argv[2]
+root = os.path.join(scratch, "workflow-rules")
+good = {"is_error": False, "structured_output": {"pass": True}}
+
+
+def manager(name):
+    folder = os.path.join(root, name)
+    os.makedirs(os.path.join(folder, "agents"))
+    return folder
+
+
+def run(folder, name, kind, extra=""):
+    path = os.path.join(folder, "agents", name)
+    os.makedirs(path)
+    with open(os.path.join(path, "meta"), "w") as f:
+        f.write(f"kind={kind}\nparent_run_id={os.path.basename(folder)}\n{extra}")
+    return path
+
+
+def fact(folder, section, step):
+    state = json.load(open(os.path.join(folder, "workflow-state.json")))
+    owner = None
+    try:
+        for line in open(os.path.join(folder, "workflow-state.owners")):
+            fields = line.split()
+            if fields[0] == f"{section}.{step}":
+                owner = " ".join(fields[1:])
+    except OSError:
+        pass
+    return state[section][step], owner
+
+
+facts = {}
+
+m = manager("matched")
+r = run(m, "r-qa", "qa")
+haring_workflow.launched(r)
+facts["taken"] = fact(m, "validation", "qa")
+haring_report.write_report(r, good)
+facts["completed"] = fact(m, "validation", "qa")
+
+m = manager("failed-report")
+r = run(m, "r-qa", "qa")
+haring_workflow.launched(r)
+haring_report.write_report(r, {"is_error": True})
+facts["failed"] = fact(m, "validation", "qa")
+
+m = manager("unstructured-report")
+r = run(m, "r-qa", "qa")
+haring_workflow.launched(r)
+haring_report.write_report(r, {"is_error": False})
+facts["unstructured"] = fact(m, "validation", "qa")
+
+m = manager("manager-skip")
+r = run(m, "r-qa", "qa")
+haring_workflow.launched(r)
+haring_workflow.update(m, {"validation.qa": "skipped"})
+haring_report.write_report(r, good)
+facts["skip"] = fact(m, "validation", "qa")
+
+m = manager("newer-take")
+old = run(m, "r-old", "qa")
+haring_workflow.launched(old)
+haring_workflow.update(m, {"validation.qa": "pending"})
+new = run(m, "r-new", "qa")
+haring_workflow.launched(new)
+haring_report.write_report(old, good)
+facts["late-old"] = fact(m, "validation", "qa")
+haring_report.write_report(new, good)
+facts["newer"] = fact(m, "validation", "qa")
+
+m = manager("manager-completed")
+haring_workflow.update(m, {"planning.chief": "completed"})
+r = run(m, "r-chief", "chief")
+haring_workflow.launched(r)
+facts["manager-completed"] = fact(m, "planning", "chief")
+
+m = manager("continued")
+old = run(m, "r-old", "chief")
+haring_workflow.launched(old)
+cont = run(m, "r-new", "chief", f"resumed_from='{old}'\n")
+haring_workflow.launched(cont)
+facts["continued"] = fact(m, "planning", "chief")
+
+wanted = {
+    "taken": ("in_progress", "haring r-qa"),
+    "completed": ("completed", "haring r-qa"),
+    "failed": ("in_progress", "haring r-qa"),
+    "unstructured": ("in_progress", "haring r-qa"),
+    "skip": ("skipped", "manager"),
+    "late-old": ("in_progress", "haring r-new"),
+    "newer": ("completed", "haring r-new"),
+    "manager-completed": ("completed", "manager"),
+    "continued": ("in_progress", "haring r-new"),
+}
+trouble = [f"{name}={facts.get(name)!r} wanted {want!r}"
+           for name, want in wanted.items() if facts.get(name) != want]
+print("ok" if not trouble else "; ".join(trouble))
+PY
+)
+  if [ "$wf_rules" = "ok" ]; then
+    ok "workflow-report-and-rule"
+  else
+    no "workflow-report-and-rule" "$wf_rules"
   fi
 }
 

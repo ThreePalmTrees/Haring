@@ -6,12 +6,20 @@
 #   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file>
 #   haring-agent --job <label|manager-run id|none> [project]
+#   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [project]
 #
 # --job selects the manager run this session's new agent runs go under, and prints the
 # folder. It starts nothing, takes no launch lock, counts against no limit and needs no
 # pulse. A new label creates a manager run, a label this session selected before comes
 # back, an existing manager-run id is selected as it stands, and none clears the
 # selection so new runs go under the session fallback.
+#
+# --step and --phase write the job's workflow record, and print the state after the
+# write. They start nothing and need no pulse. The job is this session's current manager
+# run; with no session in the environment the write is refused, since it would land in a
+# throwaway run. Statuses are pending, in_progress, completed and skipped; phases are
+# planning, implementation, validation and completed. A manager write makes the manager
+# the owner of each step it sets.
 #
 # kind is one of: worker qa challenger chief
 #
@@ -119,6 +127,40 @@ if [ "${1-}" = "--job" ]; then
   exec python3 "$HARING/lib/haring_runs.py" select "$job_dir" "$job_label"
 fi
 
+# --step and --phase only write the job's workflow record; they must reach no launch step
+# below either. They sit here for the same reason as --job: no lock, no limit, no pulse
+# and nothing started. lib/haring_workflow.py resolves this session's current manager run
+# and refuses when the environment names no session.
+step_usage() {
+  echo "usage: haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [project]" >&2
+  exit 2
+}
+case "${1-}" in
+  --step|--phase)
+    step_dir=$(pwd)
+    step_args=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --step)
+          [ $# -ge 2 ] && [ -n "$2" ] || step_usage
+          step_args="$step_args --step $2"; shift 2 ;;
+        --phase)
+          [ $# -ge 2 ] && [ -n "$2" ] || step_usage
+          step_args="$step_args --phase $2"; shift 2 ;;
+        -*)
+          echo "haring-agent: unknown argument: $1" >&2; step_usage ;;
+        *)
+          step_dir=$1; shift
+          [ $# -eq 0 ] || step_usage ;;
+      esac
+    done
+    [ -n "$step_args" ] || step_usage
+    [ -d "$step_dir" ] || {
+      echo "haring-agent: no such project directory: $step_dir" >&2
+      exit 2; }
+    exec python3 "$HARING/lib/haring_workflow.py" set "$step_dir" $step_args
+esac
+
 bad_max_parallel() {
   echo "haring-agent: MAX_PARALLEL_WORKERS must be a whole number of 1 or more that this launcher can compare; got '$MAX_PARALLEL_WORKERS'." >&2
   echo "  Set it in the environment for this launch, for example:" >&2
@@ -139,6 +181,7 @@ usage() {
   echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--no-pulse]" >&2
   echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file>" >&2
   echo "       haring-agent --job <label|manager-run id|none> [project]" >&2
+  echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [project]" >&2
   echo "  MAX_PARALLEL_WORKERS=N sets the live-run limit for this launch (default 2; N is 1 or more)." >&2
   exit 2
 }
@@ -558,6 +601,13 @@ mkdir -p "$run"
 # The run that started this one, when the caller was a worker. It is what counts children
 # against MAX_NESTED_WORKERS; a run the manager started records nothing, having no parent.
 [ -n "$HARING_NESTED" ] && echo "started_by='$HARING_NESTED'" >> "$run/meta"
+
+# The job's workflow record takes the chief and qa steps as Haring's own: a launch of
+# either takes its step for this run, unless the manager completed or skipped it, or
+# another run holds it. A continue takes the step its run continues under the same rule.
+# Every workflow fault is written to standard error by the module and never stops the
+# launch or the report.
+python3 "$HARING/lib/haring_workflow.py" launch "$run" || :
 
 # A continue always asks its worker's start program to fork, so the run it continues
 # keeps its own transcript. A start program that cannot fork resumes the same session

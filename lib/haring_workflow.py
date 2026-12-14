@@ -1,0 +1,479 @@
+"""Where a job stands: the workflow record of one manager run.
+
+A manager run holds <manager-run>/workflow-state.json in the shape the owner's spec names:
+
+    {"phase": "planning",
+     "planning": {"research", "draft", "challenge", "challengeEvaluation", "chief",
+                  "chiefEvaluation", "revisedPlanChallenge", "revisedPlanEvaluation",
+                  "finalization", "taskCreation"},
+     "implementation": {"execution", "managerReview"},
+     "validation": {"qa", "findingsEvaluation", "corrections", "finalReview"},
+     "updatedAt": null}
+
+Every step is a plain status: pending, in_progress, completed or skipped. The phase is
+planning, implementation, validation or completed. updatedAt is the ISO time of the last
+write. Who last set each step lives beside the JSON in
+<manager-run>/workflow-state.owners, one "<section.step> manager" or
+"<section.step> haring <agent run id>" line, so the JSON keeps the spec's shape and
+nothing in it is a count or a report.
+
+The record is made with the manager run, and a manager run made before this module gets
+one on its first read or write.
+
+Haring observes two steps. A chief launch takes planning.chief and a qa launch takes
+validation.qa, under the rule in claim; their report completes the step, under the rule
+in complete. A manager write through update always applies and makes the owner manager,
+so a late report never replaces a later manager decision. A report completes a step only
+when its own run took it, so an older run's report never completes a step a newer run
+holds.
+
+    python3 haring_workflow.py init <manager-run folder>
+    python3 haring_workflow.py show <manager-run folder>
+    python3 haring_workflow.py set <project> [--phase P] <section.step>=<status>...
+    python3 haring_workflow.py launch <agent-run folder>
+
+Every write takes an exclusive lock on <manager-run>/workflow-state.lock, reads, applies,
+stamps updatedAt, and replaces the file in one move. launched and reported are called
+from a launch and from a report, so each catches every error and writes it to standard
+error: workflow bookkeeping never reaches the launch or the report beside it.
+"""
+import contextlib, datetime, fcntl, json, os, sys
+
+import haring_runs
+
+SECTIONS = {
+    "planning": ("research", "draft", "challenge", "challengeEvaluation", "chief",
+                 "chiefEvaluation", "revisedPlanChallenge", "revisedPlanEvaluation",
+                 "finalization", "taskCreation"),
+    "implementation": ("execution", "managerReview"),
+    "validation": ("qa", "findingsEvaluation", "corrections", "finalReview"),
+}
+STEPS = tuple(f"{section}.{step}" for section, steps in SECTIONS.items()
+              for step in steps)
+STATUSES = ("pending", "in_progress", "completed", "skipped")
+PHASES = ("planning", "implementation", "validation", "completed")
+# The steps Haring observes rather than the manager: the kind that takes one, and the
+# step it takes.
+OBSERVED = {"chief": "planning.chief", "qa": "validation.qa"}
+USAGE = ("usage: haring_workflow.py init <manager-run folder> | "
+         "show <manager-run folder> | set <project> [--phase P] <step>=<status>... | "
+         "launch <agent-run folder>")
+
+
+class WorkflowError(Exception):
+    """A refusal the command-line entry prints and exits 2 on."""
+
+
+def state_path(folder):
+    return os.path.join(folder, "workflow-state.json")
+
+
+def owners_path(folder):
+    return os.path.join(folder, "workflow-state.owners")
+
+
+def lock_path(folder):
+    return os.path.join(folder, "workflow-state.lock")
+
+
+def default_state():
+    state = {}
+    state["phase"] = "planning"
+    for section, steps in SECTIONS.items():
+        state[section] = {step: "pending" for step in steps}
+    state["updatedAt"] = None
+    return state
+
+
+def parent_of(run):
+    """The manager-run folder an agent run belongs to, read from its own path.
+
+    A run lives at <manager-run>/agents/<run>, so the parent is that path and never a
+    selection that may have moved since: the run keeps the job it started under.
+    """
+    path = os.path.abspath(run)
+    agents, name = os.path.split(path)
+    if os.path.basename(agents) != "agents":
+        raise WorkflowError(f"not an agent run under a manager run: {path}")
+    return os.path.dirname(agents)
+
+
+def run_id(run):
+    return os.path.basename(os.path.abspath(run))
+
+
+@contextlib.contextmanager
+def locked(folder):
+    """Hold the manager run's workflow lock for one read and write."""
+    fd = os.open(lock_path(folder), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _valid_steps(steps):
+    out = {}
+    for name, status in steps.items():
+        if name not in STEPS:
+            raise WorkflowError(f"unknown step: {name} — the steps are: {', '.join(STEPS)}")
+        if status not in STATUSES:
+            raise WorkflowError(f"bad status for {name}: {status} — "
+                                f"the statuses are: {', '.join(STATUSES)}")
+        out[name] = status
+    return out
+
+
+def _valid_phase(phase):
+    if phase not in PHASES:
+        raise WorkflowError(f"bad phase: {phase} — the phases are: {', '.join(PHASES)}")
+    return phase
+
+
+def _read_state(folder):
+    """The state file as the spec's shape, or None when it has not been made."""
+    try:
+        with open(state_path(folder)) as f:
+            raw = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise WorkflowError(f"cannot read {state_path(folder)}: {exc}")
+    if not isinstance(raw, dict):
+        raise WorkflowError(f"{state_path(folder)} does not hold an object")
+    state = {"phase": _valid_phase(raw.get("phase"))}
+    for section, steps in SECTIONS.items():
+        values = raw.get(section)
+        if not isinstance(values, dict):
+            raise WorkflowError(f"{state_path(folder)} has no {section} section")
+        state[section] = {}
+        for step in steps:
+            status = values.get(step)
+            if status not in STATUSES:
+                raise WorkflowError(f"{state_path(folder)} has a bad {section}.{step}: "
+                                    f"{status!r}")
+            state[section][step] = status
+    stamp = raw.get("updatedAt")
+    if stamp is not None and not isinstance(stamp, str):
+        raise WorkflowError(f"{state_path(folder)} has a bad updatedAt: {stamp!r}")
+    state["updatedAt"] = stamp
+    return state
+
+
+def _read_owners(folder):
+    """The owner of each step that has one, as ("manager", None) or ("haring", run id)."""
+    owners = {}
+    try:
+        with open(owners_path(folder)) as f:
+            for line in f:
+                fields = line.split()
+                if len(fields) == 2 and fields[0] in STEPS and fields[1] == "manager":
+                    owners[fields[0]] = ("manager", None)
+                elif (len(fields) == 3 and fields[0] in STEPS
+                      and fields[1] == "haring"):
+                    owners[fields[0]] = ("haring", fields[2])
+    except OSError:
+        pass
+    return owners
+
+
+def _stamp():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _write_state(folder, state):
+    tmp = state_path(folder) + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, state_path(folder))
+
+
+def _write_owners(folder, owners):
+    if not owners:
+        return
+    tmp = owners_path(folder) + ".tmp"
+    with open(tmp, "w") as f:
+        for step in STEPS:
+            if step not in owners:
+                continue
+            who, by = owners[step]
+            f.write(f"{step} {who}" + (f" {by}" if by else "") + "\n")
+    os.replace(tmp, owners_path(folder))
+
+
+def _read_or_init(folder):
+    """The state and owners, making the record when the manager run predates it."""
+    state = _read_state(folder)
+    if state is not None:
+        return state, _read_owners(folder)
+    state = default_state()
+    _write_state(folder, state)
+    return state, {}
+
+
+def _change(folder, change):
+    """Apply a change under the lock and return what it returned.
+
+    change gets the state and owner dicts and edits them in place; a false return means
+    the change made no difference, so nothing is stamped or rewritten. A manager run with
+    no record still gets one here.
+    """
+    with locked(folder):
+        state, owners = _read_or_init(folder)
+        result = change(state, owners)
+        if result:
+            state["updatedAt"] = _stamp()
+            _write_state(folder, state)
+            _write_owners(folder, owners)
+        return result
+
+
+def _status(state, step):
+    section, name = step.split(".", 1)
+    return state[section][name]
+
+
+def _set(state, step, status):
+    section, name = step.split(".", 1)
+    state[section][name] = status
+
+
+def init(folder):
+    """Make the record with every step pending and the phase planning, if it is missing."""
+    with locked(folder):
+        _read_or_init(folder)
+
+
+def update(folder, steps=None, phase=None, by="manager"):
+    """Apply manager writes and say whether the record was written.
+
+    by is "manager" or ("haring", run id); a manager write always applies and makes the
+    owner manager. Unknown step names, statuses and phases are errors.
+    """
+    changes = _valid_steps(steps or {})
+    if phase is not None:
+        _valid_phase(phase)
+    if by == "manager":
+        owner = ("manager", None)
+    elif (isinstance(by, tuple) and len(by) == 2 and by[0] == "haring" and by[1]):
+        owner = ("haring", by[1])
+    else:
+        raise WorkflowError(f"bad writer: {by!r}")
+    if not changes and phase is None:
+        raise WorkflowError("nothing to write: name a step or a phase")
+
+    def change(state, owners):
+        for name, status in changes.items():
+            _set(state, name, status)
+            owners[name] = owner
+        if phase is not None:
+            state["phase"] = phase
+        return True
+
+    return _change(folder, change)
+
+
+def claim(folder, step, run_id, resumed_from=None):
+    """Take an observed step for a run, when Haring's rule lets this run take it.
+
+    It takes the step when the step is pending, or in_progress with the manager as its
+    owner (the manager reopened it), or owned by the run this one continues. It never
+    takes a step the manager marked completed or skipped.
+    """
+    def change(state, owners):
+        status = _status(state, step)
+        owner = owners.get(step)
+        if status in ("completed", "skipped"):
+            return False
+        if not (status == "pending"
+                or (status == "in_progress" and owner == ("manager", None))
+                or (resumed_from and owner == ("haring", resumed_from))):
+            return False
+        _set(state, step, "in_progress")
+        owners[step] = ("haring", run_id)
+        return True
+
+    return _change(folder, change)
+
+
+def complete(folder, step, run_id):
+    """Complete an observed step for its own run, and never for any other writer.
+
+    It completes the step when this run owns it, or when it is pending with no owner (a
+    run adopted after it already reported). A manager write to completed or skipped, or
+    a newer run's take, is left as it stands.
+    """
+    def change(state, owners):
+        status = _status(state, step)
+        owner = owners.get(step)
+        if status in ("completed", "skipped"):
+            return False
+        if not (owner == ("haring", run_id) or (status == "pending" and owner is None)):
+            return False
+        _set(state, step, "completed")
+        owners[step] = ("haring", run_id)
+        return True
+
+    return _change(folder, change)
+
+
+def observed_step(run):
+    """The step a run observes, by the kind in its meta, or None.
+
+    read as data: a missing meta, or one with no kind, observes nothing.
+    """
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            for line in f:
+                key, sep, value = line.rstrip("\n").partition("=")
+                if sep and key == "kind":
+                    return OBSERVED.get(value.strip())
+    except OSError:
+        return None
+    return None
+
+
+def resumed_from(run):
+    """The run id this run continues, read from its meta, or None."""
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            for line in f:
+                key, sep, value = line.rstrip("\n").partition("=")
+                if sep and key == "resumed_from":
+                    value = value.strip()
+                    if len(value) > 1 and value[0] == value[-1] == "'":
+                        value = value[1:-1]
+                    return os.path.basename(value) if value else None
+    except OSError:
+        return None
+    return None
+
+
+def _landed(run):
+    report = os.path.join(run, "report.json")
+    return os.path.exists(report) and os.path.getsize(report) > 0
+
+
+def _fault(run, exc):
+    print(f"haring: workflow state not updated for {run}: {exc}", file=sys.stderr)
+
+
+def launched(run):
+    """Take the observed step for a chief or qa run that is starting or being adopted.
+
+    The step is taken only when the run has not reported yet: a run that reported before
+    it was adopted gets its completion from that report instead.
+    """
+    try:
+        step = observed_step(run)
+        if not step or _landed(run):
+            return False
+        return claim(parent_of(run), step, run_id(run), resumed_from(run))
+    except Exception as exc:
+        _fault(run, exc)
+        return False
+
+
+def reported(run, report):
+    """Complete the observed step of a chief or qa run whose report is in place.
+
+    Only a matching report counts: one with structured_output and is_error false. A
+    schema failure or a no-answer report leaves the step as it was.
+    """
+    try:
+        step = observed_step(run)
+        if not step or report.get("is_error") or "structured_output" not in report:
+            return False
+        return complete(parent_of(run), step, run_id(run))
+    except Exception as exc:
+        _fault(run, exc)
+        return False
+
+
+def show(folder):
+    """The job's state as lines: the manager-run id and phase, then every step that is
+    not pending, in_progress ones first and the rest in the spec's order."""
+    with locked(folder):
+        state, _ = _read_or_init(folder)
+    lines = [f"Job: {os.path.basename(os.path.abspath(folder))} — phase {state['phase']}"]
+    shown = []
+    for section, steps in SECTIONS.items():
+        for step in steps:
+            name = f"{section}.{step}"
+            if state[section][step] != "pending":
+                shown.append((name, state[section][step]))
+    shown.sort(key=lambda item: item[1] != "in_progress")
+    lines.extend(f"  {name} {status}" for name, status in shown)
+    return lines
+
+
+def parse_set(args):
+    """The steps and phase of a set invocation, or a WorkflowError."""
+    steps, phase = {}, None
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("--step", "--phase"):
+            if i + 1 >= len(args):
+                raise WorkflowError(f"{arg} needs a value")
+            value = args[i + 1]
+            i += 2
+        elif arg.startswith("--"):
+            raise WorkflowError(f"unknown option: {arg}")
+        else:
+            value = arg
+            i += 1
+        if arg == "--phase":
+            phase = _valid_phase(value)
+            continue
+        name, sep, status = value.partition("=")
+        if not sep or not name:
+            raise WorkflowError(f"a step is <section.step>=<status>, not {value!r}")
+        steps[name] = status
+    if not steps and phase is None:
+        raise WorkflowError("nothing to write: name a step or a phase")
+    return steps, phase
+
+
+def set_current(project, args):
+    """Write the session's current job from a --step/--phase invocation.
+
+    With no session in the environment the write is refused: parent_for would make a
+    throwaway manager run, and the state would land where the manager never looks.
+    """
+    steps, phase = parse_set(args)
+    harness, session = haring_runs.harness_session()
+    if not session:
+        raise WorkflowError("no manager session in the environment, so the write would "
+                            "land in a throwaway job. Run it from the manager's session.")
+    folder = haring_runs.parent_for(project)
+    return update(folder, steps, phase), folder
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ""
+    try:
+        if command == "init" and len(argv) == 3:
+            init(argv[2])
+            return 0
+        if command == "show" and len(argv) == 3:
+            print("\n".join(show(argv[2])))
+            return 0
+        if command == "set" and len(argv) >= 3:
+            _, folder = set_current(argv[2], argv[3:])
+            print("\n".join(show(folder)))
+            return 0
+        if command == "launch" and len(argv) == 3:
+            launched(argv[2])
+            return 0
+    except (WorkflowError, OSError) as exc:
+        print(f"haring: {exc}", file=sys.stderr)
+        return 2
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

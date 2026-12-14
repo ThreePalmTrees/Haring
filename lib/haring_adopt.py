@@ -10,6 +10,7 @@ import os, shutil, time
 from datetime import datetime
 
 import haring_runs
+import haring_workflow
 
 KINDS = ("worker", "qa", "challenger", "chief")
 # The workers whose subagent adoption creates a run folder with an agent_id. A run of any
@@ -76,6 +77,10 @@ def make_run(run, fields, prompt, transcript=None):
     fields are the meta's (key, value) pairs in the order they are written, prompt is the
     text for prompt.md, and transcript, when named, is linked as events.jsonl so the run
     reads the subagent's own stream. Raises OSError; the caller removes what was made.
+
+    A chief or qa run takes its observed workflow step once its meta is in place, unless
+    it has already reported. launched catches its own faults, so a workflow problem never
+    fails the adoption.
     """
     os.makedirs(run)
     with open(os.path.join(run, "meta"), "w") as f:
@@ -85,6 +90,8 @@ def make_run(run, fields, prompt, transcript=None):
         f.write(prompt)
     if transcript:
         os.symlink(transcript, os.path.join(run, "events.jsonl"))
+    if dict(fields).get("kind") in haring_workflow.OBSERVED:
+        haring_workflow.launched(run)
 
 
 def copy_transcript(run, meta):

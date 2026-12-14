@@ -202,6 +202,16 @@ def _make_manager(project, label, harness, session, when):
         f.write(f"harness={harness}\n")
         f.write(f"session={session}\n")
         f.write(f"created={float(when):.3f}\n")
+    # The job's workflow record is made with its folder, so a manager that lost its
+    # context can read where the job stands. The import waits until here because
+    # lib/haring_workflow.py imports this module for the --step command. A workflow
+    # fault is a note on standard error: the record can be made on its first read or
+    # write, and it never stops a run.
+    try:
+        import haring_workflow
+        haring_workflow.init(folder)
+    except Exception as exc:
+        print(f"haring: no workflow state for {folder}: {exc}", file=sys.stderr)
     return folder
 
 

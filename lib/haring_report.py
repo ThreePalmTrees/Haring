@@ -25,6 +25,7 @@ The no-schema mode writes the same no-answer report rather than exiting 2.
 """
 import json, os, sys
 import haring_events
+import haring_workflow
 
 TYPES = {
     "string": str, "boolean": bool, "object": dict, "array": list,
@@ -135,12 +136,18 @@ def build_report(run, s, meta, found, trouble):
 
 
 def write_report(run, report):
-    """Replace the run's report.json with this body in one move."""
+    """Replace the run's report.json with this body in one move.
+
+    A chief or qa report that matched completes its observed workflow step once it is in
+    place; reported catches its own faults, so a workflow problem never affects the
+    report.
+    """
     tmp = os.path.join(run, "report.json.tmp")
     with open(tmp, "w") as f:
         json.dump(report, f, indent=2)
         f.write("\n")
     os.replace(tmp, os.path.join(run, "report.json"))
+    haring_workflow.reported(run, report)
 
 
 def main():
