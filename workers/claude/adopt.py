@@ -115,6 +115,7 @@ def adopt(project, known):
                 ("workdir", f"'{facts['cwd']}'"),
                 ("model", facts["model"]),
                 ("worker", "claude"),
+                ("parent_run_id", haring_adopt.parent_id(run)),
                 ("agent_id", agent_id),
                 ("agent_type", state.get("agentType") or ""),
                 ("transcript", transcript),

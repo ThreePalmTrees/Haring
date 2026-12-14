@@ -1,0 +1,320 @@
+"""Where runs live, and which manager run a new agent run belongs under.
+
+A project's runs live under <project>/.haring/runs/. That folder holds one folder per
+manager run, and each manager run holds its agent runs under agents/:
+
+    .haring/runs/<manager-run id>/manager
+    .haring/runs/<manager-run id>/agents/<agent run>/meta
+
+The manager file is key=value and holds id, label, harness, session and created. A
+manager run never has a meta file, so every reader that takes a folder with meta for an
+agent run can never take a manager folder for one.
+
+A session selects its manager run in .haring/jobs/<harness>-<session id>, one line per
+change: "<epoch seconds> <manager-run id or ->". A new agent run goes under the manager
+run in effect when it started, so an adopted subagent keeps the selection it started
+under even when the manager has selected another since.
+
+The shell commands call this file for a path, and the Python callers import it.
+
+    python3 lib/haring_runs.py resolve <run name or path> [cwd]
+    python3 lib/haring_runs.py parent <project> [when]
+    python3 lib/haring_runs.py select <project> <label|manager-run id|none> [when]
+
+resolve prints the run folder, parent the manager-run folder in effect, and select the
+manager-run folder the new selection names. Each exits 2 on a refusal, with the reason on
+standard error.
+"""
+import glob, os, re, subprocess, sys, time
+
+import haring_driver
+
+HARNESS_VARS = (
+    ("opencode", "OPENCODE_SESSION_ID"),
+    ("claude", "CLAUDE_CODE_SESSION_ID"),
+    ("codex", "CODEX_SESSION_ID"),
+    ("copilot-cli", "COPILOT_AGENT_SESSION_ID"),
+)
+OTHER_SESSIONS = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                  "COPILOT_AGENT_SESSION_ID")
+LABEL = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
+USAGE = ("usage: haring_runs.py resolve <run name or path> [cwd] | "
+         "parent <project> [when] | select <project> <label|manager-run id|none> [when]")
+
+
+class RunError(Exception):
+    """A refusal the command-line entry prints and exits 2 on."""
+
+
+def project_of(path):
+    """The project a working directory belongs to: its git top level, else itself."""
+    top = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True).stdout.strip()
+    return top or os.path.abspath(path)
+
+
+def runs_root(project):
+    """The folder every manager run of a project lives under."""
+    return os.path.join(os.path.abspath(project), ".haring", "runs")
+
+
+def project_of_run(run):
+    """The project an agent run belongs to, by the .haring component of its path."""
+    path = os.path.abspath(run)
+    parts = path.split(os.sep)
+    for i in range(len(parts) - 1, -1, -1):
+        if parts[i] == ".haring":
+            return os.sep.join(parts[:i]) or os.sep
+    return None
+
+
+def agent_runs(project):
+    """Every agent run folder under the project's manager runs, sorted.
+
+    A folder counts only when it holds a meta file, so a manager run folder (which holds
+    a manager file and never a meta) is never one of them.
+    """
+    found = glob.glob(os.path.join(runs_root(project), "*", "agents", "*"))
+    return sorted(run for run in found
+                  if os.path.isdir(run) and os.path.isfile(os.path.join(run, "meta")))
+
+
+def resolve_run(arg, cwd=None):
+    """An agent run folder from a path or a bare name under the project's runs.
+
+    A path holds its answer when it is a folder with meta. A bare name is searched across
+    runs/*/agents/<name>; none and more than one are refusals, the second naming every
+    folder it found.
+    """
+    cwd = os.path.abspath(cwd or os.getcwd())
+    name = arg.rstrip("/") or arg
+    if os.path.isdir(name) and os.path.isfile(os.path.join(name, "meta")):
+        return os.path.abspath(name)
+    if "/" in name:
+        raise RunError(f"not a haring run folder: {name}")
+    project = project_of(cwd)
+    found = sorted(run for run in glob.glob(
+        os.path.join(runs_root(project), "*", "agents", name))
+        if os.path.isdir(run) and os.path.isfile(os.path.join(run, "meta")))
+    if not found:
+        raise RunError(f"no run named {name} under {runs_root(project)}")
+    if len(found) > 1:
+        raise RunError("ambiguous run name: %s is in more than one manager run:\n  %s"
+                       % (name, "\n  ".join(found)))
+    return found[0]
+
+
+def harness_session():
+    """The running manager's harness and full session id, or (harness, None).
+
+    OpenCode names a shell with OPENCODE_SESSION_ID and none of the other three manager
+    variables; otherwise the manager is haring_driver.manager()'s choice. The id is that
+    harness's own variable.
+    """
+    if os.environ.get("OPENCODE_SESSION_ID") and not any(
+            os.environ.get(name) for name in OTHER_SESSIONS):
+        return "opencode", os.environ["OPENCODE_SESSION_ID"]
+    harness = haring_driver.manager()
+    name = dict(HARNESS_VARS).get(harness)
+    return harness, (os.environ.get(name) if name else None)
+
+
+def selection_file(project, harness, session):
+    """The file holding a session's selection, its name safe on every filesystem."""
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", f"{harness}-{session}")
+    return os.path.join(project, ".haring", "jobs", safe)
+
+
+def selections(project, harness, session):
+    """One (epoch seconds, manager-run id or -) per line, oldest first."""
+    lines = []
+    try:
+        with open(selection_file(project, harness, session)) as f:
+            for line in f:
+                fields = line.split()
+                if len(fields) != 2:
+                    continue
+                try:
+                    when = float(fields[0])
+                except ValueError:
+                    continue
+                lines.append((when, fields[1]))
+    except OSError:
+        pass
+    return lines
+
+
+def _write_selection(project, harness, session, run_id, when):
+    path = selection_file(project, harness, session)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a") as f:
+        f.write(f"{float(when):.3f} {run_id}\n")
+
+
+def _set_selection(project, harness, session, run_id, when):
+    """Append a selection line when the selection changed, and nothing when it did not."""
+    history = selections(project, harness, session)
+    if history and history[-1][1] == run_id:
+        return
+    _write_selection(project, harness, session, run_id, when)
+
+
+def _manager_fields(folder):
+    """A manager-run folder's manager file as a dict, or {} when it has none."""
+    fields = {}
+    try:
+        with open(os.path.join(folder, "manager")) as f:
+            for line in f:
+                if "=" in line:
+                    key, value = line.rstrip("\n").split("=", 1)
+                    fields[key] = value
+    except OSError:
+        return {}
+    return fields
+
+
+def _stamp(when):
+    return time.strftime("%Y-%m-%d-%H%M%S", time.localtime(when))
+
+
+def _make_manager(project, label, harness, session, when):
+    """Create a manager-run folder with the first free name, and return it.
+
+    The mkdir is exclusive, so two sessions that make the same name at the same second
+    get <name>, <name>-2 and so on rather than sharing a folder.
+    """
+    runs = runs_root(project)
+    os.makedirs(runs, exist_ok=True)
+    base = f"{_stamp(when)}-{label}"
+    n = 1
+    while True:
+        name = base if n == 1 else f"{base}-{n}"
+        folder = os.path.join(runs, name)
+        try:
+            os.mkdir(folder)
+            break
+        except FileExistsError:
+            n += 1
+    os.mkdir(os.path.join(folder, "agents"))
+    with open(os.path.join(folder, "manager"), "w") as f:
+        f.write(f"id={name}\n")
+        f.write(f"label={label}\n")
+        f.write(f"harness={harness}\n")
+        f.write(f"session={session}\n")
+        f.write(f"created={float(when):.3f}\n")
+    return folder
+
+
+def _manager_folders(project):
+    return sorted(glob.glob(os.path.join(runs_root(project), "*")))
+
+
+def select(project, arg, now=None):
+    """Select this session's manager run and return its folder.
+
+    none selects nothing and returns the session fallback. An existing manager-run id is
+    selected as it stands. A label this session already has selected stays where it is,
+    and one it selected earlier comes back as the latest manager run with that label.
+    Any other valid label creates a new manager run.
+    """
+    project = project_of(project)
+    when = time.time() if now is None else float(now)
+    harness, session = harness_session()
+
+    if arg == "none":
+        if session:
+            _set_selection(project, harness, session, "-", when)
+        return parent_for(project, when=when)
+
+    existing = os.path.join(runs_root(project), arg) if "/" not in arg else ""
+    if existing and os.path.isdir(existing) and _manager_fields(existing):
+        if session:
+            _set_selection(project, harness, session, arg, when)
+        return existing
+
+    if session:
+        history = selections(project, harness, session)
+        if history and history[-1][1] == arg:
+            current = os.path.join(runs_root(project), arg)
+            if os.path.isdir(current) and _manager_fields(current):
+                return current
+        # The latest manager run this session selected under this label comes back.
+        for _, run_id in reversed(history):
+            if run_id == "-":
+                continue
+            folder = os.path.join(runs_root(project), run_id)
+            if _manager_fields(folder).get("label") == arg:
+                _set_selection(project, harness, session, run_id, when)
+                return folder
+
+    if not LABEL.match(arg):
+        raise RunError("bad label: %r — a label is 1 to 40 characters from "
+                       "A-Z a-z 0-9 . _ -" % arg)
+    folder = _make_manager(project, arg, harness, session or "", when)
+    if session:
+        _set_selection(project, harness, session, os.path.basename(folder), when)
+    return folder
+
+
+def parent_for(project, when=None):
+    """The manager-run folder in effect at when for this session.
+
+    The last selection at or before when wins, unless it is none or names a folder that
+    is gone: then the session fallback, made at when on first need and found again by its
+    manager file's session. A session with no session variable gets a new manager run of
+    its own on every call.
+    """
+    project = project_of(project)
+    when = time.time() if when is None else float(when)
+    harness, session = harness_session()
+
+    if not session:
+        return _make_manager(project, f"nosession-{os.getpid()}", harness, "",
+                             when)
+
+    chosen = None
+    for selected_at, run_id in selections(project, harness, session):
+        if selected_at <= when:
+            chosen = run_id
+    if chosen and chosen != "-":
+        folder = os.path.join(runs_root(project), chosen)
+        if _manager_fields(folder):
+            return folder
+
+    fallback_label = f"session-{session[:8]}"
+    for folder in _manager_folders(project):
+        fields = _manager_fields(folder)
+        if (fields.get("harness") == harness
+                and fields.get("session") == session
+                and fields.get("label") == fallback_label):
+            return folder
+
+    return _make_manager(project, fallback_label, harness, session, when)
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ""
+    if command == "resolve" and len(argv) in (3, 4):
+        try:
+            print(resolve_run(argv[2], argv[3] if len(argv) == 4 else None))
+        except RunError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        return 0
+    if command == "parent" and len(argv) in (3, 4):
+        print(parent_for(argv[2], argv[3] if len(argv) == 4 else None))
+        return 0
+    if command == "select" and len(argv) in (4, 5):
+        try:
+            print(select(argv[2], argv[3],
+                         argv[4] if len(argv) == 5 else None))
+        except RunError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        return 0
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

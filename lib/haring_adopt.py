@@ -9,6 +9,8 @@ events.jsonl whole before its report is written.
 import os, shutil, time
 from datetime import datetime
 
+import haring_runs
+
 KINDS = ("worker", "qa", "challenger", "chief")
 # The workers whose subagent adoption creates a run folder with an agent_id. A run of any
 # other worker is a normal worker run and does not go through the report handover.
@@ -57,9 +59,15 @@ def landed(run):
 
 
 def run_path(project, started, kind, agent_id):
-    """The run folder a subagent gets: its start, kind and id make the folder's name."""
+    """The run folder a subagent gets: under the manager run in effect at its start."""
     stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
-    return os.path.join(project, ".haring", "runs", f"{stamp}-{kind}-{agent_id}")
+    parent = haring_runs.parent_for(project, when=started)
+    return os.path.join(parent, "agents", f"{stamp}-{kind}-{agent_id}")
+
+
+def parent_id(run):
+    """The manager-run id an agent run folder sits under."""
+    return os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(run))))
 
 
 def make_run(run, fields, prompt, transcript=None):

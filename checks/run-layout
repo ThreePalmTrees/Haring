@@ -1,0 +1,232 @@
+#!/bin/sh
+# checks/run-layout — prove manager runs hold their agent runs, and a session's job holds.
+#
+#     checks/run-layout [--module-only]
+#
+# Builds only temporary projects under a scratch folder. The module cases check
+# lib/haring_runs.py directly: select and parent_for around a selection change, the
+# session fallback found by full session id when two sessions share the first eight
+# characters, an ambiguous bare run name refused, project_of_run, and a manager folder
+# never listed by agent_runs. The command cases run this checkout's bin/haring-agent
+# --job: a new label and the same label again, none, a label reselected after none, an
+# existing manager-run id, and a bad label refused. --module-only runs just the module
+# cases, for a caller inside a worker that may not start haring-agent.
+#
+# It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
+# it ran passes, 1 otherwise, and 2 when called wrongly.
+set -u
+
+usage() {
+  echo "usage: checks/run-layout [--module-only]" >&2
+  exit 2
+}
+
+module_only=""
+case $# in
+  0) ;;
+  1) [ "$1" = "--module-only" ] || usage; module_only=1 ;;
+  *) usage ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+module=$root/lib/haring_runs.py
+agent=$root/bin/haring-agent
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-run-layout.XXXXXX") || exit 2
+scratch=$(CDPATH= cd "$scratch" && pwd) || exit 2
+cleanup() {
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# The check's own environment is the manager's: haring-agent refuses inside a worker,
+# so the command cases are only meaningful with the marker unset.
+unset HARING_NESTED OPENCODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID
+
+failed=0
+ok() {
+  echo "ok $1"
+}
+no() {
+  echo "FAIL $1: $2"
+  failed=1
+}
+
+module_run() {  # module_run <session id> <command> <args...>
+  session=$1
+  shift
+  CLAUDE_CODE_SESSION_ID="$session" python3 "$module" "$@"
+}
+
+agent_run() {  # agent_run <session id> <args...>
+  session=$1
+  shift
+  CLAUDE_CODE_SESSION_ID="$session" "$agent" "$@"
+}
+
+# ---------------------------------------------------------------- module cases
+parent_project=$scratch/parent-project
+mkdir -p "$parent_project"
+first=$(module_run session-parent select "$parent_project" first 1000000000)
+second=$(module_run session-parent select "$parent_project" second 1000000200)
+before=$(module_run session-parent parent "$parent_project" 1000000100)
+after=$(module_run session-parent parent "$parent_project" 1000000300)
+if [ -n "$first" ] && [ -n "$second" ] && [ "$before" = "$first" ] \
+        && [ "$after" = "$second" ] && [ "$first" != "$second" ]; then
+  ok "parent-for-before-and-after-a-selection-change"
+else
+  no "parent-for-before-and-after-a-selection-change" \
+     "first=$first second=$second before=$before after=$after"
+fi
+
+fallback_project=$scratch/fallback-project
+mkdir -p "$fallback_project"
+shared_one=abcdefgh-1111
+shared_two=abcdefgh-2222
+fallback_one=$(module_run "$shared_one" parent "$fallback_project" 1000000100)
+fallback_two=$(module_run "$shared_two" parent "$fallback_project" 1000000100)
+fallback_again=$(module_run "$shared_one" parent "$fallback_project" 1000000200)
+if [ -f "$fallback_one/manager" ] && [ -f "$fallback_two/manager" ] \
+        && [ "$fallback_one" != "$fallback_two" ] \
+        && [ "$fallback_again" = "$fallback_one" ] \
+        && grep -qx "session=$shared_one" "$fallback_one/manager" \
+        && grep -qx "session=$shared_two" "$fallback_two/manager"; then
+  ok "fallback-found-by-full-session-id"
+else
+  no "fallback-found-by-full-session-id" \
+     "one=$fallback_one two=$fallback_two again=$fallback_again"
+fi
+
+ambiguous_project=$scratch/ambiguous-project
+ambiguous_run=2020-01-01-000000-worker-1
+mkdir -p "$ambiguous_project/.haring/runs/manager-one/agents/$ambiguous_run" \
+         "$ambiguous_project/.haring/runs/manager-two/agents/$ambiguous_run"
+: > "$ambiguous_project/.haring/runs/manager-one/agents/$ambiguous_run/meta"
+: > "$ambiguous_project/.haring/runs/manager-two/agents/$ambiguous_run/meta"
+ambiguous_out=$(module_run session-ambiguous resolve "$ambiguous_run" \
+                "$ambiguous_project" 2>&1)
+ambiguous_rc=$?
+if [ "$ambiguous_rc" -eq 2 ] \
+        && printf '%s\n' "$ambiguous_out" | grep -q "ambiguous" \
+        && printf '%s\n' "$ambiguous_out" | grep -q "manager-one" \
+        && printf '%s\n' "$ambiguous_out" | grep -q "manager-two"; then
+  ok "ambiguous-bare-name-refused"
+else
+  no "ambiguous-bare-name-refused" "exit $ambiguous_rc: $ambiguous_out"
+fi
+
+project_run=$scratch/project-run/.haring/runs/manager/agents/2020-01-01-000000-worker-1
+mkdir -p "$project_run"
+: > "$project_run/meta"
+project_found=$(python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import haring_runs
+print(haring_runs.project_of_run(sys.argv[2]))
+' "$root/lib" "$project_run")
+if [ "$project_found" = "$scratch/project-run" ]; then
+  ok "project-of-run"
+else
+  no "project-of-run" "got '$project_found', wanted '$scratch/project-run'"
+fi
+
+listing_project=$scratch/listing-project
+mkdir -p "$listing_project"
+manager=$(module_run session-listing select "$listing_project" listed 1000000000)
+mkdir -p "$manager/agents/2020-01-01-000000-worker-1"
+: > "$manager/agents/2020-01-01-000000-worker-1/meta"
+listing=$(python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import haring_runs
+for run in haring_runs.agent_runs(sys.argv[2]):
+    print(run)
+' "$root/lib" "$listing_project")
+agents_count=$(printf '%s\n' "$listing" | grep -c . || true)
+if [ "$agents_count" = "1" ] \
+        && printf '%s\n' "$listing" | grep -qx \
+           "$manager/agents/2020-01-01-000000-worker-1" \
+        && ! printf '%s\n' "$listing" | grep -qx "$manager"; then
+  ok "manager-folder-not-an-agent-run"
+else
+  no "manager-folder-not-an-agent-run" "listed '$listing'"
+fi
+
+# --------------------------------------------------------------- command cases
+[ -n "$module_only" ] || {
+  agent_project=$scratch/agent-project
+  mkdir -p "$agent_project"
+  git -C "$agent_project" init -q
+  agent_session=check-run-layout-agent
+
+  alpha=$(agent_run "$agent_session" --job alpha "$agent_project" 2>&1)
+  alpha_rc=$?
+  if [ "$alpha_rc" -eq 0 ] && [ -f "$alpha/manager" ] \
+          && [ ! -e "$alpha/meta" ] \
+          && grep -qx 'label=alpha' "$alpha/manager"; then
+    ok "job-new-label"
+  else
+    no "job-new-label" "exit $alpha_rc: $alpha"
+  fi
+
+  alpha_again=$(agent_run "$agent_session" --job alpha "$agent_project" 2>&1)
+  alpha_again_rc=$?
+  if [ "$alpha_again_rc" -eq 0 ] && [ "$alpha_again" = "$alpha" ]; then
+    ok "job-same-label-same-folder"
+  else
+    no "job-same-label-same-folder" "exit $alpha_again_rc: $alpha_again"
+  fi
+
+  no_job=$(agent_run "$agent_session" --job none "$agent_project" 2>&1)
+  no_job_rc=$?
+  if [ "$no_job_rc" -eq 0 ] && [ -f "$no_job/manager" ] \
+          && [ "$no_job" != "$alpha" ] \
+          && grep -qx "session=$agent_session" "$no_job/manager" \
+          && case $(basename "$no_job") in *-session-check-ru*) true ;; *) false ;; esac; then
+    ok "job-none-session-fallback"
+  else
+    no "job-none-session-fallback" "exit $no_job_rc: $no_job"
+  fi
+
+  reselected=$(agent_run "$agent_session" --job alpha "$agent_project" 2>&1)
+  reselected_rc=$?
+  if [ "$reselected_rc" -eq 0 ] && [ "$reselected" = "$alpha" ]; then
+    ok "job-label-reselected-after-none"
+  else
+    no "job-label-reselected-after-none" "exit $reselected_rc: $reselected"
+  fi
+
+  manual=$agent_project/.haring/runs/manual-manager
+  mkdir -p "$manual/agents"
+  {
+    echo "id=manual-manager"
+    echo "label=manual"
+    echo "harness=claude"
+    echo "session="
+    echo "created=1000000000.000"
+  } > "$manual/manager"
+  by_id=$(agent_run "$agent_session" --job manual-manager "$agent_project" 2>&1)
+  by_id_rc=$?
+  if [ "$by_id_rc" -eq 0 ] && [ "$by_id" = "$manual" ]; then
+    ok "job-existing-manager-run-id"
+  else
+    no "job-existing-manager-run-id" "exit $by_id_rc: $by_id"
+  fi
+
+  before_bad=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  bad_out=$(agent_run "$agent_session" --job 'bad label!' "$agent_project" 2>&1)
+  bad_rc=$?
+  after_bad=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  if [ "$bad_rc" -ne 0 ] && printf '%s\n' "$bad_out" | grep -q "bad label" \
+          && [ "$before_bad" = "$after_bad" ]; then
+    ok "job-bad-label-refused"
+  else
+    no "job-bad-label-refused" "exit $bad_rc: $bad_out"
+  fi
+}
+
+if [ "$failed" -ne 0 ]; then
+  exit 1
+fi
+exit 0

@@ -140,6 +140,7 @@ def adopt(project, known):
                 ("workdir", f"'{cwd}'"),
                 ("model", model_name),
                 ("worker", "codex"),
+                ("parent_run_id", haring_adopt.parent_id(run)),
                 ("agent_id", agent_id),
                 ("agent_type", role if isinstance(role, str) else ""),
                 ("transcript", transcript),

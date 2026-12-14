@@ -17,9 +17,9 @@ bin/haring-pulse loads this module for a Copilot manager alone and calls session
 before_scan() every one-second look, adopt() after every scan, and finish() for an ended
 run whose events.jsonl must be made whole before its report is written.
 """
-import glob, json, os, shutil
+import json, os, shutil
 
-import haring_adopt, haring_homes
+import haring_adopt, haring_homes, haring_runs
 
 SESSION = os.environ.get("COPILOT_AGENT_SESSION_ID") or ""
 STATE = os.environ.get("HARING_COPILOT_STATE") or os.path.join(
@@ -150,8 +150,8 @@ def before_scan(project, settled):
     if not SESSION:
         return
     log.look()
-    for meta_path in sorted(glob.glob(os.path.join(project, ".haring", "runs", "*", "meta"))):
-        run = os.path.dirname(meta_path)
+    for run in haring_runs.agent_runs(project):
+        meta_path = os.path.join(run, "meta")
         if run in settled or (haring_adopt.landed(run)
                               and not os.path.exists(os.path.join(run, "continued"))):
             continue
@@ -191,8 +191,9 @@ def adopt(project, known):
         if began is None:
             continue
         run = haring_adopt.run_path(project, began, kind, agent_id)
-        if os.path.exists(run) or glob.glob(os.path.join(
-                project, ".haring", "runs", f"*-{agent_id}")):
+        if os.path.exists(run) or any(
+                os.path.basename(existing).endswith(f"-{agent_id}")
+                for existing in haring_runs.agent_runs(project)):
             known.add(agent_id)
             continue
         prompt_data = (prompt_event.get("data")
@@ -206,6 +207,7 @@ def adopt(project, known):
                 ("workdir", f"'{project}'"),
                 ("model", data.get("model") or ""),
                 ("worker", "copilot-cli"),
+                ("parent_run_id", haring_adopt.parent_id(run)),
                 ("agent_id", agent_id),
                 ("agent_type", agent_type),
                 ("transcript", LOG),
