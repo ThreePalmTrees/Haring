@@ -125,7 +125,7 @@ flowchart TD
 
         W1 --> M5 --> D3
         D3 -->|Yes| D4
-        D4 -->|No| W1
+        D4 -.->|No| W1
         D4 -->|Yes| F1
     end
 
@@ -144,7 +144,7 @@ flowchart TD
         D6 -->|Yes| F2
         D6 -->|No| W2
         W2 --> M7 --> D7
-        D7 -->|Yes| D6
+        D7 -.->|Yes| D6
     end
 
     U --> M1
@@ -165,6 +165,10 @@ flowchart TD
     class W1,W2 worker
     class C consultant
     class D1,D2,D3,D4,D5,D6,D7 decision
+
+    %% Yes is green and No is red; a dashed line goes back up to an earlier step.
+    linkStyle 3,7,12,14,17,18,22 stroke:#16a34a,color:#16a34a
+    linkStyle 4,8,13,19,25,27,28 stroke:#dc2626,color:#dc2626
 ```
 
 The interrogator and QA steps follow the interrogate and qa-pass settings (both on by default).
