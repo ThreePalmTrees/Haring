@@ -17,8 +17,8 @@ write. Who last set each step lives beside the JSON in
 "<section.step> haring <agent run id>" line, so the JSON keeps the spec's shape and
 nothing in it is a count or a report.
 
-The record is made with the manager run, and a manager run made before this module gets
-one on its first read or write.
+The record is made with the manager run. A manager run made before this module gets one
+on its first write; a read shows it as every step pending and creates nothing.
 
 Haring observes two steps. A chief launch takes planning.chief and a qa launch takes
 validation.qa, under the rule in claim; their report completes the step, under the rule
@@ -394,9 +394,12 @@ def reported(run, report):
 
 def show(folder):
     """The job's state as lines: the manager-run id and phase, then every step that is
-    not pending, in_progress ones first and the rest in the spec's order."""
-    with locked(folder):
-        state, _ = _read_or_init(folder)
+    not pending, in_progress ones first and the rest in the spec's order.
+
+    It only reads: a caller that shows the state, haring-meta above all, makes no file
+    and takes no lock. A manager run with no record reads as every step pending.
+    """
+    state = _read_state(folder) or default_state()
     lines = [f"Job: {os.path.basename(os.path.abspath(folder))} — phase {state['phase']}"]
     shown = []
     for section, steps in SECTIONS.items():

@@ -268,22 +268,12 @@ def select(project, arg, now=None):
     return folder
 
 
-def parent_for(project, when=None):
-    """The manager-run folder in effect at when for this session.
+def _selected_manager(project, harness, session, when):
+    """The manager run a session's selections name at when, or None.
 
     The last selection at or before when wins, unless it is none or names a folder that
-    is gone: then the session fallback, made at when on first need and found again by its
-    manager file's session. A session with no session variable gets a new manager run of
-    its own on every call.
+    is gone: then the session fallback found by its manager file's session.
     """
-    project = project_of(project)
-    when = time.time() if when is None else float(when)
-    harness, session = harness_session()
-
-    if not session:
-        return _make_manager(project, f"nosession-{os.getpid()}", harness, "",
-                             when)
-
     chosen = None
     for selected_at, run_id in selections(project, harness, session):
         if selected_at <= when:
@@ -300,8 +290,45 @@ def parent_for(project, when=None):
                 and fields.get("session") == session
                 and fields.get("label") == fallback_label):
             return folder
+    return None
 
-    return _make_manager(project, fallback_label, harness, session, when)
+
+def current_manager(project, when=None):
+    """The manager-run folder in effect now for this session, or None.
+
+    It follows parent_for's selection rules without making anything: no session variable,
+    no selection, a selection of none and a selection naming a folder that is gone all
+    come back as None when the session has no fallback folder yet. A reader uses it so
+    that asking where the job stands never creates a job.
+    """
+    project = project_of(project)
+    when = time.time() if when is None else float(when)
+    harness, session = harness_session()
+    if not session:
+        return None
+    return _selected_manager(project, harness, session, when)
+
+
+def parent_for(project, when=None):
+    """The manager-run folder in effect at when for this session.
+
+    The last selection at or before when wins, unless it is none or names a folder that
+    is gone: then the session fallback, made at when on first need and found again by its
+    manager file's session. A session with no session variable gets a new manager run of
+    its own on every call.
+    """
+    project = project_of(project)
+    when = time.time() if when is None else float(when)
+    harness, session = harness_session()
+
+    if not session:
+        return _make_manager(project, f"nosession-{os.getpid()}", harness, "",
+                             when)
+
+    folder = _selected_manager(project, harness, session, when)
+    if folder:
+        return folder
+    return _make_manager(project, f"session-{session[:8]}", harness, session, when)
 
 
 def main(argv):

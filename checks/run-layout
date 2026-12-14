@@ -14,11 +14,12 @@
 # refused. The workflow record is also checked from the three places that write it: a
 # qa launch under the current selection takes validation.qa, a matching report completes
 # a step and a failed one does not, and no late report replaces a later manager decision
-# or a newer run's take. Further cases cover delayed adoption under the selection at its
-# start, a real fresh and continued haring-agent launch under the current selection, the
-# stats page listing only agent runs with their job, and a question in a project with no
-# git. --module-only runs just the module cases, for a caller inside a worker that may
-# not start haring-agent.
+# or a newer run's take. haring-meta's manager form shows the job's lines after QA,
+# --no-guide shows none, and asking with no job makes no folder. Further cases cover
+# delayed adoption under the selection at its start, a real fresh and continued
+# haring-agent launch under the current selection, the stats page listing only agent runs
+# with their job, and a question in a project with no git. --module-only runs just the
+# module cases, for a caller inside a worker that may not start haring-agent.
 #
 # It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
 # it ran passes, 1 otherwise, and 2 when called wrongly.
@@ -391,6 +392,51 @@ PY
   else
     no "step-refused-without-a-session" \
        "exit $wf_no_session_rc: $wf_no_session / runs $wf_runs_before -> $wf_runs_after"
+  fi
+
+  # The manager's own haring-meta form shows the job's lines right after QA. The agent
+  # form (--no-guide) must not, and asking with no job must not make one.
+  meta_project=$scratch/meta-project
+  mkdir -p "$meta_project"
+  git -C "$meta_project" init -q
+  meta_session=check-run-layout-meta
+  meta_job=$(agent_run "$meta_session" --job meta-job "$meta_project" 2>/dev/null)
+  agent_run "$meta_session" --step planning.research=completed --phase implementation \
+    "$meta_project" >/dev/null 2>&1
+  meta_out=$(CLAUDE_CODE_SESSION_ID="$meta_session" "$root/bin/haring-meta" \
+             "$meta_project" 2>&1)
+  meta_job_line=$(printf '%s\n' "$meta_out" | grep -A 1 '^QA:' | sed -n 2p)
+  if [ "$meta_job_line" = "Job: $(basename "$meta_job") — phase implementation" ] \
+          && printf '%s\n' "$meta_out" | grep -qx '  planning.research completed'; then
+    ok "meta-job-lines-in-manager-form"
+  else
+    no "meta-job-lines-in-manager-form" \
+       "job line '$meta_job_line' / expected 'Job: $(basename "$meta_job") — phase implementation'"
+  fi
+
+  meta_noguide=$(CLAUDE_CODE_SESSION_ID="$meta_session" "$root/bin/haring-meta" \
+                 --no-guide "$meta_project" 2>&1)
+  if ! printf '%s\n' "$meta_noguide" | grep -q '^Job:'; then
+    ok "meta-no-guide-has-no-job-lines"
+  else
+    no "meta-no-guide-has-no-job-lines" \
+       "$(printf '%s\n' "$meta_noguide" | grep '^Job:' | head -3)"
+  fi
+
+  nojob_project=$scratch/meta-nojob-project
+  mkdir -p "$nojob_project"
+  git -C "$nojob_project" init -q
+  nojob_out=$(CLAUDE_CODE_SESSION_ID=check-run-layout-nojob \
+              "$root/bin/haring-meta" "$nojob_project" 2>&1)
+  nojob_rc=$?
+  if [ "$nojob_rc" -eq 0 ] \
+          && printf '%s\n' "$nojob_out" \
+             | grep -qx 'Job: none yet (name one with haring-agent --job <name>)' \
+          && [ ! -e "$nojob_project/.haring/runs" ]; then
+    ok "meta-with-no-job-creates-no-folder"
+  else
+    no "meta-with-no-job-creates-no-folder" \
+       "exit $nojob_rc / runs exists: $([ -e "$nojob_project/.haring/runs" ] && echo yes || echo no) / $(printf '%s\n' "$nojob_out" | grep '^Job:' | head -2)"
   fi
 
   manual=$agent_project/.haring/runs/manual-manager

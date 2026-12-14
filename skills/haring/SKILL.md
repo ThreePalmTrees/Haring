@@ -90,6 +90,8 @@ functions and lines. "Start from what the client asked for, not from the code" s
 to start, and "Read before you build" says how. Write the plan yourself, in the code's
 terms: "The plan is yours to write" says why that stays with you.
 
+haring-meta's Job lines show where the job stands. Read them when you start, after a compaction, and in a new session. Mark your own steps as each decision is made with `haring-agent --step <section.step>=<status>`, several at once and with `--phase <planning|implementation|validation|completed>` when the phase changes. Yours are planning.research, draft, challenge, challengeEvaluation, chiefEvaluation, revisedPlanChallenge, revisedPlanEvaluation, finalization and taskCreation; implementation.execution, completed after you review the last task, and managerReview; and validation.findingsEvaluation, corrections and finalReview. Haring marks planning.chief and validation.qa itself. Mark a step that did not happen skipped. With no job named, the record is a summary of the whole session.
+
 When the challenge setting includes the manager, start one challenger on the draft
 plan. "Challenge a decision" says how to brief it. Evaluate what it found and revise the
 plan if it needs it; that revision is not challenged again.

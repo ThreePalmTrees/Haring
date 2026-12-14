@@ -15,6 +15,13 @@ Two kinds of directory are named and never walked, each with the reason beside i
 name: anything `git check-ignore` calls ignored, and anything on a fixed list of
 dependency and tooling directories. Nothing else is special-cased.
 
+When it is the manager's own form, and only then, the block also prints the current
+job's workflow lines right after the QA line: its id and phase, and each step that is
+not pending. With no session, or with no job named yet, it says so in one line. The
+lines come from lib/haring_workflow.py and are read only: asking for the block never
+makes a job or a workflow file. --no-guide leaves them out, so agent prompts never
+carry them.
+
 Between the listing and the closing line the block carries a <facts> section
 holding `<project>/.haring/FACTS.md` verbatim — no cap, no cut, no reflow. A file
 that is missing, unreadable or holds nothing but whitespace still prints the tags,
@@ -56,6 +63,8 @@ USAGE = ("usage: haring-meta [--no-guide] [project-dir]\n"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(HARING, "lib"))
 import haring_driver
+import haring_runs
+import haring_workflow
 
 # Directories every language ships and nobody writes by hand. Named, never walked.
 STANDARD = {
@@ -243,7 +252,20 @@ def facts(root):
     return body.rstrip("\n").split("\n")
 
 
-def build(root):
+def job_lines(root):
+    # The current job's workflow lines for the manager's own form. current_manager finds
+    # the job without making one, so a bare haring-meta never creates a manager run or a
+    # workflow file. Anything that goes wrong is one line and the block goes on.
+    try:
+        folder = haring_runs.current_manager(root)
+        if folder is None:
+            return ["Job: none yet (name one with haring-agent --job <name>)"]
+        return haring_workflow.show(folder)
+    except Exception as exc:
+        return [f"Job: unreadable ({exc})"]
+
+
+def build(root, with_job=False):
     root = os.path.abspath(root)
     git = is_git(root)
     L = ["<meta>"]
@@ -277,6 +299,8 @@ def build(root):
         "on-request": "a QA pass only when the client asks",
     }[qa_when]
     L.append(f"QA: {qa_when} ({qa_words})")
+    if with_job:
+        L.extend(job_lines(root))
     L.append("")
     L.append(f"Files and directories, {MAXD} levels deep, {PERDIR} entries per directory,\nnames cut at {NAMEMAX} characters. Anything")
     L.append("not listed says why beside its name. Open what you need yourself, or send a worker.")
@@ -323,7 +347,7 @@ def guide(root):
     return "\n".join(L) + "\n", missing
 
 
-sys.stdout.write(build(project))
+sys.stdout.write(build(project, with_guide))
 if with_guide:
     text, missing = guide(project)
     sys.stdout.write(text)
