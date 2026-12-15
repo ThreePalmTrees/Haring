@@ -1455,8 +1455,7 @@ acceptance criterion (the setting takes three values) has an automated check
 wins, one pass unless asked) describe how I behave." Then say plainly what follows from
 it. That line meant something simpler still: the behaviour cannot be tested honestly by
 switching the client's own setting just to try it, so the real test is the client using it
-in a new chat. When something can only be checked that way, say so, and give the client
-the prompt to type and what to look for.
+in a new chat. When something can be said in simpler terms that describe the objective and the issue, prefer that.
 
 ### Tell the client when haring itself is the problem
 
