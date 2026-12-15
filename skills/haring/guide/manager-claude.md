@@ -10,10 +10,11 @@ Agent tool.
 Start the watcher as one Monitor call whose command is exactly
 `cd <project> && haring-pulse`, with stdout and stderr separate. Never start
 `haring-pulse` as Bash with `run_in_background: true`, never pipe it, and never start a
-second Monitor on `tail -f` of a background tool's output or on a file. The pulse's
-lifetime follows the job, and a second watcher outlives it.
+second Monitor on `tail -f` of a background tool's output or on a file. The pulse exits
+when the last run it watched ends, even in the middle of a job; start it again before the
+next launch. A second watcher is a leak.
 
-When the pulse's `ended` lines for the last job have arrived, check the list of background
+When the pulse exits after the last run it watched ends, check the list of background
 tasks and confirm the pulse has exited. Stop only the Haring tasks you started for this
 job. The "x" on a Monitor task stops only the pulse, never the worker; stopping a worker
 is always `haring-kill <run-folder>`.

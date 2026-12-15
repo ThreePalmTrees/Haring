@@ -34,22 +34,24 @@ been handed" says what counts.
 
 Start the pulse before the first worker, with the one command your manager's guide gives.
 The pulse is the one watcher. Do not start a continuous pulse as an ordinary background
-shell, do not pipe it, and do not follow another task's output with a second watcher. Its
-lifetime follows the job: when the pulse prints its `ended` lines for the last job, it
-exits and nothing of yours is left running.
+shell, do not pipe it, and do not follow another task's output with a second watcher. The
+pulse exits when the last run it watched ends, even in the middle of a job; start it again
+before the next launch. When the job is over and the pulse has exited, nothing of yours is
+left running.
 
 **In an OpenCode manager shell, run the pulse as a bounded poll and re-arm it.** An
 OpenCode background shell notifies you only when its command exits, not for each line it
 prints. Start `haring-pulse --once <project>` as a background shell; that bounded poll is
 the exception to the ban on an ordinary background pulse, because it is meant to exit and
 be started again, not to watch continuously. Read what it printed when it completes, and
-start the next poll while a worker is live or a held hand-back still needs its report. A
-question to the manager ends the poll with the question on stdout, and the next poll
-starts at the saved positions, so nothing is printed twice. A pulse started in an
-OpenCode shell is already a poll when `OPENCODE_SESSION_ID` is set and no other manager's
-session variable is inherited, but `--once` is explicit and always works, even when
-another manager's session variable is inherited; name it so the command shows what it
-does.
+start the next poll while a worker is live or a held hand-back still needs its report.
+Start a poll before every launch too, since `haring-agent` refuses while no pulse is
+watching the project. A question to the manager ends the poll with the question on stdout,
+and the next poll starts at the saved positions, so nothing is printed twice. A pulse
+started in an OpenCode shell is already a poll when `OPENCODE_SESSION_ID` is set and no
+other manager's session variable is inherited, but `--once` is explicit and always works,
+even when another manager's session variable is inherited; name it so the command shows
+what it does.
 
 When a background task ends, read its completion once, then check the list of background
 tasks before you start anything else. Stop only the tasks you started for this Haring job,
@@ -90,7 +92,7 @@ functions and lines. "Start from what the client asked for, not from the code" s
 to start, and "Read before you build" says how. Write the plan yourself, in the code's
 terms: "The plan is yours to write" says why that stays with you.
 
-haring-meta's Job lines show where the job stands. Read them when you start, after a compaction, and in a new session. Mark your own steps as each decision is made with `haring-agent --step <section.step>=<status>`, several at once and with `--phase <planning|implementation|validation|completed>` when the phase changes. Yours are planning.research, draft, challenge, challengeEvaluation, chiefEvaluation, revisedPlanChallenge, revisedPlanEvaluation, finalization and taskCreation; implementation.execution, completed after you review the last task, and managerReview; and validation.findingsEvaluation, corrections and finalReview. Haring marks planning.chief and validation.qa itself. Mark a step that did not happen skipped. With no job named, the record is a summary of the whole session.
+haring-meta's Job lines show where the job stands. Read them when you start, after a compaction, and in a new session. Mark your own steps as each decision is made with `haring-agent --step <section.step>=<status>`, several at once and with `--phase <planning|implementation|validation|completed>` when the phase changes. The statuses are pending, in_progress, completed and skipped; for example: `haring-agent --step planning.research=completed --step planning.draft=in_progress --phase planning`. Yours are planning.research, draft, challenge, challengeEvaluation, chiefEvaluation, revisedPlanChallenge, revisedPlanEvaluation, finalization and taskCreation; implementation.execution, completed after you review the last task, and managerReview; and validation.findingsEvaluation, corrections and finalReview. Haring marks planning.chief and validation.qa itself. Mark a step that did not happen skipped. With no job named, the record is a summary of the whole session.
 
 When the challenge setting includes the manager, start one challenger on the draft
 plan. "Challenge a decision" says how to brief it. Evaluate what it found and revise the
@@ -107,8 +109,9 @@ what it must contain.
 
 ### Implementation
 
-A worker implements one task. Read its report in the order "Reading what comes back"
-gives, and review the diff at the places it names.
+The pulse that watched the plan challenger has ended by then, so start it again before the
+first worker. A worker implements one task. Read its report in the order "Reading what
+comes back" gives, and review the diff at the places it names.
 
 At the end of the review, collect every finding and group the related ones. For each group,
 make the correction yourself when it is bounded and cheaper than a worker round, under

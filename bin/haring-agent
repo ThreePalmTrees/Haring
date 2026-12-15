@@ -488,7 +488,8 @@ if [ -z "$no_pulse" ]; then
     echo "  line per live worker, and a run started without one runs in silence until" >&2
     echo "  someone asks what is happening." >&2
     echo "  $why" >&2
-    echo "  The pulse exits when the last run it watched ends, even in the middle of a job, so start it again before this launch." >&2
+    echo "  The pulse exits when the last run it watched ends, even in the middle of a job;" >&2
+    echo "  start it again before this launch." >&2
     echo "  Watch it as it goes: haring-pulse $project" >&2
     exit 2
   fi
