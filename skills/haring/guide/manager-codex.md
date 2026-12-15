@@ -42,9 +42,8 @@ Do that when the work follows directly from what it just looked at.
 - **worker** — does any task: answers a question, checks a claim, or changes code on a
   branch. It holds a shell and an edit tool on every driver.
 - **qa** — break what the diff changed, after the manager is satisfied; report only
-  what is wrong. It runs as the qa-pass setting asks: in every job by default, or only
-  when the client asks, on the qa kind's driver, `codex` by default, started as a Codex
-  subagent with `agent_type: "haring-qa"` — see "Run the QA".
+  what is wrong. It runs as the qa-pass setting asks, on the qa kind's driver, `codex` by
+  default, started as a Codex subagent with `agent_type: "haring-qa"` — see "Run the QA".
 - **challenger** — question a finished worker run, or you, about a decision already
   made, one short question at a time, and report what was said. It changes nothing and
   judges nothing; it is the challenger who asks what nobody examined. Automatic

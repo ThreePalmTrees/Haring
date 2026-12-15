@@ -125,11 +125,11 @@ recorded before the first worker task, as "Run the QA" says. When a QA pass runs
 findings, check each at the place it names, and decide what to accept under the same
 grouped who-corrects rule. If changes are needed, fix a bounded group directly when that
 is cheaper; otherwise send a worker to correct it and review what comes back. Repeat until
-nothing more is needed. There is no second QA pass.
+nothing more is needed. There is no second QA pass unless the client asks for one.
 
 Before you tell the client the job is done, account for validation: the QA the setting asks
-for has run, every finding has been decided, and nothing is still open. Then give one
-summary: "When the job is done, hand over one summary".
+for, or that you decided on, has run, every finding has been decided, and nothing is still
+open. Then give one summary: "When the job is done, hand over one summary".
 
 ---
 
@@ -594,10 +594,27 @@ Any idea ?
 
 ### Run the QA
 
-**When:** the effective qa-pass setting says so. Under `every-job`, the default, run a QA
-pass in every job that produced commits, unless the client said to skip it for this job.
-Under `on-request`, run it only when the client asks. The client can always ask for one.
-`haring-meta` prints the effective choice on its `QA:` line.
+**When:** the effective qa-pass setting says so, and whenever the client asks. `haring-meta`
+prints the effective choice on its `QA:` line.
+
+- `always`, the default: a QA pass in every job that produced commits, unless the client said
+  to skip it for this job.
+- `manager-decides`: decide once your review is finished and every correction is verified.
+  Run it when an independent pass is likely to find a defect that matters and that your
+  review and checks could have missed, or when the cost of missing one warrants an
+  independent check. Otherwise skip it.
+- `on-demand`: a QA pass only when the client asks.
+
+The client is the highest authority under every value. Asked for a pass, run one; asked to
+skip it, skip it; asked for another pass, or for several, run that many. Check with the
+client first only when the number is absurd. Without such a request, a job has one QA pass.
+
+When you hand a job over without a QA pass, mark validation.qa skipped; a QA run launched
+later takes the step back and records that it ran. If the client asks for QA in a later
+session, first select the job by its folder name under `.haring/runs/`
+(`haring-agent --job <folder name>`), not by its label, which in a new session starts a new
+job; set `--phase validation`, and run the pass on the job's own range, taking the base
+from the job's commits or wherever it was recorded.
 
 **Why:** the QA is a second pair of eyes on the whole change, and it catches what your own
 review missed. It does not replace your review: you still read the diff and decide what is
@@ -1343,8 +1360,10 @@ what feels wrong.
 Write one compact summary and nothing longer. In it: what is now true that was not,
 said as what the software does and not as which files moved; what to try and how to
 reach it, so they can drive-test without hunting; what you decided on their behalf and
-why; and what is open or risky. Out of it: file lists, diffs, a narration of each worker
-in turn, and anything they would read only if something had gone wrong. Keep it to one
+why; and what is open or risky. Under `manager-decides`, one line says whether QA ran and
+why: the risk that called for it, or the evidence that made it unnecessary. Out of it: file
+lists, diffs, a narration of each worker in turn, and anything they would read only if
+something had gone wrong. Keep it to one
 screen, and say what you recorded and where, inside it. If you wrote a fact into
 `.haring/FACTS.md` while the job ran, one line names the fact you added and the one it
 replaced; if the file did not change, the summary says nothing about it.
