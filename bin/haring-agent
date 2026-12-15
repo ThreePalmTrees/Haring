@@ -17,9 +17,10 @@
 # --step and --phase write the job's workflow record, and print the state after the
 # write. They start nothing and need no pulse. The job is this session's current manager
 # run; with no session in the environment the write is refused, since it would land in a
-# throwaway run. Statuses are pending, in_progress, completed and skipped; phases are
-# planning, implementation, validation and completed. A manager write makes the manager
-# the owner of each step it sets.
+# throwaway run. A bare <section.step>=<status> with no / before its = is a step too, as
+# if --step preceded it; any other bare argument is the project. Statuses are pending,
+# in_progress, completed and skipped; phases are planning, implementation, validation and
+# completed. A manager write makes the manager the owner of each step it sets.
 #
 # kind is one of: worker qa challenger chief
 #
@@ -153,7 +154,8 @@ case "${1-}" in
         -*)
           echo "haring-agent: unknown argument: $1" >&2; step_usage ;;
         *)
-          if [ "${1#*=}" != "$1" ] && [ ! -d "$1" ]; then
+          step_name=${1%%=*}
+          if [ "${1#*=}" != "$1" ] && [ "${step_name#*/}" = "$step_name" ] && [ ! -d "$1" ]; then
             step_args="$step_args --step $1"; shift
           else
             step_dir=$1; shift

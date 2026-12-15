@@ -10,8 +10,8 @@
 # never listed by agent_runs. The command cases run this checkout's bin/haring-agent
 # --job: a new label and the same label again, none, a label reselected after none, an
 # existing manager-run id, and a bad label refused; and --step/--phase: the initial
-# record, a write, an unknown step and status refused, and a write with no session
-# refused. The workflow record is also checked from the three places that write it: a
+# record, a write, a write with bare step pairs, an unknown step and status refused, and
+# a write with no session refused. The workflow record is also checked from the three places that write it: a
 # qa launch under the current selection takes validation.qa, a matching report completes
 # a step and a failed one does not, and no late report replaces a later manager decision
 # or a newer run's take. haring-meta's manager form shows the job's lines after QA,
