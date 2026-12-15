@@ -99,13 +99,14 @@ def settle_challenge(root, haring):
     return CHALLENGE_DEFAULT, None
 
 
-# Whether QA runs in every job. every-job: a QA pass in every job's validation, unless
-# the client says to skip it. on-request: a QA pass only when the client asks. It lives
-# in the drivers files as one line, `qa-pass <choice>`, settled like a kind's driver:
-# the project's file, then haring's, then the default. The key is qa-pass, never qa,
-# because `qa <driver>` already names the qa kind's driver.
-QA_PASS = ("every-job", "on-request")
-QA_PASS_DEFAULT = "every-job"
+# Whether QA runs. always: a QA pass in every job that produced commits, unless the
+# client says to skip it. manager-decides: the manager decides after its review whether
+# a QA pass runs. on-demand: a QA pass only when the client asks. It lives in the
+# drivers files as one line, `qa-pass <choice>`, settled like a kind's driver: the
+# project's file, then haring's, then the default. The key is qa-pass, never qa, because
+# `qa <driver>` already names the qa kind's driver.
+QA_PASS = ("always", "manager-decides", "on-demand")
+QA_PASS_DEFAULT = "always"
 
 
 def canonical_qa_pass(choice):
