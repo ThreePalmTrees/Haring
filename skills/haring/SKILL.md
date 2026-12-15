@@ -665,8 +665,8 @@ questioned; a copilot-cli subagent run is questioned from a replay of its record
 Do not pass that challenger's questions on
 to the worker yourself, even when its harness lets you continue it: you would read both
 sides, and the worker would keep the questions for its next task. Answer your challenger as its questions
-come, read the reports beside the worker's, then decide; a QA pass, when the setting asks
-for one, comes after. A qa or challenger run is not followed by challengers.
+come, read the reports beside the worker's, then decide; a QA pass, when one is due under
+"Run the QA", comes after. A qa or challenger run is not followed by challengers.
 While a challenger runs, the pulse reports at least every two minutes; when a line
 says a subagent may be stuck, tell the client then.
 
