@@ -286,11 +286,13 @@ project=$(git -C "$workdir" rev-parse --show-toplevel 2>/dev/null || echo "$work
 
 # Without an environment override, the live-run limit settles from the project's drivers
 # file, then haring's, then the default 4.
+max_parallel_source=MAX_PARALLEL_WORKERS
 if [ -z "${MAX_PARALLEL_WORKERS+x}" ]; then
   parallel_settled=$(python3 "$HARING/lib/haring_driver.py" max-parallel "$project")
   IFS=$(printf '\t') read -r MAX_PARALLEL_WORKERS max_parallel_source <<EOF
 $parallel_settled
 EOF
+  max_parallel_source=${max_parallel_source:-default}
 fi
 
 # A fresh run's driver is settled by lib/haring_driver.py: the project's drivers file,
@@ -564,7 +566,7 @@ $run_dir"
 done
 if [ "$live_count" -ge "$MAX_PARALLEL_WORKERS" ]; then
   echo "haring-agent: refused — $live_count workers are already going in this project, and" >&2
-  echo "  at most $MAX_PARALLEL_WORKERS run at once (default 4)." >&2
+  echo "  at most $MAX_PARALLEL_WORKERS run at once ($max_parallel_source)." >&2
   echo "  To allow more for this launch, set MAX_PARALLEL_WORKERS=<n> in the environment." >&2
   echo "  To save it for later launches, run: haring-agent-driver --max-parallel <n>" >&2
   printf '%s\n' "$live" | sed '/^$/d' | while IFS= read -r other; do
