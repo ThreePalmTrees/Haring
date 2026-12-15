@@ -628,8 +628,8 @@ mkdir -p "$run"
 [ -n "$HARING_NESTED" ] && echo "started_by='$HARING_NESTED'" >> "$run/meta"
 
 # The job's workflow record takes the chief and qa steps as Haring's own: a launch of
-# either takes its step for this run, unless the manager completed or skipped it, or
-# another run holds it. A continue takes the step its run continues under the same rule.
+# either takes its step for this run, unless the manager completed it, or another run
+# holds it. A continue takes the step its run continues under the same rule.
 # Every workflow fault is written to standard error by the module and never stops the
 # launch or the report.
 python3 "$HARING/lib/haring_workflow.py" launch "$run" || :

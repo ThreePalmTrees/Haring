@@ -704,8 +704,8 @@ PY
 }
 
 # A second run of an observed kind takes a step an earlier Haring run completed, the
-# earlier run's late report completes nothing, and the manager's completed or skipped
-# is never taken.
+# earlier run's late report completes nothing, a launch after a skip takes the step, and
+# the manager's completed is never taken.
 wf_second=$(python3 -c '
 import json, os, sys, tempfile
 sys.path.insert(0, sys.argv[1])
@@ -723,7 +723,7 @@ w.update(d, {"validation.qa": "skipped"}); w.claim(d, "validation.qa", "qa3"); s
 w.update(d, {"validation.qa": "completed"}); w.claim(d, "validation.qa", "qa4"); seen.append(qa())
 print(" ".join(seen))
 ' "$root/lib" "$scratch")
-if [ "$wf_second" = "completed in_progress in_progress completed skipped completed" ]; then
+if [ "$wf_second" = "completed in_progress in_progress completed in_progress completed" ]; then
   ok "workflow-second-run-of-a-kind"
 else
   no "workflow-second-run-of-a-kind" "got: $wf_second"

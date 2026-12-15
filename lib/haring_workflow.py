@@ -22,10 +22,11 @@ on its first write; a read shows it as every step pending and creates nothing.
 
 Haring observes two steps. A chief launch takes planning.chief and a qa launch takes
 validation.qa, under the rule in claim; their report completes the step, under the rule
-in complete. A manager write through update always applies and makes the owner manager,
-so a late report never replaces a later manager decision. A report completes a step only
-when its own run took it, so an older run's report never completes a step a newer run
-holds.
+in complete. A launch after a manager skipped a step takes it, while a step the manager
+completed is never taken. A manager write through update always applies and makes the
+owner manager, so a late report never replaces a later manager decision. A report
+completes a step only when its own run took it, so an older run's report never completes
+a step a newer run holds.
 
     python3 haring_workflow.py init <manager-run folder>
     python3 haring_workflow.py show <manager-run folder>
@@ -278,18 +279,18 @@ def update(folder, steps=None, phase=None, by="manager"):
 def claim(folder, step, run_id, resumed_from=None):
     """Take an observed step for a run, when Haring's rule lets this run take it.
 
-    It takes the step when the step is pending, or in_progress with the manager as its
-    owner (the manager reopened it), or owned by the run this one continues, or completed
-    by an earlier Haring run (a second run of the kind). It never takes a step the manager
-    marked completed or skipped.
+    It takes the step when the step is pending or skipped, or in_progress with the manager
+    as its owner (the manager reopened it), or owned by the run this one continues, or
+    completed by an earlier Haring run (a second run of the kind). It never takes a step
+    the manager marked completed.
     """
     def change(state, owners):
         status = _status(state, step)
         owner = owners.get(step)
         by_haring = bool(owner) and owner[0] == "haring"
-        if status == "skipped" or (status == "completed" and not by_haring):
+        if status == "completed" and not by_haring:
             return False
-        if not (status == "pending"
+        if not (status in ("pending", "skipped")
                 or (status == "in_progress" and owner == ("manager", None))
                 or (status == "completed" and by_haring)
                 or (resumed_from and owner == ("haring", resumed_from))):
