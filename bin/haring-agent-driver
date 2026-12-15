@@ -6,6 +6,7 @@
 #   haring-agent-driver --kind <kind> --driver <driver>
 #   haring-agent-driver --challenge both|manager-only|worker-only|none
 #   haring-agent-driver --qa-pass every-job|on-request
+#   haring-agent-driver --max-parallel <n>
 #
 # With no argument, prints each kind and its driver, with the file the driver came
 # from, or default.
@@ -34,6 +35,11 @@
 # asks. The key is qa-pass, never qa, because `qa <driver>` already names the qa kind's
 # driver.
 #
+# --max-parallel writes the most haring-agent runs that may be live at once in a project,
+# as the line `max-parallel <n>` in the same file, settled the same way. n is a whole
+# number of 1 or more, and the default is 4. MAX_PARALLEL_WORKERS=<n> in the launching
+# environment overrides it for one launch.
+#
 # A driver is a folder under workers/. A name with no folder is refused, so a typo
 # never becomes the driver.
 #
@@ -41,7 +47,8 @@
 # bin/haring-agent resolves a workdir.
 #
 # Exits 2 when called wrongly: an unknown option or kind, --kind without --driver, a
-# bare word, --project with nothing to write, or a driver with no worker folder. Exits
+# bare word, --project with nothing to write, a --max-parallel value that is not a
+# whole number of 1 or more, or a driver with no worker folder. Exits
 # 1 when haring's own directory could not be found, or a driver could not be written.
 set -e
 
@@ -51,6 +58,7 @@ usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
   echo "       haring-agent-driver --challenge both|manager-only|worker-only|none [--project]" >&2
   echo "       haring-agent-driver --qa-pass every-job|on-request [--project]" >&2
+  echo "       haring-agent-driver --max-parallel <n> [--project]" >&2
   echo "       haring-agent-driver" >&2
   exit 2
 }
@@ -134,6 +142,7 @@ kind_flag=""
 driver_flag=""
 challenge_flag=""
 qa_pass_flag=""
+max_parallel_flag=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) project_flag=1; shift ;;
@@ -155,6 +164,16 @@ while [ $# -gt 0 ]; do
                    qa_pass_flag=$2; shift 2 ;;
                  *) echo "haring-agent-driver: --qa-pass is every-job or on-request" >&2; usage ;;
                esac ;;
+    --max-parallel) case "${2-}" in
+                      ''|-*|*[!0-9]*)
+                        echo "haring-agent-driver: --max-parallel is a whole number of 1 or more" >&2; usage ;;
+                      *)
+                        if ! [ "$2" -ge 1 ] 2>/dev/null; then
+                          echo "haring-agent-driver: --max-parallel is a whole number of 1 or more" >&2
+                          usage
+                        fi
+                        max_parallel_flag=$2; shift 2 ;;
+                    esac ;;
     -*) echo "haring-agent-driver: unknown option: $1" >&2; usage ;;
     *) echo "haring-agent-driver: takes no bare word: $1" >&2; usage ;;
   esac
@@ -165,8 +184,8 @@ if [ -n "$kind_flag" ] && [ -z "$driver_flag" ]; then
   usage
 fi
 
-if [ -z "$driver_flag" ] && [ -z "$challenge_flag" ] && [ -z "$qa_pass_flag" ]; then
-  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver, --challenge or --qa-pass" >&2; usage; }
+if [ -z "$driver_flag" ] && [ -z "$challenge_flag" ] && [ -z "$qa_pass_flag" ] && [ -z "$max_parallel_flag" ]; then
+  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver, --challenge, --qa-pass or --max-parallel" >&2; usage; }
   for kind in $KINDS; do
     driver_of "$kind"
     if [ -n "$driver_source" ]; then
@@ -183,6 +202,10 @@ if [ -z "$driver_flag" ] && [ -z "$challenge_flag" ] && [ -z "$qa_pass_flag" ]; 
   qa_choice=${qa_settled%%	*}
   qa_source=${qa_settled#*	}
   echo "qa-pass: $qa_choice (${qa_source:-default})"
+  parallel_settled=$(python3 "$HARING/lib/haring_driver.py" max-parallel "$project")
+  parallel_count=${parallel_settled%%	*}
+  parallel_source=${parallel_settled#*	}
+  echo "max-parallel: $parallel_count (${parallel_source:-default})"
   exit 0
 fi
 
@@ -208,6 +231,7 @@ fi
 
 [ -z "$challenge_flag" ] || write_driver "$drivers_file" challenge "$challenge_flag"
 [ -z "$qa_pass_flag" ] || write_driver "$drivers_file" qa-pass "$qa_pass_flag"
+[ -z "$max_parallel_flag" ] || write_driver "$drivers_file" max-parallel "$max_parallel_flag"
 if [ -z "$driver_flag" ]; then
   :
 elif [ -n "$kind_flag" ]; then

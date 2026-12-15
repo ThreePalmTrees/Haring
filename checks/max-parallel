@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""checks/max-parallel — prove the parallel-worker cap settles and writes as the drivers file says.
+
+    checks/max-parallel
+
+It copies bin/haring-agent-driver and the lib modules it needs into a temporary haring
+root, so the real <haring-root>/drivers is never read or written. In that root it proves:
+
+- with no setting, max-parallel is 4 and the source is the default;
+- a write without --project sets the global value;
+- a write with --project wins over the global value, while another project keeps the
+  global one;
+- a bad value (0, -1, abc) is refused with exit 2 and changes no file;
+- writing max-parallel leaves other lines untouched;
+- haring-meta prints the effective parallel-worker cap.
+
+It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
+1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
+"""
+import os, shutil, subprocess, sys, tempfile
+
+if len(sys.argv) != 1:
+    print("usage: checks/max-parallel", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BIN = os.path.join(ROOT, "bin")
+scratch = tempfile.mkdtemp(prefix="haring-max-parallel.")
+haring = os.path.join(scratch, "haring")
+project = os.path.join(scratch, "project")
+other = os.path.join(scratch, "other")
+for folder in (project, other):
+    os.makedirs(folder)
+    subprocess.run(["git", "init", "-q", folder], check=True)
+for name, source in (("bin/haring-agent-driver", os.path.join(BIN, "haring-agent-driver")),
+                     ("lib/haring_driver.py", os.path.join(ROOT, "lib", "haring_driver.py")),
+                     ("lib/haring_ignore.py", os.path.join(ROOT, "lib", "haring_ignore.py"))):
+    target = os.path.join(haring, name)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    shutil.copy2(source, target)
+driver = os.path.join(haring, "bin", "haring-agent-driver")
+global_file = os.path.join(haring, "drivers")
+project_file = os.path.join(project, ".haring", "drivers")
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def run(*args, cwd=project):
+    return subprocess.run([driver, *args], cwd=cwd, capture_output=True, text=True)
+
+
+def printed(result):
+    return next((l for l in result.stdout.splitlines() if l.startswith("max-parallel:")), "")
+
+
+def contents(path):
+    return open(path).read() if os.path.exists(path) else None
+
+
+try:
+    # Case 1: no file, the default.
+    r = run()
+    check("with no setting, max-parallel is 4 from the default",
+          r.returncode == 0 and printed(r) == "max-parallel: 4 (default)",
+          f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+    # Case 2: the global file.
+    r = run("--max-parallel", "3")
+    check("a write without --project sets the global value",
+          r.returncode == 0 and "max-parallel 3\n" in open(global_file).read()
+          and printed(run()) == f"max-parallel: 3 ({global_file})",
+          f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+    # Case 3: the project wins, and another project keeps the global value.
+    r = run("--max-parallel", "5", "--project")
+    project_source = os.path.realpath(project_file)
+    check("a project value wins over the global one",
+          r.returncode == 0 and "max-parallel 5\n" in open(project_file).read()
+          and printed(run()) == f"max-parallel: 5 ({project_source})"
+          and printed(run(cwd=other)) == f"max-parallel: 3 ({global_file})",
+          f"project {printed(run())!r}, other {printed(run(cwd=other))!r}, "
+          f"stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+    # Case 4: bad values are refused and change nothing.
+    before_project = contents(project_file)
+    before_global = contents(global_file)
+    bad_results = []
+    for value in ("0", "-1", "abc"):
+        r = run("--max-parallel", value, "--project")
+        bad_results.append((value, r))
+    check("a bad value (0, -1, abc) is refused with exit 2 and changes no file",
+          all(r.returncode == 2 and "whole number of 1 or more" in r.stderr
+              for _, r in bad_results)
+          and contents(project_file) == before_project
+          and contents(global_file) == before_global,
+          f"results {[(v, r.returncode, r.stderr) for v, r in bad_results]!r}, "
+          f"project {contents(project_file)!r}, global {contents(global_file)!r}")
+
+    # Case 5: a max-parallel write leaves other lines alone.
+    with open(project_file, "a") as f:
+        f.write("qa claude\nchallenge none\n")
+    r = run("--max-parallel", "2", "--project")
+    text = open(project_file).read()
+    lines = text.splitlines()
+    check("a max-parallel write leaves other lines untouched",
+          r.returncode == 0 and "qa claude" in lines and "challenge none" in lines
+          and "max-parallel 2" in lines and "max-parallel 5" not in lines
+          and sum(1 for l in lines if l.startswith("max-parallel ")) == 1,
+          f"exit {r.returncode}, file {text!r}, stderr {r.stderr!r}")
+
+    # Case 6: haring-meta prints the effective parallel-worker cap.
+    meta = subprocess.run([os.path.join(BIN, "haring-meta"), "--no-guide", project],
+                          capture_output=True, text=True)
+    line = next((l for l in meta.stdout.splitlines() if l.startswith("Parallel workers:")), "")
+    check("haring-meta prints the effective parallel-worker cap",
+          line == "Parallel workers: 2 (at most 2 haring-agent runs at once in a project)",
+          line)
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)

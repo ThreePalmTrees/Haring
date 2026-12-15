@@ -132,6 +132,32 @@ def settle_qa_pass(root, haring):
     return QA_PASS_DEFAULT, None
 
 
+# The most haring-agent runs that may be live at once in a project. It lives in the
+# drivers files as one line, `max-parallel <n>`, settled like a kind's driver: the
+# project's file, then haring's, then the default 4. Within a file the last valid line
+# wins; a value that is not a whole number of 1 or more is ignored.
+MAX_PARALLEL_DEFAULT = 4
+
+
+def settle_max_parallel(root, haring):
+    for path in (os.path.join(root, ".haring", "drivers"),
+                 os.path.join(haring, "drivers")):
+        count = None
+        try:
+            with open(path) as f:
+                for line in f:
+                    fields = line.split()
+                    if len(fields) >= 2 and fields[0] == "max-parallel":
+                        candidate = fields[1]
+                        if candidate.isascii() and candidate.isdigit() and int(candidate) >= 1:
+                            count = int(candidate)
+        except OSError:
+            continue
+        if count:
+            return count, path
+    return MAX_PARALLEL_DEFAULT, None
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "settle":
         # Print the driver and the file that named it on one line, separated by a tab,
@@ -149,6 +175,10 @@ if __name__ == "__main__":
         choice, source = settle_qa_pass(
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         print(choice + "\t" + (source or ""))
+    elif len(sys.argv) == 3 and sys.argv[1] == "max-parallel":
+        count, source = settle_max_parallel(
+            sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        print(str(count) + "\t" + (source or ""))
     elif len(sys.argv) == 2:
         print(default_driver(sys.argv[1]))
     else:
@@ -156,4 +186,5 @@ if __name__ == "__main__":
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
         print("       haring_driver.py challenge <project>", file=sys.stderr)
         print("       haring_driver.py qa-pass <project>", file=sys.stderr)
+        print("       haring_driver.py max-parallel <project>", file=sys.stderr)
         sys.exit(2)

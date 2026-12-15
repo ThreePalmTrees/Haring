@@ -45,10 +45,14 @@
 # --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
 #
-# MAX_PARALLEL_WORKERS=N in the launching environment sets the project's live-run limit
-# for this launch. N is a whole number of 1 or more, 1 makes workers run one at a time,
-# and unset means 2. It is not saved: a manager that wants a temporary limit passes it on
-# every fresh launch and every continue while the request applies.
+# The project's live-run limit is the `max-parallel <n>` setting in the drivers files,
+# settled from <project>/.haring/drivers, then <haring-root>/drivers, then the default 4.
+# Save it with `haring-agent-driver --max-parallel <n>`.
+#
+# MAX_PARALLEL_WORKERS=N in the launching environment overrides the project's live-run
+# limit for this launch. N is a whole number of 1 or more, and 1 makes workers run one at
+# a time. It is not saved: a manager that wants a temporary limit passes it on every
+# fresh launch and every continue while the request applies.
 set -e
 
 # Resolve our own real location, following symlinks, so this keeps working when
@@ -73,9 +77,8 @@ WORKER_DEFAULT=$(default_driver worker)
 
 # The most haring-agent runs that may be live at once in one project. It is a choice, not
 # a measured provider limit: more in flight means more steering when one report changes
-# what the others were told. The launching environment may raise or lower it for one
-# launch, and 2 is the default when it names nothing.
-MAX_PARALLEL_WORKERS=${MAX_PARALLEL_WORKERS-2}
+# what the others were told. It settles from the drivers files, 4 by default, and the
+# launching environment may raise or lower it for one launch.
 
 # The most workers one worker may start. It is 0, and 0 means a worker starts none: the
 # guard below refuses a caller marked as a worker. Raising it is how the idea of a worker
@@ -167,14 +170,16 @@ bad_max_parallel() {
   echo "    MAX_PARALLEL_WORKERS=4 haring-agent worker <workdir> <prompt-file>" >&2
   exit 2
 }
-case "$MAX_PARALLEL_WORKERS" in
-  ''|*[!0-9]*) bad_max_parallel ;;
-esac
-# Negating a successful comparison rather than testing for a small value is what catches
-# an all-digit value too large for the shell's integers: that comparison fails with an
-# error instead of answering.
-if ! [ "$MAX_PARALLEL_WORKERS" -ge 1 ] 2>/dev/null; then
-  bad_max_parallel
+if [ -n "${MAX_PARALLEL_WORKERS+x}" ]; then
+  case "$MAX_PARALLEL_WORKERS" in
+    ''|*[!0-9]*) bad_max_parallel ;;
+  esac
+  # Negating a successful comparison rather than testing for a small value is what catches
+  # an all-digit value too large for the shell's integers: that comparison fails with an
+  # error instead of answering.
+  if ! [ "$MAX_PARALLEL_WORKERS" -ge 1 ] 2>/dev/null; then
+    bad_max_parallel
+  fi
 fi
 
 usage() {
@@ -182,7 +187,7 @@ usage() {
   echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file>" >&2
   echo "       haring-agent --job <label|manager-run id|none> [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [project]" >&2
-  echo "  MAX_PARALLEL_WORKERS=N sets the live-run limit for this launch (default 2; N is 1 or more)." >&2
+  echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
 }
 
@@ -278,6 +283,15 @@ done
 
 # The project is the git top level of the workdir when there is one, else the workdir.
 project=$(git -C "$workdir" rev-parse --show-toplevel 2>/dev/null || echo "$workdir")
+
+# Without an environment override, the live-run limit settles from the project's drivers
+# file, then haring's, then the default 4.
+if [ -z "${MAX_PARALLEL_WORKERS+x}" ]; then
+  parallel_settled=$(python3 "$HARING/lib/haring_driver.py" max-parallel "$project")
+  IFS=$(printf '\t') read -r MAX_PARALLEL_WORKERS max_parallel_source <<EOF
+$parallel_settled
+EOF
+fi
 
 # A fresh run's driver is settled by lib/haring_driver.py: the project's drivers file,
 # then haring's, then the kind's default. A continue keeps the worker recorded in the
@@ -550,8 +564,9 @@ $run_dir"
 done
 if [ "$live_count" -ge "$MAX_PARALLEL_WORKERS" ]; then
   echo "haring-agent: refused — $live_count workers are already going in this project, and" >&2
-  echo "  at most $MAX_PARALLEL_WORKERS run at once (MAX_PARALLEL_WORKERS, default 2)." >&2
+  echo "  at most $MAX_PARALLEL_WORKERS run at once (default 4)." >&2
   echo "  To allow more for this launch, set MAX_PARALLEL_WORKERS=<n> in the environment." >&2
+  echo "  To save it for later launches, run: haring-agent-driver --max-parallel <n>" >&2
   printf '%s\n' "$live" | sed '/^$/d' | while IFS= read -r other; do
     echo "  $other" >&2
     echo "    stop it with: haring-kill $other" >&2
