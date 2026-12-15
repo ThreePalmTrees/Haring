@@ -1363,10 +1363,10 @@ reach it, so they can drive-test without hunting; what you decided on their beha
 why; and what is open or risky. Under `manager-decides`, one line says whether QA ran and
 why: the risk that called for it, or the evidence that made it unnecessary. Out of it: file
 lists, diffs, a narration of each worker in turn, and anything they would read only if
-something had gone wrong. Keep it to one
-screen, and say what you recorded and where, inside it. If you wrote a fact into
-`.haring/FACTS.md` while the job ran, one line names the fact you added and the one it
-replaced; if the file did not change, the summary says nothing about it.
+something had gone wrong. Keep it to one screen, and say what you recorded and where,
+inside it. If you wrote a fact into `.haring/FACTS.md` while the job ran, one line names
+the fact you added and the one it replaced; if the file did not change, the summary says
+nothing about it.
 
 End with one closing line, the last thing they read: a verdict that opens `Summary: `,
 few words, one or two sentences, saying what is done. The word is the one the client
@@ -1436,6 +1436,27 @@ Being wrong is worse than being long.
 Put the answer in the first sentence, then the reason. One idea per sentence. Use the same
 word for the same thing every time: a "field" is never also a "box". Before you send it,
 read it back and replace every word you would have to look up.
+
+### Say what each pointer points at
+
+**When:** every line to the client that refers to something by a label, a number or a
+position: a ticket, an acceptance criterion, "the three values", "the other three", a
+finding, a step.
+**Why:** a client read one summary line about a dozen times before they understood it:
+"What can't be tested: only the first acceptance criterion, the three values, has an
+automated check. The other three describe how I behave." To follow it they had to open
+the ticket, find the first criterion, work out what "the three values" were and which
+check was meant, then find "the other three" and what each said. A few words in brackets
+after each pointer would have let them read it once.
+
+After each pointer, put in brackets the few words that say what it is: "only the first
+acceptance criterion (the setting takes three values) has an automated check
+(checks/qa-pass); the other three (the manager decides and says why, the client's request
+wins, one pass unless asked) describe how I behave." Then say plainly what follows from
+it. That line meant something simpler still: the behaviour cannot be tested honestly by
+switching the client's own setting just to try it, so the real test is the client using it
+in a new chat. When something can only be checked that way, say so, and give the client
+the prompt to type and what to look for.
 
 ### Tell the client when haring itself is the problem
 
