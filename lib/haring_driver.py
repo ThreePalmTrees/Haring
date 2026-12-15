@@ -135,7 +135,8 @@ def settle_qa_pass(root, haring):
 # The most haring-agent runs that may be live at once in a project. It lives in the
 # drivers files as one line, `max-parallel <n>`, settled like a kind's driver: the
 # project's file, then haring's, then the default 4. Within a file the last valid line
-# wins; a value that is not a whole number of 1 or more is ignored.
+# wins; a value that is not a whole number of 1 or more, or is too large for the shell's
+# integers that bin/haring-agent compares it with, is ignored.
 MAX_PARALLEL_DEFAULT = 4
 
 
@@ -149,7 +150,7 @@ def settle_max_parallel(root, haring):
                     fields = line.split()
                     if len(fields) >= 2 and fields[0] == "max-parallel":
                         candidate = fields[1]
-                        if candidate.isascii() and candidate.isdigit() and int(candidate) >= 1:
+                        if candidate.isascii() and candidate.isdigit() and 1 <= int(candidate) < 2**63:
                             count = int(candidate)
         except OSError:
             continue

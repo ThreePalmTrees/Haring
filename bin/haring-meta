@@ -285,6 +285,8 @@ def build(root, with_job=False):
         else:
             entries.append(f"{kind} {driver} none ({path})")
     L.append("Drivers and models: " + ", ".join(entries))
+    parallel_count, _ = haring_driver.settle_max_parallel(root, haring)
+    L.append(f"Parallel workers: {parallel_count} (at most {parallel_count} haring-agent runs at once in a project)")
     when, _ = haring_driver.settle_challenge(root, haring)
     automatic = {
         "both": "the manager's plan during planning, and each finished worker run when it can be questioned",
@@ -299,8 +301,6 @@ def build(root, with_job=False):
         "on-request": "a QA pass only when the client asks",
     }[qa_when]
     L.append(f"QA: {qa_when} ({qa_words})")
-    parallel_count, _ = haring_driver.settle_max_parallel(root, haring)
-    L.append(f"Parallel workers: {parallel_count} (at most {parallel_count} haring-agent runs at once in a project)")
     if with_job:
         L.extend(job_lines(root))
     L.append("")
