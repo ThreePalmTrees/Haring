@@ -360,6 +360,26 @@ PY
        "exit $wf_write_rc: $wf_write / research=$wf_research draft=$wf_draft"
   fi
 
+  bare_project=$scratch/bare-step-project
+  mkdir -p "$bare_project"
+  git -C "$bare_project" init -q
+  bare_session=check-run-layout-bare-step
+  bare_manager=$(agent_run "$bare_session" --job bare "$bare_project" 2>&1)
+  bare_manager_rc=$?
+  wf_bare=$(agent_run "$bare_session" --step planning.research=completed \
+            planning.draft=in_progress --phase implementation "$bare_project" 2>&1)
+  wf_bare_rc=$?
+  wf_bare_research=$(wf_read_state "$bare_manager" planning research)
+  wf_bare_draft=$(wf_read_state "$bare_manager" planning draft)
+  if [ "$bare_manager_rc" -eq 0 ] && [ "$wf_bare_rc" -eq 0 ] \
+          && [ "$wf_bare_research" = "completed manager implementation set" ] \
+          && [ "$wf_bare_draft" = "in_progress manager implementation set" ]; then
+    ok "step-bare-pairs"
+  else
+    no "step-bare-pairs" \
+       "job exit $bare_manager_rc: $bare_manager / step exit $wf_bare_rc: $wf_bare / research=$wf_bare_research draft=$wf_bare_draft"
+  fi
+
   wf_bad_step=$(agent_run "$agent_session" --step planning.nope=completed \
                 "$agent_project" 2>&1)
   wf_bad_step_rc=$?

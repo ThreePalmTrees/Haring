@@ -153,8 +153,12 @@ case "${1-}" in
         -*)
           echo "haring-agent: unknown argument: $1" >&2; step_usage ;;
         *)
-          step_dir=$1; shift
-          [ $# -eq 0 ] || step_usage ;;
+          if [ "${1#*=}" != "$1" ] && [ ! -d "$1" ]; then
+            step_args="$step_args --step $1"; shift
+          else
+            step_dir=$1; shift
+            [ $# -eq 0 ] || step_usage
+          fi ;;
       esac
     done
     [ -n "$step_args" ] || step_usage
@@ -484,6 +488,7 @@ if [ -z "$no_pulse" ]; then
     echo "  line per live worker, and a run started without one runs in silence until" >&2
     echo "  someone asks what is happening." >&2
     echo "  $why" >&2
+    echo "  The pulse exits when the last run it watched ends, even in the middle of a job, so start it again before this launch." >&2
     echo "  Watch it as it goes: haring-pulse $project" >&2
     exit 2
   fi
