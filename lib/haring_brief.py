@@ -164,8 +164,14 @@ def target_part(run):
     kind = meta.get("kind", "worker")
     rules = subprocess.run([os.path.join(HARING, "bin", "haring-prompt"), kind],
                            capture_output=True, text=True)
+    if meta.get("effort"):
+        ran = (f"It ran on {meta.get('worker', 'opencode')}, model {meta.get('model', '?')}, "
+               f"effort {meta['effort']}.")
+    else:
+        ran = (f"It ran on {meta.get('worker', 'opencode')}, model {meta.get('model', '?')}, "
+               "at the model's default effort.")
     out = [f"# Target: the {kind} run {run}",
-           f"It ran on {meta.get('worker', 'opencode')}, model {meta.get('model', '?')}.",
+           ran,
            "## The task it was given", prompt.strip(),
            "## Its final answer", final.strip()]
     if rules.returncode == 0:

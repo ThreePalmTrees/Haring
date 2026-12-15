@@ -657,8 +657,19 @@ if [ -z "$resume_id" ]; then
   meta_block=$("$HARING/bin/haring-meta" --no-guide "$project" 2>/dev/null) || :
 fi
 
+if [ -n "$effort" ]; then
+  effort_phrase="effort $effort"
+else
+  effort_phrase="the model's default effort"
+fi
+
 {
   [ -z "$meta_block" ] || printf '%s\n' "$meta_block"
+  if [ -n "$meta_block" ]; then
+    printf 'This run: %s on %s, model %s, %s. The Drivers and models line above is the saved setting for each kind, not this run.\n' "$kind" "$worker" "$model" "$effort_phrase"
+  else
+    printf 'This run: %s on %s, model %s, %s.\n' "$kind" "$worker" "$model" "$effort_phrase"
+  fi
   # "Quick: " opens every prompt, fresh or continued; the manager never writes it.
   printf 'Quick: '
   cat "$promptfile"
