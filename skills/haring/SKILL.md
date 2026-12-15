@@ -109,7 +109,7 @@ what it must contain.
 
 ### Implementation
 
-The pulse that watched the plan challenger has ended by then, so start it again before the
+A pulse that watched the plan challenger has ended by then, so start the pulse before the
 first worker. A worker implements one task. Read its report in the order "Reading what
 comes back" gives, and review the diff at the places it names.
 

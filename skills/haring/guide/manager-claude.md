@@ -14,7 +14,7 @@ second Monitor on `tail -f` of a background tool's output or on a file. The puls
 when the last run it watched ends, even in the middle of a job; start it again before the
 next launch. A second watcher is a leak.
 
-When the pulse exits after the last run it watched ends, check the list of background
+When the job's last run has ended, check the list of background
 tasks and confirm the pulse has exited. Stop only the Haring tasks you started for this
 job. The "x" on a Monitor task stops only the pulse, never the worker; stopping a worker
 is always `haring-kill <run-folder>`.
