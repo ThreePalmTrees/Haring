@@ -18,43 +18,42 @@ hooks:
 
 ## Start
 
-Run `haring-root --check` first, before anything else.
-When it prints a message, show the user that message exactly as printed and stop.
-A message means Haring cannot identify the manager or has no installation record for it.
+Run `haring-root --check` first.
+If it prints anything, show it verbatim and stop.
+A message means Haring cannot identify the manager or lacks its installation record.
 
-Run `haring-meta` once and read all of what it prints.
+Run `haring-meta` once and read all output.
 Then read `$(haring-root)/skills/haring/SKILL.md` and act as its manager.
 
 ## Planning only
 
-Run the `Planning` phase of `skills/haring/SKILL.md`, and the sections it names, up to its last step, writing the task, which this mode never takes.
-Name the job with `haring-agent --job <ticket identifier>`, or with a short name when there is no ticket.
-When the chief entry in `haring-meta` has no saved model, skip consultation and tell the user why.
-Record planning steps with `haring-agent --step` as the Haring skill says, up to `planning.finalization`.
+Follow `Planning` and its linked sections in `skills/haring/SKILL.md` up to but excluding task writing.
+Name the job with `haring-agent --job <ticket identifier>` or use a short name without a ticket.
+If `haring-meta` shows no saved chief model, skip consultation and explain why to the user.
+Record steps with `haring-agent --step` through `planning.finalization` as the skill directs.
 Leave `planning.taskCreation` pending and the phase at `planning`.
 
 ## Stop rule
 
-Write no worker task.
-Launch no worker kind except the challenger and the chief the planning phase calls for.
-Change no file of the project outside `.haring/`, where the plan file for the challenger goes.
-Do not go on to implementation even when the plan looks ready.
+Write no worker task and never start implementation, even with a ready plan.
+Launch only the challenger and chief called for in planning.
+Change project files only under `.haring/`, where the challenger plan goes.
 
 ## Where the result goes
 
-Find where the user manages tasks in the user's own instructions: the project's instruction files, the user's global instructions and any memories the harness keeps.
-Use the tool those instructions name and follow that board's own rules for comments.
-When those instructions say what to do if the board's tool fails, do that; otherwise tell the user and keep the plan in the conversation.
+Find the task board in project instructions, global user instructions and harness memories.
+Use the specified tool and follow the board's comment rules.
+If the tool fails, follow the user's failure instructions.
+If the tool fails without such instructions, tell the user and keep the plan in chat.
 
-With a ticket, post the refined plan as a comment on it.
-When the board's rules call for an estimate, set it from the refined plan, because the estimate is part of the refinement.
-The comment names the job folder, the folder under `.haring/runs/`, so a later Haring job selects it with `haring-agent --job <folder name>`.
-When the ticket's description carries a `Not refined yet.` marker, replace the marker with one line saying the ticket is refined and pointing at the comment, and change nothing else in the description.
+With a ticket, post the refined plan as a comment.
+If the board requires an estimate, set it from the plan as part of refinement.
+Name the job folder under `.haring/runs/` in the comment so later jobs can use `haring-agent --job <folder name>`.
+If the description contains `Not refined yet.`, replace only that marker with one line confirming refinement and pointing to the comment.
 
-With a board but no ticket, offer to create a ticket for the plan and wait for the user's answer.
-
-When there is no board, the place is unclear, or the user clearly does not want the plan in a ticket, the plan stays in the conversation, and say why.
+With a board but no ticket, offer to create one and wait for the user.
+If the board is absent or unclear, or the user clearly wants no ticket, keep the plan in chat and explain why.
 
 ## End
 
-Finish with one short summary to the user: what the plan settles, what is still open, and where it was written.
+End with one short summary telling the user what the plan settles, what remains open and where you wrote it.

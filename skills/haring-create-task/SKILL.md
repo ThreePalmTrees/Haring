@@ -7,38 +7,37 @@ description: Write a new task with basic context and mark it not refined. Use wh
 
 ## What this mode does not do
 
-This mode starts no challenger, no chief and no worker.
-It runs no `haring-*` command unless the user asked for refinement, as the Refinement section says.
-It does no Haring planning.
+Start no challenger, chief or worker.
+Run no `haring-*` command unless the user requests refinement (see Refinement).
+Do no Haring planning.
 
 ## Basic context
 
-Start from the user's request.
-Make at most a few quick reads to name the real files or areas involved.
-Do no investigation beyond that.
+Start with the user's request.
+Limit investigation to a few quick reads identifying files or areas.
 
 ## Where the task goes
 
-Find where the user manages tasks in the user's own instructions: the project's instruction files, the user's global instructions and any memories the harness keeps.
-Use the tool those instructions name and follow that board's own rules for a new item.
-Set no estimate or story points, even when the board's rules ask for one, unless the user asked for one or for refinement.
-A missing estimate is one sign that an item still needs refining.
-When those instructions say what to do if the board's tool fails, do that; otherwise tell the user and give the task text in the conversation.
-
-When there is no board, or it is unclear where to write, tell the user so and give the task text in the conversation.
+Find the task board in project instructions, global user instructions and harness memories.
+Use the specified tool and follow the board's rules for new items.
+Unless the user asks for an estimate, points or refinement, omit estimates and story points even if the board requires them.
+A missing estimate can signal unfinished refinement.
+If the tool fails, follow the user's failure instructions.
+If it fails without such instructions or the board is absent or unclear, tell the user and give the task text in chat.
 
 ## The task's description
 
-Open the description with the marker line `Not refined yet.`
-Follow it with one sentence saying the task holds the user's request only and has not been through Haring's planning.
-Leave out the marker and that sentence only when the user asked for refinement or asked for more context to be gathered.
-When the user asked for more context to be gathered, gather it before writing the task.
+Open the description with `Not refined yet.` on its own line.
+Add one sentence saying this is only the user's request without Haring planning.
+Omit both only if the user requests refinement or extra context.
+Gather any requested context before writing.
 
 ## Refinement
 
-When the user asked for refinement, create the task first.
-Then continue in the same run with the haring-refine skill on the new task: load it as a skill where the harness can, so its hooks are registered, and otherwise read and follow `$(haring-root)/skills/haring-refine/SKILL.md`.
+If asked to refine, create the task first, then run haring-refine on it in the same run.
+Load the skill if possible to register hooks.
+Otherwise read and follow `$(haring-root)/skills/haring-refine/SKILL.md`.
 
 ## End
 
-Give the user one line naming the task created and where it was written, then go back to whatever was in progress.
+Tell the user in one line which task you created and where, then resume prior work.
