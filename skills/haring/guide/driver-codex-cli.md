@@ -12,6 +12,7 @@ No kind ships with saved effort.
 A continuation keeps its effort.
 A saved worker and kind entry overrides the agent's `model:`.
 `--effort` accepts only `minimal`, `low`, `medium`, `high` or `xhigh` from `workers/codex-cli/efforts`.
+Its effort levels come from `workers/codex-cli/efforts` only.
 
 Codex enforces `workspace-write` for `worker` and `read-only` for `qa` and `chief`, regardless of prompt.
 The chief's shell is for reading only.

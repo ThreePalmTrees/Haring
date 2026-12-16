@@ -229,6 +229,7 @@ When the subagent ends, the pulse writes `report.json` and `stats.txt` from its 
 - `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default: 4); `MAX_PARALLEL_WORKERS=<n>` overrides it for one launch, and `--project` writes for this project only.
 - `haring-model` prints each kind's driver and model and where the model comes from.
   `--worker <name> --kind <kind> --model <model>` writes a saved model; `--clear` in place of `--model` removes it.
+  `--effort <level>` saves a level, or `manager-decides` for a level chosen at every launch, and saving the model again without `--effort` removes it.
 
 A worker runs one of two ways.
 The manager starts its own subagents with its own tool: Claude Code, Codex CLI and Copilot CLI all do this.

@@ -18,6 +18,8 @@ Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.
 `haring-model` reinstalls generated agents including `haring-qa` with the saved model and effort.
 Defaults are `claude-sonnet-5-5` for worker and challenger and `claude-opus-5-5` for qa.
 Efforts are low, medium, high, xhigh and max.
+Under `manager-decides` the installed agent has no `effort:` line, and the manager passes the Agent tool's `effort`.
+The skill's hook refuses a `haring-<kind>` call without a valid level, and the adopted run records the level used.
 Continue a claim check for directly related changes to retain unreported findings.
 
 Without a saved `claude` chief model the installer reports a skip and removes any earlier chief.

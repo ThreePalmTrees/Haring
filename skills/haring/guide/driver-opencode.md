@@ -8,6 +8,8 @@ No kind ships with saved effort.
 A continuation keeps its effort.
 Every kind except chief defaults to `opencode-go/deepseek-v4.1-flash`.
 OpenCode takes low, high and max as model variants.
+A level is checked against the model's own levels, read from the OpenCode server through `workers/opencode/variants`.
+When the server cannot answer, `workers/opencode/efforts` is used with a warning.
 
 For QA run `haring-agent qa <workdir> <prompt-file>` and follow the pulse as usual.
 On `haring-agent` continuations, name the kind to set tools even if it differs from the original.
