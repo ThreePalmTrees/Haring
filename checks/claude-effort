@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Prove the Claude effort hook and adoption record the chosen effort and policy.
+
+    checks/claude-effort
+
+The haring skill's Agent PreToolUse hook must deny a haring-qa Agent call without effort
+under a saved manager-decides policy, allow one with low, deny manager-decides and an
+unknown level, leave a non-haring subagent alone, and allow an unreadable event. Adoption
+must write the sidecar's effort and the saved effort policy into the run's meta. The check
+also reads the skill's frontmatter to prove the Agent hook is registered. It prints one
+line per case, exits 0 only when every case passes, 1 otherwise, and 2 when called
+wrongly. Nothing outside this checkout and a temporary folder is read or written.
+"""
+
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SKILL = os.path.join(ROOT, "skills", "haring", "SKILL.md")
+HOOK = os.path.join(ROOT, "skills", "haring", "hooks", "effort-guard.py")
+ADOPT = os.path.join(ROOT, "workers", "claude", "adopt.py")
+EFFORTS = os.path.join(ROOT, "workers", "claude", "efforts")
+
+
+def frontmatter_hooks():
+    code = (
+        'require "yaml"; require "json"; '
+        'text = File.read(ARGV[0]); '
+        'doc = YAML.safe_load(text.split(/^---\\s*$/)[1]); '
+        'puts JSON.generate(doc["hooks"] || {})'
+    )
+    result = subprocess.run(
+        ["ruby", "-e", code, SKILL], text=True, capture_output=True
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "ruby could not read the frontmatter")
+    return json.loads(result.stdout)
+
+
+def registered_agent_hook(groups):
+    for group in groups:
+        if group.get("matcher") != "Agent":
+            continue
+        for handler in group.get("hooks", []):
+            if "effort-guard.py" in handler.get("command", ""):
+                return True
+    return False
+
+
+def make_haring(scratch):
+    haring = os.path.join(scratch, "haring")
+    shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(haring, "lib"))
+    for relative, source in (
+        (os.path.join("skills", "haring", "hooks", "effort-guard.py"), HOOK),
+        (os.path.join("workers", "claude", "adopt.py"), ADOPT),
+        (os.path.join("workers", "claude", "efforts"), EFFORTS),
+    ):
+        destination = os.path.join(haring, relative)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        shutil.copy2(source, destination)
+    with open(os.path.join(haring, "models"), "w") as f:
+        f.write("claude qa check-model manager-decides\n")
+    return haring
+
+
+def run_hook(hook, event):
+    result = subprocess.run(
+        [sys.executable, hook],
+        input=json.dumps(event),
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "hook exited %d" % result.returncode)
+    if not result.stdout.strip():
+        return "allow", ""
+    decision = json.loads(result.stdout)
+    output = decision.get("hookSpecificOutput", {})
+    return output.get("permissionDecision", "allow"), output.get("permissionDecisionReason", "")
+
+
+def hook_case(name, hook, event, want, must=()):
+    try:
+        decision, reason = run_hook(hook, event)
+    except (RuntimeError, ValueError) as error:
+        print("FAIL %s: %s" % (name, error))
+        return False
+    if decision != want:
+        print("FAIL %s: gave %s, wanted %s" % (name, decision, want))
+        return False
+    if want == "deny":
+        missing = [part for part in must if part not in reason]
+        if missing:
+            print("FAIL %s: the refusal does not name %s" % (name, ", ".join(missing)))
+            return False
+    elif reason:
+        print("FAIL %s: an allowed call carries a reason" % name)
+        return False
+    print("ok %s: %s" % (name, "denied" if want == "deny" else "allowed"))
+    return True
+
+
+def malformed_case(hook):
+    result = subprocess.run(
+        [sys.executable, hook], input="{not json", text=True, capture_output=True
+    )
+    if result.returncode != 0 or result.stdout.strip():
+        print("FAIL malformed input: exited %d with %s" % (
+            result.returncode, result.stdout.strip()))
+        return False
+    print("ok malformed input: allowed")
+    return True
+
+
+def adopt_case(haring, scratch):
+    project = os.path.join(scratch, "project")
+    projects = os.path.join(scratch, "projects")
+    subagents = os.path.join(projects, "haring-check", "check-session", "subagents")
+    os.makedirs(project)
+    os.makedirs(subagents)
+    subprocess.run(["git", "-C", project, "init", "-q"], capture_output=True)
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    base = os.path.join(subagents, "agent-check-agent")
+    with open(base + ".jsonl", "w") as f:
+        for line in (
+            {"type": "user", "timestamp": now, "cwd": project,
+             "message": {"role": "user", "content": "Check adoption effort."}},
+            {"type": "assistant", "timestamp": now, "cwd": project,
+             "message": {"role": "assistant", "model": "check-model",
+                         "content": [{"type": "text", "text": "done"}]}},
+        ):
+            f.write(json.dumps(line) + "\n")
+    with open(base + ".meta.json", "w") as f:
+        json.dump({"agentType": "haring-qa", "finished": True, "effort": "low"}, f)
+    code = (
+        "import importlib.util, os, sys\n"
+        "sys.path.insert(0, os.path.join(sys.argv[1], 'lib'))\n"
+        "spec = importlib.util.spec_from_file_location("
+        "'haring_adopt_check', os.path.join(sys.argv[1], 'workers', 'claude', 'adopt.py'))\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "for run in module.adopt(sys.argv[2], set()):\n"
+        "    print(run)\n"
+    )
+    env = os.environ.copy()
+    env.update({
+        "CLAUDE_CODE_SESSION_ID": "check-session",
+        "HARING_CLAUDE_PROJECTS": projects,
+        "CODEX_SESSION_ID": "",
+        "COPILOT_AGENT_SESSION_ID": "",
+        "OPENCODE_SESSION_ID": "",
+    })
+    result = subprocess.run(
+        [sys.executable, "-c", code, haring, project],
+        env=env, text=True, capture_output=True,
+    )
+    created = [line for line in result.stdout.splitlines() if line.strip()]
+    if result.returncode != 0 or len(created) != 1:
+        print("FAIL adopt: exit %d created %r stderr %s" % (
+            result.returncode, created, result.stderr.strip()))
+        return False
+    try:
+        with open(os.path.join(created[0], "meta")) as f:
+            lines = f.read().splitlines()
+    except OSError as error:
+        print("FAIL adopt: cannot read meta: %s" % error)
+        return False
+    missing = [line for line in ("effort=low", "effort_policy=manager-decides")
+               if line not in lines]
+    if missing:
+        print("FAIL adopt: meta lacks %s; it says: %s" % (
+            ", ".join(missing), ";".join(lines)))
+        return False
+    print("ok adopt: meta records effort=low and effort_policy=manager-decides")
+    return True
+
+
+def main():
+    if len(sys.argv) != 1:
+        print("usage: checks/claude-effort", file=sys.stderr)
+        return 2
+    scratch = tempfile.mkdtemp(prefix="haring-claude-effort.")
+    try:
+        haring = make_haring(scratch)
+        hook = os.path.join(haring, "skills", "haring", "hooks", "effort-guard.py")
+        passed = True
+        try:
+            hooks = frontmatter_hooks()
+        except (RuntimeError, ValueError) as error:
+            print("FAIL frontmatter: %s" % error)
+            return 1
+        if not registered_agent_hook(hooks.get("PreToolUse", [])):
+            print("FAIL frontmatter: no PreToolUse Agent hook runs effort-guard.py")
+            return 1
+        print("ok frontmatter: the Agent effort hook is registered")
+        levels = "low medium high xhigh max"
+        cases = [
+            ("missing effort under manager-decides", {
+                "hook_event_name": "PreToolUse", "tool_name": "Agent",
+                "tool_input": {"subagent_type": "haring-qa"},
+            }, "deny", ("qa", levels)),
+            ("low effort under manager-decides", {
+                "hook_event_name": "PreToolUse", "tool_name": "Agent",
+                "tool_input": {"subagent_type": "haring-qa", "effort": "low"},
+            }, "allow", ()),
+            ("manager-decides effort", {
+                "hook_event_name": "PreToolUse", "tool_name": "Agent",
+                "tool_input": {"subagent_type": "haring-qa", "effort": "manager-decides"},
+            }, "deny", ("qa", levels)),
+            ("unknown effort", {
+                "hook_event_name": "PreToolUse", "tool_name": "Agent",
+                "tool_input": {"subagent_type": "haring-qa", "effort": "extreme"},
+            }, "deny", ("qa", levels)),
+            ("non-haring subagent", {
+                "hook_event_name": "PreToolUse", "tool_name": "Agent",
+                "tool_input": {"subagent_type": "general-purpose", "effort": "extreme"},
+            }, "allow", ()),
+        ]
+        for name, event, want, must in cases:
+            if not hook_case(name, hook, event, want, must):
+                passed = False
+        if not malformed_case(hook):
+            passed = False
+        if not adopt_case(haring, scratch):
+            passed = False
+        return 0 if passed else 1
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

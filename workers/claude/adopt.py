@@ -3,7 +3,8 @@
 When the environment names a Claude Code session in CLAUDE_CODE_SESSION_ID, every subagent
 of that session under <CLAUDE_CODE projects root>/*/<session>/subagents/ is adopted as a
 run of its own: the run folder takes its name and start from the transcript's first
-timestamp, its meta names the transcript, agent id and model, and prompt.md holds the
+timestamp, its meta names the transcript, agent id and model, the sidecar's effort when
+it is a non-empty string, and the saved effort policy for the kind, and prompt.md holds the
 first user message. The projects root is ~/.claude/projects unless HARING_CLAUDE_PROJECTS
 names another folder, which is what points a check at a fixture instead.
 
@@ -14,7 +15,10 @@ run whose events.jsonl must be made whole before its report is written.
 import glob, json, os, shutil
 
 import haring_adopt
+import haring_driver
 
+HARING = os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.realpath(__file__))))
 PROJECTS = (os.environ.get("HARING_CLAUDE_PROJECTS")
             or os.path.expanduser("~/.claude/projects"))
 SESSION = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
@@ -81,10 +85,11 @@ def adopt(project, known):
 
     A run is created at the moment the transcript's first line was written, so its
     elapsed times are the subagent's own rather than the pulse's. The meta holds the
-    transcript to read, the id the manager needs to steer or stop it, and the start the
-    readers measure from. A subagent with no run and a transcript not yet readable is
-    left for the next look. known holds the agent ids this pulse has already seen and is
-    added to here; the new run folders are returned.
+    transcript to read, the id the manager needs to steer or stop it, the start the
+    readers measure from, the sidecar's non-empty effort, and the saved effort policy for
+    the kind or none. A subagent with no run and a transcript not yet readable is left for
+    the next look. known holds the agent ids this pulse has already seen and is added to
+    here; the new run folders are returned.
     """
     if not SESSION:
         return []
@@ -109,18 +114,24 @@ def adopt(project, known):
         run = haring_adopt.run_path(project, facts["started"], kind, agent_id)
         if os.path.exists(run):
             continue
+        effort = state.get("effort")
+        saved_effort = haring_driver.saved_model(HARING, "claude", kind)[1] or "none"
+        fields = [
+            ("kind", kind),
+            ("workdir", f"'{facts['cwd']}'"),
+            ("model", facts["model"]),
+            ("worker", "claude"),
+            ("parent_run_id", haring_adopt.parent_id(run)),
+            ("agent_id", agent_id),
+            ("agent_type", state.get("agentType") or ""),
+            ("transcript", transcript),
+            ("started", f"{facts['started']:.3f}"),
+        ]
+        if isinstance(effort, str) and effort:
+            fields.append(("effort", effort))
+        fields.append(("effort_policy", saved_effort))
         try:
-            haring_adopt.make_run(run, [
-                ("kind", kind),
-                ("workdir", f"'{facts['cwd']}'"),
-                ("model", facts["model"]),
-                ("worker", "claude"),
-                ("parent_run_id", haring_adopt.parent_id(run)),
-                ("agent_id", agent_id),
-                ("agent_type", state.get("agentType") or ""),
-                ("transcript", transcript),
-                ("started", f"{facts['started']:.3f}"),
-            ], facts["prompt"], transcript)
+            haring_adopt.make_run(run, fields, facts["prompt"], transcript)
         except OSError:
             shutil.rmtree(run, ignore_errors=True)
             continue

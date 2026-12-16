@@ -7,6 +7,10 @@ hooks:
       hooks:
         - type: command
           command: 'python3 "$(haring-root)/skills/haring/hooks/pulse-guard.py"'
+    - matcher: "Agent"
+      hooks:
+        - type: command
+          command: 'python3 "$(haring-root)/skills/haring/hooks/effort-guard.py"'
   SessionStart:
     - matcher: "compact"
       hooks:

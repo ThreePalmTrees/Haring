@@ -167,7 +167,7 @@ def target_part(run):
     if meta.get("effort"):
         ran = (f"It ran on {meta.get('worker', 'opencode')}, model {meta.get('model', '?')}, "
                f"effort {meta['effort']}.")
-    elif meta.get("agent_id"):     # an adopted subagent run never records its effort
+    elif meta.get("agent_id"):     # an adopted subagent run can have no recorded effort
         ran = (f"It ran on {meta.get('worker', 'opencode')}, model {meta.get('model', '?')}; "
                "its effort is not recorded.")
     else:
