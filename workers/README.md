@@ -316,6 +316,7 @@ The arguments are:
 - `--effort`: a level the worker takes for the model, from its `variants` program or else its `efforts` file.
   The core passes the effort saved with the model for the kind, or the caller's one-run `--effort` when given.
 - `--tools`: the comma list of neutral tools a narrowed fresh run keeps; the run's session is created and its stored permissions verified before the harness starts.
+  A narrowed continue keeps the parent session's permissions on its fork, verified before the harness starts on the new id.
 - `--session-file`: the path where a fresh run may record its session id.
 - `--resume`: the session to continue.
 - `--fork`: start a new session as a copy of the resumed one; a `start` that cannot fork ignores it and resumes the session.

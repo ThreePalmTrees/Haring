@@ -10,9 +10,11 @@
 # has done anything. A fresh turn with --tools creates that session with narrowed
 # permissions and verifies the stored rules before launching OpenCode; any failure stops
 # without starting `opencode run`. A resumed turn continues the session it is given,
-# forked when asked, and the id OpenCode picks is the stream's to name. The harness's own
-# streams are left alone: standard output is the event stream, standard error its errors,
-# and the exit code is the harness's.
+# forked when asked; when the parent session has narrowed permissions, the fork is created
+# through the API, given the same rules and read back before OpenCode runs on the new id,
+# while an unnarrowed fork is left to `opencode run --fork`. The id OpenCode picks is the
+# stream's to name. The harness's own streams are left alone: standard output is the event
+# stream, standard error its errors, and the exit code is the harness's.
 set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -59,7 +61,14 @@ if [ -z "$resume" ]; then
   [ -z "$tools_set" ] || python3 "$HERE/tools.py" create "$kind" "$tools" "$session" "$(pwd)"
   [ -n "$session_file" ] && printf '%s\n' "$session" > "$session_file"
 else
-  [ -n "$fork" ] && fork_flag=--fork
+  if [ -n "$fork" ]; then
+    forked=$(python3 "$HERE/tools.py" fork "$resume")
+    if [ -n "$forked" ]; then
+      session=$forked
+    else
+      fork_flag=--fork
+    fi
+  fi
 fi
 
 message=$(cat "$message_file")

@@ -54,9 +54,10 @@
 # grep, shell and edit. The driver must declare support in workers/<driver>/tools;
 # haring-agent refuses an unknown or empty list, an unsupported driver, and any kept tool
 # whose inherited agent rules deny it for resource "*". The run's meta records
-# tools=<kept list>, its session rules can only keep what the agent and global rules
-# already permit, and a continue of a narrowed run is refused. --no-pulse starts a run
-# without a live haring-pulse watching the project, which
+# tools=<kept list>, and its session rules can only keep what the agent and global rules
+# already permit. A continue of a narrowed run keeps the same tools and its start program
+# keeps the parent's session rules on the fork; passing --tools on a continue is refused.
+# --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
 #
 # The project's live-run limit is the `max-parallel <n>` setting in the drivers files,
@@ -217,10 +218,10 @@ usage() {
 # Continuing keeps the worker's context, which is worth real money: a continued worker read
 # 180 fresh input tokens where a new one read 12,527.
 #
-# The kind is named again on every continue because the kind is what sets the tools, and
-# tools are chosen at each launch rather than fixed when a session begins. So the kind may
-# differ from the one the run started as: a worker that checked a claim can be continued
-# as one that implements, and it keeps everything it learned while checking.
+# The kind is named again on every continue because the kind sets the agent's strategy and
+# limits. A narrowed continue keeps the session rules it inherited, so the kind may differ
+# from the one the run started as: a worker that checked a claim can be continued as one
+# that implements, and it keeps everything it learned while checking.
 #
 # A continued run resumes the previous conversation under a session id of its own, so
 # the run it came from keeps its transcript whole and can be continued again. A start
@@ -285,9 +286,7 @@ print("haring-meta-end")
 EOF
   shift 4
   if [ -n "$prev_tools" ]; then
-    echo "haring-agent: cannot continue a narrowed run: $prev was started with --tools $prev_tools." >&2
-    echo "  Continue of a narrowed run is not supported yet; start a fresh run instead." >&2
-    exit 2
+    tools=$prev_tools
   fi
   [ -n "$effort_policy" ] || effort_policy=none
 else
@@ -774,7 +773,7 @@ mkdir -p "$run"
   echo "model=$model"
   echo "worker=$worker"
   echo "parent_run_id=$parent_id"
-  [ -z "$tools_set" ] || echo "tools=$tools"
+  [ -z "$tools" ] || echo "tools=$tools"
   [ -z "$effort" ] || echo "effort=$effort"
   echo "effort_policy=$effort_policy"
 } > "$run/meta"
@@ -826,7 +825,7 @@ else
 fi
 
 progress_allowed=1
-if [ -n "$tools_set" ]; then
+if [ -n "$tools" ]; then
   case ",$tools," in
     *,shell,*|*,edit,*) ;;
     *) progress_allowed="" ;;
@@ -839,7 +838,7 @@ fi
   else
     printf 'This run: %s on %s, model %s, %s.\n' "$kind" "$worker" "$model" "$effort_phrase"
   fi
-  if [ -n "$tools_set" ]; then
+  if [ -n "$tools" ]; then
     printf 'Tools kept for this run: %s. Rules needing a removed tool (commits, tests, progress, haring-ask) do not apply and must be reported as not done.\n' "$tools"
   fi
   # "Quick: " opens every prompt, fresh or continued; the manager never writes it.
