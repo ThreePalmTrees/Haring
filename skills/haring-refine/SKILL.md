@@ -49,6 +49,7 @@ Use the tool those instructions name and follow that board's own rules for comme
 When those instructions say what to do if the board's tool fails, do that; otherwise tell the user and keep the plan in the conversation.
 
 With a ticket, post the refined plan as a comment on it.
+When the board's rules call for an estimate, set it from the refined plan, because the estimate is part of the refinement.
 The comment names the job folder, the folder under `.haring/runs/`, so a later Haring job selects it with `haring-agent --job <folder name>`.
 When the ticket's description carries a `Not refined yet.` marker, replace the marker with one line saying the ticket is refined and pointing at the comment, and change nothing else in the description.
 
