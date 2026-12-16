@@ -39,7 +39,7 @@ Leave `planning.taskCreation` pending and the phase at `planning`.
 
 Write no worker task.
 Launch no worker kind except the challenger and the chief the planning phase calls for.
-Change no file of the project.
+Change no file of the project outside `.haring/`, where the plan file for the challenger goes.
 Do not go on to implementation even when the plan looks ready.
 
 ## Where the result goes
