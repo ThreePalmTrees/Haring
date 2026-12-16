@@ -1,0 +1,304 @@
+#!/bin/sh
+# checks/effort-policy — prove haring-agent applies the saved and chosen effort policies.
+#
+#     checks/effort-policy
+#
+# Copies this checkout (without .git, .haring, models and drivers) to a temporary
+# folder, adds a stub driver whose start records its arguments and exits, and runs the
+# copy's haring-agent from a temporary git project with every kind settled on stub. Nine
+# cases, one line each — ok, or FAIL and why:
+#   1. mixed: qa saved manager-decides and worker saved high; qa without --effort exits 2
+#      and creates no run folder, while worker launches with start receiving --effort high
+#      and meta effort=high and effort_policy=high.
+#   2. chosen: qa with --effort low launches with meta effort=low and
+#      effort_policy=manager-decides and the chosen-for-this-run prompt line.
+#   3. policy-as-level: --effort manager-decides on a fresh run exits 2.
+#   4. model-level: stub/picky with --effort low exits 2 naming its high max levels, while
+#      --effort high launches.
+#   5. fallback: stub/broken with --effort low launches and prints one warning that the
+#      efforts file was used.
+#   6. none: a saved model with no saved effort and no --effort launches without
+#      --effort, an effort line or a policy other than none.
+#   7. override: --model with saved manager-decides launches at policy none, and with
+#      --effort high at policy launch.
+#   8. continue: continuing case 2 keeps effort=low and effort_policy=manager-decides, and
+#      adding --effort high gives effort_policy=launch.
+#   9. haring-model: copilot-cli with --effort manager-decides exits 2.
+# It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly. Nothing outside
+# the temporary folder is read or written, and no real session is used.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/effort-policy" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-effort-policy.XXXXXX") || exit 2
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+
+copy=$scratch/haring
+project=$scratch/project
+home=$scratch/home
+if ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers \
+       "$root/" "$copy/" || ! mkdir -p "$project" "$home" ||
+   ! git -C "$project" init -q 2>/dev/null; then
+  echo "FAIL setup: cannot make the temporary copy in $scratch"
+  exit 1
+fi
+
+stub=$copy/workers/stub
+mkdir -p "$stub/agents"
+cat > "$stub/start" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$STUB_ARGS"
+exit 0
+EOF
+chmod +x "$stub/start"
+cat > "$stub/agents-config" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$stub/agents-config"
+cat > "$stub/variants" <<'EOF'
+#!/bin/sh
+case "$1" in
+  stub/picky) printf '%s\n' 'high max' ;;
+  stub/broken) printf 'variants: no levels for %s\n' "$1" >&2; exit 1 ;;
+  *) printf '%s\n' 'low high max' ;;
+esac
+EOF
+chmod +x "$stub/variants"
+printf 'low high max\n' > "$stub/efforts"
+for kind in worker qa challenger chief; do
+  printf 'model: stub/basic\n' > "$stub/agents/$kind.md"
+done
+printf 'worker stub\nqa stub\nchallenger stub\nchief stub\n' > "$copy/drivers"
+printf 'Check the effort policy.\n' > "$scratch/task.md"
+
+set_models() {
+  printf '%s\n' "$@" > "$copy/models"
+}
+
+count_runs() {
+  find "$project/.haring/runs" -name meta 2>/dev/null | wc -l | tr -d ' '
+}
+
+has_meta() {  # has_meta <run> <line>
+  grep -qx "$2" "$1/meta" 2>/dev/null
+}
+
+wait_run() {  # wait_run <run> <start-log>
+  run=$1
+  log=$2
+  n=0
+  while [ "$n" -lt 100 ]; do
+    if [ -s "$log" ] && [ ! -e "$run/run.sh" ]; then
+      rm -f "$run/alive"
+      return 0
+    fi
+    sleep 0.1
+    n=$((n + 1))
+  done
+  return 1
+}
+
+launch() {  # launch <name> <haring-agent arguments...>
+  name=$1
+  shift
+  launch_log=$scratch/$name.args
+  launch_out=$scratch/$name.out
+  launch_err=$scratch/$name.err
+  rm -f "$launch_log" "$launch_out" "$launch_err"
+  (cd "$project" && env HOME="$home" \
+      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= CODEX_THREAD_ID= \
+      COPILOT_AGENT_SESSION_ID= OPENCODE_SESSION_ID= \
+      STUB_ARGS="$launch_log" \
+      "$copy/bin/haring-agent" "$@" --no-pulse) >"$launch_out" 2>"$launch_err"
+  launch_rc=$?
+  launch_run=$(cat "$launch_out" 2>/dev/null || :)
+  if [ "$launch_rc" -eq 0 ] && [ -n "$launch_run" ]; then
+    wait_run "$launch_run" "$launch_log" || launch_rc=99
+  fi
+}
+
+failed=0
+
+# 1. mixed
+set_models 'stub qa stub/basic manager-decides' 'stub worker stub/basic high'
+before=$(count_runs)
+launch mixed-qa qa "$project" "$scratch/task.md"
+mixed_qa_rc=$launch_rc
+mixed_qa_run=$launch_run
+mixed_qa_err=$launch_err
+after=$(count_runs)
+launch mixed-worker worker "$project" "$scratch/task.md"
+mixed_worker_rc=$launch_rc
+mixed_worker_run=$launch_run
+mixed_worker_log=$launch_log
+if [ "$mixed_qa_rc" -eq 2 ] && [ "$before" = "$after" ] \
+   && [ -z "$mixed_qa_run" ] && [ "$mixed_worker_rc" -eq 0 ] \
+   && [ -n "$mixed_worker_run" ] \
+   && grep -q -- '--effort high' "$mixed_worker_log" \
+   && has_meta "$mixed_worker_run" 'effort=high' \
+   && has_meta "$mixed_worker_run" 'effort_policy=high'; then
+  echo "ok mixed: qa refused with no run; worker saved high launched"
+else
+  echo "FAIL mixed: qa rc=$mixed_qa_rc runs $before->$after worker rc=$mixed_worker_rc run=$mixed_worker_run start=$(cat "$mixed_worker_log" 2>/dev/null || :)"
+  failed=1
+fi
+
+# 2. chosen
+set_models 'stub qa stub/basic manager-decides'
+launch chosen qa "$project" "$scratch/task.md" --effort low
+chosen_rc=$launch_rc
+chosen_run=$launch_run
+chosen_log=$launch_log
+if [ "$chosen_rc" -eq 0 ] && [ -n "$chosen_run" ] \
+   && grep -q -- '--effort low' "$chosen_log" \
+   && has_meta "$chosen_run" 'effort=low' \
+   && has_meta "$chosen_run" 'effort_policy=manager-decides' \
+   && grep -Fq 'effort low, chosen for this run (saved policy manager-decides)' \
+      "$chosen_run/prompt.md"; then
+  echo "ok chosen: low effort chosen for this run under manager-decides"
+else
+  echo "FAIL chosen: rc=$chosen_rc run=$chosen_run start=$(cat "$chosen_log" 2>/dev/null || :)"
+  failed=1
+fi
+if [ -n "$chosen_run" ] && [ -d "$chosen_run" ]; then
+  printf '{"session_id":"ses_effort_policy"}\n' > "$chosen_run/report.json"
+fi
+
+# 3. policy-as-level
+set_models 'stub worker stub/basic high'
+before=$(count_runs)
+launch policy-as-level worker "$project" "$scratch/task.md" --effort manager-decides
+after=$(count_runs)
+if [ "$launch_rc" -eq 2 ] && [ "$before" = "$after" ] \
+   && grep -q 'manager-decides' "$launch_err"; then
+  echo "ok policy-as-level: --effort manager-decides exits 2 on a fresh run"
+else
+  echo "FAIL policy-as-level: rc=$launch_rc runs $before->$after stderr=$(tr '\n' ';' < "$launch_err")"
+  failed=1
+fi
+
+# 4. model-level
+set_models 'stub worker stub/picky'
+before=$(count_runs)
+launch model-low worker "$project" "$scratch/task.md" --effort low
+low_rc=$launch_rc
+low_err=$scratch/model-low.err
+after=$(count_runs)
+launch model-high worker "$project" "$scratch/task.md" --effort high
+high_rc=$launch_rc
+high_run=$launch_run
+high_log=$launch_log
+if [ "$low_rc" -eq 2 ] && [ "$before" = "$after" ] \
+   && grep -q 'stub/picky' "$low_err" && grep -q 'high max' "$low_err" \
+   && [ "$high_rc" -eq 0 ] && [ -n "$high_run" ] \
+   && grep -q -- '--effort high' "$high_log"; then
+  echo "ok model-level: low refused naming high max; high launched"
+else
+  echo "FAIL model-level: low rc=$low_rc runs $before->$after low stderr=$(tr '\n' ';' < "$low_err") high rc=$high_rc run=$high_run"
+  failed=1
+fi
+
+# 5. fallback
+set_models 'stub worker stub/broken'
+launch fallback worker "$project" "$scratch/task.md" --effort low
+fallback_rc=$launch_rc
+fallback_run=$launch_run
+fallback_err=$launch_err
+fallback_warn=$(awk '/could not get effort levels for stub\/broken/ && /efforts file .*used instead/ { n++ } END { print n + 0 }' "$fallback_err" 2>/dev/null)
+if [ "$fallback_rc" -eq 0 ] && [ -n "$fallback_run" ] \
+   && [ "$fallback_warn" = 1 ] \
+   && has_meta "$fallback_run" 'effort=low'; then
+  echo "ok fallback: variant failure warned and low launched from efforts"
+else
+  echo "FAIL fallback: rc=$fallback_rc run=$fallback_run warnings=$fallback_warn stderr=$(tr '\n' ';' < "$fallback_err")"
+  failed=1
+fi
+
+# 6. none
+set_models 'stub worker stub/basic'
+launch none worker "$project" "$scratch/task.md"
+none_rc=$launch_rc
+none_run=$launch_run
+none_log=$launch_log
+if [ "$none_rc" -eq 0 ] && [ -n "$none_run" ] \
+   && ! grep -q -- '--effort' "$none_log" \
+   && ! grep -q '^effort=' "$none_run/meta" \
+   && has_meta "$none_run" 'effort_policy=none'; then
+  echo "ok none: launch has no effort and policy none"
+else
+  echo "FAIL none: rc=$none_rc run=$none_run start=$(cat "$none_log" 2>/dev/null || :) meta=$(tr '\n' ';' < "$none_run/meta" 2>/dev/null || :)"
+  failed=1
+fi
+
+# 7. override
+set_models 'stub worker stub/basic manager-decides'
+launch override-none worker "$project" "$scratch/task.md" --model stub/other
+over_none_rc=$launch_rc
+over_none_run=$launch_run
+over_none_log=$launch_log
+launch override-high worker "$project" "$scratch/task.md" --model stub/other --effort high
+over_high_rc=$launch_rc
+over_high_run=$launch_run
+over_high_log=$launch_log
+if [ "$over_none_rc" -eq 0 ] && [ -n "$over_none_run" ] \
+   && ! grep -q -- '--effort' "$over_none_log" \
+   && ! grep -q '^effort=' "$over_none_run/meta" \
+   && has_meta "$over_none_run" 'effort_policy=none' \
+   && [ "$over_high_rc" -eq 0 ] && [ -n "$over_high_run" ] \
+   && has_meta "$over_high_run" 'effort=high' \
+   && has_meta "$over_high_run" 'effort_policy=launch'; then
+  echo "ok override: model override gives none, with high gives launch"
+else
+  echo "FAIL override: none rc=$over_none_rc run=$over_none_run high rc=$over_high_rc run=$over_high_run"
+  failed=1
+fi
+
+# 8. continue
+if [ -n "$chosen_run" ] && [ -d "$chosen_run" ]; then
+  set_models 'stub qa stub/basic manager-decides'
+  launch continue-keep continue qa "$chosen_run" "$scratch/task.md"
+  keep_rc=$launch_rc
+  keep_run=$launch_run
+  keep_log=$scratch/continue-keep.args
+  launch continue-high continue qa "$chosen_run" "$scratch/task.md" --effort high
+  cont_high_rc=$launch_rc
+  cont_high_run=$launch_run
+  cont_high_log=$launch_log
+  if [ "$keep_rc" -eq 0 ] && [ -n "$keep_run" ] \
+     && has_meta "$keep_run" 'effort=low' \
+     && grep -q -- '--effort low' "$keep_log" \
+     && has_meta "$keep_run" 'effort_policy=manager-decides' \
+     && [ "$cont_high_rc" -eq 0 ] && [ -n "$cont_high_run" ] \
+     && has_meta "$cont_high_run" 'effort=high' \
+     && grep -q -- '--effort high' "$cont_high_log" \
+     && has_meta "$cont_high_run" 'effort_policy=launch'; then
+    echo "ok continue: keeps chosen policy, and explicit high sets launch"
+  else
+    echo "FAIL continue: keep rc=$keep_rc run=$keep_run high rc=$cont_high_rc run=$cont_high_run"
+    failed=1
+  fi
+else
+  echo "FAIL continue: case 2 produced no run to continue"
+  failed=1
+fi
+
+# 9. haring-model
+(cd "$project" && env HOME="$home" "$copy/bin/haring-model" \
+    --worker copilot-cli --kind worker --model auto --effort manager-decides) \
+    >"$scratch/haring-model.out" 2>"$scratch/haring-model.err"
+model_rc=$?
+if [ "$model_rc" -eq 2 ] \
+   && grep -q 'manager-decides is refused for copilot-cli' "$scratch/haring-model.err"; then
+  echo "ok haring-model: copilot-cli refuses manager-decides with exit 2"
+else
+  echo "FAIL haring-model: rc=$model_rc stderr=$(tr '\n' ';' < "$scratch/haring-model.err")"
+  failed=1
+fi
+
+exit "$failed"

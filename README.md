@@ -299,6 +299,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `front-matter` | prove every skill and agent header parses as YAML |
 | | `subagent-silence` | prove a stuck subagent or challenger is reported within minutes |
 | | `copilot-effort` | prove a saved effort reaches the installed Copilot agent file |
+| | `effort-policy` | prove `haring-agent` applies saved, chosen, overridden and continued effort policies and refuses missing or invalid ones |
 | | `claude-effort` | prove the Claude Agent effort hook refuses missing or invalid levels and adoption records the chosen effort and saved policy |
 | | `subagent-continued` | prove the pulse follows a subagent continued after its report |
 | | `report-shape` | prove a report that does not fit its schema is named as such |
