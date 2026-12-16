@@ -61,6 +61,56 @@ def settle_driver(root, haring, kind):
     return default_driver(kind), None
 
 
+def saved_model(haring, worker, kind):
+    """A worker and kind's saved model line from <haring-root>/models.
+
+    Returns (model, effort, path) from the models file only. Blank lines and lines whose
+    first word starts with # are skipped, a line needs at least three words, the last
+    line for the worker and kind wins, and the effort is the fourth word or None. The
+    path is returned even when no line matches, so a caller can name the file.
+    """
+    path = os.path.join(haring, "models")
+    model = None
+    effort = None
+    try:
+        with open(path) as f:
+            for line in f:
+                fields = line.split()
+                if not fields or fields[0].startswith("#"):
+                    continue
+                if len(fields) >= 3 and fields[0] == worker and fields[1] == kind:
+                    model = fields[2]
+                    effort = fields[3] if len(fields) >= 4 else None
+    except OSError:
+        pass
+    return model, effort, path
+
+
+def settle_model(haring, worker, kind):
+    """A worker and kind's model, effort and source file.
+
+    The models file's saved line wins, else the first model: line of the agent file
+    stripped at its ends. A chief never falls back to its agent file, and its source is
+    then the models file path. The source is the models file path for a saved line and
+    the agent file path otherwise, even when no model is found.
+    """
+    model, effort, models_path = saved_model(haring, worker, kind)
+    if model:
+        return model, effort, models_path
+    if kind == "chief":
+        return None, None, models_path
+    path = os.path.join(haring, "workers", worker, "agents", kind + ".md")
+    try:
+        with open(path) as f:
+            for line in f:
+                if line.startswith("model:"):
+                    model = line.split(":", 1)[1].strip()
+                    return (model or None), None, path
+    except OSError:
+        pass
+    return None, None, path
+
+
 # Which automatic challenge the setting asks for. manager-only: the
 # manager's plan, during planning, and nothing after a worker run. worker-only: each
 # finished worker run, when it can be questioned. both: the manager's plan during
@@ -169,6 +219,20 @@ if __name__ == "__main__":
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             sys.argv[3])
         print(driver + "\t" + (source or ""))
+    elif len(sys.argv) in (4, 5) and sys.argv[1] == "model" \
+            and (len(sys.argv) == 4 or sys.argv[4] == "--saved"):
+        haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        saved = len(sys.argv) == 5
+        if saved:
+            model, effort, source = saved_model(haring, sys.argv[2], sys.argv[3])
+        else:
+            model, effort, source = settle_model(haring, sys.argv[2], sys.argv[3])
+        print(model or "")
+        print(effort or "")
+        print(source or "")
+    elif sys.argv[1:] and sys.argv[1] == "model":
+        print("usage: haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
+        sys.exit(2)
     elif len(sys.argv) == 3 and sys.argv[1] == "challenge":
         when, source = settle_challenge(
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -185,6 +249,7 @@ if __name__ == "__main__":
         print(default_driver(sys.argv[1]))
     else:
         print("usage: haring_driver.py <kind>", file=sys.stderr)
+        print("       haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
         print("       haring_driver.py challenge <project>", file=sys.stderr)
         print("       haring_driver.py qa-pass <project>", file=sys.stderr)

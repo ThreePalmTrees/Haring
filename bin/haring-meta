@@ -152,55 +152,6 @@ def settle_driver(root, haring, kind):
     return haring_driver.settle_driver(root, haring, kind)
 
 
-def models_model(haring, worker, kind):
-    # A kind's model may be set in <haring-root>/models, one
-    # <worker> <kind> <model> [<effort>] per line. Blank lines and lines whose first word
-    # starts with # are ignored, and the last line for a worker and kind wins. The path
-    # is returned even when no line matches, so a caller can name the file.
-    path = os.path.join(haring, "models")
-    model = None
-    effort = None
-    try:
-        with open(path) as f:
-            for line in f:
-                fields = line.split()
-                if not fields or fields[0].startswith("#"):
-                    continue
-                if len(fields) >= 3 and fields[0] == worker and fields[1] == kind:
-                    model = fields[2]
-                    effort = fields[3] if len(fields) >= 4 else None
-    except OSError:
-        pass
-    return model, effort, path
-
-
-def agent_model(haring, worker, kind):
-    # A kind's model is the models file's line for the worker and kind, else the
-    # model: line of its agent file, and its saved effort comes only from that line.
-    # The meta line names the file only when the model is missing, because the block
-    # goes into every worker's prompt; haring-model names every file. The line is read
-    # from column 1, the rest of the line is the model, and surrounding whitespace is
-    # not part of it. A missing file or empty line returns None; the caller prints none
-    # with the path.
-    model, effort, models_path = models_model(haring, worker, kind)
-    if model:
-        return model, effort, models_path
-    # A chief runs only on a model the client saved, so its agent file's model: line
-    # (a placeholder the subagent generators fill) never counts as one.
-    if kind == "chief":
-        return None, None, models_path
-    path = os.path.join(haring, "workers", worker, "agents", kind + ".md")
-    try:
-        with open(path) as f:
-            for line in f:
-                if line.startswith("model:"):
-                    model = line.split(":", 1)[1].strip()
-                    return (model or None), None, path
-    except OSError:
-        pass
-    return None, None, path
-
-
 def count(p):
     n = 0
     for _, dirs, files in os.walk(p):
@@ -277,7 +228,7 @@ def build(root, with_job=False):
     entries = []
     for kind in KINDS:
         driver, _ = settle_driver(root, haring, kind)
-        model, effort, path = agent_model(haring, driver, kind)
+        model, effort, path = haring_driver.settle_model(haring, driver, kind)
         if model and effort:
             entries.append(f"{kind} {driver} {model} effort {effort}")
         elif model:

@@ -142,32 +142,35 @@ step_usage() {
 case "${1-}" in
   --step|--phase)
     step_dir=$(pwd)
-    step_args=""
-    while [ $# -gt 0 ]; do
+    step_count=$#
+    while [ "$step_count" -gt 0 ]; do
       case "$1" in
         --step)
-          [ $# -ge 2 ] && [ -n "$2" ] || step_usage
-          step_args="$step_args --step $2"; shift 2 ;;
+          [ "$step_count" -ge 2 ] && [ -n "$2" ] || step_usage
+          step_option=$1; step_value=$2; shift 2; step_count=$((step_count - 2))
+          set -- "$@" "$step_option" "$step_value" ;;
         --phase)
-          [ $# -ge 2 ] && [ -n "$2" ] || step_usage
-          step_args="$step_args --phase $2"; shift 2 ;;
+          [ "$step_count" -ge 2 ] && [ -n "$2" ] || step_usage
+          step_option=$1; step_value=$2; shift 2; step_count=$((step_count - 2))
+          set -- "$@" "$step_option" "$step_value" ;;
         -*)
           echo "haring-agent: unknown argument: $1" >&2; step_usage ;;
         *)
           step_name=${1%%=*}
           if [ "${1#*=}" != "$1" ] && [ "${step_name#*/}" = "$step_name" ] && [ ! -d "$1" ]; then
-            step_args="$step_args --step $1"; shift
+            step_option=$1; shift; step_count=$((step_count - 1))
+            set -- "$@" "--step" "$step_option"
           else
-            step_dir=$1; shift
-            [ $# -eq 0 ] || step_usage
+            step_dir=$1; shift; step_count=$((step_count - 1))
+            [ "$step_count" -eq 0 ] || step_usage
           fi ;;
       esac
     done
-    [ -n "$step_args" ] || step_usage
+    [ $# -gt 0 ] || step_usage
     [ -d "$step_dir" ] || {
       echo "haring-agent: no such project directory: $step_dir" >&2
       exit 2; }
-    exec python3 "$HARING/lib/haring_workflow.py" set "$step_dir" $step_args
+    exec python3 "$HARING/lib/haring_workflow.py" set "$step_dir" "$@"
 esac
 
 bad_max_parallel() {
@@ -380,11 +383,11 @@ fi
 # A kind's model is set in <haring-root>/models, one <worker> <kind> <model> [<effort>]
 # per line, and falls back to the model: line in the frontmatter of
 # workers/<worker>/agents/<kind>.md, the same file that sets the kind's tools and
-# limits. Blank lines and lines whose first word starts with # are ignored, and the last
-# line for a worker and kind wins. It is read after the worker settles and before
-# anything is created; a missing model in both places is refused here. --model above is
-# a one-run override and is passed through unchecked, and a continue already carries the
-# model from its run's meta.
+# limits, except a chief, which runs only on a saved model. Blank lines and lines whose
+# first word starts with # are ignored, and the last line for a worker and kind wins.
+# It is read after the worker settles and before anything is created; a missing model in
+# both places is refused here. --model above is a one-run override and is passed through
+# unchecked, and a continue already carries the model from its run's meta.
 case "$kind" in
   worker|qa|challenger|chief) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
@@ -393,20 +396,13 @@ model_effort=""
 if [ -z "$model" ]; then
   agent_file="$HARING/workers/$worker/agents/$kind.md"
   models_file="$HARING/models"
-  if [ -f "$models_file" ]; then
-    while read -r models_worker models_kind models_name models_rest || [ -n "$models_worker" ]; do
-      case "$models_worker" in
-        ''|'#'*) continue ;;
-      esac
-      [ "$models_worker" = "$worker" ] && [ "$models_kind" = "$kind" ] || continue
-      [ -n "$models_name" ] || continue
-      model=$models_name
-      model_effort=${models_rest%% *}
-    done < "$models_file"
-  fi
-  if [ -z "$model" ] && [ -f "$agent_file" ]; then
-    model=$(sed -n 's/^model:[[:space:]]*//p' "$agent_file" | sed -n 1p | tr -d '[:space:]')
-  fi
+  model_output=$(python3 "$HARING/lib/haring_driver.py" model "$worker" "$kind")
+  {
+    IFS= read -r model
+    IFS= read -r model_effort
+  } <<EOF
+$model_output
+EOF
   if [ -z "$model" ]; then
     echo "haring-agent: the $kind kind has no model: $models_file has no $worker $kind line and $agent_file is missing or has no model: line." >&2
     if [ "$kind" = chief ]; then

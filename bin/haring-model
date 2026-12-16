@@ -78,20 +78,15 @@ EOF
 
 # A kind's model may be set in <haring-root>/models, one <worker> <kind> <model>
 # [<effort>] per line. Blank lines and lines whose first word starts with # are ignored,
-# and the last line for a worker and kind wins.
+# and the last line for a worker and kind wins. lib/haring_driver.py settles it.
 models_model_of() {  # models_model_of <worker> <kind>
-  models_model=""
-  models_effort=""
-  [ -f "$HARING/models" ] || return 0
-  while read -r models_worker models_kind models_name models_rest || [ -n "$models_worker" ]; do
-    case "$models_worker" in
-      ''|'#'*) continue ;;
-    esac
-    [ "$models_worker" = "$1" ] && [ "$models_kind" = "$2" ] || continue
-    [ -n "$models_name" ] || continue
-    models_model=$models_name
-    models_effort=${models_rest%% *}
-  done < "$HARING/models"
+  models_output=$(python3 "$HARING/lib/haring_driver.py" model "$1" "$2" --saved)
+  {
+    IFS= read -r models_model
+    IFS= read -r models_effort
+  } <<EOF
+$models_output
+EOF
 }
 
 # A kind's model is the models file's line for the worker and kind, else the model:
@@ -99,25 +94,14 @@ models_model_of() {  # models_model_of <worker> <kind>
 # model, and surrounding whitespace is not part of it. The effort is the models line's
 # fourth word, and is empty when the model came from the agent file.
 agent_model_of() {  # agent_model_of <worker> <kind>
-  agent_file="$HARING/workers/$1/agents/$2.md"
-  agent_model=""
-  agent_effort=""
-  models_model_of "$1" "$2"
-  if [ -n "$models_model" ]; then
-    agent_model=$models_model
-    agent_effort=$models_effort
-    agent_file="$HARING/models"
-    return 0
-  fi
-  # A chief runs only on a model the client saved, so its agent file's model: line (a
-  # placeholder the subagent generators fill) never counts as one.
-  if [ "$2" = chief ]; then
-    agent_file="$HARING/models"
-    return 0
-  fi
-  if [ -f "$agent_file" ]; then
-    agent_model=$(sed -n 's/^model:[[:space:]]*//p' "$agent_file" | sed -n 1p | tr -d '[:space:]')
-  fi
+  agent_output=$(python3 "$HARING/lib/haring_driver.py" model "$1" "$2")
+  {
+    IFS= read -r agent_model
+    IFS= read -r agent_effort
+    IFS= read -r agent_file
+  } <<EOF
+$agent_output
+EOF
 }
 
 # Write one model setting, and the effort when given, into <haring-root>/models,

@@ -55,18 +55,13 @@ stale_copy() {  # stale_copy <marker path> <path under workers/claude/>
 }
 
 model_of() {  # model_of <kind>
-  model_of_value=""
-  model_of_effort=""
-  [ -f "$HARING/models" ] || return 0
-  while read -r model_worker model_kind model_name model_rest || [ -n "$model_worker" ]; do
-    case "$model_worker" in
-      ''|'#'*) continue ;;
-    esac
-    [ "$model_worker" = claude ] && [ "$model_kind" = "$1" ] || continue
-    [ -n "$model_name" ] || continue
-    model_of_value=$model_name
-    model_of_effort=${model_rest%% *}
-  done < "$HARING/models"
+  model_output=$(python3 "$HARING/lib/haring_driver.py" model claude "$1" --saved)
+  {
+    IFS= read -r model_of_value
+    IFS= read -r model_of_effort
+  } <<EOF
+$model_output
+EOF
 }
 
 render() {  # render <source> <destination> <model> <effort>
