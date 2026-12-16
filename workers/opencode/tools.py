@@ -13,11 +13,13 @@ agent whose effect is not allow and whose action matches a kept action. The sess
 therefore can only remove tools and inherited path denies still win. `check` refuses
 before launch when the inherited rules deny a kept tool for resource "*"; `create`
 creates the session, then reads it back and stops if the stored rules differ from what
-was sent. `fork` with kind and tools builds fresh rules from that agent's current rules,
-forks through the API, applies the rules and reads them back. `fork` without tools prints
-nothing for an unnarrowed session and refuses a session that stores permissions. Exits 2
-when called wrongly or when a tool or continuation is refused, and 1 when an agent rule
-list or session cannot be read, created or forked.
+was sent. Every narrowed check, create and fork refuses a workdir holding a symlink whose
+target resolves outside the workdir or cannot be resolved. `fork` with kind and tools
+builds fresh rules from that agent's current rules, forks through the API, applies the
+rules and reads them back. `fork` without tools prints nothing for an unnarrowed session
+and refuses a session that stores permissions. Exits 2 when called wrongly or when a tool,
+symlink or continuation is refused, and 1 when an agent rule list or session cannot be
+read, created or forked.
 """
 import fnmatch, json, os, sys, urllib.parse
 import api
@@ -144,8 +146,44 @@ def valid_rules(rules):
         for rule in rules)
 
 
+def refuse_external_links(workdir):
+    root = os.path.abspath(workdir)
+    base = os.path.realpath(root)
+    bad = []
+    stack = [root]
+    try:
+        while stack:
+            directory = stack.pop()
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    path = entry.path
+                    if entry.is_symlink():
+                        rel = os.path.relpath(path, root)
+                        try:
+                            os.stat(path)
+                            target = os.path.realpath(path)
+                        except OSError:
+                            bad.append((rel, None))
+                            continue
+                        prefix = base.rstrip(os.sep) + os.sep
+                        if target != base and not target.startswith(prefix):
+                            bad.append((rel, target))
+                    elif entry.is_dir(follow_symlinks=False):
+                        stack.append(path)
+    except OSError as exc:
+        raise Refused(f"could not scan workdir {workdir}: {exc}")
+    if bad:
+        shown = ", ".join(f"{rel} -> {target or 'unresolvable'}" for rel, target in bad[:5])
+        more = f", and {len(bad) - 5} more" if len(bad) > 5 else ""
+        noun = "symlink" if len(bad) == 1 else "symlinks"
+        raise Refused(
+            f"workdir {workdir} has {len(bad)} {noun} resolving outside it or unresolvable: "
+            f"{shown}{more}")
+
+
 def narrowed_rules(kind, text, workdir):
     kept = parse_tools(text)
+    refuse_external_links(workdir)
     inherited = agent_rules(kind, workdir)
     denied = refused_tools(kept, inherited)
     if denied:
@@ -235,13 +273,7 @@ def main(argv):
         prefix = "haring-agent: "
         try:
             kind, text, workdir = argv[1:]
-            kept = parse_tools(text)
-            inherited = agent_rules(kind, workdir)
-            denied = refused_tools(kept, inherited)
-            if denied:
-                raise Refused(
-                    f'the inherited rules for kind {kind} deny kept tool(s) '
-                    f'{", ".join(denied)} for resource "*"')
+            narrowed_rules(kind, text, workdir)
         except Refused as exc:
             print(prefix + str(exc), file=sys.stderr)
             return 2
