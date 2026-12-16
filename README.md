@@ -312,6 +312,7 @@ It removes that worker's agent files and leaves every other link in place.
 | `skills/haring/` | `SKILL.md` | everything the manager needs, in one file |
 | | `guide/` | one file for the running manager and one for each driver in use, printed by `haring-meta` |
 | `skills/haring-refine/` | `SKILL.md` | run only the planning phase on a ticket or request |
+| `skills/haring-create-task/` | `SKILL.md` | write down a new task with basic context, marked not refined |
 | `skills/add-haring-worker/` | `SKILL.md` | how to add another worker harness |
 | `skills/add-haring-manager/` | `SKILL.md` | how to add another manager harness |
 | `kinds/` | `rules.md` | the rules every worker gets |
