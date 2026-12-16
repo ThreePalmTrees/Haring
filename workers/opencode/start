@@ -1,30 +1,35 @@
 #!/bin/sh
 # start — run one worker turn in the foreground and stream its events.
 #
-#   start --kind <kind> --model <model> [--effort <level>]
+#   start --kind <kind> --model <model> [--effort <level>] [--tools <list>]
 #         [--resume <session> [--fork]] [--session-file <path>] <message-file>
 #
 # The message file is the whole prompt; its trailing newlines are dropped, as the shell
 # call that used to pass it did. A fresh turn names its own session before it launches and
 # writes the id to --session-file, so the run folder holds the session before the worker
-# has done anything. A resumed turn continues the session it is given, forked when asked,
-# and the id OpenCode picks is the stream's to name. The harness's own streams are left
-# alone: standard output is the event stream, standard error its errors, and the exit code
-# is the harness's.
+# has done anything. A fresh turn with --tools creates that session with narrowed
+# permissions and verifies the stored rules before launching OpenCode; any failure stops
+# without starting `opencode run`. A resumed turn continues the session it is given,
+# forked when asked, and the id OpenCode picks is the stream's to name. The harness's own
+# streams are left alone: standard output is the event stream, standard error its errors,
+# and the exit code is the harness's.
 set -e
 
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
 usage() {
-  echo "usage: start --kind <kind> --model <model> [--effort <level>]" >&2
+  echo "usage: start --kind <kind> --model <model> [--effort <level>] [--tools <list>]" >&2
   echo "       [--resume <session> [--fork]] [--session-file <path>] <message-file>" >&2
   exit 2
 }
 
-kind=""; model=""; effort=""; resume=""; fork=""; session_file=""
+kind=""; model=""; effort=""; resume=""; fork=""; session_file=""; tools=""; tools_set=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --kind) [ $# -ge 2 ] && [ -n "$2" ] || usage; kind=$2; shift 2 ;;
     --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; shift 2 ;;
     --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; shift 2 ;;
+    --tools) [ $# -ge 2 ] || usage; tools=$2; tools_set=1; shift 2 ;;
     --resume) [ $# -ge 2 ] && [ -n "$2" ] || usage; resume=$2; shift 2 ;;
     --fork) fork=1; shift ;;
     --session-file) [ $# -ge 2 ] && [ -n "$2" ] || usage; session_file=$2; shift 2 ;;
@@ -36,6 +41,10 @@ done
 message_file=$1
 [ -f "$message_file" ] || { echo "start: no such message file: $message_file" >&2; exit 2; }
 if [ -z "$resume" ] && [ -n "$fork" ]; then usage; fi
+if [ -n "$tools_set" ] && [ -n "$resume" ]; then
+  echo "start: --tools is only for a fresh run" >&2
+  exit 2
+fi
 
 # An effort level is the model's OpenCode variant, written after a hash on the model name.
 model_arg=$model
@@ -44,8 +53,10 @@ session=$resume
 fork_flag=""
 if [ -z "$resume" ]; then
   # The id must start with ses_. Naming it here means the session is known before the
-  # worker has written a single event.
+  # worker has written a single event. A narrowed session is created and verified before
+  # its id is recorded or OpenCode starts.
   session=ses_haring$(python3 -c 'import uuid; print(uuid.uuid4().hex[:20])')
+  [ -z "$tools_set" ] || python3 "$HERE/tools.py" create "$kind" "$tools" "$session" "$(pwd)"
   [ -n "$session_file" ] && printf '%s\n' "$session" > "$session_file"
 else
   [ -n "$fork" ] && fork_flag=--fork

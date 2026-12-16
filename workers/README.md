@@ -51,6 +51,8 @@ The core uses these files.
   `haring-model --effort` saves one beside the worker's model.
 - `variants` is optional.
   It prints a model's levels for the core to check; without it the efforts file is used.
+- `tools` is optional.
+  It lists the neutral tool names the driver supports for `haring-agent --tools`, one space-separated line; only `workers/opencode/tools` exists, listing `read glob grep shell edit`.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
 - `adopt.py` is the module for a worker whose harness is also a manager here.
@@ -294,7 +296,7 @@ The core calls `start` in three forms.
 For a fresh run:
 
     workers/<name>/start --kind <kind> --model <model> [--effort <level>] \
-        --session-file <path> <message-file>
+        [--tools <list>] --session-file <path> <message-file>
 
 For a continued run:
 
@@ -313,6 +315,7 @@ The arguments are:
   A chief never falls back to its agent file's `model:` line.
 - `--effort`: a level the worker takes for the model, from its `variants` program or else its `efforts` file.
   The core passes the effort saved with the model for the kind, or the caller's one-run `--effort` when given.
+- `--tools`: the comma list of neutral tools a narrowed fresh run keeps; the run's session is created and its stored permissions verified before the harness starts.
 - `--session-file`: the path where a fresh run may record its session id.
 - `--resume`: the session to continue.
 - `--fork`: start a new session as a copy of the resumed one; a `start` that cannot fork ignores it and resumes the session.

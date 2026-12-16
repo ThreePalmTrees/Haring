@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""tools — check or install a narrowed OpenCode session's permissions.
+
+    tools.py check <kind> <tools> <workdir>
+    tools.py create <kind> <tools> <session> <workdir>
+
+A narrowed run keeps only the neutral tools named in the comma list, mapped to OpenCode
+actions read, glob, grep, shell and edit. Its session rules start with deny "*" "*" and
+allow each kept action with "*", then copy every inherited rule from the haring-<kind>
+agent whose effect is not allow and whose action is a kept action or "*". The session
+therefore can only remove tools and inherited path denies still win. `check` refuses
+before launch when the inherited rules deny a kept tool for resource "*"; `create`
+creates the session, then reads it back and stops if the stored rules differ from what
+was sent. Exits 2 when called wrongly or when a tool is refused, and 1 when an agent
+rule list or session cannot be read or created.
+"""
+import fnmatch, json, os, sys, urllib.parse
+import api
+
+NEUTRAL = {"read": "read", "glob": "glob", "grep": "grep", "shell": "shell", "edit": "edit"}
+
+
+class Refused(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+def one_line(text):
+    return " ".join(str(text).split())[:300]
+
+
+def parse_tools(text):
+    if not text:
+        raise Refused("--tools needs a non-empty comma list of tool names")
+    kept = []
+    for name in text.split(","):
+        if not name:
+            raise Refused("--tools has an empty tool name")
+        if name not in NEUTRAL:
+            raise Refused(f"unknown tool name: {name} (known: read, glob, grep, shell, edit)")
+        if name not in kept:
+            kept.append(name)
+    return kept
+
+
+def agent_rules(kind, workdir):
+    workdir = os.path.abspath(workdir)
+    query = urllib.parse.quote(workdir, safe="")
+    # Listing agents waits for a location's plugins to finish activating. Asking for one
+    # agent directly does not, so a location's first request can still lack the agent.
+    ok, answer = api.opencode_api("GET", f"/api/agent?location%5Bdirectory%5D={query}")
+    if not ok:
+        reason = one_line(answer) or "the OpenCode server did not answer"
+        raise Failed(f"could not read the agent list for {workdir}: {reason}")
+    path = f"/api/agent/haring-{kind}?location%5Bdirectory%5D={query}"
+    ok, answer = api.opencode_api("GET", path)
+    if not ok:
+        reason = one_line(answer) or "the OpenCode server did not answer"
+        raise Failed(f"could not read the rules for haring-{kind}: {reason}")
+    try:
+        payload = json.loads(answer)
+    except ValueError:
+        raise Failed(f"could not read the rules for haring-{kind}: {one_line(answer)}")
+    data = payload.get("data") if isinstance(payload, dict) else None
+    rules = data.get("permissions") if isinstance(data, dict) else None
+    if not isinstance(rules, list):
+        raise Failed(f"could not read the rules for haring-{kind}: no permissions list")
+    parsed = []
+    for rule in rules:
+        if (not isinstance(rule, dict)
+                or not isinstance(rule.get("action"), str)
+                or not isinstance(rule.get("resource"), str)
+                or rule.get("effect") not in ("allow", "deny", "ask")):
+            raise Failed(f"could not read the rules for haring-{kind}: malformed rule")
+        parsed.append({"action": rule["action"], "resource": rule["resource"],
+                       "effect": rule["effect"]})
+    return parsed
+
+
+def refused_tools(kept, rules):
+    denied = []
+    for name in kept:
+        action = NEUTRAL[name]
+        effect = "ask"
+        for rule in rules:
+            if (fnmatch.fnmatchcase(action, rule["action"])
+                    and fnmatch.fnmatchcase("*", rule["resource"])):
+                effect = rule["effect"]
+        if effect == "deny":
+            denied.append(name)
+    return denied
+
+
+def session_rules(kept, inherited):
+    actions = [NEUTRAL[name] for name in kept]
+    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
+    for action in actions:
+        rules.append({"action": action, "resource": "*", "effect": "allow"})
+    for rule in inherited:
+        if rule["effect"] != "allow" and (rule["action"] == "*" or rule["action"] in actions):
+            rules.append(dict(rule))
+    return rules
+
+
+def create_session(kind, session, workdir, rules):
+    workdir = os.path.abspath(workdir)
+    ok, answer = api.opencode_api("POST", "/api/session", {
+        "id": session,
+        "agent": f"haring-{kind}",
+        "location": {"directory": workdir},
+        "permissions": rules,
+    })
+    if not ok:
+        reason = one_line(answer) or "the OpenCode server did not answer"
+        raise Failed(f"could not create the narrowed session: {reason}")
+    ok, answer = api.opencode_api("GET", f"/api/session/{session}")
+    if not ok:
+        reason = one_line(answer) or "the OpenCode server did not answer"
+        raise Failed(f"could not read the narrowed session {session}: {reason}")
+    try:
+        payload = json.loads(answer)
+    except ValueError:
+        raise Failed(f"could not read the narrowed session {session}: {one_line(answer)}")
+    data = payload.get("data") if isinstance(payload, dict) else None
+    stored = data.get("permissions") if isinstance(data, dict) else None
+    if stored != rules:
+        raise Failed(f"the narrowed session {session} stored permissions that differ from what was sent")
+
+
+def main(argv):
+    if len(argv) == 4 and argv[0] == "check":
+        prefix = "haring-agent: "
+        try:
+            kind, text, workdir = argv[1:]
+            kept = parse_tools(text)
+            inherited = agent_rules(kind, workdir)
+            denied = refused_tools(kept, inherited)
+            if denied:
+                raise Refused(
+                    f'the inherited rules for kind {kind} deny kept tool(s) '
+                    f'{", ".join(denied)} for resource "*"')
+        except Refused as exc:
+            print(prefix + str(exc), file=sys.stderr)
+            return 2
+        except Failed as exc:
+            print(prefix + str(exc), file=sys.stderr)
+            return 1
+        return 0
+    if len(argv) == 5 and argv[0] == "create":
+        prefix = "start: "
+        try:
+            kind, text, session, workdir = argv[1:]
+            kept = parse_tools(text)
+            inherited = agent_rules(kind, workdir)
+            denied = refused_tools(kept, inherited)
+            if denied:
+                raise Refused(
+                    f'the inherited rules for kind {kind} deny kept tool(s) '
+                    f'{", ".join(denied)} for resource "*"')
+            create_session(kind, session, workdir, session_rules(kept, inherited))
+        except Refused as exc:
+            print(prefix + str(exc), file=sys.stderr)
+            return 2
+        except Failed as exc:
+            print(prefix + str(exc), file=sys.stderr)
+            return 1
+        return 0
+    print("usage: tools.py check <kind> <tools> <workdir>\n"
+          "       tools.py create <kind> <tools> <session> <workdir>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
