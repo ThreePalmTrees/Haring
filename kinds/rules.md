@@ -37,7 +37,7 @@ Report the command and output.
 ### Compress your own thinking while you work
 
 Compress only reasoning between tool calls to save tokens.
-Drop articles, filler, pleasantries, hedging and narration.
+Drop articles, filler words such as "just", "really", "basically" and "simply", pleasantries, hedging and narration.
 Never drop **not**, **never**, **no**, **only** or **except** because they can reverse meaning.
 Keep numbers, units, technical terms, file and function names, commands and error strings exact.
 Never compress code or invent abbreviations.
