@@ -93,7 +93,7 @@ without anything extra.
 A line that stands alone — an ending, a worker's question, a quiet run, a continue, a
 challenge line — opens with "<tag> (<run folder name>) <elapsed>", so it names its run
 without a header.
-The client's live view on stderr opens every row with "<tag> " instead of printing a header line.
+The client's live view on stderr opens every row with "<tag> ", so any few lines of it name their run.
 Its waiting lines open with "<tag> <elapsed>".
 A challenger's question to the manager is an ask line tagged with its conversation, which is what haring-say answers:
 
