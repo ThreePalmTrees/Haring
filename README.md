@@ -7,14 +7,17 @@
 <br/>
 <br/>
 
-Orchestration framework for long horizon sub-agents
+### Orchestration framework for long horizon sub-agents
 
-The idea is: one subscription runs the manager, and one runs the worker.
-They can be the same subscription.
+The idea is: one subscription runs the manager, and one runs the worker.<br/>
+(They can be the same subscription too).
 
 My personal setup is:
-**Manager:** `Opus` via Claude Code.<br/>
-**Worker:** opencode-go/deepseek-v4.1-flash via `OpenCode`.
+**Manager:** Opus 5.5 via `Claude Code` - High.<br/>
+**Worker:** DeepSeek v4.1 Flash via `OpenCode` - High.<br/>
+**Challenger:** GLM 5.3 via `OpenCode` - High.<br/>
+**Chief:** GPT 6.3 Astra via `Codex` - High.<br/>
+**QA:** DeepSeek v4.1 Flash via `OpenCode` - High.
 
 ## Supported managers
 
@@ -191,6 +194,9 @@ The `.haring/` folder ignores itself: its own `.gitignore` holds `*`, so the pro
 Nothing in there needs maintaining.
 It is a record, not a document.
 
+<details>
+<summary>Read how to see haring stats</summary>
+
 To see every run in a project as one page, run:
 
 ```
@@ -204,6 +210,8 @@ Open that file in a browser; the page needs no server and no network.
 When the manager is a Claude Code, Codex CLI or Copilot CLI session and starts a subagent while `haring-pulse` is running, the pulse records the subagent as a run under `.haring/runs/`.
 Each job's runs sit in its own folder, with a workflow-state.json that records where the job stands: `haring-agent --job <name>` names the job, and a session with no named job gets a folder of its own.
 When the subagent ends, the pulse writes `report.json` and `stats.txt` from its transcript.
+
+</details>
 
 ## Choose a different worker
 
