@@ -1,0 +1,127 @@
+#!/bin/sh
+# checks/opencode-reload — prove OpenCode agents-config reloads the service only when an
+# agent link or file changed since the last reload.
+#
+#     checks/opencode-reload
+#
+# It copies workers/opencode/agents-config and workers/opencode/agents/ into a temporary
+# layout, points HOME there, and puts a fake opencode first on PATH that logs each reload
+# and exits with a code the check controls. It prints one line per case — ok, or FAIL and
+# why — and exits 0 only when all pass, 1 otherwise, 2 when called wrongly.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/opencode-reload" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-opencode-reload.XXXXXX") || exit 2
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+
+work=$scratch/haring/workers/opencode
+home=$scratch/home
+fakebin=$scratch/bin
+log=$scratch/reloads.log
+stamp=$home/.config/opencode/agents/.haring-reloaded
+
+if ! mkdir -p "$work/agents" "$home" "$fakebin" ||
+   ! cp "$root/workers/opencode/agents-config" "$work/agents-config" ||
+   ! cp "$root"/workers/opencode/agents/*.md "$work/agents/" ||
+   ! chmod +x "$work/agents-config"; then
+  echo "FAIL setup: cannot copy agents-config and agents into $scratch"
+  exit 1
+fi
+cat > "$fakebin/opencode" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$RELOAD_LOG"
+exit "${RELOAD_CODE:-0}"
+EOF
+chmod +x "$fakebin/opencode"
+: > "$log"
+
+run_config() {  # run_config <reload-code> <install|remove>
+  HOME="$home" PATH="$fakebin:$PATH" RELOAD_LOG="$log" RELOAD_CODE="$1" \
+    "$work/agents-config" "$2" >"$scratch/out" 2>"$scratch/err"
+}
+
+count() {
+  wc -l < "$log" | tr -d ' '
+}
+
+failed=0
+
+run_config 0 install
+rc=$?
+n=$(count)
+if [ "$rc" -eq 0 ] && [ "$n" -eq 1 ]; then
+  echo "ok first-install: the first install reloaded OpenCode once"
+else
+  echo "FAIL first-install: exit $rc, reloads $n (wanted exit 0, reloads 1)"
+  failed=1
+fi
+
+before=$(count)
+run_config 0 install
+rc=$?
+n=$(count)
+if [ "$rc" -eq 0 ] && [ "$n" -eq "$before" ] && grep -q "unchanged" "$scratch/out"; then
+  echo "ok second-install: an unchanged install did not reload OpenCode"
+else
+  echo "FAIL second-install: exit $rc, reloads $n (wanted $before), output: $(tr '\n' '|' < "$scratch/out")"
+  failed=1
+fi
+
+printf '\ncheck edit\n' >> "$work/agents/worker.md"
+before=$(count)
+run_config 0 install
+rc=$?
+n=$(count)
+if [ "$rc" -eq 0 ] && [ "$n" -eq $((before + 1)) ]; then
+  echo "ok edited-file: editing one agent file made the next install reload OpenCode"
+else
+  echo "FAIL edited-file: exit $rc, reloads $n (wanted $((before + 1)))"
+  failed=1
+fi
+
+rm -f "$work/agents/qa.md"
+before=$(count)
+run_config 0 install
+rc=$?
+n=$(count)
+if [ "$rc" -eq 0 ] && [ "$n" -eq $((before + 1)) ]; then
+  echo "ok deleted-file: deleting one agent file made the next install reload OpenCode"
+else
+  echo "FAIL deleted-file: exit $rc, reloads $n (wanted $((before + 1)))"
+  failed=1
+fi
+
+printf '\ncheck edit before failed reload\n' >> "$work/agents/worker.md"
+before=$(count)
+run_config 1 install
+rc_fail=$?
+n_fail=$(count)
+run_config 0 install
+rc_retry=$?
+n_retry=$(count)
+if [ "$n_fail" -eq $((before + 1)) ] && [ "$rc_retry" -eq 0 ] &&
+   [ "$n_retry" -eq $((n_fail + 1)) ]; then
+  echo "ok failed-reload: a failed reload stored nothing, so the next install reloaded OpenCode"
+else
+  echo "FAIL failed-reload: exit $rc_fail then $rc_retry, reloads $n_fail then $n_retry (wanted $((before + 1)) then $((before + 2)))"
+  failed=1
+fi
+
+before=$(count)
+run_config 0 remove
+rc=$?
+n=$(count)
+if [ "$rc" -eq 0 ] && [ "$n" -eq $((before + 1)) ] && [ ! -e "$stamp" ]; then
+  echo "ok remove: remove reloaded OpenCode once and deleted the stored fingerprint"
+else
+  echo "FAIL remove: exit $rc, reloads $n (wanted $((before + 1))), stamp present: $([ -e "$stamp" ] && echo yes || echo no)"
+  failed=1
+fi
+
+[ "$failed" -eq 0 ] || exit 1

@@ -70,7 +70,7 @@ The OpenCode example has this shape.
 - `workers/opencode/start` names a new session, writes its id to the file given with `--session-file`, and runs `opencode run`.
 - `workers/opencode/steer` asks the OpenCode server to deliver a message with steer delivery.
 - `workers/opencode/stop` asks the OpenCode server to interrupt a session.
-- `workers/opencode/agents-config` links `agents/<kind>.md` into `~/.config/opencode/agents` as `haring-<kind>.md` and asks OpenCode to reload its configuration.
+- `workers/opencode/agents-config` links `agents/<kind>.md` into `~/.config/opencode/agents` as `haring-<kind>.md` and asks OpenCode to reload its configuration only when an agent link or file changed since the last reload.
 - `workers/opencode/agents/worker.md`, `qa.md` and `challenger.md` are the OpenCode agents, one for each kind.
   `respondent.md` is the one agent that is not a kind: it has no tools at all, and `haring-ask --to` forks a finished worker's session under it so the worker answers a challenger from what it already knows.
 - `workers/opencode/api.py` builds the one `opencode api` request used by `steer`, `stop` and `variants`.

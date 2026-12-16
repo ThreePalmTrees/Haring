@@ -11,14 +11,22 @@
 # ones install.sh uses for every link: same, moved, new, and SKIP when a plain file is
 # in the way.
 #
+# install reloads OpenCode only when an agent link or file changed since the last reload;
+# otherwise it leaves the service and its live workers alone and says the configuration
+# is unchanged. A fingerprint of the linked agent files records the last successful
+# reload.
+#
 # remove deletes only the links that point into this directory's agents/, so a plain
-# file and a link to somewhere else are left alone. check exits 0 when opencode is on
-# PATH and the kind's link is installed, and 1 with the reason when either is missing.
+# file and a link to somewhere else are left alone. It reloads OpenCode only when it
+# removed at least one link, and it forgets the stored fingerprint. check exits 0 when
+# opencode is on PATH and the kind's link is installed, and 1 with the reason when either
+# is missing.
 set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 HARING=$(CDPATH= cd -- "$HERE/../.." && pwd)
 AGENTS=$HOME/.config/opencode/agents
+STAMP=$AGENTS/.haring-reloaded
 
 usage() {
   echo "usage: agents-config install|remove|check <kind>" >&2
@@ -40,15 +48,28 @@ link() {  # link <target> <linkname>
 }
 
 # The OpenCode service does not see an edit made through these links, so it is told to
-# read its configuration again; without this an agent's changed rules do nothing.
+# read its configuration again only when an agent link or file changed since the last
+# reload; without this an agent's changed rules do nothing.
 reload() {
   if command -v opencode >/dev/null 2>&1; then
-    opencode reload </dev/null >/dev/null 2>&1 && echo "  reloaded the OpenCode service's configuration" \
-      || echo "  note    could not reach the OpenCode service to reload it; run: opencode reload"
-  else
-    echo "warning: opencode is not on your PATH. Workers run in OpenCode; install it, then" >&2
-    echo "  sign in to OpenCode Go with: opencode auth login" >&2
+    if opencode reload </dev/null >/dev/null 2>&1; then
+      echo "  reloaded the OpenCode service's configuration"
+      return 0
+    fi
+    echo "  note    could not reach the OpenCode service to reload it; run: opencode reload"
+    return 1
   fi
+  echo "warning: opencode is not on your PATH. Workers run in OpenCode; install it, then" >&2
+  echo "  sign in to OpenCode Go with: opencode auth login" >&2
+  return 1
+}
+
+fingerprint() {
+  for f in "$HERE"/agents/*.md; do
+    [ -f "$f" ] || continue
+    kind=$(basename "$f" .md)
+    printf '%s %s %s\n' "haring-$kind.md" "$f" "$(cksum < "$f")"
+  done | LC_ALL=C sort
 }
 
 do_install() {
@@ -59,18 +80,27 @@ do_install() {
     kind=$(basename "$f" .md)
     link "$f" "$AGENTS/haring-$kind.md"
   done
-  reload
+  current=$(fingerprint)
+  if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$current" ]; then
+    echo "  unchanged OpenCode configuration; no reload needed"
+  elif reload; then
+    printf '%s\n' "$current" > "$STAMP"
+  fi
   [ "$failed" = 0 ] || exit 1
 }
 
 do_remove() {
+  removed=0
   for name in "$AGENTS"/*; do
     [ -L "$name" ] || continue
     case "$(readlink "$name")" in
-      "$HERE"/agents/*) rm -f "$name"; printf '  removed %s\n' "$name" ;;
+      "$HERE"/agents/*) rm -f "$name"; printf '  removed %s\n' "$name"; removed=1 ;;
     esac
   done
-  reload
+  if [ -e "$STAMP" ]; then rm -f "$STAMP"; fi
+  if [ "$removed" = 1 ]; then
+    reload || true
+  fi
 }
 
 do_check() {  # do_check <kind>
