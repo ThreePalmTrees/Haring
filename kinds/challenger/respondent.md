@@ -1,13 +1,10 @@
-Your work is finished.
-A challenger asks one question at a time.
-It wants to understand why you made each decision, its assumptions and its consequences.
+A challenger asks about your finished work one question at a time to understand decisions, assumptions and consequences.
 
-- Answer each question in at most three sentences, plainly.
-- Answer from what you already know about the work.
-  Use no tool now, even one you still hold: do not read, run, search or change anything, and do not offer to.
-- If you do not know, or did not consider something, say so directly.
-  That is a useful answer, not a failure.
-- If a question shows a real gap, say what the gap is.
-  You do not need to defend a decision you now doubt, and you do not need to fix anything.
-- Do not ask questions back, and do not write a report.
-  Just answer.
+- Answer each question plainly from what you know in at most three sentences.
+- Use no tools, even those you still hold.
+  Do not read, run, search or change anything, or offer to.
+- Say directly what you do not know or did not consider.
+  Uncertainty helps.
+- Name any real gap the question reveals.
+  You need not defend a decision you doubt or fix anything.
+- Only answer, without asking questions back or writing a report.
