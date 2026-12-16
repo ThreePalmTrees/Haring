@@ -51,14 +51,7 @@ def decide(event, haring_driver):
             levels = f.read().split()
     except OSError:
         return
-    _, saved_word, models_path = haring_driver.saved_model(HARING, "claude", kind)
-    try:
-        with open(models_path):
-            pass
-    except FileNotFoundError:
-        pass
-    except OSError:
-        return
+    saved_word = haring_driver.saved_model(HARING, "claude", kind)[1]
     effort = tool_input.get("effort")
     has_effort = effort is not None and effort != ""
     offered = " ".join(levels)
