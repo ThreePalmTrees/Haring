@@ -15,7 +15,10 @@ root, so the real <haring-root>/drivers is never read or written. In that root i
   file;
 - writing qa-pass leaves a `qa claude` driver line untouched;
 - a stored `qa-pass every-job` line settles as the default always;
-- haring-meta prints the right QA line for each of the three values.
+- haring-meta prints the right QA line for each of the three values;
+- haring-agent --phase validation prints the right QA line for each of the three values;
+- haring-agent --phase completed prints the QA reminder only under manager-decides;
+- haring-agent with another phase, or --step alone, prints no extra QA line.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
@@ -44,6 +47,11 @@ for name, source in (("bin/haring-agent-driver", os.path.join(BIN, "haring-agent
 driver = os.path.join(haring, "bin", "haring-agent-driver")
 global_file = os.path.join(haring, "drivers")
 project_file = os.path.join(project, ".haring", "drivers")
+agent = os.path.join(BIN, "haring-agent")
+phase_env = {k: v for k, v in os.environ.items()
+             if k not in ("HARING_NESTED", "OPENCODE_SESSION_ID",
+                          "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID")}
+phase_env["CLAUDE_CODE_SESSION_ID"] = "check-qa-pass"
 failed = []
 
 
@@ -55,6 +63,11 @@ def check(name, ok, why=""):
 
 def run(*args, cwd=project):
     return subprocess.run([driver, *args], cwd=cwd, capture_output=True, text=True)
+
+
+def phase(*args):
+    return subprocess.run([agent, *args, project], cwd=project, env=phase_env,
+                          capture_output=True, text=True)
 
 
 def printed(result):
@@ -139,6 +152,41 @@ try:
         line = next((l for l in meta.stdout.splitlines() if l.startswith("QA:")), "")
         check(f"haring-meta prints the {value} QA line", line == expected,
               f"got {line!r}, exit {meta.returncode}, stderr {meta.stderr!r}")
+
+    # Case 9: haring-agent --phase validation prints the QA line for each value.
+    for value, expected in qa_lines.items():
+        with open(project_file, "w") as f:
+            f.write(f"qa-pass {value}\n")
+        r = phase("--phase", "validation")
+        lines = r.stdout.splitlines()
+        line = next((l for l in lines if l.startswith("QA:")), "")
+        check(f"haring-agent --phase validation prints the {value} QA line",
+              r.returncode == 0 and lines and lines[-1] == expected,
+              f"got {line!r}, exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+    # Case 10: --phase completed reminds only under manager-decides.
+    reminder = "QA: manager-decides — the summary says in one line whether QA ran and why."
+    for value in ("manager-decides", "always", "on-demand"):
+        with open(project_file, "w") as f:
+            f.write(f"qa-pass {value}\n")
+        r = phase("--phase", "completed")
+        got = [l for l in r.stdout.splitlines() if l.startswith("QA:")]
+        wanted = [reminder] if value == "manager-decides" else []
+        check(f"haring-agent --phase completed reminder under {value}",
+              r.returncode == 0 and got == wanted,
+              f"got {got!r}, exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+    # Case 11: other phases and --step alone print no extra QA line.
+    with open(project_file, "w") as f:
+        f.write("qa-pass manager-decides\n")
+    for label, args in (("planning phase", ("--phase", "planning")),
+                        ("implementation phase", ("--phase", "implementation")),
+                        ("step alone", ("--step", "planning.research=completed"))):
+        r = phase(*args)
+        got = [l for l in r.stdout.splitlines() if l.startswith("QA:")]
+        check(f"haring-agent {label} prints no extra QA line",
+              r.returncode == 0 and got == [],
+              f"got {got!r}, exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

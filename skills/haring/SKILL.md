@@ -547,7 +547,7 @@ Any idea ?
 
 - `always`, the default: a QA pass in every job that produced commits, unless the client said to skip it for this job.
 - `manager-decides`: decide once your review is finished and every correction is verified.
-  Read the setting again from `haring-meta`'s `QA:` line when you decide, because the client can change it while a job runs.
+  Read the setting again from `haring-meta`'s `QA:` line or the `QA:` line `haring-agent --phase validation` prints when you decide, because the client can change it while a job runs.
   Run it when an independent pass is likely to find a defect that matters and that your review and checks could have missed, or when the cost of missing one warrants an independent check.
   Otherwise skip it.
 - `on-demand`: a QA pass only when the client asks.

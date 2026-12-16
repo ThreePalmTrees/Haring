@@ -157,6 +157,11 @@ def settle_challenge(root, haring):
 # `qa <driver>` already names the qa kind's driver.
 QA_PASS = ("always", "manager-decides", "on-demand")
 QA_PASS_DEFAULT = "always"
+QA_PASS_WORDS = {
+    "always": "a QA pass in every job that produced commits, unless the client says to skip it",
+    "manager-decides": "the manager decides after its review whether a QA pass runs",
+    "on-demand": "a QA pass only when the client asks",
+}
 
 
 def canonical_qa_pass(choice):

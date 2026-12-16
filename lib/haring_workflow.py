@@ -40,6 +40,7 @@ error: workflow bookkeeping never reaches the launch or the report beside it.
 """
 import contextlib, datetime, fcntl, json, os, sys
 
+import haring_driver
 import haring_runs
 
 SECTIONS = {
@@ -456,7 +457,25 @@ def set_current(project, args):
         raise WorkflowError("no manager session in the environment, so the write would "
                             "land in a throwaway job. Run it from the manager's session.")
     folder = haring_runs.parent_for(project)
-    return update(folder, steps, phase), folder
+    return update(folder, steps, phase), folder, phase
+
+
+def qa_lines(project, phase):
+    """The QA lines a --step/--phase write prints after the job lines.
+
+    A validation phase prints the effective setting on the same QA line haring-meta
+    prints. A completed phase under manager-decides asks for the summary line. Other
+    phases print nothing.
+    """
+    if phase not in ("validation", "completed"):
+        return []
+    haring = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    choice, _ = haring_driver.settle_qa_pass(project, haring)
+    if phase == "validation":
+        return [f"QA: {choice} ({haring_driver.QA_PASS_WORDS[choice]})"]
+    if choice == "manager-decides":
+        return ["QA: manager-decides — the summary says in one line whether QA ran and why."]
+    return []
 
 
 def main(argv):
@@ -469,8 +488,13 @@ def main(argv):
             print("\n".join(show(argv[2])))
             return 0
         if command == "set" and len(argv) >= 3:
-            _, folder = set_current(argv[2], argv[3:])
+            _, folder, phase = set_current(argv[2], argv[3:])
             print("\n".join(show(folder)))
+            try:
+                for line in qa_lines(argv[2], phase):
+                    print(line)
+            except Exception as exc:
+                print(f"haring: QA line not printed: {exc}", file=sys.stderr)
             return 0
         if command == "launch" and len(argv) == 3:
             launched(argv[2])
