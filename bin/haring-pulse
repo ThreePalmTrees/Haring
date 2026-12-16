@@ -72,15 +72,25 @@ the questions, the cadence changes and the quiet lines come first and whole, the
 newest step rows of each run that fit, and a run whose older steps were left out says so
 on a line naming haring-transcript.
 
-    <tag> <elapsed> <label> <text>
+    <tag> (<run folder name>) <elapsed> <label> <text>
 
-tag is the run's kind and id — worker-41175 for a run named
-2026-12-06-032400-worker-41175 — and elapsed is how long before this line was printed
-the event happened, counted from the run's start. label is the tool's own name for a
-call, thinking or says for the worker's blocks, ask when the worker has asked its
-manager a question, or api_retry when the endpoint is refusing it, which is therefore
-announced without anything extra. A challenger's question to the manager is an ask
-line too, tagged with its conversation, which is what haring-say answers:
+tag is the run's kind, model and effort joined by dashes — worker-claude-sonnet-5-5
+for a worker with model anthropic/claude-sonnet-5 and effort 5, with any provider up
+to and including the last `/` removed, `model-unknown` when the meta names no model,
+and the effort left out when there is none. When a run is the n-th run, n >= 2, by
+folder name among runs in the same agents/ folder whose meta gives the same kind, model
+and effort, ended runs included, the tag ends in #n. head() returns that tag, the run
+folder name and the elapsed time for every standalone stdout line; the elapsed time is
+how long before the line was printed the event happened, counted from the run's start.
+Step rows carry no tag: the notification opens each run's block with one header line
+"<tag> (<run folder name>):" and prints its rows as "<elapsed> <label> <text>", and a
+drop line names no tag either. The live view on stderr prints rows without a tag under
+one "<tag>:" header for as long as the previous live line was a row of the same run,
+and every other live line resets that state. label is the tool's own name for a call,
+thinking or says for the worker's blocks, ask when the worker has asked its manager a
+question, or api_retry when the endpoint is refusing it, which is therefore announced
+without anything extra. A challenger's question to the manager is an ask line too,
+tagged with its conversation, which is what haring-say answers:
 
     <conversation> ask Q<n>: <question>
 
@@ -256,9 +266,24 @@ live_view = False   # set after the flags are read, because --once turns the vie
 UPDATE_HEADER = "── update sent to the manager (newest steps) ──"
 
 
+last_live_row_run = None   # the run whose row was the last live-view line, or None
+
 def live_line(text):
     """Write one live-view line to stderr, which the monitor shows and never notifies."""
+    global last_live_row_run
+    last_live_row_run = None
     print(text, file=sys.stderr, flush=True)
+
+
+def live_rows_out(run, tag, rows):
+    """Write one run's live rows, opening with its tag header when the last live line was
+    not a row of the same run."""
+    global last_live_row_run
+    for row in rows:
+        if last_live_row_run != run:
+            print(f"{tag}:", file=sys.stderr, flush=True)
+        print(row, file=sys.stderr, flush=True)
+        last_live_row_run = run
 
 
 class Output:
@@ -854,15 +879,15 @@ class Feed:
         self.printed_pos = self.reader.pos
         self.pending = []
         self.start = haring_events.run_started(run, meta)
-        self.tag = haring_view.run_tag(os.path.basename(run))
+        self.tag = tag_of(run, meta)
         self.waited_at = 0.0
 
     def drain(self):
         """Read the entries added since the last look, show them live, and hold them."""
         lines = self.reader.read(self.events) if os.path.exists(self.events) else []
         if lines and live_view:
-            for row in haring_view.live_rows(self.tag, self.start, lines, time.time()):
-                live_line(row)
+            live_rows_out(self.run, self.tag,
+                          haring_view.live_rows(self.start, lines, time.time()))
         self.pending.extend(lines)
 
     def take(self):
@@ -887,7 +912,7 @@ class Feed:
         text = haring_view.quiet_text(now - self.reader.when, now - written,
                                       self.reader.has_thought, self.reader.thinking_tokens,
                                       subagent(self.meta))
-        live_line(f"{head(self.run, self.meta)} waiting {text}")
+        live_line(f"{short_head(self.run, self.meta)} waiting {text}")
 
 
 def challenging(runs):
@@ -909,12 +934,13 @@ def end_poll(live, awaiting=()):
     still needs the next poll to write its report, so its ending names that poll too.
     """
     if live:
-        tags = ", ".join(haring_view.run_tag(os.path.basename(run)) for run, _, _ in live)
+        tags = ", ".join(f"{tag_of(run, meta)} ({os.path.basename(run)})"
+                         for run, meta, _ in live)
         output.line(f"poll ends with {len(live)} still live ({tags}): start "
                     f"haring-pulse --once {project} again now; nothing more about them "
                     f"reaches you until you do")
     elif awaiting:
-        tags = ", ".join(haring_view.run_tag(os.path.basename(run)) for run in awaiting)
+        tags = ", ".join(f"{tag_of(run)} ({os.path.basename(run)})" for run in awaiting)
         output.line(f"poll ends with {len(awaiting)} awaiting a Claude hand-back "
                     f"({tags}): start haring-pulse --once {project} again now to report "
                     f"it; it is not a live worker")
@@ -935,9 +961,15 @@ def take_feed(run, meta):
     return feed
 
 
+def short_head(run, meta):
+    """The tag and time since a run began, for lines that do not name the folder."""
+    return f"{tag_of(run, meta)} {elapsed(haring_events.run_started(run, meta))}"
+
+
 def head(run, meta):
-    """The start of a non-step line: the run's tag and the time since it began."""
-    return (f"{haring_view.run_tag(os.path.basename(run))} "
+    """The start of a standalone stdout line: the tag, run folder name and time since it
+    began."""
+    return (f"{tag_of(run, meta)} ({os.path.basename(run)}) "
             f"{elapsed(haring_events.run_started(run, meta))}")
 
 
@@ -949,9 +981,61 @@ def stream_rows(run, meta, lines):
     — still gives its one row.
     """
     name = os.path.basename(run)
-    tag = haring_view.run_tag(name)
+    tag = tag_of(run, meta)
     return tag, name, haring_view.step_rows(
-        tag, haring_events.run_started(run, meta), lines, time.time())
+        haring_events.run_started(run, meta), lines, time.time())
+
+
+run_tags = {}   # run folder -> its tag, computed once and kept for the life of this pulse
+
+
+def tag_of(run, meta=None):
+    """The tag a run is printed by, with its ordinal among the runs of its agent folder.
+
+    The ordinal counts the runs in this run's agents/ folder whose meta gives the same
+    kind, model and effort, ordered by folder name and ended runs included. That is read
+    from disk on the first ask and cached for the life of this pulse, so every poll sees
+    the same number even after a run ends.
+    """
+    if run in run_tags:
+        return run_tags[run]
+    if meta is None:
+        feed = feeds.get(run)
+        if feed is not None:
+            meta = feed.meta
+        else:
+            meta = marker_value(os.path.join(run, "meta"))
+    kind, model, effort = (meta.get("kind", ""), meta.get("model", ""),
+                           meta.get("effort", ""))
+    base = haring_view.run_tag(kind, model, effort)
+    name = os.path.basename(run)
+    siblings = []
+    try:
+        names = sorted(os.listdir(os.path.dirname(run)))
+    except OSError:
+        names = []
+    for other in names:
+        folder = os.path.join(os.path.dirname(run), other)
+        if folder == run:
+            their = meta
+        else:
+            path = os.path.join(folder, "meta")
+            if not os.path.isfile(path):
+                continue
+            try:
+                with open(path) as f:
+                    their = dict(l.strip().split("=", 1) for l in f if "=" in l)
+            except OSError:
+                continue
+        if haring_view.run_tag(their.get("kind", ""), their.get("model", ""),
+                               their.get("effort", "")) == base:
+            siblings.append(other)
+    if name not in siblings:
+        siblings.append(name)
+        siblings.sort()
+    tag = haring_view.run_tag(kind, model, effort, siblings.index(name) + 1)
+    run_tags[run] = tag
+    return tag
 
 
 def marker_value(path):

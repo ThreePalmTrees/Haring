@@ -222,7 +222,7 @@ for case_name in pace midgap; do
 done
 last=$(tail -n 1 "$scratch/pace.out")
 case $last in
-  "poll ends with 1 still live (challenger-check): start haring-pulse --once "*"/pace again now"*)
+  "poll ends with 1 still live (challenger-model-unknown (2026-01-01-000000-challenger-check)): start haring-pulse --once "*"/pace again now"*)
     echo "ok poll-ends: the last line names the live run and the next poll" ;;
   *)
     echo "FAIL poll-ends: the last line is: $last"

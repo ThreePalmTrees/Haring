@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+# checks/pulse-tags — prove haring-pulse names each run by kind, model and effort, pins
+# the name once per run block, and counts repeats in the job's agents folder.
+#
+#     checks/pulse-tags
+#
+# Four cases, one line each — ok, or FAIL and why:
+#   1. tag: lib/haring_view.py run_tag() gives kind-model-effort, keeps a bare model with
+#      any provider removed, uses model-unknown for an empty model, leaves out an absent
+#      effort, and appends #n only from ordinal 2.
+#   2. ordinal: bin/haring-pulse --once against a temporary project with same-tag runs in
+#      one agents/ folder prints no #n on the first, #2 on the second, and none on a run
+#      of another effort or in another manager folder; ended runs count.
+#   3. fit: lib/haring_view.py fit() with two runs over budget gives each run its header,
+#      a drop line without a tag, and keeps the whole moment under NOTIFY_CHARS.
+#   4. live-headers: bin/haring-pulse in a Claude Code session prints live rows without a
+#      tag under a "<tag>:" header before the first row of a run, keeps it across rows of
+#      the same run, prints it again before another run, and after a waiting line resets
+#      the state so the next row opens with its header again.
+# It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly. Nothing outside a
+# temporary folder is read or written.
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/pulse-tags", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+PULSE = os.path.join(ROOT, "bin", "haring-pulse")
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+scratch = tempfile.mkdtemp(prefix="haring-pulse-tags.")
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+base_env = dict(os.environ,
+                HARING_CLAUDE_PROJECTS=os.path.join(scratch, "claude-projects"),
+                HARING_CODEX_SESSIONS=os.path.join(scratch, "codex-sessions"),
+                HARING_COPILOT_STATE=os.path.join(scratch, "copilot-state"),
+                CLAUDE_CODE_SESSION_ID="", CODEX_SESSION_ID="",
+                COPILOT_AGENT_SESSION_ID="", OPENCODE_SESSION_ID="")
+base_env.pop("HARING_NESTED", None)
+
+
+def project_at(name):
+    path = os.path.join(scratch, name)
+    os.makedirs(path)
+    subprocess.run(["git", "init", "-q", path], check=True)
+    return path
+
+
+def manager_folder(project, name):
+    manager = os.path.join(project, ".haring", "runs", name)
+    os.makedirs(os.path.join(manager, "agents"), exist_ok=True)
+    with open(os.path.join(manager, "manager"), "w") as f:
+        f.write(f"id={name}\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
+    return manager
+
+
+def make_run(manager, name, meta_lines, report=None, poll=False):
+    run = os.path.join(manager, "agents", name)
+    os.makedirs(run)
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write(meta_lines)
+    with open(os.path.join(run, "events.jsonl"), "w"):
+        pass
+    if report is not None:
+        with open(os.path.join(run, "report.json"), "w") as f:
+            json.dump(report, f)
+    if poll:
+        with open(os.path.join(run, "pulse.pos"), "w") as f:
+            f.write("0\n")
+    return run
+
+
+view = load(os.path.join(ROOT, "lib", "haring_view.py"), "haring_view_check")
+
+# Case 1.
+tag_cases = [
+    (("worker", "deepseek/deepseek-v4.1-flash", "high"),
+     "worker-deepseek-v4.1-flash-high"),
+    (("qa", "claude-opus-5-5", ""), "qa-claude-opus-5-5"),
+    (("worker", "", ""), "worker-model-unknown"),
+    (("worker", "anthropic/openrouter/claude-sonnet-5-5", None),
+     "worker-claude-sonnet-5-5"),
+    (("worker", "deepseek-v4.1-flash", "high", 2),
+     "worker-deepseek-v4.1-flash-high#2"),
+    (("worker", "deepseek-v4.1-flash", "high", 1),
+     "worker-deepseek-v4.1-flash-high"),
+]
+wrong = []
+for args, want in tag_cases:
+    got = view.run_tag(*args)
+    if got != want:
+        wrong.append(f"{args} gave {got!r}, want {want!r}")
+check("tag", not wrong, "; ".join(wrong))
+
+# Case 2.
+ordinal_project = project_at("ordinal")
+ord_manager = manager_folder(ordinal_project, "check-manager")
+other_manager = manager_folder(ordinal_project, "other-manager")
+now = int(time.time())
+same = (f"kind=worker\nmodel=deepseek/deepseek-v4.1-flash\nworker=opencode\n"
+        f"effort=high\nstarted={now}\n")
+first = make_run(ord_manager, "2026-01-01-000000-worker-a", same, report={}, poll=True)
+second = make_run(ord_manager, "2026-01-01-000001-worker-b", same, report={}, poll=True)
+lower = make_run(ord_manager, "2026-01-01-000002-worker-c",
+                 f"kind=worker\nmodel=deepseek/deepseek-v4.1-flash\nworker=opencode\n"
+                 f"effort=low\nstarted={now}\n", report={}, poll=True)
+elsewhere = make_run(other_manager, "2026-01-01-000003-worker-d", same,
+                     report={}, poll=True)
+polled = subprocess.run([PULSE, ordinal_project, "--once"], env=base_env,
+                        capture_output=True, text=True, timeout=30)
+lines = polled.stdout.splitlines()
+tag_a = "worker-deepseek-v4.1-flash-high"
+tag_b = tag_a + "#2"
+tag_c = "worker-deepseek-v4.1-flash-low"
+head_a = f"{tag_a} ({os.path.basename(first)}) "
+head_b = f"{tag_b} ({os.path.basename(second)}) "
+head_c = f"{tag_c} ({os.path.basename(lower)}) "
+head_d = f"{tag_a} ({os.path.basename(elsewhere)}) "
+ordinal_ok = (polled.returncode == 0
+              and any(l.startswith(head_a) and "ended, reported" in l for l in lines)
+              and any(l.startswith(head_b) and "ended, reported" in l for l in lines)
+              and any(l.startswith(head_c) and "ended, reported" in l for l in lines)
+              and any(l.startswith(head_d) and "ended, reported" in l for l in lines)
+              and not any(l.startswith(tag_b + "1") or "#3" in l for l in lines))
+check("ordinal", ordinal_ok,
+      f"exit {polled.returncode}; stdout: {polled.stdout!r}; stderr: {polled.stderr!r}")
+
+# Case 3.
+start = 0.0
+stamp = 400000.0
+rows_a = [f"7m19s thinking run A step {i} " + "x" * 300 for i in range(12)]
+rows_b = [f"7m19s Bash run B step {i} " + "y" * 300 for i in range(12)]
+name_a = "2026-01-01-000000-worker-a"
+name_b = "2026-01-01-000001-qa-b"
+fitted = view.fit([], [(tag_a, name_a, rows_a), ("qa-claude-opus-5-5", name_b, rows_b)])
+cost = sum(len(line) + 1 for line in fitted)
+header_a = f"{tag_a} ({name_a}):"
+header_b = f"qa-claude-opus-5-5 ({name_b}):"
+drops_a = [l for l in fitted if l.endswith(f"earlier characters dropped; haring-transcript {name_a} has them")]
+drops_b = [l for l in fitted if l.endswith(f"earlier characters dropped; haring-transcript {name_b} has them")]
+drop_pattern = re.compile(r"^\d+ earlier characters dropped; haring-transcript \S+ has them$")
+rows_with_tags = [l for l in fitted if l not in (header_a, header_b)
+                  and (l.startswith(tag_a + " ") or l.startswith("qa-claude-opus-5-5 "))]
+fit_ok = (cost <= view.NOTIFY_CHARS
+          and fitted.count(header_a) == 1 and fitted.count(header_b) == 1
+          and len(drops_a) == 1 and len(drops_b) == 1
+          and all(drop_pattern.match(l) for l in drops_a + drops_b)
+          and not rows_with_tags
+          and any("run A step 11" in l for l in fitted)
+          and any("run B step 11" in l for l in fitted))
+check("fit", fit_ok,
+      f"cost {cost} of {view.NOTIFY_CHARS}; lines: {fitted!r}")
+
+# Case 4.
+live_project = project_at("live")
+live_manager = manager_folder(live_project, "check-manager")
+run_a = make_run(live_manager, "2026-01-01-000000-worker-a",
+                 f"kind=worker\nmodel=deepseek/deepseek-v4.1-flash\nworker=opencode\n"
+                 f"effort=high\npid=999999\nstarted={now}\n")
+run_b = make_run(live_manager, "2026-01-01-000001-qa-b",
+                 f"kind=qa\nmodel=claude-sonnet-5-5\nworker=opencode\n"
+                 f"pid=999998\nstarted={now}\n")
+stop_beating = threading.Event()
+live_runs = (run_a, run_b)
+
+
+def beat():
+    while not stop_beating.is_set():
+        for run in live_runs:
+            with open(os.path.join(run, "alive"), "w"):
+                pass
+        stop_beating.wait(0.4)
+
+
+beater = threading.Thread(target=beat, daemon=True)
+beater.start()
+open(os.path.join(run_a, "alive"), "w").close()
+open(os.path.join(run_b, "alive"), "w").close()
+out_path = os.path.join(scratch, "live.out")
+err_path = os.path.join(scratch, "live.err")
+live_env = dict(base_env, CLAUDE_CODE_SESSION_ID="check-live-session")
+with open(out_path, "w") as out_file, open(err_path, "w") as err_file:
+    pulse = subprocess.Popen([PULSE, live_project, "--first", "300", "--every", "300"],
+                             env=live_env, stdout=out_file, stderr=err_file)
+
+
+def append_step(run, part_id, tool, command):
+    line = {"type": "tool_use", "timestamp": int(time.time() * 1000),
+            "sessionID": "ses_check",
+            "part": {"id": part_id, "tool": tool,
+                     "state": {"status": "completed", "input": {"command": command}}}}
+    with open(os.path.join(run, "events.jsonl"), "a") as f:
+        f.write(json.dumps(line) + "\n")
+
+
+def wait_for_text(path, text, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if text in open(path).read():
+                return True
+        except OSError:
+            pass
+        time.sleep(0.2)
+    return False
+
+
+live_ok = False
+why = ""
+try:
+    time.sleep(1.5)
+    append_step(run_a, "a1", "shell", "echo A1")
+    if not wait_for_text(err_path, "Bash echo A1", 10):
+        why = "first row of run A did not reach the live view"
+    else:
+        append_step(run_a, "a2", "shell", "echo A2")
+        if not wait_for_text(err_path, "Bash echo A2", 10):
+            why = "second row of run A did not reach the live view"
+        else:
+            append_step(run_b, "b1", "shell", "echo B1")
+            if not wait_for_text(err_path, "Bash echo B1", 10):
+                why = "row of run B did not reach the live view"
+            elif not wait_for_text(err_path, " waiting ", 75):
+                why = "no waiting line reached the live view"
+            else:
+                append_step(run_a, "a3", "shell", "echo A3")
+                if not wait_for_text(err_path, "Bash echo A3", 10):
+                    why = "row of run A after waiting did not reach the live view"
+                else:
+                    live_ok = True
+finally:
+    pulse.terminate()
+    try:
+        pulse.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pulse.kill()
+        pulse.wait()
+    stop_beating.set()
+    beater.join(timeout=2)
+
+live_lines = open(err_path).read().splitlines()
+tag_live_a = "worker-deepseek-v4.1-flash-high"
+tag_live_b = "qa-claude-sonnet-5-5"
+header_live_a = f"{tag_live_a}:"
+header_live_b = f"{tag_live_b}:"
+
+
+def find_line(needle):
+    for i, line in enumerate(live_lines):
+        if needle in line:
+            return i
+    return -1
+
+
+i_a1 = find_line("Bash echo A1")
+i_a2 = find_line("Bash echo A2")
+i_b1 = find_line("Bash echo B1")
+i_wait = find_line(" waiting ")
+i_a3 = find_line("Bash echo A3")
+live_headers_ok = (live_ok and i_a1 > 0 and i_a2 > i_a1 and i_b1 > i_a2
+                   and i_wait > i_b1 and i_a3 > i_wait
+                   and live_lines[i_a1 - 1] == header_live_a
+                   and live_lines[i_a2 - 1] != header_live_a
+                   and live_lines[i_b1 - 1] == header_live_b
+                   and live_lines[i_a3 - 1] == header_live_a
+                   and live_lines.count(header_live_a) == 2
+                   and live_lines.count(header_live_b) == 1
+                   and live_lines[i_a1].startswith("0m")
+                   and live_lines[i_b1].startswith("0m"))
+if not live_headers_ok:
+    detail = why or f"live view: {live_lines!r}"
+else:
+    detail = ""
+check("live-headers", live_headers_ok, detail)
+
+shutil.rmtree(scratch, ignore_errors=True)
+sys.exit(1 if failed else 0)

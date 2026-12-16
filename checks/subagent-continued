@@ -177,7 +177,7 @@ fx copilot "$cp_log" check-copilot tool.execution_start "echo continued-step"
 fx copilot "$cp_log" check-copilot assistant.turn_end
 n=0; while kill -0 "$poll_pid" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
 if grep -q "continued: following" "$scratch/poll1.out" &&
-   grep -q "poll ends with 1 still live (worker-check-copilot)" "$scratch/poll1.out"; then
+   grep -q "poll ends with 1 still live (worker-model-unknown (2026-01-01-000000-worker-check-copilot))" "$scratch/poll1.out"; then
   poll "$scratch/poll2.out"
   n=0; while kill -0 "$poll_pid" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
   fx copilot "$cp_log" check-copilot assistant.turn_start

@@ -33,14 +33,23 @@ def fmt_elapsed(seconds):
     return f"{s // 60}m{s % 60:02d}s"
 
 
-def run_tag(run_name):
-    """The short name a run is printed by: its kind and id.
+def run_tag(kind, model="", effort="", ordinal=1):
+    """The name a run is printed by: its kind, model and effort, plus #n for a repeat.
 
-    A run is named for its start, as 2026-12-06-032400-worker-41175, and the tag is what
-    follows the fourth dash, worker-41175. A name with fewer dashes is its own tag.
+    model is the bare model name with any provider up to and including the last "/"
+    removed; an empty model is "model-unknown". effort is left out when empty. ordinal is
+    the run's place by folder name among runs in the same agents/ folder with the same
+    kind, model and effort, ended runs included: an ordinal of 2 or more ends the tag
+    with #n.
     """
-    parts = run_name.split("-")
-    return "-".join(parts[4:]) if len(parts) > 4 else run_name
+    model = str(model or "").strip().strip("'")
+    model = model.rsplit("/", 1)[-1] or "model-unknown"
+    parts = [str(kind or "").strip().strip("'"), model]
+    effort = str(effort or "").strip().strip("'")
+    if effort:
+        parts.append(effort)
+    tag = "-".join(parts)
+    return f"{tag}#{ordinal}" if ordinal and ordinal >= 2 else tag
 
 
 def cut(text, cap=ROW_CAP):
@@ -48,18 +57,18 @@ def cut(text, cap=ROW_CAP):
     return text if len(text) <= cap else text[:cap - 1] + "…"
 
 
-def _row(tag, start, label, text, ts, now):
-    """One row of either view: the tag, when the step happened, the label and the text.
+def _row(start, label, text, ts, now):
+    """One row of either view: when the step happened, the label and the text.
 
     The elapsed time is counted from the event's own timestamp, falling back to now when
     it carries none, both from the run's start, so a row says when that step happened
     rather than when this pass ran.
     """
     stamp = ts_value(ts) if ts else now
-    return cut(f"{tag} {fmt_elapsed(stamp - start)} {label} {text}")
+    return cut(f"{fmt_elapsed(stamp - start)} {label} {text}")
 
 
-def step_rows(tag, start, entries, now):
+def step_rows(start, entries, now):
     """One row per line of each entry, the row as the notification prints it.
 
     An entry is the reader's (label, text, timestamp). A block arrives as one entry
@@ -69,11 +78,11 @@ def step_rows(tag, start, entries, now):
     rows = []
     for label, text, ts in entries:
         for line in (text.splitlines() or [""]):
-            rows.append(_row(tag, start, label, line, ts, now))
+            rows.append(_row(start, label, line, ts, now))
     return rows
 
 
-def live_rows(tag, start, entries, now):
+def live_rows(start, entries, now):
     """One batch of entries as the live view's rows, folded the way haring-wait showed.
 
     A run of the same tool folds onto one row at its second call and at each doubling:
@@ -89,25 +98,25 @@ def live_rows(tag, start, entries, now):
         if label in ("thinking", "says", "manager"):
             lines = text.splitlines()
             if len(lines) > LIVE_BLOCK_LINES:
-                rows.append(_row(tag, start, label,
+                rows.append(_row(start, label,
                                  f"{len(lines) - LIVE_BLOCK_LINES} earlier lines of this "
                                  f"block not shown", ts, now))
                 lines = lines[-LIVE_BLOCK_LINES:]
             for line in lines:
-                rows.append(_row(tag, start, label, line, ts, now))
+                rows.append(_row(start, label, line, ts, now))
         elif label == "api_retry":
-            rows.append(_row(tag, start, label, text, ts, now))
+            rows.append(_row(start, label, text, ts, now))
         elif label == tool:
             n += 1
             args.add(text)
             if n >= doubling:
                 counted = (f"x{n} {text}" if len(args) == 1
                            else f"x{n} {len(args)} different, last: {text}")
-                rows.append(_row(tag, start, label, counted, ts, now))
+                rows.append(_row(start, label, counted, ts, now))
                 doubling = n * 2
         else:
             tool, n, doubling, args = label, 1, 2, {text}
-            rows.append(_row(tag, start, label, text, ts, now))
+            rows.append(_row(start, label, text, ts, now))
     return rows
 
 
@@ -138,15 +147,20 @@ def quiet_text(no_step, unwritten, has_thought, thinking_tokens, subagent=False)
             f"{fmt_elapsed(unwritten)} ago")
 
 
-def drop_line(tag, name, rows):
+def drop_line(name, rows):
     """Where a run's rows left out of one notification can be read."""
-    return (f"{tag} {sum(_size(row) for row in rows)} earlier characters dropped; "
+    return (f"{sum(_size(row) for row in rows)} earlier characters dropped; "
             f"haring-transcript {name} has them")
 
 
 def _size(text):
     """What one line costs of the notification: its characters and the newline after them."""
     return len(text) + 1
+
+
+def _header(tag, name):
+    """The line that opens a run's block in the notification."""
+    return f"{tag} ({name}):"
 
 
 def fit(lines, runs, budget=NOTIFY_CHARS, header=""):
@@ -156,11 +170,12 @@ def fit(lines, runs, budget=NOTIFY_CHARS, header=""):
     quiet line is what the manager acts on, and it must be read even when the steps
     overflow. When header is given and there are step rows, it comes after lines and
     before them, counted inside budget. What is left is shared among the runs, a run
-    needing less than its share leaving the rest to the others. Each run keeps its newest
-    rows; when it drops older ones, a line naming haring-transcript and the run comes
-    before the rows kept and counts inside the run's share. A share too small for a whole
-    row and that line keeps the newest row cut to fit, because the newest step is what
-    the manager acts on.
+    needing less than its share leaving the rest to the others. Each run's block opens
+    with its tag and run folder name, and the header is counted inside that run's share.
+    Each run keeps its newest rows; when it drops older ones, a line naming haring-transcript
+    and the run comes before the rows kept and counts inside the run's share. A share too
+    small for a whole row and that line keeps the newest row cut to fit, because the
+    newest step is what the manager acts on.
     """
     out = list(lines)
     if header and runs:
@@ -170,36 +185,42 @@ def fit(lines, runs, budget=NOTIFY_CHARS, header=""):
     blocks = {}   # run index -> the lines that run keeps, in the order they print
     while pending:
         share = max(budget - used, 0) // len(pending)
-        needs = [sum(_size(row) for row in rows) for _, _, _, rows in pending]
+        needs = [_size(_header(tag, name)) + sum(_size(row) for row in rows)
+                 for _, tag, name, rows in pending]
         small = [(item, need) for item, need in zip(pending, needs) if need <= share]
         if not small:
             break
         for item, need in small:
             pending.remove(item)
-            blocks[item[0]] = item[3]
+            i, tag, name, rows = item
+            blocks[i] = [_header(tag, name)] + rows
             used += need
     if pending:
         share = max(budget - used, 0) // len(pending)
         for i, tag, name, rows in pending:
-            # The longest drop line this run can print, reserved before any row is kept,
-            # so its own digits can only make the real one shorter.
-            longest = drop_line(tag, name, rows)
-            space, kept = share - _size(longest), []   # kept is newest first
+            header_line = _header(tag, name)
+            # The longest drop line this run can print, and the header, reserved before
+            # any row is kept, so its own digits can only make the real one shorter.
+            longest = drop_line(name, rows)
+            space = share - _size(header_line) - _size(longest)
+            kept = []   # newest first
             for row in reversed(rows):
                 if _size(row) > space:
                     break
                 kept.append(row)
                 space -= _size(row)
             if not kept:
-                if space < 2:
-                    # Too little room for the drop line and a row: the newest step is
-                    # what the manager acts on, so it is kept cut to the share.
+                room = share - _size(header_line)
+                if room < 2:
+                    # Too little room for the header, drop line and a row: the newest step
+                    # is what the manager acts on, so it is kept cut to the share.
                     blocks[i] = [cut(rows[-1], share - 1)] if share > 1 else []
                     continue
                 # No whole row fits beside the notice: keep the newest row cut to the room.
-                kept.append(cut(rows[-1], space - 1))
+                kept.append(cut(rows[-1], room - 1))
             dropped = rows[:len(rows) - len(kept)]
-            blocks[i] = [drop_line(tag, name, dropped)] + list(reversed(kept))
+            blocks[i] = ([header_line, drop_line(name, dropped)]
+                         + list(reversed(kept)))
     for i in range(len(runs)):
         out.extend(blocks.get(i, []))
     return out

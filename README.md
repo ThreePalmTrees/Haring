@@ -287,6 +287,7 @@ It removes that worker's agent files and leaves every other link in place.
 | `checks/` | `no-signals` | fail when haring signals or runs `ps` against another shell's process instead of reading the run folder's heartbeat and stop request |
 | | `pulse-adopt` | prove `haring-pulse` adopts a subagent only for the manager that is running |
 | | `pulse-asks` | prove `haring-pulse` prints a worker's question once, even when it lands in the run's last second |
+| | `pulse-tags` | prove `haring-pulse` names each run by kind, model and effort, pins the header once per run block, and counts repeat tags in the job folder |
 | | `session-managers` | prove `haring-session` reports the running manager's session |
 | | `front-matter` | prove every skill and agent header parses as YAML |
 | | `subagent-silence` | prove a stuck subagent or challenger is reported within minutes |
@@ -300,7 +301,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `haring-agent-driver` | print each kind's driver and the effective challenge, QA and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|manager-only\|worker-only\|none` chooses automatic challenge (`after-worker` and `on-request` remain aliases), `--qa-pass always\|manager-decides\|on-demand` chooses when a QA pass runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
 | | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance; `--brief` writes a challenger's briefing |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
-| | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, fast then at a pace you can retune |
+| | `haring-pulse` | each live worker's steps on stderr as they happen under a pinned tag header naming kind, model and effort, and on stdout the newest since the last pass and how each run ended, each run named by kind, model and effort, fast then at a pace you can retune |
 | | `haring-kill` | stop a running worker on purpose |
 | | `haring-say` | say a word to a running worker, or answer a challenger's question |
 | | `haring-ask` | a worker's question to its manager, asked at once and answered at the worker's next turn; with `--to`, `--in`, `--wait` and `--end`, a challenger's question to a finished worker run or to the manager, which waits for the answer |

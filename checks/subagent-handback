@@ -132,8 +132,8 @@ PY
   wait "$pid" 2>/dev/null
   pids=
 
-  race_ended=$(grep -Ec "^worker-race [^ ]+ ended," "$scratch/pulse.out")
-  silent_ended=$(grep -Ec "^worker-silent [^ ]+ ended," "$scratch/pulse.out")
+  race_ended=$(grep -Ec "^worker-check-model(#[0-9]+)? \([^)]*-worker-race\) [^ ]+ ended," "$scratch/pulse.out")
+  silent_ended=$(grep -Ec "^worker-check-model(#[0-9]+)? \([^)]*-worker-silent\) [^ ]+ ended," "$scratch/pulse.out")
   if [ "$race_ended" -ne 1 ] ||
      ! grep -q "worker-race.*ended, reported: haring-report" "$scratch/pulse.out"; then
     echo "FAIL delayed: race ended line count $race_ended; the pulse printed: $(cat "$scratch/pulse.out")"
