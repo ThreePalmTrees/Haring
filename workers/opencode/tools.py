@@ -4,6 +4,7 @@
     tools.py check <kind> <tools> <workdir>
     tools.py create <kind> <tools> <session> <workdir>
     tools.py fork <session>
+    tools.py fork <session> <kind> <tools> <workdir>
 
 A narrowed run keeps only the neutral tools named in the comma list, mapped to OpenCode
 actions read, glob, grep, shell and edit. Its session rules start with deny "*" "*" and
@@ -12,10 +13,11 @@ agent whose effect is not allow and whose action matches a kept action. The sess
 therefore can only remove tools and inherited path denies still win. `check` refuses
 before launch when the inherited rules deny a kept tool for resource "*"; `create`
 creates the session, then reads it back and stops if the stored rules differ from what
-was sent. `fork` prints a new id for a narrowed session after forking through the API,
-applying the parent's rules and reading them back, and prints nothing for a session
-without permissions. Exits 2 when called wrongly or when a tool is refused, and 1 when
-an agent rule list or session cannot be read, created or forked.
+was sent. `fork` with kind and tools builds fresh rules from that agent's current rules,
+forks through the API, applies the rules and reads them back. `fork` without tools prints
+nothing for an unnarrowed session and refuses a session that stores permissions. Exits 2
+when called wrongly or when a tool or continuation is refused, and 1 when an agent rule
+list or session cannot be read, created or forked.
 """
 import fnmatch, json, os, sys, urllib.parse
 import api
@@ -142,6 +144,17 @@ def valid_rules(rules):
         for rule in rules)
 
 
+def narrowed_rules(kind, text, workdir):
+    kept = parse_tools(text)
+    inherited = agent_rules(kind, workdir)
+    denied = refused_tools(kept, inherited)
+    if denied:
+        raise Refused(
+            f'the inherited rules for kind {kind} deny kept tool(s) '
+            f'{", ".join(denied)} for resource "*"')
+    return session_rules(kept, inherited)
+
+
 def fork_session(parent):
     ok, answer = api.opencode_api("GET", f"/api/session/{parent}")
     if not ok:
@@ -157,10 +170,14 @@ def fork_session(parent):
         return None
     if not valid_rules(rules):
         raise Failed(f"could not read the permissions of session {parent}")
+    raise Refused(f"session {parent} has narrowed permissions; pass --tools to continue it")
+
+
+def fork_with_rules(parent, rules):
     ok, answer = api.opencode_api("POST", f"/api/session/{parent}/fork", {})
     if not ok:
         reason = one_line(answer) or "the OpenCode server did not answer"
-        raise Failed(f"could not fork narrowed session {parent}: {reason}")
+        raise Failed(f"could not fork session {parent}: {reason}")
     try:
         payload = json.loads(answer)
     except ValueError:
@@ -184,7 +201,7 @@ def fork_session(parent):
     data = payload.get("data") if isinstance(payload, dict) else None
     stored = data.get("permissions") if isinstance(data, dict) else None
     if stored != rules:
-        raise Failed(f"fork {forked} stored permissions that differ from its parent {parent}")
+        raise Failed(f"fork {forked} stored permissions that differ from what was sent")
     return forked
 
 
@@ -192,11 +209,27 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "fork":
         try:
             forked = fork_session(argv[1])
+        except Refused as exc:
+            print("start: " + str(exc), file=sys.stderr)
+            return 2
         except Failed as exc:
             print("start: " + str(exc), file=sys.stderr)
             return 1
         if forked:
             print(forked)
+        return 0
+    if len(argv) == 5 and argv[0] == "fork":
+        try:
+            parent, kind, text, workdir = argv[1:]
+            rules = narrowed_rules(kind, text, workdir)
+            forked = fork_with_rules(parent, rules)
+        except Refused as exc:
+            print("start: " + str(exc), file=sys.stderr)
+            return 2
+        except Failed as exc:
+            print("start: " + str(exc), file=sys.stderr)
+            return 1
+        print(forked)
         return 0
     if len(argv) == 4 and argv[0] == "check":
         prefix = "haring-agent: "
@@ -220,14 +253,7 @@ def main(argv):
         prefix = "start: "
         try:
             kind, text, session, workdir = argv[1:]
-            kept = parse_tools(text)
-            inherited = agent_rules(kind, workdir)
-            denied = refused_tools(kept, inherited)
-            if denied:
-                raise Refused(
-                    f'the inherited rules for kind {kind} deny kept tool(s) '
-                    f'{", ".join(denied)} for resource "*"')
-            create_session(kind, session, workdir, session_rules(kept, inherited))
+            create_session(kind, session, workdir, narrowed_rules(kind, text, workdir))
         except Refused as exc:
             print(prefix + str(exc), file=sys.stderr)
             return 2
@@ -237,7 +263,8 @@ def main(argv):
         return 0
     print("usage: tools.py check <kind> <tools> <workdir>\n"
           "       tools.py create <kind> <tools> <session> <workdir>\n"
-          "       tools.py fork <session>", file=sys.stderr)
+          "       tools.py fork <session>\n"
+          "       tools.py fork <session> <kind> <tools> <workdir>", file=sys.stderr)
     return 2
 
 

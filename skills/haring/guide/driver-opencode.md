@@ -29,7 +29,7 @@ Deny rules remove tools.
 `haring-agent --tools` adds session rules that deny every tool, allow each kept tool, and copy every inherited non-allow rule matching a kept tool, so new tools stay denied and private-path denies still win.
 `external_directory` stays denied, so a narrowed run reads only inside its workdir.
 A setup failure stops the launch instead of falling back to an unnarrowed run.
-A narrowed continue forks through the API and reads the same rules back before running.
+A narrowed continue rebuilds the rules from the kind named on the continue, forks through the API, and reads the rules back before running.
 `worker` and `qa` get `Read`, `Glob`, `Grep` and a shell.
 `worker` also gets edit tools.
 QA has none so it reports defects without fixing them.

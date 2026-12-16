@@ -55,9 +55,9 @@
 # haring-agent refuses an unknown or empty list, an unsupported driver, and any kept tool
 # whose inherited agent rules deny it for resource "*". The run's meta records
 # tools=<kept list>, and its session rules can only keep what the agent and global rules
-# already permit. A continue of a narrowed run keeps the same tools and its start program
-# keeps the parent's session rules on the fork; passing --tools on a continue is refused.
-# --no-pulse starts a run without a live haring-pulse watching the project, which
+# already permit. A continue of a narrowed run keeps the same tools, and its start program
+# builds the named kind's rules for them on the fork; passing --tools on a continue is
+# refused. --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
 #
 # The project's live-run limit is the `max-parallel <n>` setting in the drivers files,
@@ -620,7 +620,7 @@ fi
 effort_arg=""
 [ -n "$effort" ] && effort_arg="--effort $effort"
 tools_arg=""
-[ -n "$tools_set" ] && tools_arg="--tools $tools"
+[ -n "$tools" ] && tools_arg="--tools $tools"
 "$HARING/workers/$worker/agents-config" check "$kind" || exit 1
 
 # A run nobody is watching is a run the manager hears nothing about: haring-pulse prints
@@ -995,7 +995,7 @@ heartbeat=\$!
 watchdog=\$!
 if [ -n "$resume_id" ]; then
   "$HARING/workers/$worker/start" --kind "$kind" --model "$model" $effort_arg \
-    --resume "$resume_id" $fork_arg "$run/message.tmp" \
+    --resume "$resume_id" $fork_arg $tools_arg "$run/message.tmp" \
     </dev/null >> "$run/events.jsonl" 2>> "$run/stderr.txt"
 else
   "$HARING/workers/$worker/start" --kind "$kind" --model "$model" $effort_arg \

@@ -7,12 +7,11 @@
 # The message file is the whole prompt; its trailing newlines are dropped, as the shell
 # call that used to pass it did. A fresh turn names its own session before it launches and
 # writes the id to --session-file, so the run folder holds the session before the worker
-# has done anything. A fresh turn with --tools creates that session with narrowed
-# permissions and verifies the stored rules before launching OpenCode; any failure stops
-# without starting `opencode run`. A resumed turn continues the session it is given,
-# forked when asked; when the parent session has narrowed permissions, the fork is created
-# through the API, given the same rules and read back before OpenCode runs on the new id,
-# while an unnarrowed fork is left to `opencode run --fork`. The id OpenCode picks is the
+# has done anything. A turn with --tools builds narrowed rules from the current haring-kind
+# agent, creates or forks the session through the API, applies the rules and verifies them
+# before launching OpenCode; any failure stops without starting `opencode run`. A fork
+# without --tools is left to `opencode run --fork` only when the parent stores no
+# permissions; a narrowed parent without --tools is refused. The id OpenCode picks is the
 # stream's to name. The harness's own streams are left alone: standard output is the event
 # stream, standard error its errors, and the exit code is the harness's.
 set -e
@@ -43,8 +42,8 @@ done
 message_file=$1
 [ -f "$message_file" ] || { echo "start: no such message file: $message_file" >&2; exit 2; }
 if [ -z "$resume" ] && [ -n "$fork" ]; then usage; fi
-if [ -n "$tools_set" ] && [ -n "$resume" ]; then
-  echo "start: --tools is only for a fresh run" >&2
+if [ -n "$tools_set" ] && [ -n "$resume" ] && [ -z "$fork" ]; then
+  echo "start: --tools on a continue requires --fork" >&2
   exit 2
 fi
 
@@ -62,7 +61,11 @@ if [ -z "$resume" ]; then
   [ -n "$session_file" ] && printf '%s\n' "$session" > "$session_file"
 else
   if [ -n "$fork" ]; then
-    forked=$(python3 "$HERE/tools.py" fork "$resume")
+    if [ -n "$tools_set" ]; then
+      forked=$(python3 "$HERE/tools.py" fork "$resume" "$kind" "$tools" "$(pwd)")
+    else
+      forked=$(python3 "$HERE/tools.py" fork "$resume")
+    fi
     if [ -n "$forked" ]; then
       session=$forked
     else
