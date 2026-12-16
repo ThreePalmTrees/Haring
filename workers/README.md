@@ -591,7 +591,7 @@ The waiting is what lets every driver, a subagent included, hold a conversation:
 Each conversation is a folder, `<project>/.haring/questions/<name>/`, laid out in `lib/haring_question.py`.
 It keeps every question and answer verbatim in `transcript.jsonl` and `transcript.md`.
 
-- A finished run made by `haring-agent` (opencode, codex-cli) is questioned through a fork of its session.
+- A finished run made by `haring-agent` (opencode, codex-cli) is questioned through a fork of its session, run by `lib/haring_respondent.py`.
   OpenCode forks it under the `haring-respondent` agent, which has no tools; Codex forks it in the read-only sandbox.
   The fork's id is the conversation's `respondent_session=`, and later questions continue it, so the run's own session is never changed.
   A copilot-cli run lives inside the manager's Copilot session and has no session of its own to fork, so it is questioned from a replay of its `events.jsonl` in a fresh Copilot session with no tools.

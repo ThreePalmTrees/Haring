@@ -334,6 +334,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `haring_adopt.py` | what each manager's subagent adoption shares |
 | | `haring_view.py` | how one moment of the pulse's output fits in one notification |
 | | `haring_question.py` | a challenger's conversations: where they live, how a question meets its answer, and `haring-ask`'s forms that carry them |
+| | `haring_respondent.py` | a finished worker's answer to a challenger: one respondent turn's prompt, command and answer |
 | | `haring_brief.py` | what `haring-meta --brief` puts in front of a challenger |
 | `workers/` | `README.md` | the contract a worker harness must meet, and how a run chooses its worker |
 | `workers/claude/` | `adopt.py` | the parts `haring-pulse` uses to adopt a Claude Code subagent |
