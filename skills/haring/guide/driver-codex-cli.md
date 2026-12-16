@@ -40,7 +40,8 @@ Read failures from `turn.failed` or a top-level `error`.
 
 Runs keep `prompt.md`, `report.json`, `stats.txt`, `meta` and live `events.jsonl`.
 Only nonempty `stderr.txt` remains.
-Only `worker` and `qa` append to `PROGRESS.md`, giving their method first so you can intervene before work starts.
+Only `worker` appends to `PROGRESS.md`, giving its method first so you can intervene before work starts.
+A `qa` run gets none because its sandbox is read-only.
 `session` holds the fresh thread id.
 Continue a claim check for directly related changes to retain unreported findings.
 `codex exec fork` gives the continuation its own run folder and preserves the original transcript.

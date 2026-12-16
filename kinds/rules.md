@@ -156,7 +156,7 @@ If there is genuinely nothing, say so.
 
 **When:** the task could reasonably mean two different things, leading to different work.
 **Why:** guessing silently can produce the wrong work.
-Take the reading the context supports, say which you took and why, and put the other in `narrowest_reading`.
+Take the narrowest reasonable reading, say why, and put both readings in `narrowest_reading`.
 If they are equally plausible, ask as in "Ask the moment the task leaves a decision open".
 
 ---

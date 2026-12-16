@@ -670,10 +670,11 @@ fi
   # "Quick: " opens every prompt, fresh or continued; the manager never writes it.
   printf 'Quick: '
   cat "$promptfile"
-  # A chief is read-only and answers once, so it gets no progress file and no
-  # instruction to write one.
-  case "$kind" in
-    worker|qa)
+  # A chief is read-only and answers once, and a QA run on codex-cli sits in a read-only
+  # sandbox, so neither gets a progress file or an instruction to write one.
+  case "$kind:$worker" in
+    qa:codex-cli) ;;
+    worker:*|qa:*)
       : > "$run/PROGRESS.md"
       printf '\n\n---\nWrite your progress to this exact path, one line at a time: %s\n' "$run/PROGRESS.md"
       printf 'Your first line is the method — how you intend to answer this, in one\n'
