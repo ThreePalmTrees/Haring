@@ -28,7 +28,7 @@ Then read `$(haring-root)/skills/haring/SKILL.md` and act as its manager.
 
 ## Planning only
 
-Run the `Planning` phase of `skills/haring/SKILL.md`, and the sections it names, and nothing after it.
+Run the `Planning` phase of `skills/haring/SKILL.md`, and the sections it names, up to its last step, writing the task, which this mode never takes.
 Follow the effective challenge setting `haring-meta` prints on its `Challenge:` line.
 Follow the Chief rules in the Haring skill; when its chief entry has no saved model, there is no consultation, and say so to the user.
 Name the job with `haring-agent --job <ticket identifier>`, or with a short name when there is no ticket.

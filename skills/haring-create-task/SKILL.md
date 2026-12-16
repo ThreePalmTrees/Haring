@@ -31,7 +31,7 @@ When there is no board, or it is unclear where to write, tell the user so and gi
 
 Open the description with the marker line `Not refined yet.`
 Follow it with one sentence saying the task holds the user's request only and has not been through Haring's planning.
-Leave the marker out only when the user asked for refinement or asked for more context to be gathered.
+Leave out the marker and that sentence only when the user asked for refinement or asked for more context to be gathered.
 When the user asked for more context to be gathered, gather it before writing the task.
 
 ## Refinement
