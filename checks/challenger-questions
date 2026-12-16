@@ -48,7 +48,7 @@ if len(sys.argv) != 1:
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BIN = os.path.join(ROOT, "bin")
 scratch = tempfile.mkdtemp(prefix="haring-challenger-questions.")
-OLD_CHALLENGES = ("after-" + "worker", "on-" + "request")
+OLD_CHALLENGES = ("after-worker", "on-request")
 
 
 def run_folder(where, name):
@@ -64,9 +64,6 @@ def run_folder(where, name):
 project = os.path.join(scratch, "project")
 os.makedirs(project)
 subprocess.run(["git", "init", "-q", project], check=True)
-control = os.path.join(scratch, "challenge-fallback")
-os.makedirs(control)
-subprocess.run(["git", "init", "-q", control], check=True)
 run = run_folder(project, time.strftime("%Y-%m-%d-%H%M%S") + "-challenger-check")
 with open(os.path.join(run, "meta"), "w") as f:
     f.write(f"kind=challenger\nworker=opencode\npid=999999\nstarted={int(time.time())}\n")
@@ -160,14 +157,6 @@ def one_shot(choice, tag, worker="opencode", report=None):
     polled = subprocess.run([os.path.join(BIN, "haring-pulse"), folder, "--once"],
                             env=env, capture_output=True, text=True, timeout=30)
     return polled.stdout, tag, os.path.basename(run)
-
-
-def challenge_line(folder):
-    """Run haring-agent-driver in folder and return its result and challenge line."""
-    result = subprocess.run([os.path.join(BIN, "haring-agent-driver")], cwd=folder,
-                            env=env, capture_output=True, text=True)
-    line = next((l for l in result.stdout.splitlines() if l.startswith("challenge:")), "")
-    return result, line
 
 
 try:
@@ -321,42 +310,7 @@ try:
           manual.returncode == 3 and "No answer yet" in manual.stdout,
           f"exit {manual.returncode}, stdout {manual.stdout!r}, stderr {manual.stderr!r}")
 
-    # Case 13: a stored old-value line for both is skipped like any unknown value, so
-    # the effective choice and its source come from the next file or the default.
-    out, tag, _ = one_shot(OLD_CHALLENGES[0], "worker-old-both",
-                           report={"subtype": "success", "session_id": "ses_old_both"})
-    old_folder = os.path.join(scratch, "mode-" + tag)
-    control_result, control_line = challenge_line(control)
-    driven, line = challenge_line(old_folder)
-    project_source = os.path.join(old_folder, ".haring", "drivers")
-    choice = line[len("challenge: "):].split(" (", 1)[0] if line.startswith("challenge: ") else ""
-    asks_run = any(tag in l and "challenge now" in l for l in out.splitlines())
-    check("a stored old value for both is skipped in the project file",
-          control_result.returncode == 0 and driven.returncode == 0
-          and line == control_line and choice
-          and project_source not in line
-          and os.path.realpath(project_source) not in line
-          and asks_run == (choice in ("both", "worker-only")),
-          f"line {line!r}, control {control_line!r}, out {out!r}")
-
-    # Case 14: a stored old-value line for none is skipped like any unknown value.
-    out, tag, _ = one_shot(OLD_CHALLENGES[1], "worker-old-none",
-                           report={"subtype": "success", "session_id": "ses_old_none"})
-    old_folder = os.path.join(scratch, "mode-" + tag)
-    control_result, control_line = challenge_line(control)
-    driven, line = challenge_line(old_folder)
-    project_source = os.path.join(old_folder, ".haring", "drivers")
-    choice = line[len("challenge: "):].split(" (", 1)[0] if line.startswith("challenge: ") else ""
-    asks_run = any(tag in l and "challenge now" in l for l in out.splitlines())
-    check("a stored old value for none is skipped in the project file",
-          control_result.returncode == 0 and driven.returncode == 0
-          and line == control_line and choice
-          and project_source not in line
-          and os.path.realpath(project_source) not in line
-          and asks_run == (choice in ("both", "worker-only")),
-          f"line {line!r}, control {control_line!r}, out {out!r}")
-
-    # Case 15: haring-agent-driver writes global and project choices separately, accepts
+    # Case 13: haring-agent-driver writes global and project choices separately, accepts
     # all four canonical values, refuses the older names, leaves another eval copy on
     # the global choice, and skips stored old values.
     config = os.path.join(scratch, "config")
@@ -449,7 +403,7 @@ try:
     with open(global_file, "w") as f:
         f.write("challenge manager-only\n")
 
-    # Case 16: haring-meta names each of the four effective choices.
+    # Case 14: haring-meta names each of the four effective choices.
     expected_meta = {"both": "Challenge: both ",
                      "manager-only": "Challenge: manager-only ",
                      "worker-only": "Challenge: worker-only ",
@@ -466,7 +420,7 @@ try:
           all(meta_seen[choice].startswith(expected_meta[choice]) for choice in expected_meta),
           f"{meta_seen}")
 
-    # Case 17: an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as a
+    # Case 15: an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as a
     # poll without --once. A manager question with no live run must reach stdout and end
     # that poll, and the next poll must not print it again.
     oc_project = os.path.join(scratch, "opencode-project")
@@ -515,7 +469,7 @@ try:
           f"poll {getattr(polled, 'stdout', 'timed out')!r}, "
           f"answer {getattr(answered, 'stderr', '')!r}, second poll {second_out!r}")
 
-    # Case 18: a Claude hand-back still inside its settle window must not delay a manager
+    # Case 16: a Claude hand-back still inside its settle window must not delay a manager
     # question. The ended Claude run is held in `pending`, and the question still ends the
     # poll at once.
     hb_project = os.path.join(scratch, "handback-project")
