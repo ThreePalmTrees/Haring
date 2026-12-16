@@ -95,6 +95,7 @@ challenge line — opens with "<tag> (<run folder name>) <elapsed>", so it names
 without a header.
 The client's live view on stderr opens every row with "<tag> ", so any few lines of it name their run.
 Its waiting lines open with "<tag> <elapsed>".
+The update to the manager reaches the same panel with untagged rows, so the live view ends it with a line naming its runs.
 A challenger's question to the manager is an ask line tagged with its conversation, which is what haring-say answers:
 
     <conversation> ask Q<n>: <question>
@@ -307,6 +308,8 @@ class Output:
         header = UPDATE_HEADER if live_view else ""
         for text in haring_view.fit(self.lines, self.runs, header=header):
             print(text, flush=True)
+        if live_view and self.runs:
+            live_line(f"── end of update: {', '.join(tag for tag, _, _ in self.runs)} ──")
         self.lines, self.runs = [], []
 
 
