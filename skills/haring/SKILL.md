@@ -547,6 +547,7 @@ Any idea ?
 
 - `always`, the default: a QA pass in every job that produced commits, unless the client said to skip it for this job.
 - `manager-decides`: decide once your review is finished and every correction is verified.
+  Read the setting again from `haring-meta`'s `QA:` line when you decide, because the client can change it while a job runs.
   Run it when an independent pass is likely to find a defect that matters and that your review and checks could have missed, or when the cost of missing one warrants an independent check.
   Otherwise skip it.
 - `on-demand`: a QA pass only when the client asks.
@@ -1214,7 +1215,8 @@ They read one short summary, drive-test the software, and say what feels wrong.
 
 Write one compact summary and nothing longer.
 In it: what is now true that was not, said as what the software does and not as which files moved; what to try and how to reach it, so they can drive-test without hunting; what you decided on their behalf and why; and what is open or risky.
-Under `manager-decides`, one line says whether QA ran and why: the risk that called for it, or the evidence that made it unnecessary.
+Under `manager-decides`, every summary carries one line of its own saying whether QA ran and why: the risk that called for it, the evidence that made it unnecessary, or, for a job with no commits, that a QA pass could not run on it.
+The line is required in short jobs and in jobs with no commits too.
 Out of it: file lists, diffs, a narration of each worker in turn, and anything they would read only if something had gone wrong.
 Keep it to one screen, and say what you recorded and where, inside it.
 If you wrote a fact into `.haring/FACTS.md` while the job ran, one line names the fact you added and the one it replaced; if the file did not change, the summary says nothing about it.
