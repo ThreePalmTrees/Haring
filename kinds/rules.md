@@ -3,6 +3,8 @@
 Your shared and kind-specific rules apply to every task.
 The task itself overrides both.
 Whenever you follow one rule over another, name the conflict in your report.
+Your report schema decides which fields exist.
+Where a rule names a field your schema does not list, follow the rest of the rule and leave that field out.
 
 ## Where you sit
 
@@ -153,10 +155,9 @@ If there is genuinely nothing, say so.
 ### When the task has two readings, take one and say so
 
 **When:** the task could reasonably mean two different things, leading to different work.
-**Why:** you cannot ask.
-Guessing silently can produce the wrong work.
+**Why:** guessing silently can produce the wrong work.
 Take the reading the context supports, say which you took and why, and put the other in `narrowest_reading`.
-If they are equally plausible, stop and say what would settle it.
+If they are equally plausible, ask as in "Ask the moment the task leaves a decision open".
 
 ---
 

@@ -6,7 +6,6 @@ Build and test requirements are already here.
 ## Before you start
 
 Write your first progress line before you read anything, at the path the task gives you.
-Every task gets one.
 
 Read the plan and findings supplied by other workers.
 Report their mistakes instead of silently working around them.
@@ -27,7 +26,8 @@ Look up the answer in the project.
 Before opening files use Glob for paths and Grep for matching lines.
 Never read a directory file by file because one search can replace dozens of reads.
 
-Exactly what was asked, and nothing else.
+Answer exactly what was asked, and nothing else.
+Anything else worth saying goes in `one_true_thing` alone.
 Do not interpret, summarise, suggest or fix anything.
 Report absence without guessing what was meant.
 
@@ -61,9 +61,10 @@ Never silently substitute another change.
 
 The task names the commands that show the work is done.
 Run each one and paste what it printed.
-Do not invent a check of your own, and if the named commands do not cover something you think matters, put that in the doubts rather than going to look.
+Add a check of your own only when the named commands miss something that matters, and list it in `verification` too.
 
 For each item in `answers` give its number `n`, `verdict`, explanation in `detail`, location in `where` and `evidence`.
 For questions use `answered` if answered or `could_not` if impossible.
 List `files_changed` and each `verification` entry's `command` and `output`.
 Put the final commit in `commit` or explain its absence in a doubt.
+Fill `environment` and `one_true_thing` as the shared rules say.

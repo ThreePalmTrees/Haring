@@ -87,6 +87,26 @@
     ]
    }
   },
+  "one_true_thing": {
+   "type": "string",
+   "description": "one line: what would most change how the next task is planned. Say so if there is nothing."
+  },
+  "environment": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "ok": {
+     "type": "boolean"
+    },
+    "what_failed": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "ok",
+    "what_failed"
+   ]
+  },
   "commit": {
    "type": "string",
    "description": "the one commit made, or empty with the reason in a doubt"
@@ -148,6 +168,8 @@
   "answers",
   "files_changed",
   "verification",
+  "one_true_thing",
+  "environment",
   "commit",
   "doubts",
   "redacted"
