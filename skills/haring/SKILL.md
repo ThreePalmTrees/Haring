@@ -142,7 +142,8 @@ Label every assumption about the code so workers can question it.
 
 ### Ask what differs between the failing case and the working one
 
-For intermittent faults, normal behaviour cannot explain why only some runs fail.
+For an intermittent fault, ask what differs between the failing runs and the working ones.
+An account of normal behaviour cannot explain why only some runs fail.
 
 ### Get a measurement before you read
 
@@ -455,7 +456,7 @@ Wording alone does not.
 For a worker challenge use `haring-meta --brief --target <run>` and name `haring-ask --to <run>`.
 Include any desired question limit in the task (`--max`, default 15).
 The report names each conversation.
-When acting on one, quote the exact exchange from `.haring/questions/<conversation>/transcript.md` instead.
+When acting on one, quote the exact exchange from `.haring/questions/<conversation>/transcript.md`, not the report.
 Verify claims before relying on them.
 
 ### Consult the Chief
@@ -533,7 +534,7 @@ git -C <project> rev-parse --abbrev-ref HEAD
 git -C <project> checkout -b haring/<name>
 ```
 
-Branching keeps the project's dependencies, configuration and services for builds and tests.
+Work on a branch in the project itself, not in a separate copy: the worker needs its installed dependencies, configuration and running services to build and test.
 `.haring/.gitignore` contains only `*` to exclude run records.
 Never touch the project's own `.gitignore`.
 
