@@ -1,30 +1,25 @@
 # The Claude driver
 
-- **`claude`** — start the Claude Code agent with the Agent tool, `subagent_type: "haring-qa"`.
-  Pass no `model` parameter unless the client asks for a different model on that one pass; then pass the Agent tool's `model` parameter.
-  The saved model `haring-model` prints is installed in `haring-qa`.
-  The agent reads the QA rules and report schema itself.
-  The task file includes the base and head commits and project path.
-  Its final message is the report, as JSON.
-  Run it in the background and carry on.
-  The pulse records and follows the subagent's run folder and names its report on the `ended` line.
-- **`opencode`** — start it with `haring-agent qa <workdir> <prompt-file>`, and follow it like any other run.
-
-A model the client names for the pass ("QA it with sonnet") is passed at launch, not saved: the Agent tool's `model` parameter for `claude`, `--model` on `haring-agent` for `opencode`.
-A request for the session holds for every launch in it.
+For QA use `subagent_type: "haring-qa"`.
+Include the base and head commits and project path in the task file.
+Run QA in the background and carry on.
+The agent reads its QA rules and schema and returns JSON as its final message.
+The pulse names the report on the `ended` line.
 
 ### Run a Claude Code agent
 
-When the kind's driver is `claude`, a task of any kind is a Claude Code subagent, not a `haring-agent` run.
-Start `haring-pulse` first, as for any worker: the pulse turns the subagent into a run.
-Then start it with the Agent tool as `subagent_type: "haring-<kind>"`.
-Pass no `model` parameter unless the client asks for one; then pass the Agent tool's `model` parameter for that run, or for every launch in the session when the client says so.
-The saved model is the one `haring-model` prints, installed in the agent.
-Steer it with SendMessage to its agent id, and stop it with TaskStop.
-Its run folder is read with the same haring commands as any other run.
+Start `haring-pulse` first so it records the subagent as a run.
+Use the Agent tool with `subagent_type: "haring-<kind>"` for every `claude` kind.
+`haring-agent` refuses because this driver has no `start` program.
+Steer with SendMessage to the agent id and stop with TaskStop.
+Read the folder with the usual Haring commands.
+Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.txt` without `PROGRESS.md`.
 
-`haring-agent` refuses this worker because it has no `start` program.
+`haring-model` reinstalls generated agents including `haring-qa` with the saved model and effort.
+Defaults are `claude-sonnet-5-5` for worker and challenger and `claude-opus-5-5` for qa.
+Efforts are low, medium, high, xhigh and max.
+Continue a claim check for directly related changes to retain unreported findings.
 
-**The chief is installed only when a model is saved** for `claude` and chief; without one the install prints a skip line and removes any chief agent an earlier install left.
-The installer fills in the rules and schema paths.
-Only `Read`, `Glob` and `Grep` are available, so the chief has no shell or edit tool.
+Without a saved `claude` chief model the installer reports a skip and removes any earlier chief.
+The installer fills in rules and schema paths.
+The chief gets only `Read`, `Glob` and `Grep`, so it cannot edit or run shell commands.

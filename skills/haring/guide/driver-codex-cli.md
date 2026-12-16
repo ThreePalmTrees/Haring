@@ -1,50 +1,49 @@
 # The codex-cli driver
 
-Like OpenCode, this driver runs one foreground turn per `haring-agent` start, using `codex exec`.
-Codex receives the prompt unchanged on standard input, including the kind's rules and report schema.
-`codex` must be on `PATH` and `workers/codex-cli/agents/<kind>.md` must exist.
-`workers/codex-cli/agents-config install` installs no files because the rules and schema travel in the prompt.
+Each `haring-agent` launch runs one foreground `codex exec` turn.
+It needs `codex` on `PATH` and `workers/codex-cli/agents/<kind>.md`.
+`workers/codex-cli/agents-config install` installs nothing because stdin carries the unchanged prompt, rules and schema.
 
-The models file's worker and kind entry overrides the agent's `model:` line, except that a chief needs a saved model.
-`--effort` takes `minimal`, `low`, `medium`, `high` or `xhigh`, the levels in `workers/codex-cli/efforts`; `haring-agent` refuses any other.
-No kind ships with a saved effort, so a run without one goes at the model's own default.
+Never add `Quick: ` or the `haring-meta` block yourself.
+`haring-agent` adds `Quick: ` to every task and the block only on fresh runs.
+Continuations already have it.
+No kind ships with saved effort.
+`--model` bypasses saved effort.
+A continuation keeps its effort.
+A saved worker and kind entry overrides the agent's `model:`.
+`--effort` accepts only `minimal`, `low`, `medium`, `high` or `xhigh` from `workers/codex-cli/efforts`.
 
-**The sandbox is the kind's limit, and Codex enforces it.**
-`qa` runs `read-only` and `worker` runs `workspace-write`, given to `codex exec` as `-s`, and to a resumed or forked turn as the config value `sandbox_mode`, because `resume` takes no `-s`.
-So a `qa` turn cannot change a file whatever its prompt says, and a `worker` turn can.
+Codex enforces `workspace-write` for `worker` and `read-only` for `qa` and `chief`, regardless of prompt.
+The chief's shell is for reading only.
+Fresh turns use `-s` and resumed or forked turns use `sandbox_mode` because `resume` lacks `-s`.
 Only the sandbox restricts tools.
-The kind's other limits, including private paths and where it may read and write, are prompt instructions.
+Private paths and other limits depend on instructions.
+Without a saved chief model, launch stops before creating a run folder.
+The chief gets no `PROGRESS.md` or instruction to write one.
 
-**The `chief` runs `read-only` too**, enforced by the sandbox as for qa, and its shell is for reading only.
-A chief run gets no `PROGRESS.md` and no instruction to write one.
-It has no default model: a launch with no chief models line stops before a run folder exists.
+`codex exec` reads stdin once and has no session server.
+`workers/codex-cli/steer` and `haring-say` therefore exit 1.
+The pulse shows `haring-ask` questions from `ask.jsonl`.
+Treat a question as the end of the run because replies cannot reach the worker.
+To correct work, use `haring-kill` and start fresh with the report's findings in the prompt.
+`workers/codex-cli/stop` has no session to interrupt, so the runner ends its process.
 
-**`haring-say` cannot reach a running turn.**
-`codex exec` reads standard input once before the turn and has no session server for later messages.
-`workers/codex-cli/steer` exits 1 and says so, so `haring-say` exits 1 for a codex-cli run.
-A correction is `haring-kill` and a new run whose prompt carries what the report established.
-A codex-cli worker can call `haring-ask`.
-The pulse shows you the question from `ask.jsonl`, but your answer cannot reach the worker.
-Treat the question as the end of the run.
-`workers/codex-cli/stop` has no session to interrupt.
-On a `haring-kill` request, the runner ends the process it started.
-
-**A tool call shows up when it finishes, not when it starts.**
-`codex exec --json` writes one JSON object per line, and the start program passes each line into the run's `events.jsonl` as it arrives.
-`thread.started` names the thread, `item.started` and `item.completed` carry the turn's items, and `turn.completed` carries the usage.
+`codex exec --json` streams one object per line into `events.jsonl`.
+`thread.started` names the thread, `item.started` and `item.completed` carry items and `turn.completed` carries usage.
+The core timestamps entries on receipt because Codex supplies neither timestamps nor cost.
 Each item appears once.
-A four-minute command produces four quiet minutes, then one `Bash` line with any failure text.
-A file change shows as `Write` for an added file and `Edit` otherwise, and a message as a line the worker said.
-The stream has no timestamps, so the core records when it read each entry.
-Codex reports no cost.
-The run stops itself after fifteen minutes with no new event, and a single command that long counts.
-The report is the last completed `agent_message`; a turn that failed is `turn.failed` or a top-level `error` line, and that is where the run's error comes from.
+Commands show as `Bash` on completion with any failure text.
+New files show as `Write`, other changes as `Edit` and messages as speech.
+Even one command can trigger the stop after 15 minutes without events.
+The last completed `agent_message` is the report.
+Read failures from `turn.failed` or a top-level `error`.
 
-A `haring-agent` run leaves `prompt.md`, `report.json`, `stats.txt`, `meta` and Codex's live stream in `events.jsonl`.
-`session` holds a fresh turn's thread id.
-Only `worker` and `qa` get `PROGRESS.md`.
-`stderr.txt` is there when Codex wrote anything to standard error.
-A continue runs `codex exec fork`, so it gets its own run folder while the run it came from keeps its transcript.
-A run whose worker asked you a question leaves `ask.jsonl`.
-`said.jsonl` never appears, because no message can be delivered.
-One stopped with `haring-kill` also leaves `stopped`.
+Runs keep `prompt.md`, `report.json`, `stats.txt`, `meta` and live `events.jsonl`.
+Only nonempty `stderr.txt` remains.
+Only `worker` and `qa` append to `PROGRESS.md`, giving their method first so you can intervene before work starts.
+`session` holds the fresh thread id.
+Continue a claim check for directly related changes to retain unreported findings.
+`codex exec fork` gives the continuation its own run folder and preserves the original transcript.
+Name the kind again to set tools even if it changes.
+No `said.jsonl` appears because delivery is impossible.
+`haring-kill` leaves `stopped`.
