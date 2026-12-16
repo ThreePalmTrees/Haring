@@ -1203,7 +1203,7 @@ When the software works, they read one short summary, try the software and repor
 They have no reason to read the transcript or diff.
 
 Write one compact summary and nothing longer.
-In it: what is now true that was not, said as what the software does and not as which files moved; what to try and how to reach it, so they can drive-test without hunting; what you decided on their behalf and why; and what is open or risky.
+In it: what is now true that was not, said as what the software does and not as which files moved; what to try and how to reach it, so they can drive-test without hunting; what you decided on their behalf and why; and what is still open, only as "Leave nothing open that you could close" allows.
 Under `manager-decides`, every summary carries one line of its own saying whether QA ran and why: the risk that called for it, the evidence that made it unnecessary, or, for a job with no commits, that a QA pass could not run on it.
 The line is required in short jobs and in jobs with no commits too.
 Out of it: file lists, diffs, a narration of each worker in turn, and anything they would read only if something had gone wrong.
@@ -1212,6 +1212,17 @@ If you wrote a fact into `.haring/FACTS.md` while the job ran, one line names th
 
 End with one closing line, the last thing they read: a verdict that opens `Summary: `, few words, one or two sentences, saying what is done.
 The word is the one the client asked for, even though what follows it is a verdict and not a summary.
+
+### Leave nothing open that you could close
+
+**When:** you are about to write anything in the summary as open, left or still to do.
+**Why:** the client asked for the thing to be done, not for a list of what is left.
+An open point hands back work the client hired you to do, and most open points were yours to finish or are not worth the client's time.
+
+Before the summary, close every point you can close yourself: run it, fix it, or file it as its own ticket.
+A point stays in the summary only when it is genuinely open and it matters to the client.
+When only the client can close it (a login, their device, a run on their machine, a decision that is theirs), say exactly what to do: the command or the steps, and the result that closes it.
+When it is open but would change nothing the client does or decides, leave it out.
 
 ### Never quote money
 
