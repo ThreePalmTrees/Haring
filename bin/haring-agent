@@ -32,7 +32,8 @@
 # continues.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models,
 # <worker> <kind> <model> [<effort>], else the model: line of the worker's agent file
-# for the kind, workers/<worker>/agents/<kind>.md. A missing model in both stops the
+# for the kind, workers/<worker>/agents/<kind>.md, except a chief, which runs only on a
+# saved model. A missing model in both stops the
 # launch with exit 2 and names the agent file. --model is a one-run override and is
 # passed through unchecked; it exists only when the person who asked for the work asks
 # for it. A continue keeps the model of the run it continues, recorded in that run's meta.
