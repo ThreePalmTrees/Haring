@@ -428,8 +428,9 @@ esac
 
 # --tools takes a comma list of neutral names. Every kept name must be one this driver
 # declares in workers/<driver>/tools; OpenCode's helper then refuses a kept tool whose
-# inherited rules deny resource "*", or when the agent rules cannot be read.
-if [ -n "$tools_set" ]; then
+# inherited rules deny resource "*", or when the agent rules cannot be read. A continue
+# checks the previous run's tools again, since the kind named for it may deny one of them.
+if [ -n "$tools_set" ] || [ -n "$tools" ]; then
   if [ -z "$tools" ]; then
     echo "haring-agent: --tools needs a non-empty comma list of tool names: read, glob, grep, shell, edit." >&2
     exit 2
