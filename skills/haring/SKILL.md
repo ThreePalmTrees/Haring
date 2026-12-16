@@ -483,10 +483,10 @@ Only codex-cli and codex chiefs have a shell.
 Never send the full challenger brief, memories, credentials or unrelated messages.
 
 Check the chief model in `haring-meta`.
-A chief runs only on a model saved with `haring-model --worker <driver> --kind chief --model <model>`.
+A chief runs on a model saved with `haring-model --worker <driver> --kind chief --model <model>`, or on opencode or codex-cli on a one-launch `--model` the client names.
 `haring-agent-driver` sets the driver.
 Restart the pulse if needed.
-On opencode or codex-cli use `haring-agent chief <project> <task-file>`, refused with exit 2 without a saved model.
+On opencode or codex-cli use `haring-agent chief <project> <task-file>`, refused with exit 2 without a saved model or `--model`.
 On claude, codex or copilot-cli follow the driver guide and give `haring-chief` the task pointer.
 That subagent is installed only with a saved model.
 

@@ -44,6 +44,7 @@ The core uses these files.
   A worker the manager starts still has one, for the agent files the manager's tool loads, but `haring-agent` refuses that worker before the check.
 - `agents/<kind>.md` is one file per kind.
   Its `model:` line is the kind's default model; a line for that worker and kind in `<haring-root>/models` wins, and the core reads it before it launches the kind.
+  A chief never falls back to its agent file's `model:` line.
   The worker's own `agents-config` installs the file into the harness, as a generated copy when the models file sets the model.
 - `efforts` is optional.
   It names the effort levels the worker takes, one space-separated line; `haring-model` and `haring-agent` refuse any other level, and a worker with no file takes no effort.
@@ -305,6 +306,7 @@ The arguments are:
 
 - `--kind`: one of `worker`, `qa`, `challenger` or `chief`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line for the driver and kind, else the `model:` line of the driver's `agents/<kind>.md`, or the caller's one-run override.
+  A chief never falls back to its agent file's `model:` line.
 - `--effort`: a level from the worker's `efforts` file.
   The core passes the effort saved with the model for the kind, or the caller's one-run `--effort` when given.
 - `--session-file`: the path where a fresh run may record its session id.
@@ -402,11 +404,13 @@ An adopted run belongs to the manager that is running.
 The other managers' session variables are ignored, so a Claude variable beside a Codex one does not make one pulse adopt both.
 `checks/pulse-adopt` runs one fixture per manager and two mixed cases.
 
-A worker whose harness is a manager provides `adopt.py` with four functions.
+A worker whose harness is a manager provides `adopt.py` with four functions, and two optional ones the pulse calls when they exist.
 `session()` takes no arguments and returns the manager's session id from the environment, or `""` when it names none; with `""` the pulse adopts nothing and says so once.
 `before_scan(project, settled)` runs before each scan; `settled` is the set of run folders the pulse has finished with, and the Copilot module uses the call to read new log lines and mirror live runs.
 `adopt(project, known)` runs after every scan; `known` is the set of agent ids the pulse has seen, and it returns the run folders it created.
 `finish(run, meta)` runs for an ended adopted run before its report is written: it makes `events.jsonl` whole, by copying a separate transcript or appending the last log lines, and returns True when the run is ready.
+`grown(run, meta)` runs for a reported adopted run and returns True when the subagent's transcript holds more than the run's `events.jsonl`, which means the manager continued it.
+`reopen(run, meta)` runs for a grown run that is still alive and links the run to its transcript again, so the pulse follows the continued turn as it is written.
 A run whose `worker=` names a manager that is not the running one is made whole by `whole_events()` in `lib/haring_adopt.py` instead.
 The rest of the shared code is in `lib/haring_adopt.py`: timestamps, message text, the kind name, landing and run-folder creation.
 
@@ -554,6 +558,7 @@ The commands that need a program call it in `workers/<name>/`.
 `haring-model` and `haring-meta` answer before a run exists.
 They settle each kind's driver the same way a fresh run does: `<project>/.haring/drivers`, then `<haring-root>/drivers`, then `codex` under a Codex session, `copilot-cli` under a Copilot session, else `claude` for qa, challenger and chief and `opencode` for every other kind.
 Each kind's model is its line in `<haring-root>/models`, else the `model:` line of `workers/<driver>/agents/<kind>.md`.
+A chief never falls back to its agent file's `model:` line.
 `haring-meta` prints one line, `Drivers and models: ...`, with every kind's driver and model.
 
 `haring-agent-driver` prints each kind's driver.
@@ -561,6 +566,7 @@ Each kind's model is its line in `<haring-root>/models`, else the `model:` line 
 A name with no folder under `workers/` is refused.
 
 A fresh run's model is the line for its driver and kind in `<haring-root>/models`, else the `model:` line of `workers/<driver>/agents/<kind>.md`.
+A chief never falls back to its agent file's `model:` line.
 It is read after the driver settles and before the run folder is created.
 The models file is untracked, so changing a model there leaves the repo untouched.
 A missing model in both stops the launch with exit 2 and names the agent file.
