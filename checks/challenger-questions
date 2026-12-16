@@ -25,9 +25,10 @@ and plays both sides:
 - the four challenge choices, both, manager-only, worker-only and none, each request
   the right targets; worker-only and both say an unavailable target was skipped instead
   of substituting the manager; manager-only adds no line after a run; none adds no line.
-- the older stored values after-worker and on-request still mean both and none.
+- the old challenge values are refused with exit 2 and change no file, and a stored old
+  value is skipped like an unknown value to the next file or the default.
 - the setting is global, a project override leaves the global file and another eval copy
-  alone, and haring-meta prints the effective choice.
+  alone, and haring-meta prints each of the four effective choices.
 - an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as one poll with
   no --once flag: a manager question with no live run is printed on stdout, the poll ends,
   the next poll does not print it again, and answering it releases haring-ask.
@@ -47,6 +48,7 @@ if len(sys.argv) != 1:
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BIN = os.path.join(ROOT, "bin")
 scratch = tempfile.mkdtemp(prefix="haring-challenger-questions.")
+OLD_CHALLENGES = ("after-" + "worker", "on-" + "request")
 
 
 def run_folder(where, name):
@@ -62,6 +64,9 @@ def run_folder(where, name):
 project = os.path.join(scratch, "project")
 os.makedirs(project)
 subprocess.run(["git", "init", "-q", project], check=True)
+control = os.path.join(scratch, "challenge-fallback")
+os.makedirs(control)
+subprocess.run(["git", "init", "-q", control], check=True)
 run = run_folder(project, time.strftime("%Y-%m-%d-%H%M%S") + "-challenger-check")
 with open(os.path.join(run, "meta"), "w") as f:
     f.write(f"kind=challenger\nworker=opencode\npid=999999\nstarted={int(time.time())}\n")
@@ -155,6 +160,14 @@ def one_shot(choice, tag, worker="opencode", report=None):
     polled = subprocess.run([os.path.join(BIN, "haring-pulse"), folder, "--once"],
                             env=env, capture_output=True, text=True, timeout=30)
     return polled.stdout, tag, os.path.basename(run)
+
+
+def challenge_line(folder):
+    """Run haring-agent-driver in folder and return its result and challenge line."""
+    result = subprocess.run([os.path.join(BIN, "haring-agent-driver")], cwd=folder,
+                            env=env, capture_output=True, text=True)
+    line = next((l for l in result.stdout.splitlines() if l.startswith("challenge:")), "")
+    return result, line
 
 
 try:
@@ -308,22 +321,44 @@ try:
           manual.returncode == 3 and "No answer yet" in manual.stdout,
           f"exit {manual.returncode}, stdout {manual.stdout!r}, stderr {manual.stderr!r}")
 
-    # Case 13: the stored after-worker value still means both.
-    out, tag, full = one_shot("after-worker", "worker-after-worker",
-                              report={"subtype": "success", "session_id": "ses_alias_both"})
-    line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
-    check("stored after-worker means both",
-          bool(line) and f"--to {full}" in line and "--to manager" not in line, out)
+    # Case 13: a stored old-value line for both is skipped like any unknown value, so
+    # the effective choice and its source come from the next file or the default.
+    out, tag, _ = one_shot(OLD_CHALLENGES[0], "worker-old-both",
+                           report={"subtype": "success", "session_id": "ses_old_both"})
+    old_folder = os.path.join(scratch, "mode-" + tag)
+    control_result, control_line = challenge_line(control)
+    driven, line = challenge_line(old_folder)
+    project_source = os.path.join(old_folder, ".haring", "drivers")
+    choice = line[len("challenge: "):].split(" (", 1)[0] if line.startswith("challenge: ") else ""
+    asks_run = any(tag in l and "challenge now" in l for l in out.splitlines())
+    check("a stored old value for both is skipped in the project file",
+          control_result.returncode == 0 and driven.returncode == 0
+          and line == control_line and choice
+          and project_source not in line
+          and os.path.realpath(project_source) not in line
+          and asks_run == (choice in ("both", "worker-only")),
+          f"line {line!r}, control {control_line!r}, out {out!r}")
 
-    # Case 14: the stored on-request value still means none.
-    out, tag, full = one_shot("on-request", "worker-on-request",
-                              report={"subtype": "success", "session_id": "ses_alias_none"})
-    check("stored on-request means none",
-          full in out and "ended, reported" in out and "challenge" not in out, out)
+    # Case 14: a stored old-value line for none is skipped like any unknown value.
+    out, tag, _ = one_shot(OLD_CHALLENGES[1], "worker-old-none",
+                           report={"subtype": "success", "session_id": "ses_old_none"})
+    old_folder = os.path.join(scratch, "mode-" + tag)
+    control_result, control_line = challenge_line(control)
+    driven, line = challenge_line(old_folder)
+    project_source = os.path.join(old_folder, ".haring", "drivers")
+    choice = line[len("challenge: "):].split(" (", 1)[0] if line.startswith("challenge: ") else ""
+    asks_run = any(tag in l and "challenge now" in l for l in out.splitlines())
+    check("a stored old value for none is skipped in the project file",
+          control_result.returncode == 0 and driven.returncode == 0
+          and line == control_line and choice
+          and project_source not in line
+          and os.path.realpath(project_source) not in line
+          and asks_run == (choice in ("both", "worker-only")),
+          f"line {line!r}, control {control_line!r}, out {out!r}")
 
     # Case 15: haring-agent-driver writes global and project choices separately, accepts
-    # all four canonical values, migrates the older names, and leaves another eval copy
-    # on the global choice.
+    # all four canonical values, refuses the older names, leaves another eval copy on
+    # the global choice, and skips stored old values.
     config = os.path.join(scratch, "config")
     fake_haring = os.path.join(config, "haring")
     eval_one = os.path.join(config, "eval-one")
@@ -360,23 +395,65 @@ try:
           and not os.path.exists(os.path.join(eval_two, ".haring", "drivers"))
           and "challenge: manager-only " in other_project.stdout,
           f"global {global_text!r}, other {other_project.stdout!r}")
-    alias_write = subprocess.run([driver_cmd, "--challenge", "after-worker", "--project"],
-                                 cwd=eval_two, capture_output=True, text=True)
-    alias_print = subprocess.run([driver_cmd], cwd=eval_two,
-                                 capture_output=True, text=True)
-    check("the command migrates after-worker to both",
-          alias_write.returncode == 0
-          and "challenge both\n" in open(os.path.join(eval_two, ".haring", "drivers")).read()
-          and "challenge: both " in alias_print.stdout,
-          f"write {alias_write.stdout!r}, print {alias_print.stdout!r}")
+    project_file = os.path.join(eval_one, ".haring", "drivers")
+    global_file = os.path.join(fake_haring, "drivers")
+    project_before = open(project_file).read()
+    global_before = open(global_file).read()
+    refused = []
+    for old in OLD_CHALLENGES:
+        r_project = subprocess.run([driver_cmd, "--challenge", old, "--project"],
+                                   cwd=eval_one, capture_output=True, text=True)
+        r_global = subprocess.run([driver_cmd, "--challenge", old],
+                                  cwd=eval_one, capture_output=True, text=True)
+        refused.append(r_project.returncode == 2 and r_global.returncode == 2
+                       and "challenge is both, manager-only, worker-only or none"
+                       in r_project.stderr
+                       and "challenge is both, manager-only, worker-only or none"
+                       in r_global.stderr)
+    check("the old challenge values are refused with exit 2 and change no file",
+          all(refused)
+          and open(project_file).read() == project_before
+          and open(global_file).read() == global_before,
+          f"refused {refused}")
 
-    # Case 16: haring-meta names the effective choice, including the older values.
+    eval_two_haring = os.path.join(eval_two, ".haring")
+    eval_two_file = os.path.join(eval_two_haring, "drivers")
+    os.makedirs(eval_two_haring, exist_ok=True)
+    global_source = os.path.realpath(global_file)
+    skipped_next = []
+    for old in OLD_CHALLENGES:
+        with open(eval_two_file, "w") as f:
+            f.write(f"challenge {old}\n")
+        r = subprocess.run([driver_cmd], cwd=eval_two, capture_output=True, text=True)
+        line = next((l for l in r.stdout.splitlines() if l.startswith("challenge:")), "")
+        source = line[line.find("(") + 1:line.rfind(")")] if "(" in line and ")" in line else ""
+        skipped_next.append(r.returncode == 0
+                            and line.startswith("challenge: manager-only (")
+                            and os.path.realpath(source) == global_source
+                            and eval_two_file not in line
+                            and os.path.realpath(eval_two_file) not in line)
+    check("a stored old challenge line is skipped to the next file",
+          all(skipped_next), f"skipped {skipped_next}")
+
+    os.remove(global_file)
+    skipped_default = []
+    for old in OLD_CHALLENGES:
+        with open(eval_two_file, "w") as f:
+            f.write(f"challenge {old}\n")
+        r = subprocess.run([driver_cmd], cwd=eval_two, capture_output=True, text=True)
+        line = next((l for l in r.stdout.splitlines() if l.startswith("challenge:")), "")
+        skipped_default.append(r.returncode == 0
+                               and line == "challenge: manager-only (default)")
+    check("a stored old challenge line with no other file settles as the default",
+          all(skipped_default), f"skipped {skipped_default}")
+    with open(global_file, "w") as f:
+        f.write("challenge manager-only\n")
+
+    # Case 16: haring-meta names each of the four effective choices.
     expected_meta = {"both": "Challenge: both ",
                      "manager-only": "Challenge: manager-only ",
                      "worker-only": "Challenge: worker-only ",
-                     "none": "Challenge: none ",
-                     "after-worker": "Challenge: both ",
-                     "on-request": "Challenge: none "}
+                     "none": "Challenge: none "}
     meta_seen = {}
     for choice in expected_meta:
         with open(os.path.join(eval_one, ".haring", "drivers"), "w") as f:

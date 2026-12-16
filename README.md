@@ -222,7 +222,6 @@ When the subagent ends, the pulse writes `report.json` and `stats.txt` from its 
   `--kind <kind> --driver <driver>` sets one; `--driver <driver>` sets all.
   `--challenge both|manager-only|worker-only|none` chooses automatic challenge (default: `manager-only`).
   `manager-only` questions the manager's plan during planning and nothing after worker runs; `worker-only` questions each finished worker run when it can be questioned; `both` does both; `none` does neither.
-  `after-worker` still means `both` and `on-request` still means `none`.
   `--project` writes for this project only, and never changes haring's own file or another project.
   A challenge asked for by hand can still target either side under every choice.
 - `--qa-pass always|manager-decides|on-demand` chooses when a QA pass runs: `always` (the default) in every job that produced commits, `manager-decides` when the manager judges it worth running after its review, `on-demand` only when you ask; you can always ask for one, or for more.
@@ -306,7 +305,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `qa-pass` | prove the QA setting settles from the project then haring, refuses a bad value, and leaves the qa driver line alone |
 | | `max-parallel` | prove the parallel-worker cap settles from the project then haring, refuses a bad value, and leaves other driver lines alone |
 | `bin/` | `haring-agent` | start a worker, or continue one |
-| | `haring-agent-driver` | print each kind's driver and the effective challenge, QA and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|manager-only\|worker-only\|none` chooses automatic challenge (`after-worker` and `on-request` remain aliases), `--qa-pass always\|manager-decides\|on-demand` chooses when a QA pass runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
+| | `haring-agent-driver` | print each kind's driver and the effective challenge, QA and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|manager-only\|worker-only\|none` chooses automatic challenge, `--qa-pass always\|manager-decides\|on-demand` chooses when a QA pass runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
 | | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance; `--brief` writes a challenger's briefing |
 | | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
 | | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, each run named by kind, model and effort (`#n` is the n-th such run in the job), fast then at a pace you can retune |

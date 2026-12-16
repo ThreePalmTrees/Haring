@@ -398,8 +398,8 @@ Automatic challenges follow the `Challenge:` line in `haring-meta`.
 - `worker-only` means start one challenger per finished worker run when possible.
   The next pulse line says `challenge now` with `haring-ask --to <run>` or `challenge skipped` for an unavailable target.
   Never substitute the manager.
-- `both` (`after-worker` also works) enables both.
-- `none` (`on-request` also works) disables automatic challenges.
+- `both` enables both.
+- `none` disables automatic challenges.
 
 Never run challengers together or challenge the manager after a worker run.
 No challenges follow QA or challengers.

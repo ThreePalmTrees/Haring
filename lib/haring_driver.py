@@ -117,16 +117,13 @@ def settle_model(haring, worker, kind):
 # planning, and each finished worker run when it can be questioned. none: no automatic
 # challenge; the client may still ask for one. It lives in the drivers files as one
 # line, `challenge <choice>`, settled like a kind's driver: the project's file, then
-# haring's, then the default. The older spellings after-worker and on-request mean both
-# and none.
+# haring's, then the default.
 CHALLENGE = ("both", "manager-only", "worker-only", "none")
-CHALLENGE_ALIASES = {"after-worker": "both", "on-request": "none"}
 CHALLENGE_DEFAULT = "manager-only"
 
 
 def canonical_challenge(choice):
     """The canonical choice for a stored or typed challenge value, or None."""
-    choice = CHALLENGE_ALIASES.get(choice, choice)
     return choice if choice in CHALLENGE else None
 
 

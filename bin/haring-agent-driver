@@ -25,9 +25,7 @@
 # same file, settled the same way. manager-only (the default) questions the manager's plan
 # during planning and nothing after a worker run; worker-only questions each finished
 # worker run, when it can be questioned; both does both; none starts none, and the client
-# may still ask for one. after-worker means both and on-request means none, so existing
-# settings and scripts keep working. With no argument the effective choices are printed
-# last.
+# may still ask for one. With no argument the effective choices are printed last.
 #
 # --qa-pass writes when QA runs, as the line `qa-pass <choice>` in the same file, settled
 # the same way: always (the default), manager-decides or on-demand, each explained in
@@ -102,17 +100,6 @@ require_driver() {  # require_driver <name>
   fi
 }
 
-# The canonical spelling of a challenge choice. after-worker and on-request are the
-# older names for both and none.
-canonical_challenge() {  # canonical_challenge <choice>
-  case "$1" in
-    both|after-worker) echo both ;;
-    manager-only) echo manager-only ;;
-    worker-only) echo worker-only ;;
-    none|on-request) echo none ;;
-  esac
-}
-
 # Write one kind's driver into a drivers file, replacing its line and keeping the rest.
 write_driver() {  # write_driver <file> <kind> <driver>
   drivers_tmp="$1.tmp.$$"
@@ -154,8 +141,8 @@ while [ $# -gt 0 ]; do
                 *) driver_flag=$2; shift 2 ;;
               esac ;;
     --challenge) case "${2-}" in
-                     both|manager-only|worker-only|none|after-worker|on-request)
-                       challenge_flag=$(canonical_challenge "$2"); shift 2 ;;
+                     both|manager-only|worker-only|none)
+                       challenge_flag=$2; shift 2 ;;
                      *) echo "haring-agent-driver: --challenge is both, manager-only, worker-only or none" >&2; usage ;;
                    esac ;;
     --qa-pass) case "${2-}" in

@@ -609,7 +609,6 @@ It keeps every question and answer verbatim in `transcript.jsonl` and `transcrip
 One challenger run questions one target; a `haring-agent` run asking a second is refused.
 The `challenge` line in the drivers files chooses whether automatic challenge runs.
 `manager-only` (the default) questions the manager's plan during planning and nothing after a worker run; `worker-only` questions each finished worker run when it can be questioned, and says when it cannot without substituting the manager; `both` does both; `none` starts none.
-`after-worker` and `on-request` remain aliases of `both` and `none`.
 The choice never stops the client from asking for a challenge of either target.
 The `qa-pass` setting chooses when a QA pass runs; README.md lists its values under `--qa-pass`.
 
