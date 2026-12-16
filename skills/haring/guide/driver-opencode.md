@@ -8,9 +8,6 @@ No kind ships with saved effort.
 A continuation keeps its effort.
 Every kind except chief defaults to `opencode-go/deepseek-v4.1-flash`.
 OpenCode takes low, high and max as model variants.
-Use low only for one fact from one file, never for several numbered questions.
-On `glm-5.3-flash` under Claude Code, low answered a single fact twice as fast but failed on several questions.
-Other models may differ.
 
 For QA run `haring-agent qa <workdir> <prompt-file>` and follow the pulse as usual.
 On `haring-agent` continuations, name the kind to set tools even if it differs from the original.

@@ -510,6 +510,8 @@ haring-agent <kind> <workdir> <prompt-file> [--effort L]
 haring-agent continue <kind> <previous-run-folder> <prompt-file>
 ```
 
+Use `--effort low` only for one fact from one file, never for several numbered questions.
+On `glm-5.3-flash`, low answered one fact twice as fast but gave non-answers to several questions; other models may differ.
 The command returns immediately with only the run folder on stdout.
 A separate session keeps running and reports even if you leave or stop the pulse.
 Restart the pulse and read `haring-report <run-folder>`.
