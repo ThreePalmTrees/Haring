@@ -177,7 +177,8 @@ The core keeps the ids in `seen` for the whole run, so a part must have an id th
 
 ### summary(events)
 
-`summary(events)` receives the whole stream as a list of decoded event objects.
+`summary(events, base=None)` receives the whole stream as a list of decoded event objects.
+`base`, when present, is the thread's token totals before this stream began, in the same keys as `tokens`; a stream's running totals start there instead of zero.
 It returns one dict with exactly these keys.
 
 - `session`: the last session id the stream names, as a string or `None`.
@@ -194,6 +195,7 @@ It returns one dict with exactly these keys.
 The core uses `final` and `error` to build `report.json`.
 It uses the other keys for the report's counts: `session` becomes `session_id`, `steps` becomes `num_turns`, `reason` becomes `stop_reason`, `tokens` becomes `usage`, `cost` becomes `costUSD`, and `first` and `last` become the duration.
 `bin/haring-session` also loads a worker's `events.py` and uses `summary()` for a Codex CLI or Copilot CLI manager session; `checks/session-managers` holds one log per manager and checks the numbers.
+A worker whose stream reports running thread totals may also define `totals(events)`, which returns the token totals after the last finished turn in the same keys as `tokens`, or `None` when no turn finished, for a continued run to pass as `base`.
 
 For a known kind without `--no-answer`, when the final message and the error text are both empty, `haring_report.py` exits with status 2 and writes no report.
 The no-schema mode — a schema file of `-`, or no schema argument — writes the final text as a success with no `structured_output`; a run with no answer gets one error report with an empty result.

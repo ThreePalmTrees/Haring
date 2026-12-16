@@ -88,7 +88,7 @@ def parse(text):
     return None
 
 
-def read_events(path):
+def read_events(path, strict=False):
     rows = []
     try:
         with open(path) as f:
@@ -98,7 +98,8 @@ def read_events(path):
                 except ValueError:
                     continue
     except OSError:
-        pass
+        if strict:
+            raise
     return rows
 
 
@@ -164,12 +165,29 @@ def write(run, schema_path="-", final=False, no_answer=False):
         with open(schema_path) as f:
             schema = json.load(f)
     rows = read_events(os.path.join(run, "events.jsonl"))
-    s = haring_events.worker_events(run).summary(rows)
     meta = {}
     try:
         meta = dict(l.strip().split("=", 1) for l in open(os.path.join(run, "meta")) if "=" in l)
     except OSError:
         pass
+    worker = haring_events.worker_events(run)
+    resumed_from = (meta.get("resumed_from") or "").strip()
+    if len(resumed_from) > 1 and resumed_from[0] == resumed_from[-1] == "'":
+        resumed_from = resumed_from[1:-1]
+    base = None
+    totals = getattr(worker, "totals", None)
+    if resumed_from and totals:
+        try:
+            parent_rows = read_events(os.path.join(resumed_from, "events.jsonl"), True)
+        except OSError:
+            print(f"haring: cannot read parent run {resumed_from}: "
+                  "events.jsonl is missing or unreadable", file=sys.stderr)
+        else:
+            base = totals(parent_rows)
+    if base is None:
+        s = worker.summary(rows)
+    else:
+        s = worker.summary(rows, base=base)
     if no_answer:
         empty = dict(s)
         empty["final"] = ""

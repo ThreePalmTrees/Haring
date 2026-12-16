@@ -1,0 +1,195 @@
+#!/bin/sh
+# checks/codex-cli-tokens — prove codex-cli reports count each run's own tokens, not the
+# thread's running total.
+#
+#     checks/codex-cli-tokens
+#
+# Builds only temporary run folders and a temporary schema with small fake event streams,
+# runs this checkout's lib/haring_report.py by path on each, and reads report.json's
+# usage. It covers a retry in one stream, a continue whose parent ended at 160 and child
+# at 230, a chain of two continues, a non-codex-cli opencode run with resumed_from whose
+# numbers are unchanged, and a continue whose parent events.jsonl is missing: it still
+# writes the report with no base and prints one line naming the parent folder on stderr.
+# It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
+# passes, 1 otherwise, and 2 when called wrongly.
+#
+# Nothing outside a temporary folder is read or written.
+set -u
+
+usage() {
+  echo "usage: checks/codex-cli-tokens" >&2
+  exit 2
+}
+
+case $# in
+  0) ;;
+  *) usage ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+report=$root/lib/haring_report.py
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-codex-cli-tokens.XXXXXX") || exit 2
+cleanup() {
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+failed=0
+ok() {
+  echo "ok $1"
+}
+no() {
+  echo "FAIL $1: $2"
+  failed=1
+}
+
+python3 - "$scratch" <<'PY' || exit 2
+import json, os, sys
+
+scratch = sys.argv[1]
+
+
+def write_lines(path, rows):
+    with open(path, "w") as f:
+        for row in rows:
+            f.write(json.dumps(row) + "\n")
+
+
+def make_meta(run, worker, parent=None):
+    os.makedirs(run, exist_ok=True)
+    lines = ["kind=worker", "model=test-model", f"worker={worker}", "started=0"]
+    if parent is not None:
+        lines.append(f"resumed_from='{parent}'")
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def make_usage(input_tokens):
+    return {"input_tokens": input_tokens, "output_tokens": input_tokens // 10,
+            "reasoning_output_tokens": 1, "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0}
+
+
+def make_codex(run, inputs, worker="codex-cli", parent=None):
+    make_meta(run, worker, parent)
+    rows = [{"type": "thread.started", "thread_id": "thread-check"}]
+    for n in inputs:
+        rows.append({"type": "turn.completed", "usage": make_usage(n)})
+    rows.append({"type": "item.completed",
+                 "item": {"id": "message-check", "type": "agent_message",
+                          "text": json.dumps({"ok": True})}})
+    write_lines(os.path.join(run, "events.jsonl"), rows)
+
+
+def make_opencode(run, input_tokens, parent=None):
+    make_meta(run, "opencode", parent)
+    rows = [
+        {"type": "step_finish", "sessionID": "ses_check",
+         "part": {"id": "step-check", "reason": "stop",
+                  "tokens": {"input": input_tokens, "output": input_tokens // 10,
+                             "reasoning": 1, "cache": {"read": 0, "write": 0}},
+                  "cost": 0}},
+        {"type": "text", "sessionID": "ses_check",
+         "part": {"id": "text-check", "messageID": "message-check",
+                  "text": json.dumps({"ok": True})}},
+    ]
+    write_lines(os.path.join(run, "events.jsonl"), rows)
+
+
+with open(os.path.join(scratch, "schema.json"), "w") as f:
+    json.dump({"type": "object"}, f)
+
+make_codex(os.path.join(scratch, "retry"), [100, 160])
+
+continue_parent = os.path.join(scratch, "continue", "parent")
+continue_child = os.path.join(scratch, "continue", "child")
+make_codex(continue_parent, [160])
+make_codex(continue_child, [230], parent=continue_parent)
+
+chain_first = os.path.join(scratch, "chain", "first")
+chain_second = os.path.join(scratch, "chain", "second")
+chain_third = os.path.join(scratch, "chain", "third")
+make_codex(chain_first, [100])
+make_codex(chain_second, [160], parent=chain_first)
+make_codex(chain_third, [230], parent=chain_second)
+
+opencode_parent = os.path.join(scratch, "opencode", "parent")
+opencode_child = os.path.join(scratch, "opencode", "child")
+make_codex(opencode_parent, [160])
+make_opencode(opencode_child, 230, parent=opencode_parent)
+
+missing_parent = os.path.join(scratch, "missing-parent")
+missing_child = os.path.join(scratch, "missing", "child")
+make_codex(missing_child, [230], parent=missing_parent)
+PY
+
+run_report() {  # run_report <run> <stderr-file>
+  python3 "$report" "$1" "$scratch/schema.json" >/dev/null 2>"$2"
+}
+
+input_of() {  # input_of <run>
+  python3 - "$1/report.json" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        report = json.load(f)
+    usage = report.get("usage")
+    value = usage.get("input_tokens", "missing") if isinstance(usage, dict) else "missing"
+except (OSError, ValueError) as exc:
+    value = f"no report: {exc}"
+print(value)
+PY
+}
+
+run_case() {  # run_case <case> <run> <expected input>
+  name=$1
+  run=$2
+  expected=$3
+  err=$scratch/$name.err
+  run_report "$run" "$err"
+  rc=$?
+  got=$(input_of "$run")
+  if [ "$rc" -eq 0 ] && [ "$got" = "$expected" ] && [ ! -s "$err" ]; then
+    ok "$name"
+  else
+    no "$name" "exit $rc usage.input_tokens=$got wanted $expected stderr=$(cat "$err")"
+  fi
+}
+
+run_case retry-one-stream "$scratch/retry" 160
+run_case continue-from-parent "$scratch/continue/child" 70
+
+run_report "$scratch/chain/second" "$scratch/chain-second.err"
+second_rc=$?
+second_input=$(input_of "$scratch/chain/second")
+run_report "$scratch/chain/third" "$scratch/chain-third.err"
+third_rc=$?
+third_input=$(input_of "$scratch/chain/third")
+if [ "$second_rc" -eq 0 ] && [ "$third_rc" -eq 0 ] \
+        && [ "$second_input" = "60" ] && [ "$third_input" = "70" ] \
+        && [ ! -s "$scratch/chain-second.err" ] && [ ! -s "$scratch/chain-third.err" ]; then
+  ok chain-of-continues
+else
+  no chain-of-continues "second exit $second_rc input=$second_input third exit $third_rc input=$third_input wanted second=60 third=70"
+fi
+
+run_case opencode-resumed-unchanged "$scratch/opencode/child" 230
+
+missing_err=$scratch/missing.err
+run_report "$scratch/missing/child" "$missing_err"
+missing_rc=$?
+missing_input=$(input_of "$scratch/missing/child")
+missing_lines=$(wc -l < "$missing_err" | tr -d ' ')
+if [ "$missing_rc" -eq 0 ] && [ "$missing_input" = "230" ] \
+        && [ "$missing_lines" = "1" ] \
+        && grep -Fq "$scratch/missing-parent" "$missing_err"; then
+  ok missing-parent-still-reports
+else
+  no missing-parent-still-reports "exit $missing_rc input=$missing_input stderr-lines=$missing_lines stderr=$(cat "$missing_err")"
+fi
+
+if [ "$failed" -ne 0 ]; then
+  exit 1
+fi
+exit 0

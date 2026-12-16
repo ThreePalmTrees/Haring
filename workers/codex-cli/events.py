@@ -7,7 +7,8 @@ core places it with the time it read the line.
 
 The core keeps what every worker shares — render_args, the step clock, retry counting
 and the report checks — and asks the run's worker module three questions: session(),
-entries() and summary().
+entries() and summary(). A worker whose stream reports the thread's running totals also
+defines totals() so a continued run can subtract its parent's total.
 """
 
 # A kind's limits are the sandbox flag on the codex exec command, not an agent file, so
@@ -16,6 +17,10 @@ entries() and summary().
 TOOL_LABELS = {"read": "Read", "glob": "Glob", "grep": "Grep",
                "command_execution": "Bash", "file_change": "Edit",
                "collab_tool_call": "Collab"}
+TOKEN_KEYS = {"input": "input_tokens", "output": "output_tokens",
+              "reasoning": "reasoning_output_tokens",
+              "cache_read": "cached_input_tokens",
+              "cache_write": "cache_write_input_tokens"}
 
 
 def session(event):
@@ -128,13 +133,21 @@ def entries(event, seen):
     return [entry]
 
 
-def summary(events):
+def turn_tokens(event):
+    """One turn.completed event's usage under summary()'s token names."""
+    usage = event.get("usage") if isinstance(event.get("usage"), dict) else {}
+    return {name: usage.get(key) or 0 for name, key in TOKEN_KEYS.items()}
+
+
+def summary(events, base=None):
     """What the stream says about the run: its thread, final message, error, steps and
     numbers.
 
     codex exec reports no cost and no event times, so cost is 0.0 and first and last are
-    None. A turn.completed is one finished step. The final message is the last completed
-    agent_message, which is the report when --output-schema held the turn to it.
+    None. A turn.completed is one finished step. Each turn adds the increase over the
+    thread's previous totals, which start at base when given or zero; a field that went
+    down counts its own value. The final message is the last completed agent_message,
+    which is the report when --output-schema held the turn to it.
     """
     sid = None
     final = ""
@@ -142,6 +155,10 @@ def summary(events):
     reason = None
     steps = 0
     tokens = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
+    before = {name: 0 for name in TOKEN_KEYS}
+    if isinstance(base, dict):
+        for name in before:
+            before[name] = base.get(name) or 0
     for event in events:
         kind = event.get("type")
         if kind == "thread.started":
@@ -153,12 +170,10 @@ def summary(events):
         elif kind == "turn.completed":
             steps += 1
             reason = "completed"
-            usage = event.get("usage") if isinstance(event.get("usage"), dict) else {}
-            tokens["input"] += usage.get("input_tokens") or 0
-            tokens["output"] += usage.get("output_tokens") or 0
-            tokens["reasoning"] += usage.get("reasoning_output_tokens") or 0
-            tokens["cache_read"] += usage.get("cached_input_tokens") or 0
-            tokens["cache_write"] += usage.get("cache_write_input_tokens") or 0
+            current = turn_tokens(event)
+            for name, value in current.items():
+                tokens[name] += value - before[name] if value >= before[name] else value
+                before[name] = value
         elif kind == "turn.failed":
             reason = "failed"
             failure = event.get("error")
@@ -170,3 +185,16 @@ def summary(events):
             error = event.get("message") or str(event)[:500]
     return {"session": sid, "final": final, "error": error, "reason": reason,
             "steps": steps, "tokens": tokens, "cost": 0.0, "first": None, "last": None}
+
+
+def totals(events):
+    """The token totals after the last turn.completed in a stream, or None.
+
+    The values use summary()'s token names, so a continued run can pass its parent's
+    totals to summary() as base.
+    """
+    total = None
+    for event in events:
+        if event.get("type") == "turn.completed":
+            total = turn_tokens(event)
+    return total
