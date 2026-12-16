@@ -208,7 +208,7 @@ HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers, the adoption helpers and each tool's home folder live in
 # lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs
+import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 # Claude Code writes the sidecar's "finished": true before the last transcript line is on
@@ -592,13 +592,13 @@ def look_continued():
             continue
         if not going:
             ADOPT.finish(run, meta)
-            if meta.get("worker") == "claude" and no_answer_report(run):
+            if meta.get("worker") == "claude" and haring_report.no_answer_report(run):
                 events = haring_events.worker_events(run)
                 handback = getattr(events, "handed_back", None)
                 if handback and handback(run, meta):
                     pending.pop(run, None)
-                    write_subagent_report(run, meta)
-                    if not no_answer_report(run):
+                    haring_report.write_subagent_report(run, meta, HARING)
+                    if not haring_report.no_answer_report(run):
                         output.line(f"{head(run, meta)} report repaired: its first "
                                     f"hand-back arrived after a no-answer report; "
                                     f"haring-report {os.path.basename(run)}")
@@ -674,39 +674,6 @@ def end_continued(run, meta, meta_path):
             pass
 
 
-def no_answer_report(run):
-    """Whether a run's report is exactly the fallback written when it had no answer."""
-    try:
-        with open(os.path.join(run, "report.json")) as f:
-            report = json.load(f)
-    except (OSError, ValueError, AttributeError):
-        return False
-    return (report.get("result") == "" and report.get("is_error") is True
-            and report.get("report_problems") == ["the run ended with no answer"])
-
-
-def write_subagent_report(run, meta):
-    """Write the report and stats for an adopted run from its whole events.jsonl."""
-    kind = meta.get("kind") or "agent"
-    script = os.path.join(HARING, "lib", "haring_report.py")
-    if kind in haring_adopt.KINDS:
-        schema = os.path.join(HARING, "kinds", kind, "schema.json")
-        command = [sys.executable, script, run, schema]
-        wrote = subprocess.run(command, capture_output=True, text=True)
-        if wrote.returncode != 0:
-            subprocess.run(command + ["--final"], capture_output=True, text=True)
-        if not haring_adopt.landed(run):
-            subprocess.run([sys.executable, script, run, "--no-answer"],
-                           capture_output=True, text=True)
-    else:
-        subprocess.run([sys.executable, script, run, "-"],
-                       capture_output=True, text=True)
-    stats = subprocess.run([os.path.join(HARING, "bin", "haring-stats"), run],
-                           capture_output=True, text=True)
-    with open(os.path.join(run, "stats.txt"), "w") as f:
-        f.write(stats.stdout)
-
-
 def finish_subagents(ended):
     """Finish every ended adopted run that scan_runs handed over and has no report yet.
 
@@ -778,12 +745,7 @@ def finish_subagents(ended):
             os.remove(os.path.join(run, UNFINISHED))   # it has ended for real now
         except OSError:
             pass
-        write_subagent_report(run, meta)
-
-
-def live_runs(live):
-    """The runs scan_runs found still going; the scan has already ruled out reports."""
-    return live
+        haring_report.write_subagent_report(run, meta, HARING)
 
 
 # One feed per run, kept for the life of this pulse: it remembers where the reader
@@ -1318,6 +1280,17 @@ def take_pulse_down():
             pass
 
 
+def look():
+    """Run one seven-step scan and return (live, reopened, what report_ended returned)."""
+    beat()
+    look_adopter()
+    live, ended, reported_runs = scan_runs()
+    adopt_subagents()
+    finish_subagents(ended)
+    reopened = look_continued()
+    return live, reopened, report_ended(ended + reported_runs)
+
+
 def leave(signum, frame):
     global stopping
     stopping = True
@@ -1337,21 +1310,16 @@ try:
     ever_live = False
     seed_polls()
     while True:
-        beat()
-        look_adopter()
-        live, ended, reported_runs = scan_runs()
-        adopt_subagents()
-        finish_subagents(ended)
-        reopened = look_continued()
+        live, reopened, ended_said = look()
         if reopened:
             ever_live = True
             if once:
                 reported = True
-        if report_ended(ended + reported_runs):
+        if ended_said:
             ever_live = True
             if once:
                 reported = True
-        runs = live_runs(live)
+        runs = live
         # A manager-target question is not attached to a run folder: it is surfaced even
         # on a look that sees no worker, so a waiting challenger is not left silent
         # until some run happens to appear.
@@ -1421,16 +1389,11 @@ try:
         deadline = time.time() + gap
         while time.time() < deadline:
             time.sleep(1)
-            beat()
-            look_adopter()
-            live, ended, reported_runs = scan_runs()
-            adopt_subagents()
-            finish_subagents(ended)
-            reopened = look_continued()
-            printed = report_ended(ended + reported_runs) or bool(reopened)
+            live, reopened, ended_said = look()
+            printed = ended_said or bool(reopened)
             if once and printed:
                 reported = True
-            now_live = live_runs(live)
+            now_live = live
             taken.update(run for run, _, _ in now_live)
             if challenging(now_live):
                 deadline = min(deadline, began + CHALLENGER_PACE)

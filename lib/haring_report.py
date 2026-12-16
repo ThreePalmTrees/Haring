@@ -23,7 +23,8 @@ haring-kill and haring-pulse already read as "no report". --no-answer writes tha
 instead, with is_error set and an empty result, so a caller that must not retry gets one.
 The no-schema mode writes the same no-answer report rather than exiting 2.
 """
-import json, os, sys
+import json, os, subprocess, sys
+import haring_adopt
 import haring_events
 import haring_workflow
 
@@ -150,16 +151,13 @@ def write_report(run, report):
     haring_workflow.reported(run, report)
 
 
-def main():
-    args = [a for a in sys.argv[1:] if a not in ("--final", "--no-answer")]
-    final = "--final" in sys.argv[1:]
-    no_answer = "--no-answer" in sys.argv[1:]
-    if len(args) not in (1, 2):
-        print("usage: haring_report.py <run-folder> [schema-file|-] [--final] [--no-answer]",
-              file=sys.stderr)
-        sys.exit(2)
-    run = args[0]
-    schema_path = args[1] if len(args) == 2 else "-"
+def write(run, schema_path="-", final=False, no_answer=False):
+    """Write the report.json a run's stream and meta add up to.
+
+    Returns (exit status, problem lines): 0 when a report was written, 1 with the
+    schema problems when the report did not match and final is false, and 2 when the
+    stream held no answer at all.
+    """
     raw = schema_path == "-"
     schema = None
     if not raw and not no_answer:
@@ -178,16 +176,16 @@ def main():
         empty["error"] = None
         write_report(run, build_report(run, empty, meta, None,
                                        ["the run ended with no answer"]))
-        sys.exit(0)
+        return 0, []
     # A run with no schema — a Claude Code subagent of an unknown kind — has no report
     # shape to match, so its raw final text is a success. A run that said nothing at all
     # gets one error report with an empty result, which ends the caller's retries.
     if raw:
         trouble = [] if (s["final"] or s["error"]) else ["the run ended with no answer"]
         write_report(run, build_report(run, s, meta, None, trouble))
-        sys.exit(0)
+        return 0, []
     if not s["final"] and not s["error"]:
-        sys.exit(2)
+        return 2, []
 
     found = parse(s["final"]) if s["final"] else None
     if found is None:
@@ -196,11 +194,71 @@ def main():
     else:
         trouble = problems(found, schema)
     if trouble and not final:
-        print("\n".join(trouble))
-        sys.exit(1)
+        return 1, trouble
 
     write_report(run, build_report(run, s, meta, found, trouble))
-    sys.exit(0)
+    return 0, []
+
+
+def write_status(*args, **kwargs):
+    """write()'s exit status, with a fault read as a failed subprocess returned 1."""
+    try:
+        return write(*args, **kwargs)[0]
+    except SystemExit as exc:
+        if exc.code in (None, 0):
+            raise
+        return 1
+    except Exception:
+        return 1
+
+
+def no_answer_report(run):
+    """Whether a run's report is exactly the fallback written when it had no answer."""
+    try:
+        with open(os.path.join(run, "report.json")) as f:
+            report = json.load(f)
+    except (OSError, ValueError, AttributeError):
+        return False
+    return (report.get("result") == "" and report.get("is_error") is True
+            and report.get("report_problems") == ["the run ended with no answer"])
+
+
+def write_subagent_report(run, meta, haring_root):
+    """Write the report and stats for an adopted run from its whole events.jsonl.
+
+    haring_root is the haring tree holding kinds/ and bin/haring-stats. A fault in the
+    in-process writing is caught as a failed subprocess was: a failed first write is
+    tried again with --final, and a report that still has not landed gets --no-answer.
+    """
+    kind = meta.get("kind") or "agent"
+    if kind in haring_adopt.KINDS:
+        schema = os.path.join(haring_root, "kinds", kind, "schema.json")
+        if write_status(run, schema) != 0:
+            write_status(run, schema, final=True)
+        if not haring_adopt.landed(run):
+            write_status(run, no_answer=True)
+    else:
+        write_status(run, "-")
+    stats = subprocess.run([os.path.join(haring_root, "bin", "haring-stats"), run],
+                           capture_output=True, text=True)
+    with open(os.path.join(run, "stats.txt"), "w") as f:
+        f.write(stats.stdout)
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a not in ("--final", "--no-answer")]
+    final = "--final" in sys.argv[1:]
+    no_answer = "--no-answer" in sys.argv[1:]
+    if len(args) not in (1, 2):
+        print("usage: haring_report.py <run-folder> [schema-file|-] [--final] [--no-answer]",
+              file=sys.stderr)
+        sys.exit(2)
+    run = args[0]
+    schema_path = args[1] if len(args) == 2 else "-"
+    status, trouble = write(run, schema_path, final, no_answer)
+    if trouble:
+        print("\n".join(trouble))
+    sys.exit(status)
 
 
 if __name__ == "__main__":
