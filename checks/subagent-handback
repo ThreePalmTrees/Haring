@@ -117,6 +117,8 @@ report = {
     "commit": "",
     "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
     "redacted": False,
+    "one_true_thing": "nothing",
+    "environment": {"ok": True, "what_failed": ""},
 }
 now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 line = {"type": "assistant", "timestamp": now, "uuid": "u-race-3",
@@ -220,6 +222,8 @@ handback = {
     "verification": [], "commit": "",
     "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
     "redacted": False,
+    "one_true_thing": "nothing",
+    "environment": {"ok": True, "what_failed": ""},
 }
 line = {"type": "assistant", "timestamp": now, "uuid": "u-repair-3",
         "message": {"model": "check-model",
