@@ -14,7 +14,7 @@ therefore can only remove tools and inherited path denies still win. `check` ref
 before launch when the inherited rules deny a kept tool for resource "*"; `create`
 creates the session, then reads it back and stops if the stored rules differ from what
 was sent. Every narrowed check, create and fork refuses a workdir holding a symlink whose
-target resolves outside the workdir or cannot be resolved. `fork` with kind and tools
+target, existing or not, resolves outside the workdir or cannot be resolved. `fork` with kind and tools
 builds fresh rules from that agent's current rules, forks through the API, applies the
 rules and reads them back. `fork` without tools prints nothing for an unnarrowed session
 and refuses a session that stores permissions. Exits 2 when called wrongly or when a tool,
@@ -160,7 +160,6 @@ def refuse_external_links(workdir):
                     if entry.is_symlink():
                         rel = os.path.relpath(path, root)
                         try:
-                            os.stat(path)
                             target = os.path.realpath(path)
                         except OSError:
                             bad.append((rel, None))
