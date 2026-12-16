@@ -92,10 +92,10 @@ without anything extra.
 
 A line that stands alone — an ending, a worker's question, a quiet run, a continue, a
 challenge line — opens with "<tag> (<run folder name>) <elapsed>", so it names its run
-without a header. The client's live view on stderr prints the same rows under a
-"<tag>:" header, printed again whenever the line before was not a row of the same run;
-its waiting lines open with "<tag> <elapsed>". A challenger's question to the manager is
-an ask line tagged with its conversation, which is what haring-say answers:
+without a header.
+The client's live view on stderr opens every row with "<tag> " instead of printing a header line.
+Its waiting lines open with "<tag> <elapsed>".
+A challenger's question to the manager is an ask line tagged with its conversation, which is what haring-say answers:
 
     <conversation> ask Q<n>: <question>
 
@@ -271,24 +271,15 @@ live_view = False   # set after the flags are read, because --once turns the vie
 UPDATE_HEADER = "── update sent to the manager (newest steps) ──"
 
 
-last_live_row_run = None   # the run whose row was the last live-view line, or None
-
 def live_line(text):
     """Write one live-view line to stderr, which the monitor shows and never notifies."""
-    global last_live_row_run
-    last_live_row_run = None
     print(text, file=sys.stderr, flush=True)
 
 
-def live_rows_out(run, tag, rows):
-    """Write one run's live rows, opening with its tag header when the last live line was
-    not a row of the same run."""
-    global last_live_row_run
+def live_rows_out(tag, rows):
+    """Write one run's live rows, each opening with its run's tag."""
     for row in rows:
-        if last_live_row_run != run:
-            print(f"{tag}:", file=sys.stderr, flush=True)
-        print(row, file=sys.stderr, flush=True)
-        last_live_row_run = run
+        print(f"{tag} {row}", file=sys.stderr, flush=True)
 
 
 class Output:
@@ -891,7 +882,7 @@ class Feed:
         """Read the entries added since the last look, show them live, and hold them."""
         lines = self.reader.read(self.events) if os.path.exists(self.events) else []
         if lines and live_view:
-            live_rows_out(self.run, self.tag,
+            live_rows_out(self.tag,
                           haring_view.live_rows(self.start, lines, time.time()))
         self.pending.extend(lines)
 

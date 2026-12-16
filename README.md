@@ -287,7 +287,7 @@ It removes that worker's agent files and leaves every other link in place.
 | `checks/` | `no-signals` | fail when haring signals or runs `ps` against another shell's process instead of reading the run folder's heartbeat and stop request |
 | | `pulse-adopt` | prove `haring-pulse` adopts a subagent only for the manager that is running |
 | | `pulse-asks` | prove `haring-pulse` prints a worker's question once, even when it lands in the run's last second |
-| | `pulse-tags` | prove `haring-pulse` names each run by kind, model and effort, pins the header once per run block, and counts repeat tags in the job folder |
+| | `pulse-tags` | prove `haring-pulse` names each run by kind, model and effort, prints every live row with its tag, and counts repeat tags in the job folder |
 | | `session-managers` | prove `haring-session` reports the running manager's session |
 | | `front-matter` | prove every skill and agent header parses as YAML |
 | | `subagent-silence` | prove a stuck subagent or challenger is reported within minutes |

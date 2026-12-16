@@ -13,10 +13,9 @@
 #      of another effort or in another manager folder; ended runs count.
 #   3. fit: lib/haring_view.py fit() with two runs over budget gives each run its header,
 #      a drop line without a tag, and keeps the whole moment under NOTIFY_CHARS.
-#   4. live-headers: bin/haring-pulse in a Claude Code session prints live rows without a
-#      tag under a "<tag>:" header before the first row of a run, keeps it across rows of
-#      the same run, prints it again before another run, and after a waiting line resets
-#      the state so the next row opens with its header again.
+#   4. live-tags: bin/haring-pulse in a Claude Code session opens every live row with its
+#      run's tag, including rows after another run and after a waiting line, keeps the
+#      waiting line's "<tag> <elapsed>" start, and prints no bare "<tag>:" header.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly. Nothing outside a
 # temporary folder is read or written.
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading, time
@@ -256,6 +255,8 @@ finally:
 live_lines = open(err_path).read().splitlines()
 tag_live_a = "worker-deepseek-v4.1-flash-high"
 tag_live_b = "qa-claude-sonnet-5-5"
+prefix_live_a = f"{tag_live_a} "
+prefix_live_b = f"{tag_live_b} "
 header_live_a = f"{tag_live_a}:"
 header_live_b = f"{tag_live_b}:"
 
@@ -272,21 +273,25 @@ i_a2 = find_line("Bash echo A2")
 i_b1 = find_line("Bash echo B1")
 i_wait = find_line(" waiting ")
 i_a3 = find_line("Bash echo A3")
-live_headers_ok = (live_ok and i_a1 > 0 and i_a2 > i_a1 and i_b1 > i_a2
-                   and i_wait > i_b1 and i_a3 > i_wait
-                   and live_lines[i_a1 - 1] == header_live_a
-                   and live_lines[i_a2 - 1] != header_live_a
-                   and live_lines[i_b1 - 1] == header_live_b
-                   and live_lines[i_a3 - 1] == header_live_a
-                   and live_lines.count(header_live_a) == 2
-                   and live_lines.count(header_live_b) == 1
-                   and live_lines[i_a1].startswith("0m")
-                   and live_lines[i_b1].startswith("0m"))
-if not live_headers_ok:
+waiting_lines = [line for line in live_lines if " waiting " in line]
+waiting_pattern = re.compile(
+    rf"^(?:{re.escape(tag_live_a)}|{re.escape(tag_live_b)}) \d+m\d{{2}}s waiting ")
+live_tags_ok = (live_ok and i_a1 >= 0 and i_a2 > i_a1 and i_b1 > i_a2
+                and i_wait > i_b1 and i_a3 > i_wait
+                and live_lines[i_a1].startswith(prefix_live_a)
+                and live_lines[i_a2].startswith(prefix_live_a)
+                and live_lines[i_b1].startswith(prefix_live_b)
+                and live_lines[i_a3].startswith(prefix_live_a)
+                and all(line.startswith(prefix_live_a) or line.startswith(prefix_live_b)
+                        for line in live_lines)
+                and all(waiting_pattern.match(line) for line in waiting_lines)
+                and header_live_a not in live_lines
+                and header_live_b not in live_lines)
+if not live_tags_ok:
     detail = why or f"live view: {live_lines!r}"
 else:
     detail = ""
-check("live-headers", live_headers_ok, detail)
+check("live-tags", live_tags_ok, detail)
 
 shutil.rmtree(scratch, ignore_errors=True)
 sys.exit(1 if failed else 0)
