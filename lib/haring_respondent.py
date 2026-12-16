@@ -499,7 +499,8 @@ def remove_claude_session(session, folder):
     when that exact file existed; nothing else under the projects root is touched."""
     if not session or not folder or not SESSION_NAME.fullmatch(session):
         return False
-    entry = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(folder))
+    import haring_homes
+    entry = haring_homes.claude_project_entry(folder)
     path = os.path.join(claude_projects(), entry, session + ".jsonl")
     if not os.path.isfile(path):
         return False

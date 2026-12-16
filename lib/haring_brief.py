@@ -99,16 +99,17 @@ def manager_files(project):
     if manager == "copilot-cli":
         return [os.path.join(haring_homes.copilot(), "copilot-instructions.md")]
     files = [os.path.join(home, ".claude", "CLAUDE.md")]
-    # Claude Code keeps a project's memories under a folder named after the folder the
-    # session started in, every / turned into -. The running session's own transcript
-    # sits in that folder, found by CLAUDE_CODE_SESSION_ID as haring-session finds it;
-    # the project's and the current folder's names are tried too.
+    # Claude Code keeps a project's memories under a folder named from the real path of
+    # the folder the session started in, with every character other than an ASCII letter
+    # or digit turned into -. The running session's own transcript sits in that folder,
+    # found by CLAUDE_CODE_SESSION_ID as haring-session finds it; the project's and the
+    # current folder's names are tried too.
     projects = os.path.join(home, ".claude", "projects")
     folders = []
     session = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if session:
         folders += [os.path.dirname(p) for p in glob.glob(os.path.join(projects, "*", session + ".jsonl"))]
-    folders += [os.path.join(projects, os.path.abspath(w).replace("/", "-")) for w in (project, os.getcwd())]
+    folders += [os.path.join(projects, haring_homes.claude_project_entry(w)) for w in (project, os.getcwd())]
     for folder in dict.fromkeys(folders):
         memory = os.path.join(folder, "memory")
         try:

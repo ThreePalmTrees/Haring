@@ -3,8 +3,14 @@
 CODEX_HOME and COPILOT_HOME are each tool's own alternative to ~/.codex and ~/.copilot,
 and no command prints the folder, so the variable is the only source. The installers run
 this file, and bin/haring-pulse imports it, so every reader of a home folder agrees.
+It also names a project's Claude Code folder.
 """
-import os, sys
+import os, re, sys
+
+
+def claude_project_entry(path):
+    """The folder Claude Code files a project's transcripts under."""
+    return re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(path))
 
 
 def codex():

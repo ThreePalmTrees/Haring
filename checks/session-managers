@@ -1,17 +1,21 @@
 #!/bin/sh
-# checks/session-managers — prove haring-session reports the running manager's session.
+# checks/session-managers — prove haring-session reports the running manager's session
+# and haring_brief finds a project's Claude Code memory files.
 #
 #     checks/session-managers
 #
 # Builds one small log per manager under a temporary folder, with known token numbers:
 # a Claude Code transcript for a project and another filed under a different project
 # folder, found by CLAUDE_CODE_SESSION_ID, a Codex CLI rollout plus two subagent rollouts,
-# and a Copilot CLI session log with subagent lines. Each manager's log carries a
-# haring-agent launch and a haring-agent-driver call that must not count. It runs
-# bin/haring-session against each with that manager's session variables and the HARING_*
-# override pointing at the fixture, and checks the printed line for every number. It also
-# checks that -l under Codex and Copilot prints one line saying only the running session
-# is read and exits 1.
+# and a Copilot CLI session log with subagent lines. The Claude project path is a symlink
+# inside the scratch folder whose real folder holds "_" and ".", and its Claude Code
+# projects entry is computed with the full regex in the check. haring_brief's
+# instruction-file list must include a memory file under that entry in a scratch HOME.
+# Each manager's log carries a haring-agent launch and a haring-agent-driver call that
+# must not count. It runs bin/haring-session against each with that manager's session
+# variables and the HARING_* override pointing at the fixture, and checks the printed
+# line for every number. It also checks that -l under Codex and Copilot prints one line
+# saying only the running session is read and exits 1.
 # It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
 # passes, 1 otherwise, and 2 when called wrongly.
 #
@@ -33,7 +37,8 @@ root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
 session=$root/bin/haring-session
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-session-managers.XXXXXX") || exit 2
-claude_project=$scratch/claude/project
+claude_real=$scratch/claude/real_proj.v1
+claude_project=$scratch/claude/linked_project.v2
 claude_elsewhere_project=$scratch/claude/elsewhere
 codex_project=$scratch/codex/project
 copilot_project=$scratch/copilot/project
@@ -48,14 +53,15 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-mkdir -p "$claude_project" "$claude_elsewhere_project" "$codex_project" "$copilot_project" || exit 2
+mkdir -p "$claude_real" "$claude_elsewhere_project" "$codex_project" "$copilot_project" "$scratch/home" || exit 2
+ln -s "$claude_real" "$claude_project" || exit 2
 
-python3 - "$scratch" "$claude_project" "$codex_project" "$copilot_project" \
-         "$codex_sid" "$copilot_sid" <<'PY' || exit 2
-import datetime, json, os, sys
+python3 - "$scratch" "$claude_real" "$codex_project" "$copilot_project" \
+         "$codex_sid" "$copilot_sid" "$scratch/home" <<'PY' || exit 2
+import datetime, json, os, re, sys
 
-(scratch, claude_project, codex_project, copilot_project,
- codex_sid, copilot_sid) = sys.argv[1:]
+(scratch, claude_real, codex_project, copilot_project,
+ codex_sid, copilot_sid, home) = sys.argv[1:]
 
 stamp = datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
 day = datetime.date.today()
@@ -69,8 +75,15 @@ def write_lines(path, lines):
 
 
 # Claude Code: two assistant turns with two worker launches, and a haring-agent-driver
-# call that must not count.
-slug = os.path.abspath(claude_project).replace("/", "-")
+# call that must not count. The project is reached through a symlink, and the real path
+# holds "_" and "."; the projects entry uses Claude Code's full rule.
+slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(claude_real))
+with open(os.path.join(scratch, "claude-entry"), "w") as f:
+    f.write(slug)
+memory = os.path.join(home, ".claude", "projects", slug, "memory", "check-memory.md")
+os.makedirs(os.path.dirname(memory), exist_ok=True)
+with open(memory, "w") as f:
+    f.write("fixture project memory\n")
 write_lines(os.path.join(scratch, "claude", "projects", slug, "check-session.jsonl"), [
     {"type": "assistant", "message": {
         "role": "assistant",
@@ -270,6 +283,23 @@ verify claude "api calls    2" "fresh input  300" "output       60" \
 run_case claude-running "$claude_elsewhere_project"
 verify claude-running "api calls    2" "fresh input  1,200" "output       150" \
                       "cache read   210" "cache write  18" "workers      0 launched"
+
+# haring_brief's instruction-file list must include the scratch project's memory file.
+brief_memory="$scratch/home/.claude/projects/$(cat "$scratch/claude-entry")/memory/check-memory.md"
+rc=0
+out=$scratch/brief.out
+err=$scratch/brief.err
+(
+  export HOME="$scratch/home"
+  unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID
+  python3 - "$root" "$claude_project" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "lib"))
+import haring_brief
+print("\n".join(haring_brief.manager_files(sys.argv[2])))
+PY
+) >"$out" 2>"$err" || rc=$?
+verify brief "$brief_memory"
 
 run_case codex "$codex_project"
 verify codex "api calls    2" "fresh input  300" "output       60" \
