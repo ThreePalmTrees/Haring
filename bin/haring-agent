@@ -453,11 +453,6 @@ else
   fi
   if [ -n "$saved_effort" ]; then
     if [ "$saved_effort" = "manager-decides" ]; then
-      effort_policy_ok=$(python3 "$HARING/lib/haring_driver.py" effort-policy "$worker")
-      if [ "$effort_policy_ok" != yes ]; then
-        echo "haring-agent: the $worker driver takes no effort level per launch, so the $kind kind cannot use saved policy manager-decides." >&2
-        exit 2
-      fi
       if [ -z "$effort_override" ]; then
         efforts_file="$HARING/workers/$worker/efforts"
         if [ -f "$efforts_file" ]; then

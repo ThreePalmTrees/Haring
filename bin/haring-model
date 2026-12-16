@@ -24,11 +24,10 @@
 # is refused. --effort manager-decides saves that policy for claude and for a driver with
 # an executable workers/<name>/start (opencode, codex-cli), and is refused for codex and
 # copilot-cli, whose spawn tools take no level per launch. The write does not change a
-# kind's driver; when the kind settles to another
-# driver, the line printed after the write says so. After a write or --clear, when
-# workers/<name>/agents-config exists, haring-model runs its install with the output on
-# standard error, so an installed subagent reflects the change; a failed reinstall exits 1
-# after saying the models file was written.
+# kind's driver; when the kind settles to another driver, the line printed after the write
+# says so. After a write or --clear, when workers/<name>/agents-config exists, haring-model
+# runs its install with the output on standard error, so an installed subagent reflects
+# the change; a failed reinstall exits 1 after saying the models file was written.
 #
 # A worker name with no folder under workers/ is refused. A model write needs a worker
 # name, one of the kinds, one of --model <model> or --clear, and an effort only
