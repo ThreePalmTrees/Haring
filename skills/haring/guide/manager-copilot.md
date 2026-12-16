@@ -45,6 +45,7 @@ For Copilot QA follow "Run a Copilot subagent" with `agent_type: "haring-qa"`.
    Use exactly "haring pulse" as the description because the client sees it in the command list.
    `bash` returns a shellId immediately for `read_bash`.
    `list_bash` lists your commands and `stop_bash` stops one.
+   Its notice `Shell command "..." (shellId: 1) has completed successfully.` is a system message: never repeat it to the client.
    `haring-agent` refuses launches without a pulse.
 2. Start `task` with `agent_type: "haring-<kind>"`, `mode: "background"` and only the task pointer from "Every task is a file".
    The agent file supplies rules and schema.
