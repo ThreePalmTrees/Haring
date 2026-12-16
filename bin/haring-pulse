@@ -105,9 +105,9 @@ setting asks (see haring-agent-driver). worker-only and both ask for the run: th
 says `challenge now`, for one challenger questioning the run, when it can be
 questioned, and `challenge skipped` when it cannot, without substituting the
 manager. manager-only adds nothing after a worker run; its challenge is the
-manager's plan, during planning. none adds no automatic line. A copilot-cli run is
-questioned from a replay of its recorded events. The setting never limits an
-challenge the client asks for.
+manager's plan, during planning. none adds no automatic line. A copilot-cli, Claude
+or Codex run is questioned from a replay of its recorded events. The setting never
+limits a challenge the client asks for.
 
 A question does not
 wait for a pass: it is surfaced the moment it lands, from the same one-second looking
@@ -1104,9 +1104,9 @@ def follow_up(run, meta):
     worker-only and both start one challenger questioning the run when it can be
     questioned, and say the target was skipped when it cannot, without substituting
     the manager. manager-only and none add nothing after a worker run: manager-only's
-    challenge is the manager's plan, during planning. A copilot-cli run is
-    questioned from a replay of its recorded events. The setting does not limit an
-    challenge the client asks for.
+    challenge is the manager's plan, during planning. A copilot-cli, Claude or Codex
+    run is questioned from a replay of its recorded events. The setting does not limit
+    an challenge the client asks for.
     """
     if meta.get("kind") != "worker" or os.path.exists(os.path.join(run, UNFINISHED)):
         return

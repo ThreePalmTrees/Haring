@@ -6,7 +6,7 @@ conversation is a folder, <project>/.haring/questions/<name>/, holding:
 
     meta              target=, project=, asker=, limit=, and respondent_session= once a
                       finished run's session has been forked to answer, or respondent=replay
-                      for a copilot-cli run answered from its recorded events
+                      for a replayable run answered from its recorded events
     transcript.jsonl  one line per question: n, question, asked, answer, answered
     transcript.md     the same, for reading
     pending           the question the manager has not answered yet, as JSON {n, question}
@@ -19,12 +19,14 @@ A question to the manager is the only one that waits on a person: haring-ask wri
 haring-say <conversation> "<answer>" writes `answer`. Everything is a file, as the file
 boundary in workers/README.md requires.
 """
-import glob, json, os, subprocess, sys, time
+import glob, json, os, subprocess, sys, tempfile, time
 from haring_ignore import ignore_folder
 import haring_respondent
 import haring_runs
 
 PENDING, SHOWN, ANSWER, ENDED = "pending", "shown", "answer", "ended"
+REPLAY_LINE = ("The answers come from a replay of the run's recorded events, not "
+               "the worker's own session.")
 
 
 def questions_dir(project):
@@ -216,16 +218,16 @@ def run_report(run):
 def questionable(run, meta):
     """Whether a finished worker run can be questioned, and why not when it cannot.
 
-    A run made by haring-agent is questioned through a fork of its session, so its report
-    must name one. A copilot-cli run is questioned from a replay of its events.jsonl: a
-    Copilot subagent has no session of its own to fork, since it lives inside the
-    manager's Copilot session.
+    A run made by haring-agent (opencode, codex-cli) is questioned through a fork of its
+    session, so its report must name one. A replayable run (claude, codex, copilot-cli) is
+    questioned from a replay of its events.jsonl, so it needs no session of its own.
     """
     worker = (meta or {}).get("worker") or "opencode"
     if worker not in haring_respondent.FORKABLE and worker not in haring_respondent.REPLAYABLE:
         return False, (f"the target is a {worker} subagent, and only a run made by "
                        f"haring-agent ({', '.join(haring_respondent.FORKABLE)}) or a "
-                       f"copilot-cli run can be questioned")
+                       f"replayable run ({', '.join(haring_respondent.REPLAYABLE)}) can be "
+                       f"questioned")
     report = run_report(run)
     if report is None:
         return False, "the target run has not reported yet"
@@ -274,6 +276,9 @@ def start(args):
     name = time.strftime("%Y-%m-%d-%H%M%S") + f"-{tag}-{os.getpid()}"
     conv = os.path.join(questions_dir(project), name)
     os.makedirs(conv)
+    if meta.get("target_worker") in ("claude", "codex"):
+        meta["respondent_dir"] = os.path.realpath(
+            tempfile.mkdtemp(prefix="haring-respondent-"))
     meta.update({"project": project, "asker": nested or "subagent",
                  "limit": str(args["max"]), "started": stamp()})
     with open(os.path.join(conv, "meta"), "w") as f:
@@ -283,8 +288,7 @@ def start(args):
         who = "the manager" if meta["target"] == "manager" else f"the worker run {meta['target']}"
         f.write(f"# Challenge {name}\n\nQuestioning {who}.\n\n")
         if meta.get("respondent") == "replay":
-            f.write("The answers come from a replay of the run's recorded events, not "
-                    "the worker's own session.\n\n")
+            f.write(REPLAY_LINE + "\n\n")
     return conv
 
 
@@ -365,19 +369,15 @@ def ask(conv, question, timeout):
         if answer is None:
             return late(conv, n)
     else:
+        worker = meta["target_worker"]
         if done:
             text = f"QUESTION {n}: {question}"
-        elif meta["target_worker"] in haring_respondent.REPLAYABLE:
-            text = haring_respondent.replay_prompt(meta["target"], question)
+        elif worker in haring_respondent.REPLAYABLE:
+            text = haring_respondent.replay_prompt(meta["target"], question, worker)
         else:
             text = (open(haring_respondent.RESPONDENT_BRIEF).read().strip()
                     + f"\n\nQUESTION 1: {question}")
-        if meta["target_worker"] in haring_respondent.REPLAYABLE:
-            respond = haring_respondent.ask_copilot
-        elif meta["target_worker"] == "opencode":
-            respond = haring_respondent.ask_opencode
-        else:
-            respond = haring_respondent.ask_codex
+        respond = haring_respondent.respondent_for(worker)
         result = respond(meta, text, os.path.join(conv, "respondent.jsonl"))
         if result.model != meta.get("target_model"):
             set_meta(conv, "target_model", result.model)
@@ -399,6 +399,9 @@ def late(conv, n):
 def finish(conv, meta, entry):
     record(conv, entry)
     print(entry["answer"])
+    if entry["n"] == 1 and meta.get("respondent") == "replay":
+        print()
+        print(REPLAY_LINE)
     print()
     print(footer(conv, meta, entry["n"]))
     sys.exit(0)
@@ -420,8 +423,7 @@ def remove_fork(conv, meta):
     """Remove the session a finished worker answered in, and name in meta whether it was
     removed. The answers are kept in the transcript; the worker's own session was never
     touched."""
-    session = meta.get("respondent_session")
-    if not session:
+    if not meta.get("respondent_session") and not meta.get("respondent_dir"):
         return
     removed = haring_respondent.remove_session(meta)
     set_meta(conv, "respondent_removed", "yes" if removed else "no")

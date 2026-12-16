@@ -15,8 +15,8 @@ and plays both sides:
   answer haring-say gives.
 - the first --end before the limit asks to look back and ends nothing; the second ends
   the conversation, and a question after it is refused.
-- haring-say to a conversation with nothing waiting exits 1, and a subagent run as a
-  target is refused with exit 1.
+- haring-say to a conversation with nothing waiting exits 1; a run with no events.jsonl
+  and a driver that cannot be questioned are both refused with exit 1.
 - the challenger run, which questions the manager, is refused a second target.
 - a worker run that ends under the default manager-only setting adds no challenge line.
 - under both, a copilot-cli worker run, which has no session of its own, is followed by
@@ -217,9 +217,21 @@ try:
     sub = run_folder(project, "2026-01-01-000000-worker-sub")
     with open(os.path.join(sub, "meta"), "w") as f:
         f.write("kind=worker\nworker=claude\n")
+    with open(os.path.join(sub, "report.json"), "w") as f:
+        json.dump({}, f)
     p = question("--to", sub, "Why?")
     _, err = p.communicate(timeout=30)
-    check("a subagent target is refused", p.returncode == 1 and "subagent" in err, err)
+    check("a replay target with no events.jsonl is refused",
+          p.returncode == 1 and "events.jsonl" in err, err)
+    unknown = run_folder(project, "2026-01-01-000000-worker-unknown")
+    with open(os.path.join(unknown, "meta"), "w") as f:
+        f.write("kind=worker\nworker=mystery\n")
+    with open(os.path.join(unknown, "report.json"), "w") as f:
+        json.dump({}, f)
+    p = question("--to", unknown, "Why?")
+    _, err = p.communicate(timeout=30)
+    check("a driver that cannot be questioned is refused",
+          p.returncode == 1 and "subagent" in err, err)
 
     # Case 5: one challenger run, one target.
     forkable = run_folder(project, "2026-01-01-000001-worker-fork")
@@ -269,16 +281,15 @@ try:
     check("worker-only asks the run and not the manager",
           bool(line) and f"--to {full}" in line and "--to manager" not in line, out)
 
-    # Case 10: worker-only explains an unavailable target without a launch trigger,
-    # brief or start command, and does not substitute the manager.
-    out, tag, _ = one_shot("worker-only", "worker-worker-only-skip", worker="claude")
-    line = next((l for l in out.splitlines() if tag in l
-                 and "challenge skipped" in l), "")
-    check("worker-only explains a skipped unavailable run without a launch trigger",
-          bool(line) and "cannot be questioned" in line
-          and "does not fall back" in line and "challenge now" not in line
-          and "haring-meta --brief" not in line and "haring-pulse again" not in line
-          and "--to manager" not in line and "--to " not in line, out)
+    # Case 10: worker-only asks a claude or codex run from its replay and not the manager.
+    for worker in ("claude", "codex"):
+        out, tag, full = one_shot("worker-only", f"worker-worker-only-{worker}",
+                                  worker=worker, report={"subtype": "success"})
+        line = next((l for l in out.splitlines() if tag in l
+                     and "challenge now" in l), "")
+        check(f"worker-only asks a {worker} run from its replay and not the manager",
+              bool(line) and f"--to {full}" in line and "--to manager" not in line,
+              out)
 
     # Case 11: both asks only the run, not the manager.
     out, tag, full = one_shot("both", "worker-both",
@@ -288,14 +299,15 @@ try:
           bool(line) and f"--to {full}" in line and "--to manager" not in line
           and "side by side" not in line, out)
 
-    # Case 11b: both skips a run that cannot be questioned, with no manager fallback.
-    out, tag, _ = one_shot("both", "worker-both-skip", worker="claude")
-    line = next((l for l in out.splitlines() if tag in l
-                 and "challenge skipped" in l), "")
-    check("both explains a skipped unavailable run and does not substitute the manager",
-          bool(line) and "cannot be questioned" in line
-          and "does not fall back" in line and "challenge now" not in line
-          and "--to manager" not in line and "--to " not in line, out)
+    # Case 11b: both asks a claude or codex run from its replay and not the manager.
+    for worker in ("claude", "codex"):
+        out, tag, full = one_shot("both", f"worker-both-{worker}",
+                                  worker=worker, report={"subtype": "success"})
+        line = next((l for l in out.splitlines() if tag in l
+                     and "challenge now" in l), "")
+        check(f"both asks a {worker} run from its replay and not the manager",
+              bool(line) and f"--to {full}" in line and "--to manager" not in line
+              and "side by side" not in line, out)
 
     # Case 12: none adds no automatic line to a landed worker run.
     out, tag, full = one_shot("none", "worker-none",

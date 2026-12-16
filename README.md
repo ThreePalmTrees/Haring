@@ -305,6 +305,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `subagent-continued` | prove the pulse follows a subagent continued after its report |
 | | `report-shape` | prove a report that does not fit its schema is named as such |
 | | `challenger-questions` | prove a challenger's question reaches the manager through the pulse and `haring-say`'s answer comes back, and the challenge choices request the right targets |
+| | `respondent-replay` | prove Claude and Codex runs replay their recorded events in fresh respondents and clean up their own sessions and folders |
 | | `qa-pass` | prove the QA setting settles from the project then haring, refuses a bad value, and leaves the qa driver line alone |
 | | `max-parallel` | prove the parallel-worker cap settles from the project then haring, refuses a bad value, and leaves other driver lines alone |
 | `bin/` | `haring-agent` | start a worker, or continue one |
@@ -332,7 +333,7 @@ It removes that worker's agent files and leaves every other link in place.
 | `kinds/` | `rules.md` | the rules every worker gets |
 | | `<kind>/rules.md` | one file per kind of task, added to `rules.md` |
 | | `<kind>/schema.json` | the shape of that kind's report |
-| | `challenger/respondent.md` | what a finished worker is told when it is forked to answer a challenger |
+| | `challenger/respondent.md` | what a finished worker is told when it answers a challenger, forked or replayed |
 | `lib/` | `haring_driver.py` | the manager running, and each kind's driver when no drivers file names it |
 | | `haring_events.py` | reads a run's stream for every reader |
 | | `haring_live.py` | the one test of whether a heartbeat file was written recently |

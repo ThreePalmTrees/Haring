@@ -1,0 +1,538 @@
+#!/usr/bin/env python3
+"""checks/respondent-replay — prove Claude and Codex runs are questioned from a replay.
+
+    checks/respondent-replay
+
+It builds synthetic Claude and Codex event files and run folders in a temporary project:
+
+- the Claude replay holds the task, the worker's words, tool calls with arguments and
+  trimmed tool results, and no thinking, request blob, meta line or system-reminder span,
+  including one inside a tool result;
+- the Codex replay holds only the child's own items, never a replayed parent line, no
+  Reasoning, agent messages, commands with trimmed output, file-change paths and
+  collab/subagent lines; it shows the report's task_as_i_read_it as the worker's own
+  reading and the replay note says the original task is not in the record;
+- haring-ask --to a finished claude or codex run starts a replay conversation whose meta
+  says respondent=replay and transcript.md and the first answer carry the replay line,
+  runs the driver's command from one folder outside the project for the whole
+  conversation (--resume for later turns), retries once without a refused model, and at
+  --end deletes exactly the one Claude session file or the Codex rollout by session id
+  plus the respondent folder.
+
+It prints one line per case, ok or FAIL and why, exits 0 only when every case passes, 1
+otherwise, and 2 when called wrongly. Everything it creates is inside a temporary folder
+and the environment points every home at that folder; no real agent state is read.
+"""
+import json, os, re, shutil, subprocess, sys, tempfile
+
+if len(sys.argv) != 1:
+    print("usage: checks/respondent-replay", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BIN = os.path.join(ROOT, "bin")
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+import haring_respondent
+
+REPLAY_LINE = ("The answers come from a replay of the run's recorded events, not "
+               "the worker's own session.")
+CLAUDE_SESSION = "11111111-2222-3333-4444-555555555555"
+CLAUDE_REFUSED = "22222222-3333-4444-5555-666666666666"
+CODEX_THREAD = "33333333-4444-5555-6666-777777777777"
+scratch = tempfile.mkdtemp(prefix="haring-respondent-replay.")
+project = os.path.join(scratch, "project")
+fake_bin = os.path.join(scratch, "bin")
+home = os.path.join(scratch, "home")
+for folder in (project, fake_bin, home):
+    os.makedirs(folder)
+subprocess.run(["git", "init", "-q", project], check=True)
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def write_json(path, value):
+    with open(path, "w") as f:
+        json.dump(value, f)
+
+
+def make_run(name, worker):
+    manager = os.path.join(project, ".haring", "runs", "check-manager")
+    run = os.path.join(manager, "agents", name)
+    os.makedirs(run)
+    with open(os.path.join(manager, "manager"), "w") as f:
+        f.write("id=check-manager\nlabel=check\nharness=opencode\nsession=\ncreated=0\n")
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker={worker}\nmodel=fake-model\n"
+                f"workdir={project}\nstarted=0\n")
+    return run
+
+
+claude_events = [
+    {"type": "user", "isSidechain": True,
+     "message": {"role": "user", "content": "CLAUDE TASK HERE"}},
+    {"type": "user", "isMeta": True,
+     "message": {"role": "user",
+                 "content": "<system-reminder>HIDDEN META REMINDER</system-reminder>"}},
+    {"type": "attachment", "attachment": {"type": "environment"}},
+    {"type": "api-request-blob",
+     "message": {"role": "user",
+                 "content": [{"type": "text",
+                              "text": "SECRET BLOB <system-reminder>BLOB REMINDER</system-reminder>"}]}},
+    {"type": "assistant",
+     "message": {"role": "assistant", "content": [
+         {"type": "thinking", "thinking": "SECRET THINKING", "signature": "x"},
+         {"type": "text",
+          "text": "CLAUDE SAID THIS <system-reminder>SAID REMINDER</system-reminder>"},
+         {"type": "tool_use", "id": "t1", "name": "Bash",
+          "input": {"command": "echo hello"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "is_error": False,
+         "content": [{"type": "text",
+                      "text": "<system-reminder>TOOL REMINDER</system-reminder>"
+                              "result line"}]}]}},
+    {"type": "assistant",
+     "message": {"role": "assistant", "content": [
+         {"type": "tool_use", "id": "t2", "name": "Edit",
+          "input": {"file_path": "x.txt", "old_string": "a", "new_string": "b"}}]}},
+    {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t2", "is_error": True,
+         "content": "failed result"}]}},
+    {"type": "assistant", "message": {"role": "assistant",
+                                      "content": [{"type": "text", "text": "FINAL CLAUDE WORD"}]}},
+]
+claude_run = make_run("2026-01-01-000000-worker-claude", "claude")
+write_json(os.path.join(claude_run, "report.json"),
+           {"subtype": "success", "task_as_i_read_it": "CLAUDE WORKER READING"})
+with open(os.path.join(claude_run, "events.jsonl"), "w") as f:
+    for line in claude_events:
+        f.write(json.dumps(line) + "\n")
+
+codex_events = [
+    {"type": "session_meta",
+     "payload": {"id": "child-thread", "session_id": "root-parent",
+                 "parent_thread_id": "root-parent"}},
+    {"type": "response_item",
+     "payload": {"type": "message", "role": "user",
+                 "content": [{"type": "text", "text": "MANAGER ENCRYPTED TASK"}]}},
+    {"type": "event_msg",
+     "payload": {"type": "item_completed", "thread_id": "root-parent",
+                 "session_id": "root-parent",
+                 "item": {"id": "p1", "type": "AgentMessage",
+                          "content": [{"type": "Text",
+                                       "text": "PARENT REPLAY MESSAGE MUST NOT APPEAR"}]}}},
+    {"type": "event_msg",
+     "payload": {"type": "item_completed", "thread_id": "child-thread",
+                 "item": {"id": "c0", "type": "Reasoning",
+                          "summary_text": ["SECRET REASONING"]}}},
+    {"type": "event_msg",
+     "payload": {"type": "item_completed", "thread_id": "child-thread",
+                 "item": {"id": "c1", "type": "AgentMessage",
+                          "content": [{"type": "Text", "text": "CODEX SAID THIS"}]}}},
+    {"type": "event_msg",
+     "payload": {"type": "item_completed", "thread_id": "child-thread",
+                 "item": {"id": "c2", "type": "CommandExecution",
+                          "command": ["echo", "hi"], "status": "completed",
+                          "exit_code": 0, "aggregated_output": "SHORT OUTPUT OK"}}},
+    {"type": "event_msg",
+     "payload": {"type": "item_completed", "thread_id": "child-thread",
+                 "item": {"id": "c3", "type": "CommandExecution",
+                          "command": ["cat", "long"], "status": "failed",
+                          "exit_code": 1,
+                          "aggregated_output": "CMDHEAD" + "y" * 5000 + "CMDTAIL"}}},
+    {"type": "event_msg",
+     "payload": {"type": "item_completed", "thread_id": "child-thread",
+                 "item": {"id": "c4", "type": "FileChange",
+                          "changes": {"/tmp/codex-created.txt": {"type": "add"}}}}},
+    {"type": "event_msg",
+     "payload": {"type": "item_completed", "thread_id": "child-thread",
+                 "item": {"id": "c5", "type": "CollabAgentToolCall",
+                          "tool": "spawn_agent",
+                          "receiver_thread_ids": ["other-thread"]}}},
+    {"type": "event_msg",
+     "payload": {"type": "item_completed", "thread_id": "child-thread",
+                 "item": {"id": "c6", "type": "SubAgentActivity",
+                          "kind": "interacted", "agent_path": "/root/child"}}},
+    {"type": "event_msg",
+     "payload": {"type": "item_completed", "thread_id": "child-thread",
+                 "item": {"id": "c7", "type": "SubAgentActivity",
+                          "kind": "started", "agent_path": "/root/other"}}},
+]
+codex_run = make_run("2026-01-01-000001-worker-codex", "codex")
+write_json(os.path.join(codex_run, "report.json"),
+           {"subtype": "success", "task_as_i_read_it": "CODEX WORKER READING OF TASK"})
+with open(os.path.join(codex_run, "events.jsonl"), "w") as f:
+    for line in codex_events:
+        f.write(json.dumps(line) + "\n")
+
+claude_retry = make_run("2026-01-01-000002-worker-claude-retry", "claude")
+write_json(os.path.join(claude_retry, "report.json"), {"subtype": "success"})
+shutil.copy2(os.path.join(claude_run, "events.jsonl"),
+             os.path.join(claude_retry, "events.jsonl"))
+codex_retry = make_run("2026-01-01-000003-worker-codex-retry", "codex")
+write_json(os.path.join(codex_retry, "report.json"), {"subtype": "success"})
+shutil.copy2(os.path.join(codex_run, "events.jsonl"),
+             os.path.join(codex_retry, "events.jsonl"))
+copilot_run = make_run("2026-01-01-000005-worker-copilot", "copilot-cli")
+write_json(os.path.join(copilot_run, "report.json"), {"subtype": "success"})
+open(os.path.join(copilot_run, "events.jsonl"), "w").close()
+
+fake_claude = '''#!/usr/bin/env python3
+import json, os, re, sys
+cwd = os.getcwd()
+args = sys.argv[1:]
+stdin = sys.stdin.read()
+with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+    f.write(json.dumps({"argv": args, "cwd": cwd, "stdin": stdin}) + "\\n")
+refused = os.environ.get("FAKE_CLAUDE_REFUSE_MODEL") and "--model" in args
+sid = "22222222-3333-4444-5555-666666666666" if refused else "11111111-2222-3333-4444-555555555555"
+projects = os.environ["HARING_CLAUDE_PROJECTS"]
+entry = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(cwd))
+os.makedirs(os.path.join(projects, entry), exist_ok=True)
+with open(os.path.join(projects, entry, sid + ".jsonl"), "w") as f:
+    f.write("{}\\n")
+if refused:
+    print(json.dumps({"result": "model fake-model is not available",
+                      "is_error": True, "session_id": sid}))
+else:
+    print(json.dumps({"result": "claude replay answer", "is_error": False,
+                      "session_id": sid}))
+'''
+fake_codex = '''#!/usr/bin/env python3
+import json, os, sys
+cwd = os.getcwd()
+args = sys.argv[1:]
+stdin = sys.stdin.read()
+with open(os.environ["FAKE_CODEX_LOG"], "a") as f:
+    f.write(json.dumps({"argv": args, "cwd": cwd, "stdin": stdin}) + "\\n")
+if os.environ.get("FAKE_CODEX_REFUSE_MODEL") and "-m" in args:
+    print(json.dumps({"type": "error", "message": "model fake-model is not available"}))
+    print(json.dumps({"type": "turn.failed",
+                      "error": {"message": "model fake-model is not available"}}))
+    sys.exit(0)
+thread = "33333333-4444-5555-6666-777777777777"
+folder = os.path.join(os.environ["CODEX_HOME"], "sessions", "2026", "01", "01")
+os.makedirs(folder, exist_ok=True)
+with open(os.path.join(folder, "rollout-" + thread + ".jsonl"), "w") as f:
+    f.write("{}\\n")
+print(json.dumps({"type": "thread.started", "thread_id": thread}))
+print(json.dumps({"type": "item.completed",
+                  "item": {"type": "agent_message", "text": "codex replay answer"}}))
+'''
+fake_copilot = '''#!/usr/bin/env python3
+import json, os
+folder = os.path.join(os.environ["COPILOT_HOME"], "session-state", "copilot-session")
+os.makedirs(folder, exist_ok=True)
+print(json.dumps({"type": "session.start", "data": {"sessionId": "copilot-session"}}))
+print(json.dumps({"type": "assistant.message",
+                  "data": {"content": [{"type": "text",
+                                        "text": "copilot replay answer"}]}}))
+'''
+for name, text in (("claude", fake_claude), ("codex", fake_codex),
+                   ("copilot", fake_copilot)):
+    path = os.path.join(fake_bin, name)
+    with open(path, "w") as f:
+        f.write(text)
+    os.chmod(path, 0o755)
+
+env = dict(os.environ)
+for key in ("HARING_NESTED", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+            "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID"):
+    env.pop(key, None)
+env.update({
+    "HOME": home,
+    "PATH": fake_bin + os.pathsep + env.get("PATH", ""),
+    "HARING_CLAUDE_PROJECTS": os.path.join(scratch, "claude-projects"),
+    "CODEX_HOME": os.path.join(scratch, "codex-home"),
+    "COPILOT_HOME": os.path.join(scratch, "copilot-home"),
+    "FAKE_CLAUDE_LOG": os.path.join(scratch, "claude.log"),
+    "FAKE_CODEX_LOG": os.path.join(scratch, "codex.log"),
+})
+
+
+def ask(*args, extra=None, timeout=60):
+    run_env = dict(env, **(extra or {}))
+    return subprocess.run([os.path.join(BIN, "haring-ask"), *args], cwd=project,
+                          env=run_env, capture_output=True, text=True, timeout=timeout)
+
+
+def log_lines(path):
+    if not os.path.isfile(path):
+        return []
+    return [json.loads(line) for line in open(path) if line.strip()]
+
+
+def conv_meta(name):
+    path = os.path.join(project, ".haring", "questions", name, "meta")
+    return dict(line.rstrip("\n").split("=", 1) for line in open(path) if "=" in line)
+
+
+def newest_conversation(before):
+    root = os.path.join(project, ".haring", "questions")
+    names = sorted(n for n in os.listdir(root)
+                   if n not in before) if os.path.isdir(root) else []
+    return names[-1] if names else None
+
+
+def snapshot(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def entry_name(folder):
+    return re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(folder))
+
+
+try:
+    # Case 1: the Claude replay record.
+    claude_record = haring_respondent.replay_text(claude_run, "claude")
+    wanted = ["THE TASK:\nCLAUDE TASK HERE", "THE WORKER SAID:\nCLAUDE SAID THIS",
+              "TOOL CALL Bash:", "echo hello", '"file_path": "x.txt"',
+              "TOOL RESULT:\nresult line", "TOOL RESULT (failed):\nfailed result",
+              "FINAL CLAUDE WORD"]
+    absent = ["SECRET THINKING", "SECRET BLOB", "BLOB REMINDER", "HIDDEN META REMINDER",
+              "SAID REMINDER", "TOOL REMINDER", "<system-reminder>", "</system-reminder>"]
+    check("claude replay holds the task, words, calls and results and drops hidden lines",
+          all(part in claude_record for part in wanted)
+          and not [part for part in absent if part in claude_record],
+          f"missing {[part for part in wanted if part not in claude_record]}; "
+          f"leaked {[part for part in absent if part in claude_record]}")
+
+    # Case 2: the Codex replay record.
+    codex_record = haring_respondent.replay_text(codex_run, "codex")
+    wanted = ["THE WORKER'S OWN READING OF THE TASK:",
+              "CODEX WORKER READING OF TASK", "THE WORKER SAID:\nCODEX SAID THIS",
+              "TOOL CALL Bash:", "echo hi", "SHORT OUTPUT OK",
+              "TOOL RESULT (failed):", "TOOL CALL Edit:", "/tmp/codex-created.txt",
+              "TOOL CALL Collab:", "spawn_agent", "other-thread",
+              "TOOL CALL Message:", "/root/child", "TOOL CALL Subagent:", "/root/other"]
+    absent = ["PARENT REPLAY MESSAGE MUST NOT APPEAR", "SECRET REASONING",
+              "MANAGER ENCRYPTED TASK"]
+    codex_prompt = haring_respondent.replay_prompt(codex_run, "Why?", "codex")
+    check("codex replay holds only own items and shows the report's task reading",
+          all(part in codex_record for part in wanted)
+          and not [part for part in absent if part in codex_record]
+          and "the original task is not in the record" in codex_prompt,
+          f"missing {[part for part in wanted if part not in codex_record]}; "
+          f"leaked {[part for part in absent if part in codex_record]}")
+
+    # Case 3: trimmed command output in the Codex record, like Copilot trims results.
+    trimmed_codex = "CMDHEAD" in codex_record and "CMDTAIL" in codex_record \
+        and "characters cut from this tool result" in codex_record
+    check("codex command output is trimmed in the middle like a tool result",
+          trimmed_codex, codex_record[:500])
+
+    # Case 4: a long Claude tool result is trimmed by the same marker.
+    long_claude = make_run("2026-01-01-000004-worker-claude-long", "claude")
+    write_json(os.path.join(long_claude, "report.json"), {"subtype": "success"})
+    with open(os.path.join(long_claude, "events.jsonl"), "w") as f:
+        f.write(json.dumps({
+            "type": "user", "message": {"role": "user", "content": "long task"}}) + "\n")
+        f.write(json.dumps({
+            "type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "cat"}}]}}) + "\n")
+        f.write(json.dumps({
+            "type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t", "content": [
+                    {"type": "text", "text": "LONGHEAD" + "x" * 6000 + "LONGTAIL"}]}]}}) + "\n")
+    long_record = haring_respondent.replay_text(long_claude, "claude")
+    check("claude tool result is trimmed in the middle like Copilot's",
+          "LONGHEAD" in long_record and "LONGTAIL" in long_record
+          and "characters cut from this tool result" in long_record,
+          long_record[:500])
+
+    # Case 5: haring-ask --to a claude run replays and resumes from one folder outside.
+    claude_before = (snapshot(os.path.join(claude_run, "events.jsonl")),
+                     snapshot(os.path.join(claude_run, "report.json")))
+    names_before = set(os.listdir(os.path.join(project, ".haring", "questions"))) \
+        if os.path.isdir(os.path.join(project, ".haring", "questions")) else set()
+    first = ask("--to", claude_run, "Why this choice?", "--max", "3")
+    claude_conv = newest_conversation(names_before)
+    meta = conv_meta(claude_conv) if claude_conv else {}
+    transcript = open(os.path.join(project, ".haring", "questions", claude_conv,
+                                   "transcript.md")).read() if claude_conv else ""
+    first_log = log_lines(env["FAKE_CLAUDE_LOG"])
+    expected_args = ["-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+                     "--output-format", "json", "--model", "fake-model"]
+    folder = meta.get("respondent_dir") or ""
+    check("claude --to replays, prints the replay line and records respondent=replay",
+          first.returncode == 0 and "claude replay answer" in first.stdout
+          and REPLAY_LINE in first.stdout and REPLAY_LINE in transcript
+          and meta.get("respondent") == "replay"
+          and meta.get("respondent_session") == CLAUDE_SESSION
+          and bool(folder) and os.path.isdir(folder)
+          and os.path.realpath(folder) != os.path.realpath(project)
+          and not os.path.realpath(folder).startswith(os.path.realpath(project) + os.sep),
+          f"exit {first.returncode}, out {first.stdout!r}, err {first.stderr!r}, meta {meta!r}")
+    check("claude command has exactly the flags, model and fresh folder outside project",
+          len(first_log) == 1 and first_log[0]["argv"] == expected_args
+          and first_log[0]["cwd"] == folder
+          and "RECORD OF THE RUN:" in first_log[0]["stdin"]
+          and "SECRET THINKING" not in first_log[0]["stdin"],
+          f"log {first_log!r}")
+    session_file = os.path.join(env["HARING_CLAUDE_PROJECTS"], entry_name(folder),
+                                CLAUDE_SESSION + ".jsonl")
+    check("claude session file exists where Claude keeps it before --end",
+          os.path.isfile(session_file), session_file)
+    second = ask("--in", claude_conv, "Why that one?")
+    second_log = log_lines(env["FAKE_CLAUDE_LOG"])
+    check("claude later question resumes the session from the same folder",
+          second.returncode == 0 and "claude replay answer" in second.stdout
+          and REPLAY_LINE not in second.stdout
+          and len(second_log) == 2
+          and second_log[1]["argv"][:-2] == expected_args
+          and second_log[1]["argv"][-2:] == ["--resume", CLAUDE_SESSION]
+          and second_log[1]["cwd"] == folder
+          and second_log[1]["stdin"].startswith("QUESTION 2:"),
+          f"exit {second.returncode}, out {second.stdout!r}, err {second.stderr!r}, "
+          f"argv {second_log[-1]['argv'] if second_log else None}")
+    sentinel = os.path.join(env["HARING_CLAUDE_PROJECTS"], entry_name(folder),
+                            "keep-other.jsonl")
+    os.makedirs(os.path.dirname(sentinel), exist_ok=True)
+    open(sentinel, "w").write("{}\n")
+    look = ask("--end", claude_conv, "Enough.")
+    ended = ask("--end", claude_conv, "Enough.")
+    check("claude --end deletes exactly its one session file and the respondent folder",
+          look.returncode == 0 and ended.returncode == 0
+          and not os.path.exists(session_file) and os.path.isfile(sentinel)
+          and not os.path.exists(folder)
+          and conv_meta(claude_conv).get("respondent_removed") == "yes"
+          and claude_before == (snapshot(os.path.join(claude_run, "events.jsonl")),
+                                snapshot(os.path.join(claude_run, "report.json"))),
+          f"exit {look.returncode}/{ended.returncode}, session {os.path.exists(session_file)}, "
+          f"sentinel {os.path.exists(sentinel)}, folder {os.path.exists(folder)}")
+    outside = os.path.join(env["HARING_CLAUDE_PROJECTS"], "keep.jsonl")
+    os.makedirs(os.path.dirname(outside), exist_ok=True)
+    open(outside, "w").write("{}\n")
+    check("claude cleanup refuses a path-like session id",
+          not haring_respondent.remove_claude_session("../keep", folder)
+          and not haring_respondent.remove_claude_session("a/b", folder)
+          and os.path.isfile(outside), outside)
+
+    # Case 6: haring-ask --to a codex run replays and resumes with a fresh rollout.
+    codex_before = (snapshot(os.path.join(codex_run, "events.jsonl")),
+                    snapshot(os.path.join(codex_run, "report.json")))
+    names_before = set(os.listdir(os.path.join(project, ".haring", "questions")))
+    first = ask("--to", codex_run, "Which file?", "--max", "3")
+    codex_conv = newest_conversation(names_before)
+    meta = conv_meta(codex_conv) if codex_conv else {}
+    transcript = open(os.path.join(project, ".haring", "questions", codex_conv,
+                                   "transcript.md")).read() if codex_conv else ""
+    first_log = log_lines(env["FAKE_CODEX_LOG"])
+    folder = meta.get("respondent_dir") or ""
+    argv = first_log[0]["argv"] if first_log else []
+    check("codex --to replays, prints the replay line and records respondent=replay",
+          first.returncode == 0 and "codex replay answer" in first.stdout
+          and REPLAY_LINE in first.stdout and REPLAY_LINE in transcript
+          and meta.get("respondent") == "replay"
+          and meta.get("respondent_session") == CODEX_THREAD
+          and bool(folder) and os.path.isdir(folder)
+          and not os.path.realpath(folder).startswith(os.path.realpath(project) + os.sep),
+          f"exit {first.returncode}, out {first.stdout!r}, err {first.stderr!r}, meta {meta!r}")
+    check("codex first turn is fresh exec --json, read-only, model, skip-git, in the folder",
+          len(first_log) == 1 and argv[:1] == ["exec"] and "resume" not in argv
+          and "--json" in argv and "--skip-git-repo-check" in argv
+          and argv[argv.index("-c") + 1] == 'sandbox_mode="read-only"'
+          and argv[argv.index("-m") + 1] == "fake-model" and argv[-1] == "-"
+          and first_log[0]["cwd"] == folder
+          and "THE WORKER'S OWN READING OF THE TASK:" in first_log[0]["stdin"],
+          f"log {first_log!r}")
+    rollout = os.path.join(env["CODEX_HOME"], "sessions", "2026", "01", "01",
+                           "rollout-" + CODEX_THREAD + ".jsonl")
+    check("codex fresh rollout exists under the sessions root before --end",
+          os.path.isfile(rollout), rollout)
+    second = ask("--in", codex_conv, "And why?")
+    second_log = log_lines(env["FAKE_CODEX_LOG"])
+    later = second_log[-1]["argv"] if len(second_log) == 2 else []
+    check("codex later question resumes the thread from the same folder",
+          second.returncode == 0 and "codex replay answer" in second.stdout
+          and REPLAY_LINE not in second.stdout and len(second_log) == 2
+          and later[:2] == ["exec", "resume"] and CODEX_THREAD in later
+          and "--skip-git-repo-check" in later and later[-1] == "-"
+          and second_log[1]["cwd"] == folder
+          and second_log[1]["stdin"].startswith("QUESTION 2:"),
+          f"exit {second.returncode}, out {second.stdout!r}, err {second.stderr!r}, argv {later!r}")
+    look = ask("--end", codex_conv, "Enough.")
+    ended = ask("--end", codex_conv, "Enough.")
+    check("codex --end deletes the fresh rollout and respondent folder, run untouched",
+          look.returncode == 0 and ended.returncode == 0
+          and not os.path.exists(rollout) and not os.path.exists(folder)
+          and conv_meta(codex_conv).get("respondent_removed") == "yes"
+          and codex_before == (snapshot(os.path.join(codex_run, "events.jsonl")),
+                               snapshot(os.path.join(codex_run, "report.json"))),
+          f"exit {look.returncode}/{ended.returncode}, rollout {os.path.exists(rollout)}, "
+          f"folder {os.path.exists(folder)}")
+
+    # Case 6b: the first answer of a copilot-cli replay also prints the replay line.
+    names_before = set(os.listdir(os.path.join(project, ".haring", "questions")))
+    first = ask("--to", copilot_run, "Why?", "--max", "3")
+    copilot_conv = newest_conversation(names_before)
+    meta = conv_meta(copilot_conv) if copilot_conv else {}
+    look = ask("--end", copilot_conv, "Enough.") if copilot_conv else None
+    ended = ask("--end", copilot_conv, "Enough.") if copilot_conv else None
+    copilot_session = os.path.join(env["COPILOT_HOME"], "session-state", "copilot-session")
+    check("copilot-cli first replay answer also prints the replay line",
+          first.returncode == 0 and "copilot replay answer" in first.stdout
+          and REPLAY_LINE in first.stdout and meta.get("respondent") == "replay"
+          and look is not None and look.returncode == 0
+          and ended is not None and ended.returncode == 0
+          and not os.path.exists(copilot_session),
+          f"exit {first.returncode}, out {first.stdout!r}, err {first.stderr!r}, "
+          f"meta {meta!r}, session {os.path.exists(copilot_session)}")
+
+    # Case 7: a refused model is retried once without the model for both drivers.
+    def conversation_for(target):
+        root = os.path.join(project, ".haring", "questions")
+        for candidate in sorted(os.listdir(root), reverse=True):
+            try:
+                if conv_meta(candidate).get("target") == target:
+                    return candidate
+            except OSError:
+                continue
+        return None
+
+    claude_first_log = len(log_lines(env["FAKE_CLAUDE_LOG"]))
+    retried = ask("--to", claude_retry, "Retry?", extra={"FAKE_CLAUDE_REFUSE_MODEL": "1"})
+    retry_log = log_lines(env["FAKE_CLAUDE_LOG"])[claude_first_log:]
+    retry_meta = conv_meta(conversation_for(claude_retry) or claude_conv)
+    folder = retry_meta.get("respondent_dir") or ""
+    refused_file = os.path.join(env["HARING_CLAUDE_PROJECTS"], entry_name(folder),
+                                CLAUDE_REFUSED + ".jsonl")
+    check("claude retries once without a refused model and removes the refused session",
+          retried.returncode == 0 and "claude replay answer" in retried.stdout
+          and len(retry_log) == 2
+          and "--model" in retry_log[0]["argv"] and "--model" not in retry_log[1]["argv"]
+          and retry_meta.get("target_model", "x") == ""
+          and not os.path.exists(refused_file),
+          f"exit {retried.returncode}, out {retried.stdout!r}, err {retried.stderr!r}, "
+          f"argv {[r['argv'] for r in retry_log]}")
+
+    codex_first_log = len(log_lines(env["FAKE_CODEX_LOG"]))
+    retried = ask("--to", codex_retry, "Retry?", extra={"FAKE_CODEX_REFUSE_MODEL": "1"})
+    retry_log = log_lines(env["FAKE_CODEX_LOG"])[codex_first_log:]
+    check("codex retries once without a refused model",
+          retried.returncode == 0 and "codex replay answer" in retried.stdout
+          and len(retry_log) == 2
+          and "-m" in retry_log[0]["argv"] and "-m" not in retry_log[1]["argv"],
+          f"exit {retried.returncode}, out {retried.stdout!r}, err {retried.stderr!r}, "
+          f"argv {[r['argv'] for r in retry_log]}")
+finally:
+    questions = os.path.join(project, ".haring", "questions")
+    if os.path.isdir(questions):
+        for name in os.listdir(questions):
+            meta_path = os.path.join(questions, name, "meta")
+            try:
+                folder = dict(line.rstrip("\n").split("=", 1)
+                              for line in open(meta_path) if "=" in line).get("respondent_dir")
+            except OSError:
+                continue
+            if folder and os.path.isdir(folder) \
+                    and os.path.basename(folder).startswith("haring-respondent-"):
+                shutil.rmtree(folder, ignore_errors=True)
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)
