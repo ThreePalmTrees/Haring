@@ -111,6 +111,19 @@ def settle_model(haring, worker, kind):
     return None, None, path
 
 
+def supports_effort_policy(haring, worker):
+    """Whether a driver can save the manager-decides effort policy.
+
+    A driver takes an effort level per launch when it has an executable
+    workers/<worker>/start program, or when it is claude, whose Agent tool takes
+    an effort parameter per launch. Codex and Copilot CLI take no level per launch.
+    """
+    if worker == "claude":
+        return True
+    start = os.path.join(haring, "workers", worker, "start")
+    return os.path.isfile(start) and os.access(start, os.X_OK)
+
+
 # Which automatic challenge the setting asks for. manager-only: the
 # manager's plan, during planning, and nothing after a worker run. worker-only: each
 # finished worker run, when it can be questioned. both: the manager's plan during
@@ -247,6 +260,9 @@ if __name__ == "__main__":
         count, source = settle_max_parallel(
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         print(str(count) + "\t" + (source or ""))
+    elif len(sys.argv) == 3 and sys.argv[1] == "effort-policy":
+        haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        print("yes" if supports_effort_policy(haring, sys.argv[2]) else "no")
     elif len(sys.argv) == 2:
         print(default_driver(sys.argv[1]))
     else:
@@ -256,4 +272,5 @@ if __name__ == "__main__":
         print("       haring_driver.py challenge <project>", file=sys.stderr)
         print("       haring_driver.py qa-pass <project>", file=sys.stderr)
         print("       haring_driver.py max-parallel <project>", file=sys.stderr)
+        print("       haring_driver.py effort-policy <worker>", file=sys.stderr)
         sys.exit(2)

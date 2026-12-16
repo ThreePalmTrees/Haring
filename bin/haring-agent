@@ -39,11 +39,15 @@
 # for it. A continue keeps the model of the run it continues, recorded in that run's meta.
 # A fresh run's effort is --effort when given, else the effort saved on the models line
 # that gave the model; with neither it is none, and the model runs at its own default.
-# workers/<worker>/efforts names the levels that worker takes, one space-separated line;
-# a worker with no efforts file takes no effort. --effort is a one-run override of the
-# saved effort. The effort used is recorded in the run's meta, and a continue keeps it
-# unless --effort is given. See the comment above the kind table for why no kind ships
-# with a saved effort.
+# A models line may save the policy manager-decides instead of a level; a fresh launch
+# then needs a concrete --effort, and is refused before anything is created when it has
+# none. Sending manager-decides as --effort is refused on every launch, since it is a
+# policy and not a level. workers/<worker>/efforts names the levels that worker takes,
+# one space-separated line; a worker with no efforts file takes no effort. --effort is a
+# one-run override of the saved effort. The effort used is recorded in the run's meta,
+# with effort_policy naming the saved word, none or launch, and a continue keeps the
+# effort and copies effort_policy unless --effort is given. See the comment above the
+# kind table for why no kind ships with a saved effort.
 # --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
 #
@@ -215,9 +219,12 @@ usage() {
 # program that cannot fork resumes the same session instead, and the two runs share
 # that transcript.
 resume_id=""
-# A continue reads the effort from its run's meta; a fresh run starts with none and may
-# take one from --effort or from the models line below.
+# A continue reads the effort and effort_policy from its run's meta; a fresh run starts
+# with none and may take them from --effort or from the models line below.
 effort=""
+effort_policy=""
+model_override=""
+effort_override=""
 if [ "$1" = "continue" ]; then
   kind=$2; prev=$3; promptfile=$4
   [ -n "$kind" ] && [ -n "$prev" ] && [ -n "$promptfile" ] || usage
@@ -234,20 +241,22 @@ if [ "$1" = "continue" ]; then
     echo "Read its PROGRESS.md and its transcript, then start a fresh one." >&2; exit 1; }
   resume_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("session_id") or "")' "$prev/report.json")
   [ -n "$resume_id" ] || { echo "no session_id in $prev/report.json" >&2; exit 1; }
-  # workdir, model, worker and effort come from the run being continued; the kind comes
-  # from the caller. The meta is read as data rather than sourced: a value is never run
-  # as code, and a transcript path with a space in it stays one path. Each of those keys
-  # has one pair of surrounding single quotes removed. The last line is a sentinel, so
-  # command substitution keeps an empty effort.
+  # workdir, model, worker, effort and effort_policy come from the run being continued;
+  # the kind comes from the caller. The meta is read as data rather than sourced: a value
+  # is never run as code, and a transcript path with a space in it stays one path. Each of
+  # those keys has one pair of surrounding single quotes removed. The last line is a
+  # sentinel, so command substitution keeps an empty effort. A previous meta with no
+  # effort_policy gives none.
   {
     IFS= read -r workdir
     IFS= read -r model
     IFS= read -r worker
     IFS= read -r effort
+    IFS= read -r effort_policy
   } <<EOF
 $(python3 -c '
 import sys
-wanted = ("workdir", "model", "worker", "effort")
+wanted = ("workdir", "model", "worker", "effort", "effort_policy")
 values = {key: "" for key in wanted}
 with open(sys.argv[1]) as meta:
     for line in meta:
@@ -263,6 +272,7 @@ print("haring-meta-end")
 ' "$prev/meta")
 EOF
   shift 4
+  [ -n "$effort_policy" ] || effort_policy=none
 else
   kind=$1; workdir=$2; promptfile=$3
   [ -n "$kind" ] && [ -n "$workdir" ] && [ -n "$promptfile" ] || usage
@@ -276,11 +286,11 @@ fi
 no_pulse=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; shift 2
+    --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; model_override=1; shift 2
              echo "haring-agent: WARNING — model overridden to '$model'." >&2
              echo "  The manager must not do this on its own. Only do it when the person" >&2
              echo "  who asked for the work asked for it." >&2 ;;
-    --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; shift 2 ;;
+    --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; effort_override=1; shift 2 ;;
     --no-pulse) no_pulse=1; shift ;;
     *) echo "haring-agent: unknown argument: $1" >&2; usage ;;
   esac
@@ -393,6 +403,17 @@ case "$kind" in
   worker|qa|challenger|chief) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
 esac
+
+# manager-decides is a saved policy, not a level: --effort refuses it on every launch,
+# fresh or continue, whatever the models line or the previous run saved.
+if [ -n "$effort_override" ] && [ "$effort" = "manager-decides" ]; then
+  echo "haring-agent: --effort manager-decides is a saved policy, not a level." >&2
+  if [ -f "$HARING/workers/$worker/efforts" ]; then
+    echo "  The $worker worker takes: $(cat "$HARING/workers/$worker/efforts")." >&2
+  fi
+  exit 2
+fi
+
 model_effort=""
 if [ -z "$model" ]; then
   agent_file="$HARING/workers/$worker/agents/$kind.md"
@@ -413,10 +434,52 @@ EOF
   fi
 fi
 
-# A fresh run's effort is the fourth word of the models line that gave the model, used
-# only when --model did not: that override names no saved line. A continue keeps the
-# effort in its run's meta unless --effort is given above.
-[ -n "$effort" ] || effort=$model_effort
+# A fresh run's fourth word on the models line that gave its model is its saved effort
+# or policy, used only when --model did not: that override names no saved line. A saved
+# level is used unless --effort overrides it, while manager-decides keeps that policy and
+# requires a concrete --effort on the launch. A continue keeps the effort and effort_policy
+# in its run's meta unless --effort is given above, and a previous meta without the policy
+# gives none.
+if [ -n "$resume_id" ]; then
+  if [ -n "$effort_override" ]; then
+    effort_policy=launch
+  else
+    [ -n "$effort_policy" ] || effort_policy=none
+  fi
+else
+  saved_effort=""
+  if [ -z "$model_override" ]; then
+    saved_effort=$model_effort
+  fi
+  if [ -n "$saved_effort" ]; then
+    if [ "$saved_effort" = "manager-decides" ]; then
+      effort_policy_ok=$(python3 "$HARING/lib/haring_driver.py" effort-policy "$worker")
+      if [ "$effort_policy_ok" != yes ]; then
+        echo "haring-agent: the $worker driver takes no effort level per launch, so the $kind kind cannot use saved policy manager-decides." >&2
+        exit 2
+      fi
+      if [ -z "$effort_override" ]; then
+        efforts_file="$HARING/workers/$worker/efforts"
+        if [ -f "$efforts_file" ]; then
+          effort_levels=$(cat "$efforts_file")
+          echo "haring-agent: the $kind kind saves policy manager-decides, so this launch needs --effort <level>." >&2
+          echo "  The $worker worker takes: $effort_levels." >&2
+        else
+          echo "haring-agent: the $kind kind saves policy manager-decides, so this launch needs --effort <level>, but the $worker worker takes no effort: $efforts_file is missing." >&2
+        fi
+        exit 2
+      fi
+    fi
+    if [ -z "$effort_override" ]; then
+      effort=$saved_effort
+    fi
+    effort_policy=$saved_effort
+  elif [ -n "$effort_override" ]; then
+    effort_policy=launch
+  else
+    effort_policy=none
+  fi
+fi
 
 # workers/<worker>/efforts names the levels the worker takes, one space-separated line.
 # Any other level is refused, and so is any effort for a worker with no such file.
@@ -458,7 +521,9 @@ fi
 # done nothing — and a real lookup at low returned an empty result with no tool call at
 # all. Half the time is not worth any chance of no answer, so an effort is saved only
 # when the client asks for one, and --effort above overrides it for one run. With neither,
-# every kind runs at the model's own default.
+# every kind runs at the model's own default. A manager-decides policy can be saved for a
+# driver that takes a level per launch, and every launch under it needs a concrete
+# --effort chosen for that run.
 #
 # There is no spending limit. A limit that fires returns NO REPORT AT ALL: the work is on
 # disk, unverified, with no account of itself, which is worse than any run it would have
@@ -610,7 +675,8 @@ mkdir -p "$run"
 # The session is the worker's start program's to name: it chooses an id beginning ses_,
 # writes it to the run's session file, and launches the harness with it. A continued run
 # is resumed under a new session id, and the id its fork picks is the stream's to name.
-# A start program that cannot fork resumes the same session instead.
+# A start program that cannot fork resumes the same session instead. The meta records
+# effort_policy on every run, and effort only when there is a concrete level.
 {
   echo "kind=$kind"
   echo "workdir='$workdir'"
@@ -618,6 +684,7 @@ mkdir -p "$run"
   echo "worker=$worker"
   echo "parent_run_id=$parent_id"
   [ -z "$effort" ] || echo "effort=$effort"
+  echo "effort_policy=$effort_policy"
 } > "$run/meta"
 [ -n "$resume_id" ] && { echo "resumed_from='$prev'" >> "$run/meta"; echo "resumed_session='$resume_id'" >> "$run/meta"; }
 # The run that started this one, when the caller was a worker. It is what counts children
@@ -654,8 +721,14 @@ if [ -z "$resume_id" ]; then
   meta_block=$("$HARING/bin/haring-meta" --no-guide "$project" 2>/dev/null) || :
 fi
 
+# A manager-decides policy says the level was chosen for this run by the manager; every
+# other policy keeps the plain concrete effort wording.
 if [ -n "$effort" ]; then
-  effort_phrase="effort $effort"
+  if [ "$effort_policy" = "manager-decides" ]; then
+    effort_phrase="effort $effort, chosen for this run (saved policy manager-decides)"
+  else
+    effort_phrase="effort $effort"
+  fi
 else
   effort_phrase="the model's default effort"
 fi

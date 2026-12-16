@@ -21,7 +21,10 @@
 # for them and keeping every other line; --clear removes it. All three parts are required,
 # and --effort needs --model. A level must be one workers/<name>/efforts names, one
 # space-separated line; a worker with no efforts file takes no effort, and --effort for it
-# is refused. The write does not change a kind's driver; when the kind settles to another
+# is refused. --effort manager-decides saves that policy for claude and for a driver with
+# an executable workers/<name>/start (opencode, codex-cli), and is refused for codex and
+# copilot-cli, whose spawn tools take no level per launch. The write does not change a
+# kind's driver; when the kind settles to another
 # driver, the line printed after the write says so. After a write or --clear, when
 # workers/<name>/agents-config exists, haring-model runs its install with the output on
 # standard error, so an installed subagent reflects the change; a failed reinstall exits 1
@@ -35,8 +38,9 @@
 # bin/haring-agent resolves a workdir.
 #
 # Exits 2 when called wrongly: an unknown option or kind, a bare word, --model with
-# --clear, --effort without --model, a level the worker does not take, a missing worker
-# name or kind, or a name with no worker folder. Exits 1 when haring's own directory
+# --clear, --effort without --model, a level the worker does not take, manager-decides for
+# a driver whose spawn tool takes no level per launch, a missing worker name or kind, or a
+# name with no worker folder. Exits 1 when haring's own directory
 # could not be found, a model could not be written, or the worker's agents could not be
 # reinstalled.
 set -e
@@ -175,12 +179,21 @@ require_worker() {  # require_worker <name>
 }
 
 # An effort level must be one the worker folder names in its efforts file, one
-# space-separated line. A worker with no efforts file takes no effort.
+# space-separated line, or the manager-decides policy for a driver that takes an effort
+# level per launch. A worker with no efforts file takes no effort.
 require_effort() {  # require_effort <worker> <level>
   efforts_file="$HARING/workers/$1/efforts"
   if [ ! -f "$efforts_file" ]; then
     echo "haring-model: the $1 worker takes no effort: $efforts_file is missing." >&2
     usage
+  fi
+  if [ "$2" = "manager-decides" ]; then
+    effort_policy_ok=$(python3 "$HARING/lib/haring_driver.py" effort-policy "$1")
+    if [ "$effort_policy_ok" != yes ]; then
+      echo "haring-model: manager-decides is refused for $1: its spawn tool takes no effort level per launch." >&2
+      exit 2
+    fi
+    return 0
   fi
   effort_levels=$(cat "$efforts_file")
   for effort_level in $effort_levels; do
