@@ -12,7 +12,9 @@ root, so the real <haring-root>/drivers is never read or written. In that root i
   global one;
 - a bad value (0, -1, abc) is refused with exit 2 and changes no file;
 - writing max-parallel leaves other lines untouched;
-- haring-meta prints the effective parallel-worker cap.
+- haring-meta prints the effective parallel-worker cap;
+- a live challenger does not count against the cap for a worker launch: two live
+  workers and one live challenger refuse a worker launch at cap 2, naming 2 workers.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
@@ -120,6 +122,48 @@ try:
     check("haring-meta prints the effective parallel-worker cap",
           line == "Parallel workers: 2 (at most 2 haring-agent runs at once in a project)",
           line)
+
+    # Case 7: a live challenger is never counted against the cap, whatever kind is launching.
+    cap_project = os.path.join(scratch, "cap-project")
+    os.makedirs(cap_project)
+    subprocess.run(["git", "init", "-q", cap_project], check=True)
+    cap_haring = os.path.join(cap_project, ".haring")
+    os.makedirs(cap_haring)
+    with open(os.path.join(cap_haring, "drivers"), "w") as f:
+        f.write("worker opencode\n")
+    for index, run_kind in enumerate(("worker", "worker", "challenger")):
+        run_dir = os.path.join(cap_haring, "runs", f"job-{index}", "agents", f"run-{index}")
+        os.makedirs(run_dir)
+        with open(os.path.join(run_dir, "meta"), "w") as f:
+            f.write(f"pid={910000 + index}\nkind={run_kind}\n")
+        open(os.path.join(run_dir, "alive"), "w").close()
+    cap_home = os.path.join(scratch, "home")
+    agents_dir = os.path.join(cap_home, ".config", "opencode", "agents")
+    os.makedirs(agents_dir)
+    os.symlink(os.path.join(ROOT, "workers", "opencode", "agents", "worker.md"),
+               os.path.join(agents_dir, "haring-worker.md"))
+    fake_bin = os.path.join(scratch, "fake-bin")
+    os.makedirs(fake_bin)
+    fake_opencode = os.path.join(fake_bin, "opencode")
+    with open(fake_opencode, "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(fake_opencode, 0o755)
+    prompt_file = os.path.join(scratch, "prompt.md")
+    with open(prompt_file, "w") as f:
+        f.write("test prompt\n")
+    cap_env = {k: v for k, v in os.environ.items()
+               if k not in ("HARING_NESTED", "MAX_PARALLEL_WORKERS",
+                            "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
+                            "CLAUDE_CODE_SESSION_ID")}
+    cap_env["MAX_PARALLEL_WORKERS"] = "2"
+    cap_env["HOME"] = cap_home
+    cap_env["PATH"] = fake_bin + os.pathsep + os.environ.get("PATH", "")
+    r = subprocess.run([os.path.join(BIN, "haring-agent"), "worker", cap_project,
+                        prompt_file, "--no-pulse"],
+                       env=cap_env, capture_output=True, text=True)
+    check("a live challenger does not count against the cap for a worker launch",
+          r.returncode == 2 and "2 workers are already going" in r.stderr,
+          f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

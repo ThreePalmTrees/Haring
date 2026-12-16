@@ -563,7 +563,7 @@ for meta in "$project"/.haring/runs/*/agents/*/meta; do
   [ -f "$run_dir/alive" ] || continue
   # A challenger is a reviewer rather than a worker, so it does not count against the
   # limit or hold back another.
-  [ "$kind" = challenger ] && grep -qx 'kind=challenger' "$meta" && continue
+  grep -qx 'kind=challenger' "$meta" && continue
   python3 "$HARING/lib/haring_live.py" fresh "$run_dir/alive" || continue
   live_count=$((live_count + 1))
   live="$live
