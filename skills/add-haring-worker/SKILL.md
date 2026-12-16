@@ -5,173 +5,120 @@ description: Add support for another coding-agent harness to haring. Use when th
 
 # Add a worker harness to haring
 
-haring starts one coding agent per run.
-Each folder under `workers/` tells the core (`bin/` and `lib/`) how to start a harness, talk to it and read its events.
-If this skill and `workers/README.md` disagree, `workers/README.md` wins, because it describes the code as it is.
+Haring starts one coding agent per run.
+Each `workers/` folder tells the core (`bin/` and `lib/`) how to start a harness, reach it and read events.
+`workers/README.md` takes precedence because it describes the code.
 
 ## 1. Read the contract first
 
-Run:
-
-    ROOT=$(haring-root)
-
-Read `$ROOT/workers/README.md` from the first line to the last.
-Read `$ROOT/workers/opencode/` as the example.
-Do not copy its OpenCode commands.
-Copy its shape.
+Run `ROOT=$(haring-root)`.
 
 If `haring-root` is missing or prints nothing, stop and tell the user haring is not installed.
-Do not guess where it is.
+Never guess the path.
+Read all of `$ROOT/workers/README.md`.
+Study `$ROOT/workers/opencode/` and copy only its structure, never its OpenCode commands.
 
 ## 2. Find out how the harness works
 
-Read the harness's own current documentation.
-Do not rely on memory, because harnesses change.
-If the documentation is not enough, run the harness's help commands.
-Ask the user only when the answer is a choice, such as which models their plan allows.
+Harnesses change, so never rely on memory.
+Read current harness documentation and run help commands for gaps.
+Ask the user only about choices.
+Record these answers for the next step.
 
-Find these facts.
-
-- One-shot command.
-  `start` wraps a command that takes one prompt, runs it, prints the result and exits.
-  It must work without a terminal.
-- Model flag.
-  The flag or setting that chooses a model, and the exact model names.
-  Ask the user which models their plan allows.
-- Live event stream.
-  A machine-readable stream that can be read while the run is going.
-  It must name the session, the steps, the tool calls, the text and the end of the run.
-  Find whether it carries the harness's thinking.
-- Session resume and fork.
-  The command or option that continues a session, and the one that starts a copy under a new id.
+- One-shot command for `start` that takes one prompt, runs without a terminal, prints the result and exits.
+- Model flag or setting and exact names.
+  Ask the user which models the user's plan allows.
+- Live machine-readable stream naming session, steps, tool calls, text and run end.
+  Check whether it includes thinking.
+- Commands or options to resume a session and fork a copy.
   Find the new id and where it appears.
-- Preset session id.
-  Whether the harness accepts an id before launch.
-  The optional session file lets haring reach the session before the first event.
-- Per-run permissions.
-  How to run one turn with no edits.
-  The kinds are `worker`, `qa`, `challenger` and `chief`.
-  `qa` is read only.
-  Enforce this in the harness's own configuration or flags, not in the prompt.
-- Steering and stop.
-  The command or API that sends a message into a running session, and the one that interrupts it.
-  Find what each returns on success and on failure.
-- Login without a terminal.
-  How the user signs in before a run.
-  A worker has no terminal.
-- Stdin.
-  Whether the harness reads standard input before it starts.
-  If it does, it must see end of file at once.
-  The core gives it `/dev/null` for this reason.
-
-Write the answers down.
-You will need them in the next step.
+- Can you set the id before launch?
+  The optional session file lets haring reach it before the first event.
+- How to forbid edits for one turn.
+  Of `worker`, `qa`, `challenger` and `chief`, `qa` must be read only.
+  Enforce this with harness settings or flags, never in the prompt.
+- Commands or APIs to message and interrupt a running session and what each returns on success and failure.
+- How the user signs in beforehand because workers have no terminal.
+- Does the harness read stdin before starting?
+  It must see EOF immediately, so the core supplies `/dev/null`.
 
 ## 3. Build the worker folder
 
-Create `workers/<name>/` beside `workers/opencode/`.
-Use the harness name, lowercase and with no spaces.
+Create `workers/<name>/` beside `workers/opencode/` using the lowercase harness name without spaces.
 Follow `workers/README.md` sections 1 to 4 for every file.
-Do not edit `bin/` or `lib/`.
+Keep model names and harness commands in the worker folder.
+Never edit `bin/` or `lib/`.
+Add helpers only as needed.
 
-Use these files:
+- Set tools and limits in one `agents/<kind>.md` per kind.
+  For fresh runs `haring-agent` tries `--model`, the worker and kind entry in `<haring-root>/models`, then the agent's `model:` line.
+  `chief` never uses the agent file's model.
+  Without a model launch stops.
+  Otherwise `start` receives `--model`.
 
-- `events.py`
-- `start`
-- `steer`
-- `stop`
-- `agents-config`
-- `agents/<kind>.md`, one per kind
+- `events.py` implements `session(event)`, `entries(event, seen)` and `summary(events)` with the exact entry and summary shapes in `workers/README.md` section 3.
+  Map matching tools to `Read`, `Glob`, `Grep`, `Bash`, `Edit`, `Write`, `Patch`, `TodoWrite`.
+  `haring-report` counts the first four as evidence.
+  Keep unmatched tool names and never invent calls missing from the stream.
 
-Add helper modules only if the harness needs them.
+- `start` accepts the arguments in `workers/README.md` section 4.
+  On fresh runs write only the real session id to the `--session-file` path and only if the harness accepts a preset id.
+  Resume on continue and fork only with `--fork`.
+  Write only one JSON object per line to stdout and errors to stderr.
+  Pass through the harness exit code.
+  Never read stdin.
 
-`agents/<kind>.md` sets tools and limits.
-For a fresh run, `haring-agent` uses `--model`, then the worker and kind's entry in `<haring-root>/models`, then the agent file's `model:` line.
-`chief` never uses the agent file's model.
-Without a model the launch stops.
-Otherwise `start` receives `--model`.
+- `steer` and `stop` use the exact arguments and exit codes in `workers/README.md` section 4.
+  Return 0 only for accepted requests.
 
-`events.py`: implement `session(event)`, `entries(event, seen)` and `summary(events)` with the exact entry and summary shapes in `workers/README.md` section 3.
-Map the harness's tool names to the labels haring uses where they match: `Read`, `Glob`, `Grep`, `Bash`, `Edit`, `Write`, `Patch`, `TodoWrite`.
-`haring-report` counts `Read`, `Glob`, `Grep` and `Bash` as evidence.
-Use the harness's own name for a tool that has no match.
-Do not invent a tool call that the stream does not contain.
-
-`start`: accept the arguments in `workers/README.md` section 4.
-For a fresh run, write the session id to the `--session-file` path only when the harness accepts an id chosen up front, and never write an id that is not the real session.
-For a continue, resume the session, and fork only when `--fork` is given.
-Write one JSON object per line to standard output and nothing else.
-Write errors to standard error.
-Pass the harness's exit code through.
-Never read standard input.
-
-`steer` and `stop`: use the exact arguments and exit codes in `workers/README.md` section 4.
-Return 0 only when the harness accepted the request.
-
-`agents-config`: implement `check <kind>`, `install` and `remove`.
-`check` must exit 0 only when this machine can start that kind now: the harness is on `PATH`, it is signed in, and the per-kind files are installed.
-Print the reason to standard error and exit non-zero otherwise.
-`install` and `remove` must be safe to run again.
-
-Do not put a model name or a harness command in `bin/` or `lib/`.
-The worker folder owns them.
+- `agents-config` implements `check <kind>`, `install` and `remove`.
+  `check` exits 0 only if the kind can start now with the harness on `PATH`, signed in and per-kind files installed.
+  Otherwise explain on stderr and exit non-zero.
+  Make `install` and `remove` safe to repeat.
 
 ## 4. When the harness lacks something
 
-Do not fake a capability.
-`workers/README.md` and the core define what happens when it is absent.
+Never fake capabilities.
+Follow `workers/README.md` and the core.
 
-No thinking.
-Do not emit `thinking` or `thinking_tokens` entries.
-`haring-pulse` shows calls and speech but reports thinking only after a thought or thinking token count.
-Otherwise it reports inactivity.
-
-No fork.
-A continue always passes `--fork` to `start`.
-A `start` that cannot fork resumes the same session instead, and the old run and the continued run share that transcript.
-
-No steering.
-Do not write a `steer` that exits 0 without delivering.
-Either leave `steer` out, so `haring-say` exits 1 saying this worker has no steer program and the manager steers it with its own tools, or write one that exits 1 and says the harness cannot steer.
-The run still works without `haring-say`.
-
-No stop.
-Without `stop`, `haring-kill` cannot interrupt the session.
-It exits 1, tells the manager to use its own tools and writes no stop request.
-Do not write a `stop` that exits 0 without interrupting.
-Either leave `stop` out, or write one that exits 1 with the reason the harness cannot stop.
-With a stop program and session id, `haring-kill` and the runner both call `stop`.
-On seeing the request, the runner ends the process group and leaves the `stopped` marker.
-
-No machine-readable event stream.
-Stop.
-haring has nothing to read, so `events.py` cannot be built and the run cannot report.
-Tell the user this harness cannot be a haring worker.
+- No thinking.
+  Emit neither `thinking` nor `thinking_tokens`.
+  `haring-pulse` shows calls and speech but reports thinking only after a thought or thinking token count, otherwise inactivity.
+- No fork.
+  Continues always pass `--fork` to `start`.
+  If unable to fork, resume the same session so both runs share the transcript.
+- No steering.
+  Never return 0 without delivery.
+  Omit `steer` or have it explain the limitation and exit 1.
+  Without `steer`, `haring-say` exits 1 saying this worker has no steer program and the manager steers it with its own tools.
+  Runs still work without `haring-say`.
+- No stop.
+  Without `stop`, `haring-kill` cannot interrupt the session.
+  It exits 1, directs the manager to its own tools and writes no stop request.
+  Never return 0 without interrupting.
+  Omit `stop` or have it explain why and exit 1.
+  With `stop` and a session id, both `haring-kill` and the runner call `stop`.
+  The runner ends the process group on request and leaves the `stopped` marker.
+- No machine-readable event stream.
+  Stop and tell the user this harness cannot be a haring worker.
+  Without events you cannot build `events.py` or report the run.
 
 ## 5. Test a real run
 
-Use a small scratch project under `/tmp`.
-Do not test in the user's project.
+Use a small scratch project under `/tmp`, never the user's project.
 
-1. Run `./install.sh` in the haring root, or run the new `workers/<name>/agents-config install`.
-   This installs the per-kind files.
-2. Set the project's worker driver with `haring-agent-driver --kind worker --driver <name> --project`, which writes `<project>/.haring/drivers`, the project drivers file from `workers/README.md` section 6.
-3. Start `haring-pulse` first, or pass `--no-pulse` for one test run.
-   Start a small question task with `haring-agent`.
-   Use a prompt that asks for one fact from one file.
-   `haring-agent` prints the run folder.
-4. Read the run with `haring-transcript <run-folder>`.
-   Check that the tool calls, the speech and the thinking the stream carries appear in the order they happened.
-5. Read `report.json` in the run folder.
-   Check that the final message is a report and that the counts and the session id are real.
-6. Continue the run once.
-   Check that the old conversation is there.
-   A fork gets a new session id.
-   Check that the old run still reads.
-7. If you implemented steering or stopping, test each on a run that is still working.
-   A request that returns 0 must have reached the harness.
+1. Install per-kind files with `./install.sh` in the haring root or `workers/<name>/agents-config install`.
+2. Run `haring-agent-driver --kind worker --driver <name> --project` to set `<project>/.haring/drivers` (`workers/README.md` section 6).
+3. Start `haring-pulse` first or use `--no-pulse` for one test run.
+   Start a small question task with `haring-agent` asking for one fact from one file.
+   It prints the run folder.
+4. Use `haring-transcript <run-folder>` to check that calls, speech and any thinking appear in stream order.
+5. Read the run's `report.json` and check that the final message is a report with real counts and session id.
+6. Continue once and check that the conversation remains, a fork gets a new id and the old run still reads.
+7. Test each implemented steer or stop on a live run.
+   Every request returning 0 must reach the harness.
 
-If a check fails, fix the worker folder.
-Do not change the core to hide a failure.
+Fix failures in the worker folder.
+Never change the core to hide them.
 
-When the run passes, tell the user the worker name, the models it uses, the capabilities it has, the capabilities it lacks, and the run folder you tested.
+On success tell the user the worker name, models, supported and missing capabilities and tested run folder.
