@@ -5,8 +5,6 @@ description: Write a new task with basic context and mark it not refined. Use wh
 
 # Haring create task
 
-This mode writes down a new task quickly, with basic context and no planning.
-
 ## What this mode does not do
 
 This mode starts no challenger, no chief and no worker.
@@ -24,7 +22,7 @@ Do no investigation beyond that.
 Find where the user manages tasks in the user's own instructions: the project's instruction files, the user's global instructions and any memories the harness keeps.
 Use the tool those instructions name and follow that board's own rules for a new item.
 Set no estimate or story points, even when the board's rules ask for one, unless the user asked for one or for refinement.
-An item that has not been refined carries no estimate, so a missing estimate is one sign that it still needs refining.
+A missing estimate is one sign that an item still needs refining.
 When those instructions say what to do if the board's tool fails, do that; otherwise tell the user and give the task text in the conversation.
 
 When there is no board, or it is unclear where to write, tell the user so and give the task text in the conversation.

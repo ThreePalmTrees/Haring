@@ -16,12 +16,11 @@ hooks:
 
 # Haring refine
 
-This mode runs only Haring's planning phase on a ticket or a request.
-
 ## Start
 
 Run `haring-root --check` first, before anything else.
-When it prints a message, show the user that message exactly as printed and stop: the installed Haring does not match this skill.
+When it prints a message, show the user that message exactly as printed and stop.
+A message means Haring cannot identify the manager or has no installation record for it.
 
 Run `haring-meta` once and read all of what it prints.
 Then read `$(haring-root)/skills/haring/SKILL.md` and act as its manager.
@@ -29,9 +28,8 @@ Then read `$(haring-root)/skills/haring/SKILL.md` and act as its manager.
 ## Planning only
 
 Run the `Planning` phase of `skills/haring/SKILL.md`, and the sections it names, up to its last step, writing the task, which this mode never takes.
-Follow the effective challenge setting `haring-meta` prints on its `Challenge:` line.
-Follow the Chief rules in the Haring skill; when its chief entry has no saved model, there is no consultation, and say so to the user.
 Name the job with `haring-agent --job <ticket identifier>`, or with a short name when there is no ticket.
+When the chief entry in `haring-meta` has no saved model, skip consultation and tell the user why.
 Record planning steps with `haring-agent --step` as the Haring skill says, up to `planning.finalization`.
 Leave `planning.taskCreation` pending and the phase at `planning`.
 
@@ -53,7 +51,7 @@ When the board's rules call for an estimate, set it from the refined plan, becau
 The comment names the job folder, the folder under `.haring/runs/`, so a later Haring job selects it with `haring-agent --job <folder name>`.
 When the ticket's description carries a `Not refined yet.` marker, replace the marker with one line saying the ticket is refined and pointing at the comment, and change nothing else in the description.
 
-With no ticket and a board to hand, offer to create a ticket for it and wait for the user's answer.
+With a board but no ticket, offer to create a ticket for the plan and wait for the user's answer.
 
 When there is no board, the place is unclear, or the user clearly does not want the plan in a ticket, the plan stays in the conversation, and say why.
 
