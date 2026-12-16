@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""variants — print the effort levels one OpenCode model takes.
+
+    variants <model>
+
+A model is <providerID>/<id>. Prints the model's variant ids on one space-separated line
+and exits 0; a model with no variants prints an empty line. Exits 1 with one line on
+standard error when the server cannot be reached, its answer cannot be read, or the model
+is not listed, and 2 when called wrongly.
+"""
+import json
+import sys
+import api
+
+
+def one_line(text):
+    return " ".join(str(text).split())[:300]
+
+
+if len(sys.argv) != 2:
+    print("usage: variants <model>", file=sys.stderr)
+    sys.exit(2)
+model = sys.argv[1]
+
+ok, answer = api.opencode_api("GET", "/api/model")
+if not ok:
+    reason = one_line(answer) or "the OpenCode server did not answer"
+    print(f"could not read OpenCode models: {reason}", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    payload = json.loads(answer)
+except ValueError:
+    print(f"could not read the OpenCode model list: {one_line(answer)}", file=sys.stderr)
+    sys.exit(1)
+models = payload.get("data") if isinstance(payload, dict) else payload
+if not isinstance(models, list):
+    print("could not read the OpenCode model list: no model data", file=sys.stderr)
+    sys.exit(1)
+
+provider, sep, model_id = model.partition("/")
+found = None
+if sep:
+    for entry in models:
+        if (isinstance(entry, dict) and entry.get("providerID") == provider
+                and entry.get("id") == model_id):
+            found = entry
+            break
+if found is None:
+    print(f"model not listed by the OpenCode server: {one_line(model)}", file=sys.stderr)
+    sys.exit(1)
+
+variants = found.get("variants")
+if not isinstance(variants, list):
+    print(f"could not read the variants of {one_line(model)}", file=sys.stderr)
+    sys.exit(1)
+ids = []
+for variant in variants:
+    if not isinstance(variant, dict) or not isinstance(variant.get("id"), str):
+        print(f"could not read the variants of {one_line(model)}", file=sys.stderr)
+        sys.exit(1)
+    ids.append(variant["id"])
+print(" ".join(ids))

@@ -49,7 +49,9 @@ The core uses these files.
 - `efforts` is optional.
   It names the effort levels the worker takes, one space-separated line; `haring-model` and `haring-agent` refuse any other level, and a worker with no file takes no effort.
   `haring-model --effort` saves one beside the worker's model.
-- `api.py` is a helper module used by the OpenCode `steer` and `stop`.
+- `variants` is optional.
+  It prints a model's levels for the core to check; without it the efforts file is used.
+- `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
 - `adopt.py` is the module for a worker whose harness is also a manager here.
   The pulse loads `workers/<manager>/adopt.py` for the running manager alone.
@@ -71,7 +73,7 @@ The OpenCode example has this shape.
 - `workers/opencode/agents-config` links `agents/<kind>.md` into `~/.config/opencode/agents` as `haring-<kind>.md` and asks OpenCode to reload its configuration.
 - `workers/opencode/agents/worker.md`, `qa.md` and `challenger.md` are the OpenCode agents, one for each kind.
   `respondent.md` is the one agent that is not a kind: it has no tools at all, and `haring-ask --to` forks a finished worker's session under it so the worker answers a challenger from what it already knows.
-- `workers/opencode/api.py` builds the one `opencode api` request used by `steer` and `stop`.
+- `workers/opencode/api.py` builds the one `opencode api` request used by `steer`, `stop` and `variants`.
 
 The Claude Code example has this shape.
 The manager starts it with Claude Code's Agent tool, and haring reads the transcript the subagent writes.

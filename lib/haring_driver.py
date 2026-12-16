@@ -13,7 +13,7 @@ environment is not expected to name two managers at once.
 The shell commands run this file, and haring-meta imports it, so the choice is made in
 one place.
 """
-import os, sys
+import os, subprocess, sys
 
 
 def manager():
@@ -122,6 +122,37 @@ def supports_effort_policy(haring, worker):
         return True
     start = os.path.join(haring, "workers", worker, "start")
     return os.path.isfile(start) and os.access(start, os.X_OK)
+
+
+def effort_levels(haring, worker, model):
+    """The effort levels a worker takes for a model, and the source used.
+
+    Returns (levels, source, warning), with levels a space-separated string. When
+    workers/<worker>/variants exists it is run with the model; on exit 0 its output is
+    the levels and source is its path. When it exists but fails, the effort levels come
+    from workers/<worker>/efforts, source is that file, and warning is one line naming
+    the model and saying the efforts file was used instead. A worker without a variants
+    program uses its efforts file with no warning.
+    """
+    variants = os.path.join(haring, "workers", worker, "variants")
+    efforts = os.path.join(haring, "workers", worker, "efforts")
+    warning = ""
+    if os.path.exists(variants):
+        try:
+            run = subprocess.run([variants, model], capture_output=True, text=True,
+                                 timeout=60, stdin=subprocess.DEVNULL)
+            if run.returncode == 0:
+                return " ".join(run.stdout.split()), variants, warning
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        warning = (f"warning: could not get effort levels for {model} from {variants}; "
+                   f"the efforts file {efforts} was used instead.")
+    try:
+        with open(efforts) as f:
+            levels = " ".join(f.read().split())
+    except OSError:
+        levels = ""
+    return levels, efforts, warning
 
 
 # Which automatic challenge the setting asks for. manager-only: the
@@ -263,6 +294,12 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3 and sys.argv[1] == "effort-policy":
         haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         print("yes" if supports_effort_policy(haring, sys.argv[2]) else "no")
+    elif len(sys.argv) == 4 and sys.argv[1] == "levels":
+        haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        levels, source, warning = effort_levels(haring, sys.argv[2], sys.argv[3])
+        print(levels)
+        print(source)
+        print(warning)
     elif len(sys.argv) == 2:
         print(default_driver(sys.argv[1]))
     else:
@@ -273,4 +310,5 @@ if __name__ == "__main__":
         print("       haring_driver.py qa-pass <project>", file=sys.stderr)
         print("       haring_driver.py max-parallel <project>", file=sys.stderr)
         print("       haring_driver.py effort-policy <worker>", file=sys.stderr)
+        print("       haring_driver.py levels <worker> <model>", file=sys.stderr)
         sys.exit(2)
