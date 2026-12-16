@@ -425,7 +425,7 @@ Give each researcher a separate challenger and name its sole target in the task.
 Its only channel, `haring-ask --to`, waits for each answer.
 
 - A finished opencode or codex-cli worker answers from a fork of its session without tools.
-  A copilot-cli, Claude or Codex worker uses a fresh session without tools replaying recorded events.
+  A copilot-cli, Claude or Codex worker uses a fresh session replaying recorded events, with no tools (Codex: a read-only sandbox).
   Take no part and never relay questions even if you can continue the original run.
   Otherwise you see both sides and the worker retains the questions.
 - For you, the pulse prints `<conversation> ask Q<n>: <question>`.

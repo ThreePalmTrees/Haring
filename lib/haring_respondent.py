@@ -504,6 +504,14 @@ def remove_claude_session(session, folder):
     if not os.path.isfile(path):
         return False
     os.remove(path)
+    # The entry only this respondent's folder made, and the empty memory folder Claude
+    # makes in it; a folder that holds anything stays.
+    entry_path = os.path.dirname(path)
+    for empty in (os.path.join(entry_path, "memory"), entry_path):
+        try:
+            os.rmdir(empty)
+        except OSError:
+            pass
     return True
 
 
