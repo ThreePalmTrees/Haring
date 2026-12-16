@@ -47,7 +47,7 @@ The core uses these files.
   A chief never falls back to its agent file's `model:` line.
   The worker's own `agents-config` installs the file into the harness, as a generated copy when the models file sets the model.
 - `efforts` is optional.
-  It names the effort levels the worker takes, one space-separated line; `haring-model` and `haring-agent` refuse any other level, and a worker with no file takes no effort.
+  It names the effort levels the worker takes, one space-separated line, used when the worker has no `variants` program or that program fails; `haring-model` and `haring-agent` refuse any other level, and a worker with neither takes no effort.
   `haring-model --effort` saves one beside the worker's model.
 - `variants` is optional.
   It prints a model's levels for the core to check; without it the efforts file is used.
@@ -309,7 +309,7 @@ The arguments are:
 - `--kind`: one of `worker`, `qa`, `challenger` or `chief`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line for the driver and kind, else the `model:` line of the driver's `agents/<kind>.md`, or the caller's one-run override.
   A chief never falls back to its agent file's `model:` line.
-- `--effort`: a level from the worker's `efforts` file.
+- `--effort`: a level the worker takes for the model, from its `variants` program or else its `efforts` file.
   The core passes the effort saved with the model for the kind, or the caller's one-run `--effort` when given.
 - `--session-file`: the path where a fresh run may record its session id.
 - `--resume`: the session to continue.

@@ -34,7 +34,7 @@ Without a saved entry, `model:` in `workers/<driver>/agents/<kind>.md` supplies 
 Each driver defines effort levels.
 Effort defaults to the saved level or the model's own.
 `--effort` applies to one `haring-agent` launch.
-Saving `haring-model --worker <name> --kind <kind> --model <model> --effort manager-decides` sets the policy for every launch of that kind; `claude`, `opencode` and `codex-cli` take it, and `codex` and `copilot-cli` refuse it.
+Saving `haring-model --worker <name> --kind <kind> --model <model> --effort manager-decides` sets the policy for that kind, which a one-launch `--model` skips; `claude`, `opencode` and `codex-cli` take it, and `codex` and `copilot-cli` refuse it.
 Saving the model again without `--effort` removes the policy.
 
 Only the client chooses models.

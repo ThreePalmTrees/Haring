@@ -517,6 +517,7 @@ haring-agent continue <kind> <previous-run-folder> <prompt-file>
 Use `--effort low` only for one fact from one file, never for several numbered questions.
 On `glm-5.3-flash`, low answered one fact twice as fast but gave non-answers to several questions; other models may differ.
 When a kind's effort shows `manager-decides` on `haring-meta`'s Drivers and models line, every launch of that kind needs a level, through `--effort` for `haring-agent` or the Agent tool's `effort` for `claude`, and Haring refuses a launch without a level or with a level the model does not take.
+A one-launch `--model` skips the saved setting, and a continue keeps the level of the run it continues.
 Choose `low` only for one fact from one file, `high` for code changes, checks and QA, and the highest level the model takes for a hard change or one costly to undo.
 The command returns immediately with only the run folder on stdout.
 A separate session keeps running and reports even if you leave or stop the pulse.
