@@ -72,25 +72,30 @@ the questions, the cadence changes and the quiet lines come first and whole, the
 newest step rows of each run that fit, and a run whose older steps were left out says so
 on a line naming haring-transcript.
 
-    <tag> (<run folder name>) <elapsed> <label> <text>
+    <tag> (<run folder name>):
+    <elapsed> <label> <text>
 
-tag is the run's kind, model and effort joined by dashes — worker-claude-sonnet-5-5
-for a worker with model anthropic/claude-sonnet-5 and effort 5, with any provider up
-to and including the last `/` removed, `model-unknown` when the meta names no model,
-and the effort left out when there is none. When a run is the n-th run, n >= 2, by
-folder name among runs in the same agents/ folder whose meta gives the same kind, model
-and effort, ended runs included, the tag ends in #n. head() returns that tag, the run
-folder name and the elapsed time for every standalone stdout line; the elapsed time is
-how long before the line was printed the event happened, counted from the run's start.
-Step rows carry no tag: the notification opens each run's block with one header line
-"<tag> (<run folder name>):" and prints its rows as "<elapsed> <label> <text>", and a
-drop line names no tag either. The live view on stderr prints rows without a tag under
-one "<tag>:" header for as long as the previous live line was a row of the same run,
-and every other live line resets that state. label is the tool's own name for a call,
+Each run's steps print as one block: a header line naming the run, then one row per
+step with no tag. tag is the run's kind, model and effort joined by dashes —
+worker-deepseek-v4.1-flash-high for a worker on opencode-go/deepseek-v4.1-flash at
+effort high. The provider, up to and including the last "/", is left out; a run whose
+meta names no model says model-unknown, and one with no effort leaves it out. A tag
+ending in #n is the n-th run of that kind, model and effort in the job's agents/ folder,
+ended runs included, so #2 is the second such run, not two running at once. The run
+folder name in the header is what haring-report, haring-say and haring-kill take. When
+a run's older steps were left out, the line after its header says how many characters
+and names haring-transcript. elapsed is how long before this line was printed the event
+happened, counted from the run's start. label is the tool's own name for a call,
 thinking or says for the worker's blocks, ask when the worker has asked its manager a
 question, or api_retry when the endpoint is refusing it, which is therefore announced
-without anything extra. A challenger's question to the manager is an ask line too,
-tagged with its conversation, which is what haring-say answers:
+without anything extra.
+
+A line that stands alone — an ending, a worker's question, a quiet run, a continue, a
+challenge line — opens with "<tag> (<run folder name>) <elapsed>", so it names its run
+without a header. The client's live view on stderr prints the same rows under a
+"<tag>:" header, printed again whenever the line before was not a row of the same run;
+its waiting lines open with "<tag> <elapsed>". A challenger's question to the manager is
+an ask line tagged with its conversation, which is what haring-say answers:
 
     <conversation> ask Q<n>: <question>
 

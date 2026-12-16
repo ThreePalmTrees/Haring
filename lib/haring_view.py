@@ -210,14 +210,14 @@ def fit(lines, runs, budget=NOTIFY_CHARS, header=""):
                 kept.append(row)
                 space -= _size(row)
             if not kept:
-                room = share - _size(header_line)
-                if room < 2:
+                if space < 2:
                     # Too little room for the header, drop line and a row: the newest step
                     # is what the manager acts on, so it is kept cut to the share.
                     blocks[i] = [cut(rows[-1], share - 1)] if share > 1 else []
                     continue
-                # No whole row fits beside the notice: keep the newest row cut to the room.
-                kept.append(cut(rows[-1], room - 1))
+                # No whole row fits beside the header and the notice: keep the newest row
+                # cut to the room left.
+                kept.append(cut(rows[-1], space - 1))
             dropped = rows[:len(rows) - len(kept)]
             blocks[i] = ([header_line, drop_line(name, dropped)]
                          + list(reversed(kept)))
