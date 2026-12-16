@@ -100,7 +100,7 @@ def session_rules(kept, inherited):
     for action in actions:
         rules.append({"action": action, "resource": "*", "effect": "allow"})
     for rule in inherited:
-        if rule["effect"] != "allow" and (rule["action"] == "*" or rule["action"] in actions):
+        if rule["effect"] != "allow" and any(fnmatch.fnmatchcase(a, rule["action"]) for a in actions):
             rules.append(dict(rule))
     return rules
 
