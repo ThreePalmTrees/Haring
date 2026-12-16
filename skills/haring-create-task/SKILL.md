@@ -37,7 +37,7 @@ When the user asked for more context to be gathered, gather it before writing th
 ## Refinement
 
 When the user asked for refinement, create the task first.
-Then continue in the same run by reading and following `$(haring-root)/skills/haring-refine/SKILL.md` on the new task.
+Then continue in the same run with the haring-refine skill on the new task: load it as a skill where the harness can, so its hooks are registered, and otherwise read and follow `$(haring-root)/skills/haring-refine/SKILL.md`.
 
 ## End
 

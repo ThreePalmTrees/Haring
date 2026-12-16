@@ -84,6 +84,8 @@ Just mention `/haring` in your prompt
 
     /haring The app is crashing. Fix it.
 
+`/haring-refine` plans a ticket without building it, `/haring-create-task` writes down a task, and `/haring-report-bug` notes a bug, each where your own instructions say you keep tasks.
+
 <details>
 <summary>How a job runs (flowchart)</summary>
 
