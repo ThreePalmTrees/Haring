@@ -2,18 +2,20 @@
 # Unlink haring from this machine, the way install.sh linked it in.
 #
 #   ./uninstall.sh
+#   ./uninstall.sh --preserve-preferences
 #   ./uninstall.sh --worker <name>
 #
-# A link is removed when its target is inside this repository, or when it is broken and
-# its target ends in a Haring skill path left by a deleted checkout. A plain file, a live
-# link that points elsewhere, and any other broken link are left alone. The plain form
-# reads the record that install.sh wrote, so it removes exactly the links install made. A
-# plain file named haring* in one of the folders install.sh writes to is listed at the
-# end, to delete by hand. Nothing else is touched: no project's .haring/ folder or
-# .gitignore is read or written.
+# A link is removed when its target is inside this repository, or when it is broken and its target ends in a Haring skill path left by a deleted checkout.
+# A plain file, a live link that points elsewhere, and any other broken link are left alone.
+# The plain form reads the record that install.sh wrote, so it removes exactly the links install made.
+# A plain file named haring* in one of the folders install.sh writes to is listed at the end, to delete by hand.
+# Nothing else is touched: no project's .haring/ folder or .gitignore is read or written.
 #
-# --worker runs only that worker's agents-config remove, so one worker's agent links go
-# and every other link stays.
+# A full uninstall that succeeds removes <haring-root>/models and <haring-root>/drivers and says so in one line each; a missing file is not an error.
+# --preserve-preferences runs the same uninstall and keeps both files, saying so in one line.
+# When the uninstall fails, both preference files are kept so a failed uninstall never loses them.
+# --worker runs only that worker's agents-config remove, so one worker's agent links go and every other link stays, and it never touches either preference file.
+# --preserve-preferences with --worker is refused with usage.
 set -e
 HARING=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
@@ -21,7 +23,8 @@ removed=0
 leftover=0
 
 usage() {
-  echo "usage: uninstall.sh [--worker <name>]" >&2
+  echo "usage: uninstall.sh [--preserve-preferences]" >&2
+  echo "       uninstall.sh --worker <name>" >&2
   exit 2
 }
 
@@ -78,8 +81,26 @@ worker_names() {
   done
 }
 
+# Remove one saved preference file and say so in one line; a missing file is not an error.
+remove_preference() {  # remove_preference <name>
+  file=$HARING/$1
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    rm -f "$file" || {
+      echo "uninstall.sh: could not remove $file" >&2
+      exit 1; }
+    printf '  removed %s\n' "$file"
+  else
+    printf '  not present %s\n' "$file"
+  fi
+}
+
+preserve=""
 if [ $# -gt 0 ]; then
   case "$1" in
+    --preserve-preferences)
+      [ $# -eq 1 ] || usage
+      preserve=1
+      ;;
     --worker)
       [ $# -eq 2 ] && [ -n "$2" ] || usage
       worker=$2
@@ -145,7 +166,16 @@ leftovers "$HOME/.config/opencode/agents"
 rm -f "$HARING/installed-links" "$HARING/installed-flavor"
 
 echo
-[ "$failed" = 0 ] || { echo "Some worker links could not be removed." >&2; exit 1; }
+if [ "$failed" != 0 ]; then
+  echo "Some worker links could not be removed." >&2
+  exit 1
+fi
+if [ -n "$preserve" ]; then
+  echo "preferences kept: $HARING/models and $HARING/drivers (--preserve-preferences)"
+else
+  remove_preference models
+  remove_preference drivers
+fi
 if [ "$leftover" -gt 0 ]; then
   echo "$leftover plain file(s) named haring* were left alone; delete them by hand."
 fi

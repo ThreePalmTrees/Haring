@@ -1,0 +1,215 @@
+#!/bin/sh
+# checks/uninstall-preferences — prove uninstall removes or keeps saved preferences as asked.
+#
+#     checks/uninstall-preferences
+#
+# It copies this checkout to temporary folders and uses temporary HOME, CODEX_HOME, COPILOT_HOME and a stubbed opencode on PATH, so no real checkout or home is touched.
+# Seven cases, one line each — ok, or FAIL and why:
+#   1. update: install.sh on a copy holding models and drivers leaves both byte-for-byte unchanged.
+#   2. remove: a full uninstall deletes both files, says so in one line each, and leaves a project's .haring/drivers alone.
+#   3. preserve: uninstall --preserve-preferences keeps both files and says so in one line.
+#   4. failed: a failed uninstall keeps both files.
+#   5. worker: uninstall --worker keeps both files.
+#   6. worker-preserve: --worker with --preserve-preferences exits 2 with usage in either order and changes neither file.
+#   7. missing: a full uninstall with no preference files succeeds and reports each missing file without error.
+# It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/uninstall-preferences" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-uninstall-preferences.XXXXXX") || exit 2
+scratch=$(CDPATH= cd "$scratch" && pwd) || exit 2
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+
+fakebin=$scratch/fake-bin
+mkdir -p "$fakebin" || exit 2
+for name in opencode claude codex copilot; do
+  if [ "$name" = opencode ]; then
+    printf '%s\n' '#!/bin/sh' '[ -z "${OPENCODE_LOG-}" ] || printf "%s\\n" "$*" >> "$OPENCODE_LOG"' 'exit 0' > "$fakebin/$name"
+  else
+    printf '%s\n' '#!/bin/sh' 'exit 0' > "$fakebin/$name"
+  fi
+  chmod +x "$fakebin/$name"
+done
+failed=0
+
+show() {  # show <file> — its lines on one line for a FAIL message
+  tr '\n' ';' < "$1"
+}
+
+ok() {
+  echo "ok $1"
+}
+
+no() {
+  echo "FAIL $1: $2"
+  failed=1
+}
+
+make_case() {  # make_case <name> — make an isolated copy and homes, setting base, copy, home, codex_home, copilot_home, opencode_log
+  base=$scratch/$1
+  copy=$base/haring
+  home=$base/home
+  codex_home=$base/codex
+  copilot_home=$base/copilot
+  opencode_log=$base/opencode.log
+  if ! mkdir -p "$home" "$codex_home" "$copilot_home" ||
+     ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers \
+         --exclude installed-links --exclude installed-flavor "$root/" "$copy/"; then
+    no "setup-$1" "cannot make the temporary copy in $base"
+    exit 1
+  fi
+  : > "$opencode_log"
+}
+
+write_prefs() {
+  printf 'opencode worker model-a high\nclaude qa model-b\n' > "$copy/models"
+  printf 'worker opencode\nqa claude\nchallenge both\nqa-pass on-demand\nmax-parallel 2\n' > "$copy/drivers"
+}
+
+save_prefs() {
+  cp "$copy/models" "$base/models.expected"
+  cp "$copy/drivers" "$base/drivers.expected"
+}
+
+prefs_unchanged() {
+  [ -f "$copy/models" ] && [ -f "$copy/drivers" ] &&
+    cmp -s "$base/models.expected" "$copy/models" &&
+    cmp -s "$base/drivers.expected" "$copy/drivers"
+}
+
+run_env() {  # run_env <dir> <out> <err> <program> [args...]
+  dir=$1; out=$2; err=$3; shift 3
+  (cd "$dir" && env HOME="$home" CODEX_HOME="$codex_home" COPILOT_HOME="$copilot_home" \
+      PATH="$fakebin:$PATH" OPENCODE_LOG="$opencode_log" \
+      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
+      OPENCODE_SESSION_ID= "$@") >"$out" 2>"$err"
+}
+
+run_install() {  # run_install <out> <err>
+  run_env "$copy" "$1" "$2" "$copy/install.sh"
+}
+
+run_uninstall() {  # run_uninstall <dir> <out> <err> [args...]
+  dir=$1; out=$2; err=$3; shift 3
+  run_env "$dir" "$out" "$err" "$copy/uninstall.sh" "$@"
+}
+
+# 1. update
+make_case update
+write_prefs
+save_prefs
+run_install "$base/first.out" "$base/first.err"
+first_rc=$?
+run_install "$base/second.out" "$base/second.err"
+second_rc=$?
+if [ "$first_rc" -eq 0 ] && [ "$second_rc" -eq 0 ] && prefs_unchanged; then
+  ok "update: install.sh leaves models and drivers byte-for-byte unchanged"
+else
+  no "update" "first $first_rc $(show "$base/first.err") second $second_rc $(show "$base/second.err") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing)"
+fi
+
+# 2. remove
+make_case remove
+write_prefs
+save_prefs
+project=$base/project
+mkdir -p "$project/.haring"
+printf 'worker opencode\n' > "$project/.haring/drivers"
+cp "$project/.haring/drivers" "$base/project-drivers.expected"
+run_install "$base/install.out" "$base/install.err"
+install_rc=$?
+run_uninstall "$project" "$base/remove.out" "$base/remove.err"
+remove_rc=$?
+if [ "$install_rc" -eq 0 ] && [ "$remove_rc" -eq 0 ] &&
+   [ ! -e "$copy/models" ] && [ ! -e "$copy/drivers" ] &&
+   [ "$(grep -Fxc "  removed $copy/models" "$base/remove.out")" = 1 ] &&
+   [ "$(grep -Fxc "  removed $copy/drivers" "$base/remove.out")" = 1 ] &&
+   cmp -s "$base/project-drivers.expected" "$project/.haring/drivers"; then
+  ok "remove: a full uninstall deletes models and drivers in one line each and leaves project drivers alone"
+else
+  no "remove" "install $install_rc $(show "$base/install.err") remove $remove_rc $(show "$base/remove.err") out=$(show "$base/remove.out") models=$([ -e "$copy/models" ] && echo present || echo gone) drivers=$([ -e "$copy/drivers" ] && echo present || echo gone) project=$([ -f "$project/.haring/drivers" ] && show "$project/.haring/drivers" || echo missing)"
+fi
+
+# 3. preserve
+make_case preserve
+write_prefs
+save_prefs
+run_install "$base/install.out" "$base/install.err"
+install_rc=$?
+run_uninstall "$copy" "$base/preserve.out" "$base/preserve.err" --preserve-preferences
+preserve_rc=$?
+preserve_line="preferences kept: $copy/models and $copy/drivers (--preserve-preferences)"
+if [ "$install_rc" -eq 0 ] && [ "$preserve_rc" -eq 0 ] && prefs_unchanged &&
+   [ "$(grep -Fxc "$preserve_line" "$base/preserve.out")" = 1 ]; then
+  ok "preserve: uninstall --preserve-preferences keeps both files and says so in one line"
+else
+  no "preserve" "install $install_rc $(show "$base/install.err") preserve $preserve_rc $(show "$base/preserve.err") out=$(show "$base/preserve.out") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing)"
+fi
+
+# 4. failed uninstall
+make_case failed
+write_prefs
+save_prefs
+run_install "$base/install.out" "$base/install.err"
+install_rc=$?
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$copy/workers/codex-cli/agents-config"
+chmod +x "$copy/workers/codex-cli/agents-config"
+run_uninstall "$copy" "$base/fail.out" "$base/fail.err"
+fail_rc=$?
+if [ "$install_rc" -eq 0 ] && [ "$fail_rc" -eq 1 ] && prefs_unchanged &&
+   grep -Fq 'Some worker links could not be removed.' "$base/fail.err" &&
+   ! grep -Fq "removed $copy/models" "$base/fail.out"; then
+  ok "failed: a failed uninstall keeps models and drivers byte-for-byte unchanged"
+else
+  no "failed" "install $install_rc $(show "$base/install.err") uninstall $fail_rc err=$(show "$base/fail.err") out=$(show "$base/fail.out") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing)"
+fi
+
+# 5. --worker keeps preferences
+make_case worker
+write_prefs
+save_prefs
+run_install "$base/install.out" "$base/install.err"
+install_rc=$?
+run_uninstall "$copy" "$base/worker.out" "$base/worker.err" --worker opencode
+worker_rc=$?
+if [ "$install_rc" -eq 0 ] && [ "$worker_rc" -eq 0 ] && prefs_unchanged; then
+  ok "worker: uninstall --worker keeps models and drivers"
+else
+  no "worker" "install $install_rc $(show "$base/install.err") worker $worker_rc $(show "$base/worker.err") out=$(show "$base/worker.out") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing)"
+fi
+
+# 6. --worker with --preserve-preferences refused
+make_case worker-preserve
+write_prefs
+save_prefs
+run_uninstall "$copy" "$base/order-one.out" "$base/order-one.err" --worker opencode --preserve-preferences
+order_one_rc=$?
+run_uninstall "$copy" "$base/order-two.out" "$base/order-two.err" --preserve-preferences --worker opencode
+order_two_rc=$?
+if [ "$order_one_rc" -eq 2 ] && grep -Fq 'usage:' "$base/order-one.err" &&
+   [ "$order_two_rc" -eq 2 ] && grep -Fq 'usage:' "$base/order-two.err" &&
+   prefs_unchanged; then
+  ok "worker-preserve: --worker with --preserve-preferences exits 2 with usage and changes neither file"
+else
+  no "worker-preserve" "first $order_one_rc $(show "$base/order-one.err") second $order_two_rc $(show "$base/order-two.err") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing)"
+fi
+
+# 7. missing preferences are not an error
+make_case missing
+run_uninstall "$copy" "$base/missing.out" "$base/missing.err"
+missing_rc=$?
+if [ "$missing_rc" -eq 0 ] && [ ! -e "$copy/models" ] && [ ! -e "$copy/drivers" ] &&
+   [ "$(grep -Fxc "  not present $copy/models" "$base/missing.out")" = 1 ] &&
+   [ "$(grep -Fxc "  not present $copy/drivers" "$base/missing.out")" = 1 ]; then
+  ok "missing: a full uninstall with no preference files succeeds and reports each missing file"
+else
+  no "missing" "exit $missing_rc err=$(show "$base/missing.err") out=$(show "$base/missing.out")"
+fi
+
+exit $failed
