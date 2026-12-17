@@ -10,7 +10,7 @@ Add `--project` for this project only.
 
 `haring-meta [dir]` and `haring-model` show each kind's driver, model and saved effort.
 `haring-model` also shows the source.
-`haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` writes untracked `<haring-root>/models`.
+`haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` writes untracked `<haring-root>/models` and saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
 Replace `--model` with `--clear` to remove the entry.
 Without a saved entry, `model:` in `workers/<driver>/agents/<kind>.md` supplies the default except for chief.
 Each driver defines effort levels.

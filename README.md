@@ -228,7 +228,7 @@ When the subagent ends, the pulse writes `report.json` and `stats.txt` from its 
   `--project` writes for this project only.
 - `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default: 4); `MAX_PARALLEL_WORKERS=<n>` overrides it for one launch, and `--project` writes for this project only.
 - `haring-model` prints each kind's driver and model and where the model comes from.
-  `--worker <name> --kind <kind> --model <model>` writes a saved model; `--clear` in place of `--model` removes it.
+  `--worker <name> --kind <kind> --model <model>` writes a saved model and saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver; `--clear` in place of `--model` removes it.
   `--effort <level>` saves a level, or `manager-decides` for a level chosen at every launch, and saving the model again without `--effort` removes it.
 
 A worker runs one of two ways.
@@ -238,6 +238,7 @@ Or the manager runs another harness's command-line workers through `haring-agent
 Each kind's driver is the folder under `workers/` that runs it: `opencode`, `claude`, `codex`, `codex-cli` or `copilot-cli`.
 It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: `codex` under a Codex CLI manager, `copilot-cli` under a Copilot CLI manager, and under a Claude Code manager `claude` for qa, challenger and chief and `opencode` for every other kind.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with `haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear` in place of `--model`, so changing it leaves the repo untouched; without a line, it is the `model:` line of `workers/<driver>/agents/<kind>.md`.
+A model write also saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
 For the Claude driver, `haring-model` reinstalls the agent as a generated copy carrying that model.
 The OpenCode driver runs every kind on `opencode-go/deepseek-v4.1-flash`; the Claude driver runs the worker on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
 
@@ -311,7 +312,7 @@ It removes that worker's agent files and leaves every other link in place.
 | `bin/` | `haring-agent` | start a worker, or continue one |
 | | `haring-agent-driver` | print each kind's driver and the effective challenge, QA and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|manager-only\|worker-only\|none` chooses automatic challenge, `--qa-pass always\|manager-decides\|on-demand` chooses when a QA pass runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
 | | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance; `--brief` writes a challenger's briefing |
-| | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and `--clear` in place of `--model` removes it |
+| | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver, and `--clear` in place of `--model` removes it |
 | | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, each run named by kind, model and effort (`#n` is the n-th such run in the job), fast then at a pace you can retune |
 | | `haring-kill` | stop a running worker on purpose |
 | | `haring-say` | say a word to a running worker, or answer a challenger's question |

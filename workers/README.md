@@ -581,8 +581,8 @@ A missing model in both stops the launch with exit 2 and names the agent file.
 `haring-agent --model` is a one-run override, passed through unchecked, and a continue keeps the model recorded in the run it continues.
 
 `haring-model` with no argument prints each kind's driver, its model and where the model came from.
-`haring-model --worker <name> --kind <kind> --model <model>` writes that worker's model for that kind into `<haring-root>/models`, and `--clear` in place of `--model` removes it; for a codex subagent the generated copy is reinstalled with the saved model, for a copilot-cli subagent the generated copy is reinstalled with that model in place of `auto`, and for the Claude driver the agent is reinstalled as a generated copy carrying the model.
-When the kind settles to a different driver, the write also prints a note naming it.
+`haring-model --worker <name> --kind <kind> --model <model>` writes that worker's model for that kind into `<haring-root>/models` and saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver, and `--clear` in place of `--model` removes it; for a codex subagent the generated copy is reinstalled with the saved model, for a copilot-cli subagent the generated copy is reinstalled with that model in place of `auto`, and for the Claude driver the agent is reinstalled as a generated copy carrying the model.
+When a project's `.haring/drivers` settles the kind to a different driver, the write also prints a note naming it and that file.
 
 `install.sh` takes `--flavor claude,codex,copilot`, or all three with no argument.
 It links the skills into each chosen flavor's folder and runs `agents-config install` for the workers those flavors own: `workers/claude` for `claude`, `workers/codex` for `codex`, and `workers/copilot-cli` for `copilot`.
