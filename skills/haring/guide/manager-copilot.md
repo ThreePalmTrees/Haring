@@ -1,18 +1,21 @@
-Copilot defaults to `copilot-cli` for every kind, launched with `task`.
-Only a Claude Code manager can use `claude` and the Agent tool.
+No driver or model is set until the client chooses one.
+A driver this manager can use is `copilot-cli`, `opencode` or `codex-cli`; `claude` and `codex` are not usable under Copilot CLI.
+Launch `copilot-cli` with `task`.
 Start `opencode` and `codex-cli` only with `haring-agent`.
 
 Each driver has a folder under `workers/`.
-For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the defaults above.
+For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a kind with no driver named there is not set.
 `haring-agent-driver` lists drivers.
 Use `haring-agent-driver --kind <kind> --driver <driver>` for one kind or `haring-agent-driver --driver <driver>` for all.
 Add `--project` for this project only.
+`haring-agent-driver --qa-pass`, `--challenger-pass` and `--chief-pass` set `always`, `manager-decides` or `on-demand` for QA (default `manager-decides`), the challenger (default `always`) and the chief (default `manager-decides`).
+`haring-agent --pass <kind>=<value>` sets the same choice for this job only.
 
-`haring-meta [dir]` and `haring-model` show each kind's driver, model and saved effort.
+`haring-meta [dir]` and `haring-model` show each kind's driver, model and saved effort, or that it is not set.
 `haring-model` also shows the source.
-`haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` writes untracked `<haring-root>/models` and saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
-Replace `--model` with `--clear` to remove the entry.
-Without a saved entry, `model:` in `workers/<driver>/agents/<kind>.md` supplies the default except for chief.
+`haring-model --kind <kind> --model <model> [--effort <level>]` writes only the kind's model line in untracked `<haring-root>/models` using the driver saved for that kind in `<haring-root>/drivers`, and reinstalls that worker's agents.
+`haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` also saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
+Change a model by writing a new `--model`; an agent file's `model:` line supplies no default.
 Each driver defines effort levels.
 Effort defaults to the saved level or the model's own.
 `--effort` applies to one `haring-agent` launch.
@@ -24,9 +27,9 @@ Pass no model unless asked.
 Pass temporary choices at launch without saving them, once for a single run or at every launch for a session.
 Use `task`'s `model` for `copilot-cli` and `--model` on `haring-agent` otherwise.
 
-`haring-model` reinstalls the generated Copilot agent.
+`haring-model` reinstalls the generated Copilot agents with their saved model and effort; the installer installs a role only when its model is saved, counting an explicit `auto`.
+With no saved model, `agents-config install` skips that role and prints the skip line.
 `agents-config install` keeps saved named models for plans that allow them.
-With no saved model it omits `model: auto` so the subagent inherits yours.
 Copilot treats an explicit `auto` as a named model, which auto-only plans refuse.
 Save effort with `--model auto` to keep inheritance even on auto-only plans.
 The installed copy records `reasoning-effort:`.

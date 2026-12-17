@@ -10,7 +10,7 @@ Continuations already have it.
 No kind ships with saved effort.
 `--model` bypasses saved effort.
 A continuation keeps its effort.
-A saved worker and kind entry overrides the agent's `model:`.
+A saved `<worker> <kind>` line in `<haring-root>/models` supplies the model; there is no built-in default model.
 `--effort` accepts only `minimal`, `low`, `medium`, `high` or `xhigh` from `workers/codex-cli/efforts`.
 Its effort levels come from `workers/codex-cli/efforts` only.
 
@@ -19,7 +19,7 @@ The chief's shell is for reading only.
 Fresh turns use `-s` and resumed or forked turns use `sandbox_mode` because `resume` lacks `-s`.
 Only the sandbox restricts tools.
 Private paths and other limits depend on instructions.
-Without a saved chief model, launch stops before creating a run folder.
+Without a saved model or a one-launch `--model`, launch stops before creating a run folder and asks the client for its driver and model.
 The chief gets no `PROGRESS.md` or instruction to write one.
 
 `codex exec` reads stdin once and has no session server.

@@ -6,7 +6,7 @@ Continuations already have it.
 No kind ships with saved effort.
 `--model` bypasses saved effort.
 A continuation keeps its effort.
-Every kind except chief defaults to `opencode-go/deepseek-v4.1-flash`.
+There is no built-in default model; a role with no saved model is not set.
 OpenCode takes low, high and max as model variants.
 A level is checked against the model's own levels, read from the OpenCode server through `workers/opencode/variants`.
 When the server cannot answer, `workers/opencode/efforts` is used with a warning.
@@ -43,7 +43,7 @@ Only worker rules exclude Haring's source on other projects.
 
 The `chief` gets only `Read`, `Glob` and `Grep`, no shell or edits.
 It gets no `PROGRESS.md` or instruction to write one.
-Without a saved chief model, launch stops before creating a run folder.
+Without a saved model or a one-launch `--model`, launch stops before creating a run folder and asks the client for its driver and model.
 
 Runs keep `prompt.md`, `report.json`, `stats.txt`, `meta` and live `events.jsonl`.
 Only nonempty `stderr.txt` remains.

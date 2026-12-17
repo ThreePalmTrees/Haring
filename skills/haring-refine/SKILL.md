@@ -29,7 +29,8 @@ Then read `$(haring-root)/skills/haring/SKILL.md` and act as its manager.
 
 Follow `Planning` and its linked sections in `skills/haring/SKILL.md` up to but excluding task writing.
 Name the job with `haring-agent --job <ticket identifier>` or use a short name without a ticket.
-If `haring-meta` shows no saved chief model, skip consultation and explain why to the user.
+Follow the `Chief:` setting: `always` consults, `manager-decides` lets you decide, and `on-demand` skips consultation unless the user asks.
+If the chief role is not set, say so from the Setup block and skip consultation.
 Record steps with `haring-agent --step` through `planning.finalization` as the skill directs.
 Leave `planning.taskCreation` pending and the phase at `planning`.
 

@@ -23,17 +23,17 @@ My personal setup is:
 
 Haring runs under Claude Code, Codex CLI or GitHub Copilot CLI.
 This one branch installs all three.
-Haring reads the running manager from the session and starts that manager's default workers; a kind's worker can be changed (see [Choose a different worker](#choose-a-different-worker)).
+Haring reads the running manager from the session and uses the driver saved for each kind; a fresh install has no driver or model set until the client chooses one (see [Choose a different worker](#choose-a-different-worker)).
 
 A worker's name is its folder under `workers/`.
 `opencode` and `codex-cli` run their harness on the command line.
 `claude`, `codex` and `copilot-cli` are subagents the manager starts with its own tool.
 
-| Manager | Default workers | Other workers |
+| Manager | Native driver | Other drivers |
 |---|---|---|
-| Claude Code | `opencode` for `worker`, `claude` for `qa` | `codex-cli` |
-| Codex CLI | `codex` for every kind | `opencode`, `codex-cli` |
-| GitHub Copilot CLI | `copilot-cli` for every kind | `opencode`, `codex-cli` |
+| Claude Code | `claude` | `opencode`, `codex-cli` |
+| Codex CLI | `codex` | `opencode`, `codex-cli` |
+| GitHub Copilot CLI | `copilot-cli` | `opencode`, `codex-cli` |
 
 A subagent worker runs only under its own manager: `claude` under Claude Code, `codex` under Codex CLI, `copilot-cli` under Copilot CLI.
 
@@ -54,7 +54,7 @@ QA: Finds anything missed.
 ## Prerequisites
 
 * A subscription for the manager you use: [Claude Code](https://claude.com/pricing), Codex CLI, or GitHub Copilot CLI
-* A subscription for the worker's harness, when it is not the manager's own: an [OpenCode](https://opencode.ai/console/go) one, the default worker under a Claude Code manager and a choice under the other two
+* A subscription for the worker's harness, when it is not the manager's own: an [OpenCode](https://opencode.ai/console/go) one if you choose OpenCode as a driver
 
 ## Install Haring
 
@@ -218,33 +218,38 @@ When the subagent ends, the pulse writes `report.json` and `stats.txt` from its 
 <details>
 <summary>Read how to choose a driver or a model (optional)</summary>
 
-- `haring-agent-driver` prints each kind's driver and the effective challenge, QA and parallel worker choices.
+- `haring-agent-driver` prints each kind's driver or `not set` and the effective challenge, qa-pass, challenger-pass, chief-pass and parallel worker choices.
   `--kind <kind> --driver <driver>` sets one; `--driver <driver>` sets all.
-  `--challenge both|manager-only|worker-only|none` chooses automatic challenge (default: `manager-only`).
+  `--challenge both|manager-only|worker-only|none` chooses whom automatic challenges target (default: `manager-only`).
   `manager-only` questions the manager's plan during planning and nothing after worker runs; `worker-only` questions each finished worker run when it can be questioned; `both` does both; `none` does neither.
+  `--qa-pass`, `--challenger-pass` and `--chief-pass` take `always`, `manager-decides` or `on-demand` for QA (default: `manager-decides`), the challenger (default: `always`) and the chief (default: `manager-decides`).
+  `always` runs the role at its place in the flow, `manager-decides` lets the manager decide there, and `on-demand` skips it there unless you ask.
   `--project` writes for this project only, and never changes haring's own file or another project.
   A challenge asked for by hand can still target either side under every choice.
-- `--qa-pass always|manager-decides|on-demand` chooses when a QA pass runs: `always` (the default) in every job that produced commits, `manager-decides` when the manager judges it worth running after its review, `on-demand` only when you ask; you can always ask for one, or for more.
-  `--project` writes for this project only.
+- `haring-agent --pass <kind>=<always|manager-decides|on-demand>` sets QA, challenger or chief for this job only.
 - `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default: 4); `MAX_PARALLEL_WORKERS=<n>` overrides it for one launch, and `--project` writes for this project only.
-- `haring-model` prints each kind's driver and model and where the model comes from.
-  `--worker <name> --kind <kind> --model <model>` writes a saved model and saves that worker as the kind's driver in `<haring-root>/drivers`; `--clear` in place of `--model` removes it.
-  `--effort <level>` saves a level, or `manager-decides` for a level chosen at every launch, and saving the model again without `--effort` removes it.
+- `haring-meta` prints a setup block when any role has no driver or model; `haring-model` prints each kind's driver and model, `not set`, or `model not set`, and where the model comes from.
+  `--kind <kind> --model <model>` writes only the kind's model line in `<haring-root>/models` using the kind's driver from `<haring-root>/drivers`, and reinstalls that worker's agents.
+  `--worker <name> --kind <kind> --model <model>` also saves that worker as the kind's driver in `<haring-root>/drivers`.
+  `--effort <level>` saves a level, or `manager-decides` for a level chosen at every launch; writing the model again without `--effort` removes the effort.
+  A saved model is changed by writing a new `--model`.
 
 A worker runs one of two ways.
 The manager starts its own subagents with its own tool: Claude Code, Codex CLI and Copilot CLI all do this.
 Or the manager runs another harness's command-line workers through `haring-agent`: today OpenCode, or Codex CLI with the `codex-cli` worker.
 
 Each kind's driver is the folder under `workers/` that runs it: `opencode`, `claude`, `codex`, `codex-cli` or `copilot-cli`.
-It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: `codex` under a Codex CLI manager, `copilot-cli` under a Copilot CLI manager, and under a Claude Code manager `claude` for qa, challenger and chief and `opencode` for every other kind.
-Each kind's model is a line in the untracked `<haring-root>/models`, written with `haring-model --worker <name> --kind <kind> --model <model>` and removed with `--clear` in place of `--model`, so changing it leaves the repo untouched; without a line, it is the `model:` line of `workers/<driver>/agents/<kind>.md`.
-A model write also saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
-For the Claude driver, `haring-model` reinstalls the agent as a generated copy carrying that model.
-The OpenCode driver runs every kind on `opencode-go/deepseek-v4.1-flash`; the Claude driver runs the worker on `claude-sonnet-5-5`, and qa on `claude-opus-5-5`.
+It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, and is not set when neither names it.
+A driver this manager can use is `opencode` or `codex-cli` under any manager, and a native driver only under its own manager.
+When `haring-meta` prints its Setup block, ask the client for each role's driver, model, effort when the model takes levels, and run setting.
+Each kind's model is a line in the untracked `<haring-root>/models`, written with `haring-model --kind <kind> --model <model>`; an agent file's `model:` line is not a default.
+There is no built-in default model.
+A model write with `--worker` also saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
+`haring-model` reinstalls the worker's agents as generated copies carrying the saved model; the installer installs a role only when its model is saved.
 
 A model for one run, or for the rest of the session, is passed at launch, with the Agent tool's `model` parameter for the `claude` driver, `spawn_agent`'s for `codex`, your `task` tool's for `copilot-cli`, and `--model` on `haring-agent` otherwise; it is not a settings change, and a session request holds for every launch in that session.
-A fresh run settles each kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: `codex` under a Codex CLI manager, `copilot-cli` under a Copilot CLI manager, and under a Claude Code manager `claude` for qa, challenger and chief and `opencode` for every other kind.
-A continue keeps the driver recorded in the run's `meta`.
+A fresh run settles each kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, and is not set when neither names it.
+A continue keeps the driver, model and effort recorded in the run's `meta`, and reads a legacy run with no worker line as `opencode`.
 A QA pass follows the qa-pass setting (`--qa-pass` above).
 
 Another worker harness is added with the `add-haring-worker` skill and `workers/README.md`.
@@ -265,6 +270,7 @@ To remove haring, run:
 It removes every link that points into this repository: the skill links, each worker's agent files and the `haring-*` scripts in `~/.local/bin`.
 It leaves plain files and links to other places alone, and lists plain `haring*` files to delete by hand.
 It does not touch a project's `.haring` folder or `.gitignore`.
+A full uninstall removes the saved preferences in `<haring-root>/models` and `<haring-root>/drivers`; add `--preserve-preferences` to keep them.
 
 To remove only one worker's agent files, run:
 
@@ -292,7 +298,7 @@ It removes that worker's agent files and leaves every other link in place.
 |---|---|---|
 | `installed-links` | | the record of links `install.sh` made, which `uninstall.sh` reads |
 | `installed-flavor` | | the manager flavors `install.sh` recorded, which `haring-root --check` reads |
-| `uninstall.sh` | | remove the links that `install.sh` made |
+| `uninstall.sh` | | remove the links and saved preferences; `--preserve-preferences` keeps the preferences |
 | `checks/` | `no-signals` | fail when haring signals or runs `ps` against another shell's process instead of reading the run folder's heartbeat and stop request |
 | | `pulse-adopt` | prove `haring-pulse` adopts a subagent only for the manager that is running |
 | | `pulse-asks` | prove `haring-pulse` prints a worker's question once, even when it lands in the run's last second |
@@ -309,10 +315,10 @@ It removes that worker's agent files and leaves every other link in place.
 | | `respondent-replay` | prove Claude and Codex runs replay their recorded events in fresh respondents and clean up their own sessions and folders |
 | | `qa-pass` | prove the QA setting settles from the project then haring, refuses a bad value, and leaves the qa driver line alone |
 | | `max-parallel` | prove the parallel-worker cap settles from the project then haring, refuses a bad value, and leaves other driver lines alone |
-| `bin/` | `haring-agent` | start a worker, or continue one |
-| | `haring-agent-driver` | print each kind's driver and the effective challenge, QA and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|manager-only\|worker-only\|none` chooses automatic challenge, `--qa-pass always\|manager-decides\|on-demand` chooses when a QA pass runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
-| | `haring-meta` | project name, date, OS, git state, the drivers and models, a listing of the project, and the manager's guidance; `--brief` writes a challenger's briefing |
-| | `haring-model` | print each kind's driver and model; `--worker <name> --kind <kind> --model <model>` writes a model and saves that worker as the kind's driver in `<haring-root>/drivers` and `--clear` in place of `--model` removes it |
+| `bin/` | `haring-agent` | start a worker, continue one, or set this job's pass choice with `--pass <kind>=<value>` |
+| | `haring-agent-driver` | print each kind's driver or not set and the effective challenge, qa-pass, challenger-pass, chief-pass and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|manager-only\|worker-only\|none` chooses automatic challenge, `--qa-pass`/`--challenger-pass`/`--chief-pass always\|manager-decides\|on-demand` choose when each runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
+| | `haring-meta` | project name, date, OS, git state, drivers and models or not set, a setup block for missing roles, a listing of the project, and the manager's guidance; `--brief` writes a challenger's briefing |
+| | `haring-model` | print each kind's driver and model or not set; `--kind <kind> --model <model>` writes only the model using the kind's saved driver, `--worker <name> --kind <kind> --model <model>` also saves that worker as the kind's driver in `<haring-root>/drivers`, and a new `--model` changes a saved model |
 | | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, each run named by kind, model and effort (`#n` is the n-th such run in the job), fast then at a pace you can retune |
 | | `haring-kill` | stop a running worker on purpose |
 | | `haring-say` | say a word to a running worker, or answer a challenger's question |
@@ -335,7 +341,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `<kind>/rules.md` | one file per kind of task, added to `rules.md` |
 | | `<kind>/schema.json` | the shape of that kind's report |
 | | `challenger/respondent.md` | what a finished worker is told when it answers a challenger, forked or replayed |
-| `lib/` | `haring_driver.py` | the manager running, and each kind's driver when no drivers file names it |
+| `lib/` | `haring_driver.py` | the running manager, named manager sessions, native drivers, and each kind's saved driver and model |
 | | `haring_events.py` | reads a run's stream for every reader |
 | | `haring_live.py` | the one test of whether a heartbeat file was written recently |
 | | `haring_report.py` | turns the stream into `report.json`, and checks the report against its schema |
@@ -354,24 +360,24 @@ It removes that worker's agent files and leaves every other link in place.
 | | `events.py` | reads a Claude Code subagent's transcript and turns it into haring's entries and summary |
 | | `efforts` | the effort levels a Claude Code subagent takes |
 | | `agents-config` | install, remove and check the Claude Code agent links |
-| | `agents/<kind>.md` | one Claude Code agent per kind; its `model:` line is the kind's default model |
+| | `agents/<kind>.md` | one Claude Code agent per kind; installed only when its model is saved |
 | `workers/codex/` | `adopt.py` | the parts `haring-pulse` uses to adopt a Codex CLI subagent |
 | | `events.py` | reads a Codex CLI rollout and turns it into haring's entries and summary |
 | | `efforts` | the effort levels a Codex CLI subagent takes |
 | | `agents-config` | install, remove and check the Codex CLI agent copies |
-| | `agents/<kind>.md` | one Codex CLI agent per kind; its `model:` line is the kind's default model |
+| | `agents/<kind>.md` | one Codex CLI agent per kind; installed only when its model is saved |
 | `workers/codex-cli/` | `events.py` | reads a `codex exec` stream and turns it into haring's entries and summary |
 | | `start` | run one `codex exec` turn and write the event stream |
 | | `steer` | exit 1: `codex exec` takes no later message |
 | | `stop` | say the run has no session to interrupt; its runner ends the process |
 | | `efforts` | the effort levels a `codex exec` turn takes |
 | | `agents-config` | check that `codex` is on `PATH`; this worker installs no files |
-| | `agents/<kind>.md` | one agent per kind; its `model:` line is the kind's default model |
+| | `agents/<kind>.md` | one agent per kind; its saved model comes from `<haring-root>/models` |
 | `workers/copilot-cli/` | `adopt.py` | the parts `haring-pulse` uses to adopt a Copilot CLI subagent |
 | | `events.py` | reads a Copilot CLI session log and turns one agent's lines into haring's entries and summary |
 | | `efforts` | the effort levels a Copilot CLI subagent takes |
 | | `agents-config` | install, remove and check the Copilot CLI agent copies |
-| | `agents/<kind>.md` | one Copilot CLI agent per kind; its `model:` line is the kind's default model |
+| | `agents/<kind>.md` | one Copilot CLI agent per kind; installed only when its model is saved |
 | `workers/opencode/` | `events.py` | reads OpenCode's event stream and turns it into haring's entries and summary |
 | | `start` | run one worker turn and write the event stream |
 | | `steer` | send a message into a live session |

@@ -17,5 +17,6 @@ Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.
 `prompt.md` explains that Codex encrypts the manager's task in its session log.
 Read the run with `haring-report`, `haring-transcript` and `haring-stats`.
 
-Without a saved `codex` chief model the installer reports a skip and removes any earlier chief.
+The installer installs a role only with a saved `codex` model, counting an explicit `auto`, and otherwise prints a skip line and removes only its own generated copy.
+There is no built-in default model.
 The chief must change no files, never use `apply_patch` and use the shell only to read because Codex cannot enforce a per-agent read-only sandbox.

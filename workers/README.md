@@ -24,8 +24,8 @@ The one exception is the runner ending the worker it started, after it sees the 
 ## 1. What a worker folder is
 
 A worker folder lives at `workers/<name>/` under the haring root.
-A fresh run settles its kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, then the default: under a Codex session `codex` for every kind, under a Copilot session `copilot-cli` for every kind, else `claude` for qa, challenger and chief and `opencode` for every other kind.
-A continued run uses the `worker=` line in the run it continues, or the default for a worker when that line is absent.
+A fresh run settles its kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, and the kind is not set when neither names it.
+A continued run uses the `worker=` line in the run it continues, or `opencode` when that line is absent.
 Section 6 gives the full rule.
 
 The core uses these files.
@@ -43,9 +43,9 @@ The core uses these files.
   `install.sh` and `uninstall.sh` call its `install` and `remove`; `haring-agent` calls `check` before it launches a worker with a `start` program.
   A worker the manager starts still has one, for the agent files the manager's tool loads, but `haring-agent` refuses that worker before the check.
 - `agents/<kind>.md` is one file per kind.
-  Its `model:` line is the kind's default model; a line for that worker and kind in `<haring-root>/models` wins, and the core reads it before it launches the kind.
-  A chief never falls back to its agent file's `model:` line.
-  The worker's own `agents-config` installs the file into the harness, as a generated copy when the models file sets the model.
+  It sets the kind's tools and limits; a line for that worker and kind in `<haring-root>/models` supplies its model, and an agent file's `model:` line is not a default.
+  A fresh launch of a role with no saved model is refused as not set.
+  The worker's own `agents-config` installs the file into the harness only when the role's model is saved, as a generated copy carrying that model.
 - `efforts` is optional.
   It names the effort levels the worker takes, one space-separated line, used when the worker has no `variants` program or that program fails; `haring-model` and `haring-agent` refuse any other level, and a worker with neither takes no effort.
   `haring-model --effort` saves one beside the worker's model.
@@ -311,8 +311,8 @@ For a report retry:
 The arguments are:
 
 - `--kind`: one of `worker`, `qa`, `challenger` or `chief`.
-- `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line for the driver and kind, else the `model:` line of the driver's `agents/<kind>.md`, or the caller's one-run override.
-  A chief never falls back to its agent file's `model:` line.
+- `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line for the driver and kind, or the caller's one-run override.
+  An agent file's `model:` line is not a default.
 - `--effort`: a level the worker takes for the model, from its `variants` program or else its `efforts` file.
   The core passes the effort saved with the model for the kind, or the caller's one-run `--effort` when given.
 - `--tools`: the comma list of neutral tools a narrowed fresh run keeps; the run's session is created and its stored permissions verified before the harness starts.
@@ -526,8 +526,8 @@ The watchdog ignores a missing `stop`'s output and exit code and still kills the
 A missing or unusable `agents-config` stops a fresh launch with exit 1.
 `install.sh` and `uninstall.sh` skip a worker folder that has no `agents-config`; `uninstall.sh --worker <name>` does not list that folder and refuses the name with exit 2.
 
-A fresh launch stops with exit 2 and names the agent file when `<haring-root>/models` has no line for the driver and kind and `agents/<kind>.md` is missing or has no `model:` line.
-`haring-meta` prints `none` with the agent file path when it cannot find a kind's model.
+A fresh launch stops with exit 2 as not set when `<haring-root>/models` has no line for the driver and kind and no one-run `--model` is given.
+`haring-meta` prints not set and names each missing role in its setup block.
 
 A missing worker folder makes `haring-agent` stop with exit 2 before it creates the run folder.
 A run whose `meta` names a worker folder that has since been removed has no event module and no programs, so its readers fail on the missing `events.py`.
@@ -544,17 +544,18 @@ The settle order lives in `settle_driver()` in `lib/haring_driver.py`.
 A fresh run settles its kind's driver from two files.
 It reads the last line for the kind in `<project>/.haring/drivers`, then in `<haring-root>/drivers`; the project file wins when it names the kind.
 A drivers file holds one `<kind> <driver>` per line; blank lines and lines whose first word starts with # are ignored, and the last line for a kind wins.
-When neither file names the kind, the default is `codex` under a Codex session, `copilot-cli` under a Copilot session, else `claude` for qa, challenger and chief and `opencode` for every other kind.
+When neither file names the kind, the kind is not set.
+A saved native driver (`claude`, `codex` or `copilot-cli`) is not usable under a named manager other than its own.
 
 The settled name must be a folder under `workers/`.
 When it is not, `haring-agent` stops before it creates the run folder.
 It exits 2, prints where the name came from, and lists the worker folders that exist.
-A default name with no folder is refused the same way.
+An unset driver is refused as not set before this check.
 
 `haring-agent` writes the chosen name as `worker=<name>` in the run's `meta` file before it launches anything.
 
-A continued run uses the worker recorded in the run it continues.
-If that `meta` has no `worker=` line, it uses the default for a worker: `codex` under a Codex session, `copilot-cli` under a Copilot session, else `opencode`.
+A continued run uses the worker, model and effort recorded in the run it continues, whatever is saved now.
+If that `meta` has no `worker=` line, it uses `opencode`.
 The new run records the same name in its own `meta`.
 A missing worker folder is refused the same way, with the run's `meta` named as the source.
 
@@ -564,25 +565,24 @@ It then loads `workers/<name>/events.py`.
 The commands that need a program call it in `workers/<name>/`.
 
 `haring-model` and `haring-meta` answer before a run exists.
-They settle each kind's driver the same way a fresh run does: `<project>/.haring/drivers`, then `<haring-root>/drivers`, then `codex` under a Codex session, `copilot-cli` under a Copilot session, else `claude` for qa, challenger and chief and `opencode` for every other kind.
-Each kind's model is its line in `<haring-root>/models`, else the `model:` line of `workers/<driver>/agents/<kind>.md`.
-A chief never falls back to its agent file's `model:` line.
-`haring-meta` prints one line, `Drivers and models: ...`, with every kind's driver and model.
+They settle each kind's driver the same way a fresh run does: `<project>/.haring/drivers`, then `<haring-root>/drivers`, and the kind is not set when neither names it.
+Each kind's model is its line in `<haring-root>/models`; an agent file's `model:` line is not a default.
+`haring-meta` prints one line, `Drivers and models: ...`, with every kind's driver and model or not set.
 
-`haring-agent-driver` prints each kind's driver.
+`haring-agent-driver` prints each kind's driver or not set.
 `--kind <kind> --driver <driver>` sets one kind and `--driver <driver>` sets every kind; `--project` writes `<project>/.haring/drivers` instead of `<haring-root>/drivers`.
 A name with no folder under `workers/` is refused.
 
-A fresh run's model is the line for its driver and kind in `<haring-root>/models`, else the `model:` line of `workers/<driver>/agents/<kind>.md`.
-A chief never falls back to its agent file's `model:` line.
+A fresh run's model is the line for its driver and kind in `<haring-root>/models`; an agent file's `model:` line is not a default.
 It is read after the driver settles and before the run folder is created.
 The models file is untracked, so changing a model there leaves the repo untouched.
-A missing model in both stops the launch with exit 2 and names the agent file.
-`haring-agent --model` is a one-run override, passed through unchecked, and a continue keeps the model recorded in the run it continues.
+A fresh role with no saved model and no one-run `--model` stops with exit 2 as not set before any driver check or file write.
+`haring-agent --model` is a one-run override, passed through unchecked, and a continue keeps the worker, model and effort recorded in the run it continues.
 
-`haring-model` with no argument prints each kind's driver, its model and where the model came from.
-`haring-model --worker <name> --kind <kind> --model <model>` writes that worker's model for that kind into `<haring-root>/models` and saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver, and `--clear` in place of `--model` removes it; for a codex subagent the generated copy is reinstalled with the saved model, for a copilot-cli subagent the generated copy is reinstalled with that model in place of `auto`, and for the Claude driver the agent is reinstalled as a generated copy carrying the model.
-When a project's `.haring/drivers` settles the kind to a different driver, the write also prints a note naming it and that file.
+`haring-model` with no argument prints each kind's driver, its model and where the model came from, or not set, or `<driver>, model not set`.
+`haring-model --kind <kind> --model <model> [--effort <level>]` writes only the kind's model line in `<haring-root>/models` using the kind's driver from `<haring-root>/drivers`, and reinstalls that worker's agents; it is refused with exit 2 when that driver is not set.
+`haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` writes that worker's model for that kind and saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
+When a project's `.haring/drivers` settles the kind to a different driver, the write prints a note naming it and that file.
 
 `install.sh` takes `--flavor claude,codex,copilot`, or all three with no argument.
 It links the skills into each chosen flavor's folder and runs `agents-config install` for the workers those flavors own: `workers/claude` for `claude`, `workers/codex` for `codex`, and `workers/copilot-cli` for `copilot`.
