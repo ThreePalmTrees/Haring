@@ -2,49 +2,40 @@
 # haring-model — the models each kind runs on.
 #
 #   haring-model
+#   haring-model --kind <kind> --model <model> [--effort <level>]
 #   haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]
-#   haring-model --worker <name> --kind <kind> --clear
 #
 # With no argument, prints one line per kind, worker, qa, challenger and chief.
-# A kind with no saved driver or no saved model prints <kind>: not set.
+# A kind with no saved driver prints <kind>: not set.
+# A kind with a saved driver but no saved model prints <kind>: <driver>, model not set.
+# A saved native driver not usable under the running manager prints <kind>: <driver>, not usable under this manager (<manager>).
 # Otherwise the line is <kind>: <driver> <model> [effort <level>] (<file the model came from>).
 # A kind's driver settles from <project>/.haring/drivers, then <haring-root>/drivers, and is not set when neither names it.
 # A kind's model is its line in <haring-root>/models, <worker> <kind> <model> [<effort>], one setting per line; an agent file supplies no default.
 # The model's source is the models file path.
 # The effort is printed only when the models line saves one.
 #
-# --worker <name> --kind <kind> --model <model> [--effort <level>] writes that worker and
-# kind's model, and the effort when given, into <haring-root>/models, replacing any line
-# for them and keeping every other line; --clear removes it. All three parts are required,
-# and --effort needs --model. A level must be one the worker takes for that model: the
-# levels printed by an executable workers/<name>/variants, or workers/<name>/efforts when
-# that program is absent or fails. A worker with no such levels takes no effort, and
-# --effort for it is refused. --effort manager-decides saves that policy for claude and
-# for a driver with an executable workers/<name>/start (opencode, codex-cli), and is
-# refused for codex and copilot-cli, whose spawn tools take no level per launch. A model
-# write also saves the worker as that kind's driver in <haring-root>/drivers by running
-# bin/haring-agent-driver --kind <kind> --driver <worker>, so it applies in every
-# directory, terminal and session unless a project's .haring/drivers names another
-# driver; --clear does not touch the drivers file. When a project's drivers file settles
-# the kind to another driver, the line printed after the write says so and names that
-# file. A failed driver write exits 1 after saying the models file was written. After a
-# write or --clear, when workers/<name>/agents-config exists, haring-model runs its
-# install with the output on standard error, so an installed subagent reflects the
-# change; a failed reinstall exits 1 after saying the models file was written.
+# --kind <kind> --model <model> [--effort <level>] without --worker uses <kind>'s driver from <haring-root>/drivers, writes only the models line and no drivers file, and reinstalls that worker's agents.
+# When the current project's .haring/drivers names another driver for the kind, the line printed after the write says so and names that file.
+# When <haring-root>/drivers names no driver for the kind, the write is refused with exit 2 saying the kind's driver is not set.
+# --worker <name> --kind <kind> --model <model> [--effort <level>] writes that worker and kind's model, and the effort when given, into <haring-root>/models, replacing any line for them and keeping every other line.
+# A model write with --worker also saves the worker as that kind's driver in <haring-root>/drivers by running bin/haring-agent-driver --kind <kind> --driver <worker>, so it applies in every directory, terminal and session unless a project's .haring/drivers names another driver.
+# When a project's drivers file settles the kind to another driver, the line printed after the write says so and names that file.
+# A failed driver write exits 1 after saying the models file was written.
+# After a write, when workers/<name>/agents-config exists, haring-model runs its install with the output on standard error, so the installed subagent reflects the change.
+# A failed reinstall exits 1 after saying the models file was written.
 #
-# A worker name with no folder under workers/ is refused. A model write needs a worker
-# name, one of the kinds, one of --model <model> or --clear, and an effort only
-# beside a model.
+# A level must be one the worker takes for that model: the levels printed by an executable workers/<name>/variants, or workers/<name>/efforts when that program is absent or fails.
+# A worker with no such levels takes no effort, and --effort for it is refused.
+# --effort manager-decides saves that policy for claude and for a driver with an executable workers/<name>/start (opencode, codex-cli), and is refused for codex and copilot-cli, whose spawn tools take no level per launch.
+# A worker name with no folder under workers/ is refused.
+# A model write needs one of the kinds, --model <model>, and an effort only beside a model.
+# A --worker flag needs a worker name.
 #
-# project is the git top level of the current directory, resolved the same way
-# bin/haring-agent resolves a workdir.
+# project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
-# Exits 2 when called wrongly: an unknown option or kind, a bare word, --model with
-# --clear, --effort without --model, a level the worker's model does not take,
-# manager-decides for a driver whose spawn tool takes no level per launch, a missing worker
-# name or kind, or a name with no worker folder. Exits 1 when haring's own directory
-# could not be found, a model could not be written, the kind's driver could not be
-# saved, or the worker's agents could not be reinstalled.
+# Exits 2 when called wrongly: an unknown option or kind, a bare word, --worker without a name, --effort without --model, a level the worker's model does not take, manager-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a name with no worker folder, or a kind whose Haring driver is not set.
+# Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, or the worker's agents could not be reinstalled.
 set -e
 
 # The kinds in the order they are printed.
@@ -52,8 +43,8 @@ KINDS="worker qa challenger chief"
 
 usage() {
   echo "usage: haring-model" >&2
+  echo "       haring-model --kind <kind> --model <model> [--effort <level>]" >&2
   echo "       haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]" >&2
-  echo "       haring-model --worker <name> --kind <kind> --clear" >&2
   exit 2
 }
 
@@ -81,17 +72,17 @@ $driver_settled
 EOF
 }
 
-# A kind's model may be set in <haring-root>/models, one <worker> <kind> <model>
-# [<effort>] per line. Blank lines and lines whose first word starts with # are ignored,
-# and the last line for a worker and kind wins. lib/haring_driver.py settles it.
-models_model_of() {  # models_model_of <worker> <kind>
-  models_output=$(python3 "$HARING/lib/haring_driver.py" model "$1" "$2" --saved)
-  {
-    IFS= read -r models_model
-    IFS= read -r models_effort
-  } <<EOF
-$models_output
+# A kind's driver from <haring-root>/drivers only.
+saved_driver_of() {  # saved_driver_of <kind>
+  saved_driver_settled=$(python3 "$HARING/lib/haring_driver.py" saved-driver "$1")
+  IFS=$(printf '\t') read -r saved_driver saved_driver_rest <<EOF
+$saved_driver_settled
 EOF
+}
+
+# Why a saved driver cannot run under a named running manager, or nothing when it can.
+driver_unusable() {  # driver_unusable <driver>
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.driver_unusable_reason(sys.argv[2]) or "")' "$HARING/lib" "$1"
 }
 
 # A kind's model is the models file's line for the worker and kind, or not set.
@@ -136,33 +127,7 @@ write_model() {  # write_model <worker> <kind> <model> [<effort>]
   echo "$1 $2: $3$effort_suffix -> $models_file"
 }
 
-# Remove every line for a worker and kind from <haring-root>/models and say what the
-# last one set, or that nothing was set.
-clear_model() {  # clear_model <worker> <kind>
-  models_file="$HARING/models"
-  models_model_of "$1" "$2"
-  if [ -z "$models_model" ]; then
-    echo "$1 $2: nothing set"
-    return 0
-  fi
-  removed=$models_model
-  models_tmp="$models_file.tmp.$$"
-  awk -v worker="$1" -v kind="$2" '
-    {
-      line = $0
-      sub(/^[[:space:]]+/, "", line)
-      if (line == "" || line ~ /^#/) { print; next }
-      split(line, field, /[[:space:]]+/)
-      if (field[1] == worker && field[2] == kind) next
-      print
-    }' "$models_file" > "$models_tmp" || {
-    rm -f "$models_tmp"; echo "haring-model: could not write $models_file" >&2; exit 1; }
-  mv "$models_tmp" "$models_file" || {
-    rm -f "$models_tmp"; echo "haring-model: could not write $models_file" >&2; exit 1; }
-  echo "$1 $2: $removed removed from $models_file"
-}
-
-# A model write names its worker, so the name must be a folder under workers/.
+# A worker name must be a folder under workers/.
 require_worker() {  # require_worker <name>
   if [ ! -d "$HARING/workers/$1" ]; then
     worker_names=""
@@ -221,7 +186,6 @@ worker_flag=""
 worker_write=""
 kind_flag=""
 model_flag=""
-clear_flag=""
 effort_flag=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -244,22 +208,26 @@ while [ $# -gt 0 ]; do
                 ''|-*) echo "haring-model: --effort needs a level" >&2; usage ;;
                 *) effort_flag=$2; shift 2 ;;
               esac ;;
-    --clear) clear_flag=1; shift ;;
     -*) echo "haring-model: unknown option: $1" >&2; usage ;;
     *) echo "haring-model: takes no model name: $1" >&2; usage ;;
   esac
 done
 
-if [ -z "$worker_flag" ] && [ -z "$kind_flag" ] && [ -z "$model_flag" ] && [ -z "$clear_flag" ] && [ -z "$effort_flag" ]; then
+if [ -z "$worker_flag" ] && [ -z "$kind_flag" ] && [ -z "$model_flag" ] && [ -z "$effort_flag" ]; then
   for kind in $KINDS; do
     driver_of "$kind"
     if [ -z "$driver" ] || [ "$driver" = "not set" ]; then
       echo "$kind: not set"
       continue
     fi
+    reason=$(driver_unusable "$driver")
+    if [ -n "$reason" ]; then
+      echo "$kind: $driver, $reason"
+      continue
+    fi
     agent_model_of "$driver" "$kind"
     if [ -z "$agent_model" ] || [ "$agent_model" = "not set" ]; then
-      echo "$kind: not set"
+      echo "$kind: $driver, model not set"
       continue
     fi
     if [ -n "$agent_effort" ]; then
@@ -271,10 +239,7 @@ if [ -z "$worker_flag" ] && [ -z "$kind_flag" ] && [ -z "$model_flag" ] && [ -z 
   exit 0
 fi
 
-# The only write is a model write, so it needs a worker name, a kind, one of a model
-# or --clear, and an effort only beside a model.
-[ -n "$worker_flag" ] && [ -n "$worker_write" ] || {
-  echo "haring-model: a model write needs --worker <name>" >&2; usage; }
+# The only write is a model write, so it needs a kind, a model, an effort only beside a model, and a worker name when --worker is named.
 [ -n "$kind_flag" ] || {
   echo "haring-model: a model write needs --kind <kind>" >&2; usage; }
 case "$kind_flag" in
@@ -283,20 +248,29 @@ case "$kind_flag" in
      echo "  the kinds are: worker qa challenger chief" >&2
      usage ;;
 esac
-[ -z "$clear_flag" ] || [ -z "$model_flag" ] || {
-  echo "haring-model: give --model <model> or --clear, not both" >&2; usage; }
 [ -z "$effort_flag" ] || [ -n "$model_flag" ] || {
   echo "haring-model: --effort needs --model <model>" >&2; usage; }
-[ -n "$model_flag" ] || [ -n "$clear_flag" ] || {
-  echo "haring-model: a model write needs --model <model> or --clear" >&2; usage; }
+[ -n "$model_flag" ] || {
+  echo "haring-model: a model write needs --model <model>" >&2; usage; }
+[ -z "$worker_flag" ] || [ -n "$worker_write" ] || {
+  echo "haring-model: --worker needs a worker name" >&2; usage; }
+save_driver=""
+if [ -n "$worker_flag" ]; then
+  save_driver=1
+else
+  saved_driver_of "$kind_flag"
+  if [ -z "$saved_driver" ] || [ "$saved_driver" = "not set" ]; then
+    echo "haring-model: the $kind_flag driver is not set in $HARING/drivers; save it with haring-agent-driver --kind $kind_flag --driver <driver>." >&2
+    exit 2
+  fi
+  worker_write=$saved_driver
+fi
 require_worker "$worker_write"
 if [ -n "$effort_flag" ]; then
   require_effort "$worker_write" "$model_flag" "$effort_flag"
 fi
-if [ -n "$clear_flag" ]; then
-  clear_model "$worker_write" "$kind_flag"
-else
-  write_model "$worker_write" "$kind_flag" "$model_flag" "$effort_flag"
+write_model "$worker_write" "$kind_flag" "$model_flag" "$effort_flag"
+if [ -n "$save_driver" ]; then
   if ! "$HARING/bin/haring-agent-driver" --kind "$kind_flag" --driver "$worker_write" >&2; then
     echo "haring-model: the models file was written, but the driver was not saved." >&2
     exit 1

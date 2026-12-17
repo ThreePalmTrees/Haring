@@ -14,23 +14,46 @@ NOT_SET = "not set"
 NATIVE_DRIVERS = ("claude", "codex", "copilot-cli")
 
 
-def manager():
-    # Which manager session is running. The environment names it: CODEX_SESSION_ID
-    # under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, and otherwise the
-    # manager is Claude Code. When more than one variable is set, CODEX wins over
-    # COPILOT, the same order the native drivers follow.
+def named_manager():
+    # The manager a session variable names, or None in a plain terminal.
+    # When more than one variable is set, CODEX wins over COPILOT, and both win over Claude.
     if os.environ.get("CODEX_SESSION_ID"):
         return "codex"
     if os.environ.get("COPILOT_AGENT_SESSION_ID"):
         return "copilot-cli"
-    return "claude"
+    if os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return "claude"
+    return None
+
+
+def manager():
+    # Which manager session is running, or Claude Code when the environment names none.
+    # Adoption, session reporting and the manager guide use this default; driver_unusable_reason uses named_manager.
+    return named_manager() or "claude"
 
 
 def driver_unusable_reason(driver):
-    """Why a saved driver cannot run under the running manager, or None when it can."""
-    if driver in NATIVE_DRIVERS and driver != manager():
-        return f"not usable under this manager ({manager()})"
+    """Why a saved driver cannot run under a named running manager, or None when it can."""
+    named = named_manager()
+    if driver in NATIVE_DRIVERS and named is not None and driver != named:
+        return f"not usable under this manager ({named})"
     return None
+
+
+def driver_from_file(path, kind):
+    """The last driver line for a kind in one drivers file, or None."""
+    driver = None
+    try:
+        with open(path) as f:
+            for line in f:
+                fields = line.split()
+                if not fields or fields[0].startswith("#"):
+                    continue
+                if len(fields) >= 2 and fields[0] == kind:
+                    driver = fields[1]
+    except OSError:
+        return None
+    return driver
 
 
 def settle_driver(root, haring, kind):
@@ -40,19 +63,18 @@ def settle_driver(root, haring, kind):
     # The kinds, the file order and the line format are the ones haring-meta prints.
     for path in (os.path.join(root, ".haring", "drivers"),
                  os.path.join(haring, "drivers")):
-        driver = None
-        try:
-            with open(path) as f:
-                for line in f:
-                    fields = line.split()
-                    if not fields or fields[0].startswith("#"):
-                        continue
-                    if len(fields) >= 2 and fields[0] == kind:
-                        driver = fields[1]
-        except OSError:
-            continue
+        driver = driver_from_file(path, kind)
         if driver:
             return driver, path
+    return NOT_SET, None
+
+
+def saved_driver(haring, kind):
+    """A kind's driver from <haring-root>/drivers only, with its path, or NOT_SET and None."""
+    path = os.path.join(haring, "drivers")
+    driver = driver_from_file(path, kind)
+    if driver:
+        return driver, path
     return NOT_SET, None
 
 
@@ -278,11 +300,15 @@ def settle_max_parallel(root, haring):
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "settle":
         # Print the driver and the file that named it on one line, separated by a tab,
-        # with an empty file when the default did. Shell callers read it with a tab as
-        # the field separator, so a path with spaces stays one field.
+        # with an empty file when not set. Shell callers read it with a tab as the field
+        # separator, so a path with spaces stays one field.
         driver, source = settle_driver(
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             sys.argv[3])
+        print(driver + "\t" + (source or ""))
+    elif len(sys.argv) == 3 and sys.argv[1] == "saved-driver":
+        driver, source = saved_driver(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), sys.argv[2])
         print(driver + "\t" + (source or ""))
     elif len(sys.argv) in (4, 5) and sys.argv[1] == "model" \
             and (len(sys.argv) == 4 or sys.argv[4] == "--saved"):
@@ -323,6 +349,7 @@ if __name__ == "__main__":
     else:
         print("usage: haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
+        print("       haring_driver.py saved-driver <kind>", file=sys.stderr)
         print("       haring_driver.py challenge <project>", file=sys.stderr)
         print("       haring_driver.py pass <project> <kind>", file=sys.stderr)
         print("       haring_driver.py max-parallel <project>", file=sys.stderr)

@@ -8,11 +8,12 @@ It proves:
 
 - fresh haring-meta prints not set for every role, prints the setup block only in the manager form, and keeps only the manager guide section;
 - partial and complete saved settings update the Drivers and models line, the setup block and the guide sections;
-- haring-model with no argument prints <kind>: not set for a missing driver or model;
+- haring-model with no argument prints <kind>: not set with no driver, <kind>: <driver>, model not set with a driver but no model, and the not-usable note for a saved native driver under a named manager;
 - haring-agent-driver with no argument prints each unset kind as not set;
 - haring-agent --job, --step, --phase and --pass succeed with no saved roles;
 - a refused fresh launch of an unset role exits 2, says the manager asks the client for its driver and model, and writes no file;
-- a saved native driver under another manager is shown not usable under this manager and its launch is refused with that reason;
+- a saved native driver under another named manager is shown not usable under this manager and its launch is refused with that reason;
+- a plain terminal names no manager, so a saved native driver shows the saved setup without the not-usable note;
 - a continue uses its recorded worker, model and effort although saved settings changed;
 - a legacy run whose meta has no worker line continues as opencode with its recorded model and effort.
 
@@ -74,12 +75,12 @@ def check(name, ok, why=""):
 
 def env_for(session=None, manager="claude"):
     env = dict(base_env)
-    if session:
-        env["CLAUDE_CODE_SESSION_ID"] = session
     if manager == "codex":
         env["CODEX_SESSION_ID"] = "check-unset-codex"
     elif manager == "copilot-cli":
         env["COPILOT_AGENT_SESSION_ID"] = "check-unset-copilot"
+    else:
+        env["CLAUDE_CODE_SESSION_ID"] = session or "check-unset-claude"
     return env
 
 
@@ -206,13 +207,25 @@ try:
     write_lines(os.path.join(haring, "models"), ["opencode worker test-model"])
     r_model = run([MODEL], cwd=meta_project, env=base_env)
     model_ok = (r_driver.returncode == 0
-                and line_with(r_driver.stdout, "worker:") == "worker: not set"
+                and line_with(r_driver.stdout, "worker:") == "worker: opencode, model not set"
+                and line_with(r_driver.stdout, "qa:") == "qa: not set"
                 and r_model.returncode == 0
                 and line_with(r_model.stdout, "worker:")
                     == f"worker: opencode test-model ({os.path.join(haring, 'models')})")
-    check("haring-model prints <kind>: not set for a missing driver or model",
-          model_fresh_ok and model_ok,
-          f"fresh {r.stdout!r}, driver-only {r_driver.stdout!r}, model {r_model.stdout!r}")
+    write_lines(os.path.join(haring, "drivers"), ["worker codex"])
+    write_lines(os.path.join(haring, "models"), ["codex worker codex-test"])
+    r_unusable = run([MODEL], cwd=meta_project, env=env_for(manager="claude"))
+    r_terminal = run([MODEL], cwd=meta_project, env=base_env)
+    unusable_ok = (r_unusable.returncode == 0
+                   and line_with(r_unusable.stdout, "worker:")
+                       == "worker: codex, not usable under this manager (claude)"
+                   and r_terminal.returncode == 0
+                   and line_with(r_terminal.stdout, "worker:")
+                       == f"worker: codex codex-test ({os.path.join(haring, 'models')})")
+    check("haring-model prints not set, model-not-set, the named manager's unusable note and plain saved setup",
+          model_fresh_ok and model_ok and unusable_ok,
+          f"fresh {r.stdout!r}, driver-only {r_driver.stdout!r}, model {r_model.stdout!r}, "
+          f"unusable {r_unusable.stdout!r}, terminal {r_terminal.stdout!r}")
 
     # Case 3: haring-agent-driver no argument.
     clear_prefs()
@@ -319,6 +332,13 @@ try:
                 or "not usable" in match_line:
             native_meta_ok = False
             details.append(f"matching {driver}: exit {matching.returncode}, line {match_line!r}")
+        terminal = run([META, "--no-guide", native_project], cwd=native_project,
+                       env=base_env)
+        terminal_line = line_with(terminal.stdout, "Drivers and models:")
+        if terminal.returncode != 0 or f"worker {driver} {driver}-test" not in terminal_line \
+                or "not usable" in terminal_line:
+            native_meta_ok = False
+            details.append(f"terminal {driver}: exit {terminal.returncode}, line {terminal_line!r}")
     write_lines(os.path.join(native_project, ".haring", "drivers"), ["worker claude"])
     before = snapshot(native_project)
     r_native = run([AGENT, "worker", native_project, prompt, "--no-pulse"],
@@ -328,7 +348,7 @@ try:
                         and "codex" in r_native.stderr
                         and snapshot(native_project) == before
                         and not os.path.exists(os.path.join(native_project, ".haring", "runs")))
-    check("a saved native driver under another manager is shown not usable and its launch is refused",
+    check("a saved native driver under another named manager is shown not usable, a plain terminal shows it, and its launch is refused",
           native_meta_ok and native_launch_ok,
           f"meta {details!r}, launch {r_native.returncode} {r_native.stderr!r}")
 

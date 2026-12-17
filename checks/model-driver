@@ -1,20 +1,18 @@
 #!/bin/sh
-# checks/model-driver — prove a model write saves the kind's driver and keeps drivers on clear.
+# checks/model-driver — prove model writes change models, keep drivers, and use Haring's saved driver.
 #
 #     checks/model-driver
 #
-# It copies this checkout (without .git, .haring, models and drivers) to a temporary
-# folder, uses a temporary HOME and COPILOT_HOME, and runs the copy's bin/haring-model
-# from temporary directories, so neither the real homes nor the worktree's models and
-# drivers files are touched. Five cases, one line each — ok, or FAIL and why:
-#   1. write: a model write saves `worker copilot-cli` in the copy's drivers file and
-#      keeps that file's other lines.
-#   2. list: haring-model shows worker on copilot-cli with test-model with no session
-#      variable, with COPILOT_AGENT_SESSION_ID set, and from a second directory.
-#   3. clear: --clear leaves the drivers file byte-for-byte unchanged.
-#   4. project: a project .haring/drivers naming claude makes the write print the note
-#      naming that file.
-#   5. failure: a failing driver write exits 1 with the driver-was-not-saved message.
+# It copies this checkout (without .git, .haring, models and drivers) to a temporary folder, uses temporary HOME, CODEX_HOME and COPILOT_HOME, and runs the copy's bin/haring-model from temporary directories, so neither the real homes nor the worktree's models and drivers files are touched.
+# Eight cases, one line each — ok, or FAIL and why:
+#   1. write: --worker saves `worker copilot-cli` in the copy's drivers file, keeps its other lines, and writes the models line.
+#   2. list: haring-model shows worker on copilot-cli with test-model with no session variable, with COPILOT_AGENT_SESSION_ID set, and from a second directory, while qa with a saved driver and no model says model not set.
+#   3. clear-refused: --clear is an unknown option, exits 2, and changes neither file.
+#   4. change: a second model write replaces the old model line and keeps the rest.
+#   5. no-worker: --kind qa without --worker uses Haring's saved claude driver, writes only claude qa's models line, reinstalls claude's qa agent, and notes the project override naming its file.
+#   6. no-worker-unset: --kind challenger without --worker is refused with exit 2 when Haring's drivers file names no challenger driver, even when the project names one.
+#   7. project: a --worker write whose project settles another driver prints the note naming that file.
+#   8. failure: a failing driver write exits 1 with the driver-was-not-saved message.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
 set -u
 
@@ -34,8 +32,9 @@ project=$scratch/project
 other=$scratch/other
 home=$scratch/home
 copilot_home=$scratch/copilot
+codex_home=$scratch/codex
 if ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers \
-       "$root/" "$copy/" || ! mkdir -p "$project" "$other" "$home" "$copilot_home" ||
+       "$root/" "$copy/" || ! mkdir -p "$project" "$other" "$home" "$copilot_home" "$codex_home" ||
    ! git -C "$project" init -q 2>/dev/null; then
   echo "FAIL setup: cannot make the temporary copy in $scratch"
   exit 1
@@ -53,7 +52,7 @@ model() {  # model <dir> <stdout> <stderr> <haring-model arguments...>
   out=$2
   err=$3
   shift 3
-  (cd "$dir" && env HOME="$home" COPILOT_HOME="$copilot_home" \
+  (cd "$dir" && env HOME="$home" CODEX_HOME="$codex_home" COPILOT_HOME="$copilot_home" \
       CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
       OPENCODE_SESSION_ID= "$copy/bin/haring-model" "$@") >"$out" 2>"$err"
 }
@@ -63,7 +62,7 @@ model_copilot() {  # model_copilot <dir> <stdout> <stderr> <haring-model argumen
   out=$2
   err=$3
   shift 3
-  (cd "$dir" && env HOME="$home" COPILOT_HOME="$copilot_home" \
+  (cd "$dir" && env HOME="$home" CODEX_HOME="$codex_home" COPILOT_HOME="$copilot_home" \
       CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= \
       COPILOT_AGENT_SESSION_ID=check-model-driver OPENCODE_SESSION_ID= \
       "$copy/bin/haring-model" "$@") >"$out" 2>"$err"
@@ -71,7 +70,7 @@ model_copilot() {  # model_copilot <dir> <stdout> <stderr> <haring-model argumen
 
 printf 'worker opencode\nqa claude\nchallenge manager-only\n' > "$copy/drivers"
 
-# 1. write
+# 1. write with --worker
 model "$project" "$scratch/write.out" "$scratch/write.err" \
   --worker copilot-cli --kind worker --model test-model
 write_rc=$?
@@ -79,10 +78,11 @@ if [ "$write_rc" -eq 0 ] && [ -f "$copy/drivers" ] \
    && [ "$(grep -c '^worker copilot-cli$' "$copy/drivers")" = 1 ] \
    && ! grep -q '^worker opencode$' "$copy/drivers" \
    && grep -qx 'qa claude' "$copy/drivers" \
-   && grep -qx 'challenge manager-only' "$copy/drivers"; then
-  echo "ok write: drivers has worker copilot-cli and kept qa and challenge lines"
+   && grep -qx 'challenge manager-only' "$copy/drivers" \
+   && grep -qx 'copilot-cli worker test-model' "$copy/models"; then
+  echo "ok write: drivers has worker copilot-cli, kept qa and challenge lines, and wrote the model"
 else
-  echo "FAIL write: rc=$write_rc stderr=$(show "$scratch/write.err") drivers=$([ -f "$copy/drivers" ] && show "$copy/drivers" || echo missing)"
+  echo "FAIL write: rc=$write_rc stderr=$(show "$scratch/write.err") drivers=$([ -f "$copy/drivers" ] && show "$copy/drivers" || echo missing) models=$([ -f "$copy/models" ] && show "$copy/models" || echo missing)"
   failed=1
 fi
 
@@ -97,29 +97,84 @@ worker_line="worker: copilot-cli test-model ($copy/models)"
 if [ "$plain_rc" -eq 0 ] && [ "$copilot_rc" -eq 0 ] && [ "$other_rc" -eq 0 ] \
    && grep -Fqx "$worker_line" "$scratch/plain.out" \
    && grep -Fqx "$worker_line" "$scratch/copilot.out" \
-   && grep -Fqx "$worker_line" "$scratch/other.out"; then
-  echo "ok list: worker shows copilot-cli test-model with no session, with Copilot session and from another directory"
+   && grep -Fqx "$worker_line" "$scratch/other.out" \
+   && grep -Fqx 'qa: claude, model not set' "$scratch/plain.out"; then
+  echo "ok list: worker shows copilot-cli test-model in every session case and qa shows driver with model not set"
 else
   echo "FAIL list: plain rc=$plain_rc out=$(show "$scratch/plain.out") copilot rc=$copilot_rc out=$(show "$scratch/copilot.out") other rc=$other_rc out=$(show "$scratch/other.out")"
   failed=1
 fi
 
-# 3. clear
-cp "$copy/drivers" "$scratch/drivers.before"
+# 3. --clear is refused as an unknown option
+cp "$copy/drivers" "$scratch/drivers.keep"
+cp "$copy/models" "$scratch/models.keep"
 model "$project" "$scratch/clear.out" "$scratch/clear.err" \
   --worker copilot-cli --kind worker --clear
 clear_rc=$?
-if [ "$clear_rc" -eq 0 ] && cmp -s "$scratch/drivers.before" "$copy/drivers"; then
-  echo "ok clear: the drivers file is byte-for-byte unchanged"
+if [ "$clear_rc" -eq 2 ] && grep -Fq 'unknown option: --clear' "$scratch/clear.err" \
+   && cmp -s "$scratch/drivers.keep" "$copy/drivers" \
+   && cmp -s "$scratch/models.keep" "$copy/models"; then
+  echo "ok clear-refused: --clear is refused with exit 2 and changes no file"
 else
-  echo "FAIL clear: rc=$clear_rc stderr=$(show "$scratch/clear.err") before=$(show "$scratch/drivers.before") after=$(show "$copy/drivers")"
+  echo "FAIL clear-refused: rc=$clear_rc stderr=$(show "$scratch/clear.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
   failed=1
 fi
 
-# 4. project override note
+# 4. model change replaces the model line
+model "$project" "$scratch/change.out" "$scratch/change.err" \
+  --worker copilot-cli --kind worker --model changed-model
+change_rc=$?
+if [ "$change_rc" -eq 0 ] \
+   && grep -qx 'copilot-cli worker changed-model' "$copy/models" \
+   && ! grep -q 'copilot-cli worker test-model' "$copy/models" \
+   && [ "$(grep -c '^copilot-cli worker ' "$copy/models")" = 1 ] \
+   && grep -qx 'qa claude' "$copy/drivers"; then
+  echo "ok change: a second model write replaces the old line and keeps the rest"
+else
+  echo "FAIL change: rc=$change_rc out=$(show "$scratch/change.out") stderr=$(show "$scratch/change.err") models=$(show "$copy/models") drivers=$(show "$copy/drivers")"
+  failed=1
+fi
+
+# 5. --kind without --worker uses Haring's saved driver and reports a project override
 mkdir -p "$project_real/.haring"
-printf 'worker claude\n' > "$project_real/.haring/drivers"
 project_file=$project_real/.haring/drivers
+printf 'qa opencode\nchallenger opencode\n' > "$project_file"
+cp "$copy/drivers" "$scratch/drivers.before-no-worker"
+model "$project" "$scratch/no-worker.out" "$scratch/no-worker.err" \
+  --kind qa --model qa-model
+no_worker_rc=$?
+no_worker_note="note: qa runs on opencode in this project ($project_file), not claude"
+if [ "$no_worker_rc" -eq 0 ] \
+   && grep -qx 'claude qa qa-model' "$copy/models" \
+   && ! grep -q '^opencode qa ' "$copy/models" \
+   && cmp -s "$scratch/drivers.before-no-worker" "$copy/drivers" \
+   && grep -Fqx "$no_worker_note" "$scratch/no-worker.out" \
+   && grep -Fq 'model: qa-model' "$home/.claude/agents/haring-qa.md"; then
+  echo "ok no-worker: qa used Haring's claude driver, wrote only its model, reinstalled its agent and named the project override"
+else
+  echo "FAIL no-worker: rc=$no_worker_rc out=$(show "$scratch/no-worker.out") stderr=$(show "$scratch/no-worker.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models") note=$(grep -Fq "$no_worker_note" "$scratch/no-worker.out" && echo yes || echo no) agent=$([ -f "$home/.claude/agents/haring-qa.md" ] && echo yes || echo no)"
+  failed=1
+fi
+
+# 6. --kind without --worker is refused when Haring's driver is not set
+cp "$copy/drivers" "$scratch/drivers.before-missing"
+cp "$copy/models" "$scratch/models.before-missing"
+model "$project" "$scratch/missing.out" "$scratch/missing.err" \
+  --kind challenger --model challenger-model
+missing_rc=$?
+if [ "$missing_rc" -eq 2 ] \
+   && grep -Fq 'the challenger driver is not set' "$scratch/missing.err" \
+   && grep -Fq "$copy/drivers" "$scratch/missing.err" \
+   && cmp -s "$scratch/drivers.before-missing" "$copy/drivers" \
+   && cmp -s "$scratch/models.before-missing" "$copy/models"; then
+  echo "ok no-worker-unset: a missing Haring driver is refused with exit 2 even with a project override"
+else
+  echo "FAIL no-worker-unset: rc=$missing_rc out=$(show "$scratch/missing.out") stderr=$(show "$scratch/missing.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  failed=1
+fi
+
+# 7. --worker project override note
+printf 'worker claude\n' > "$project_file"
 model "$project" "$scratch/project.out" "$scratch/project.err" \
   --worker copilot-cli --kind worker --model test-model
 project_rc=$?
@@ -131,7 +186,7 @@ else
   failed=1
 fi
 
-# 5. failing driver write
+# 8. failing driver write
 rm -f "$project_file"
 printf '%s\n' '#!/bin/sh' 'echo "haring-agent-driver: could not write" >&2' 'exit 1' \
   > "$copy/bin/haring-agent-driver"

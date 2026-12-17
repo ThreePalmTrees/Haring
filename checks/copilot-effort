@@ -3,16 +3,12 @@
 #
 #     checks/copilot-effort
 #
-# It copies this checkout (without .git and .haring) to a temporary folder, points
-# COPILOT_HOME at another, and runs the copy's bin/haring-model from a temporary git
-# project, so neither the real <haring-root>/models nor the real Copilot agents are
-# touched. Four cases, one line each — ok, or FAIL and why:
-#   1. auto-effort: --model auto --effort high installs haring-worker.agent.md with
-#      `reasoning-effort: high` and no model line, so the subagent keeps the manager's model.
-#   2. model-effort: --model check-model --effort low installs `model: check-model`
-#      followed by `reasoning-effort: low`.
+# It copies this checkout (without .git, .haring, models and drivers) to a temporary folder, points HOME, CODEX_HOME and COPILOT_HOME at temporary folders, and runs the copy's bin/haring-model from a temporary git project, so neither the real homes nor the real <haring-root>/models are touched.
+# Four cases, one line each — ok, or FAIL and why:
+#   1. auto-effort: --model auto --effort high installs haring-worker.agent.md with `reasoning-effort: high` and no model line, so the subagent keeps the manager's model.
+#   2. model-effort: --model check-model --effort low installs `model: check-model` followed by `reasoning-effort: low`.
 #   3. bad-level: a level workers/copilot-cli/efforts does not name is refused with exit 2.
-#   4. clear: --clear installs the copy with neither a model nor an effort line.
+#   4. change: --model changed-model without --effort replaces the copy with model changed-model and no reasoning-effort line.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
 set -u
 
@@ -28,18 +24,22 @@ trap 'exit 1' HUP INT TERM
 
 copy=$scratch/haring
 project=$scratch/project
-home=$scratch/copilot
+home=$scratch/home
+codex_home=$scratch/codex
+copilot_home=$scratch/copilot
 if ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers \
-       "$root/" "$copy/" || ! mkdir -p "$project" "$home" ||
+       "$root/" "$copy/" || ! mkdir -p "$project" "$home" "$codex_home" "$copilot_home" ||
    ! git -C "$project" init -q 2>/dev/null; then
   echo "FAIL setup: cannot make the temporary copy in $scratch"
   exit 1
 fi
-agent=$home/agents/haring-worker.agent.md
+agent=$copilot_home/agents/haring-worker.agent.md
 failed=0
 
 model() {  # model <haring-model arguments...> — run the copy's haring-model from the project
-  (cd "$project" && env COPILOT_HOME="$home" "$copy/bin/haring-model" "$@") >/dev/null 2>&1
+  (cd "$project" && env HOME="$home" CODEX_HOME="$codex_home" COPILOT_HOME="$copilot_home" \
+      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
+      OPENCODE_SESSION_ID= "$copy/bin/haring-model" "$@") >/dev/null 2>/dev/null
 }
 
 head_of() {  # the agent file's frontmatter, between the two --- lines
@@ -71,11 +71,13 @@ else
   failed=1
 fi
 
-if model --worker copilot-cli --kind worker --clear &&
-   ! head_of | grep -q '^model:\|^reasoning-effort:'; then
-  echo "ok clear: neither a model nor an effort line is left"
+if model --worker copilot-cli --kind worker --model changed-model &&
+   head_of | grep -qx 'model: changed-model' &&
+   ! head_of | grep -q '^reasoning-effort:' &&
+   ! head_of | grep -q 'check-model'; then
+  echo "ok change: changed-model replaces the old model and drops the old effort"
 else
-  echo "FAIL clear: the installed frontmatter is: $(head_of 2>&1 | tr '\n' '|')"
+  echo "FAIL change: the installed frontmatter is: $(head_of 2>&1 | tr '\n' '|')"
   failed=1
 fi
 exit $failed

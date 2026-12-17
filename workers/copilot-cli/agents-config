@@ -5,29 +5,18 @@
 #   agents-config remove
 #   agents-config check <kind>
 #
-# The source agent files live in agents/<kind>.md beside this script. Copilot runs a
-# personal subagent from <copilot home>/agents/haring-<kind>.agent.md. install writes a
-# generated copy, not a link, because the copy must inline bin/haring-prompt <kind> and
-# the kind's schema in place of @RULES@. Its `model: auto` line is removed so the
-# subagent inherits the manager's model, unless <haring-root>/models has a line for
-# `copilot-cli <kind>`, which replaces it with that model; a link would keep the
-# placeholders and the auto model, and a Copilot subagent cannot read files outside the
-# project. A models line whose model is `auto` keeps the inheriting: no model line is
-# written. When the models line saves an effort as its fourth word, a
-# `reasoning-effort: <level>` line takes the model line's place, after the model when
-# there is one. An effort beside the `auto` model is the form that works on a Copilot
-# plan with no paid models: a subagent naming the free model fails with "400 The
-# requested model is not supported", while one inheriting it runs at the saved effort,
-# which Copilot records as reasoningEffort on the subagent.configured log line. Blank
-# lines and lines whose first word starts with # in the models file are ignored, and the last line for the worker and kind wins. The copy goes stale whenever
-# kinds/rules.md or kinds/<kind>/rules.md changes, so run ./install.sh after editing
-# kinds/. A chief is installed only when <haring-root>/models has a copilot-cli chief
-# line; without one install prints a skip line and removes a chief copy a previous
-# install left. It also carries a marker naming its source file, and remove deletes only
-# regular files whose marker points into this directory's agents/. A marker whose path
-# no longer exists but ends in /workers/copilot-cli/agents/<kind>.md is a stale copy of
-# this worker's source left by a deleted checkout; install replaces it and remove
-# deletes it.
+# The source agent files live in agents/<kind>.md beside this script.
+# Copilot runs a personal subagent from <copilot home>/agents/haring-<kind>.agent.md.
+# install writes a generated copy, not a link, because the copy must inline bin/haring-prompt <kind> and the kind's schema in place of @RULES@.
+# Its `model: auto` line is removed so the subagent inherits the manager's model, unless <haring-root>/models has a line for `copilot-cli <kind>` (an explicit `auto` counts), which replaces it with that model; a link would keep the placeholders and the auto model, and a Copilot subagent cannot read files outside the project.
+# A models line whose model is `auto` keeps the inheriting: no model line is written.
+# When the models line saves an effort as its fourth word, a `reasoning-effort: <level>` line takes the model line's place, after the model when there is one.
+# An effort beside the `auto` model is the form that works on a Copilot plan with no paid models: a subagent naming the free model fails with "400 The requested model is not supported", while one inheriting it runs at the saved effort, which Copilot records as reasoningEffort on the subagent.configured log line.
+# Blank lines and lines whose first word starts with # in the models file are ignored, and the last line for the worker and kind wins.
+# The copy goes stale whenever kinds/rules.md or kinds/<kind>/rules.md changes, so run ./install.sh after editing kinds/.
+# Every role is installed only when <haring-root>/models has a copilot-cli <kind> line; without one install prints a skip line and removes only a copy a previous install left, never a foreign file or link.
+# The copy carries a marker naming its source file, and remove deletes only regular files whose marker points into this directory's agents/.
+# A marker whose path no longer exists but ends in /workers/copilot-cli/agents/<kind>.md is a stale copy of this worker's source left by a deleted checkout; install replaces it and remove deletes it.
 set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -100,6 +89,18 @@ render() {  # render <source> <destination>
   printf '\n<!-- haring source: %s -->\n' "$r_src" >> "$r_dest"
 }
 
+remove_generated() {  # remove_generated <source> <destination>
+  r_src=$1; r_dest=$2
+  if [ -L "$r_dest" ]; then
+    return
+  elif [ -f "$r_dest" ]; then
+    r_marker=$(marker_source "$r_dest")
+    if [ "$r_marker" = "$r_src" ] || stale_copy "$r_marker" "agents/$(basename "$r_src")"; then
+      rm -f "$r_dest"
+    fi
+  fi
+}
+
 do_install() {
   mkdir -p "$AGENTS"
   failed=0
@@ -108,19 +109,15 @@ do_install() {
     kind=$(basename "$f" .md)
     dest=$AGENTS/haring-$kind.agent.md
     model_of "$kind"
-    if [ "$kind" = chief ] && [ -z "$model_of_value" ]; then
-      if [ -L "$dest" ]; then
-        rm -f "$dest"
-      elif [ -f "$dest" ]; then
-        marker=$(marker_source "$dest")
-        if [ "$marker" = "$f" ] || stale_copy "$marker" "agents/chief.md"; then
-          rm -f "$dest"
-        fi
-      fi
-      printf '  skip    haring-chief: no model saved; run haring-model --worker copilot-cli --kind chief --model <model>\n'
+    if [ -z "$model_of_value" ]; then
+      remove_generated "$f" "$dest"
+      printf '  skip    haring-%s: no model saved; run haring-model --worker copilot-cli --kind %s --model <model>\n' "$kind" "$kind"
       continue
     fi
-    if [ -L "$dest" ]; then rm -f "$dest"; fi
+    if [ -L "$dest" ]; then
+      printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$dest" >&2
+      failed=1; continue
+    fi
     stale=""
     if [ -e "$dest" ] && [ ! -f "$dest" ]; then
       printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$dest" >&2
@@ -178,12 +175,10 @@ do_remove() {
 
 do_check() {  # do_check <kind>
   kind=$1
-  if [ "$kind" = chief ]; then
-    model_of chief
-    [ -n "$model_of_value" ] || {
-      echo "haring-agent: haring-chief: no model saved; run haring-model --worker copilot-cli --kind chief --model <model>" >&2
-      exit 1; }
-  fi
+  model_of "$kind"
+  [ -n "$model_of_value" ] || {
+    echo "haring-agent: haring-$kind: no model saved; run haring-model --worker copilot-cli --kind $kind --model <model>" >&2
+    exit 1; }
   command -v copilot >/dev/null 2>&1 || {
     echo "haring-agent: copilot is not on PATH. Install GitHub Copilot CLI, then run ./install.sh again." >&2; exit 1; }
   src=$HERE/agents/$kind.md

@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""checks/native-installers — prove the native installers save-model rules for every role.
+
+    checks/native-installers
+
+It copies the haring tree into a temporary folder and uses temporary HOME, CODEX_HOME and COPILOT_HOME, so no real homes or preferences are read or written.
+It proves, for the claude, codex and copilot-cli installers:
+
+- with no saved models, install prints a skip line for every role, installs no agent file, and keeps the Codex profile and the OpenCode respondent;
+- with partial saved models, including an explicit saved auto, install installs only the roles with a saved model and keeps Copilot's auto plus effort handling;
+- removing the model lines removes the generated copies, removes Claude's own source link, and leaves foreign files and foreign links alone;
+- with a saved model, a foreign file or foreign link at the destination is skipped and left alone.
+
+It prints one line per case, ok or FAIL and why.
+It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
+Nothing outside the temporary folder is written.
+"""
+import os, shutil, subprocess, sys, tempfile
+
+if len(sys.argv) != 1:
+    print("usage: checks/native-installers", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = tempfile.mkdtemp(prefix="haring-native-installers.")
+copy = os.path.join(scratch, "haring")
+for name in ("bin", "lib", "workers", "kinds", "skills"):
+    shutil.copytree(os.path.join(ROOT, name), os.path.join(copy, name),
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+home = os.path.join(scratch, "home")
+codex_home = os.path.join(scratch, "codex")
+copilot_home = os.path.join(scratch, "copilot")
+fake_bin = os.path.join(scratch, "fake-bin")
+for path in (home, codex_home, copilot_home, fake_bin):
+    os.makedirs(path, exist_ok=True)
+for name in ("claude", "codex", "copilot"):
+    path = os.path.join(fake_bin, name)
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(path, 0o755)
+env = {k: v for k, v in os.environ.items()
+       if k not in ("HARING_NESTED", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                    "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID")}
+env.update({
+    "HOME": home,
+    "CODEX_HOME": codex_home,
+    "COPILOT_HOME": copilot_home,
+    "CLAUDE_CODE_SESSION_ID": "",
+    "CODEX_SESSION_ID": "",
+    "COPILOT_AGENT_SESSION_ID": "",
+    "OPENCODE_SESSION_ID": "",
+    "PATH": fake_bin + os.pathsep + os.environ.get("PATH", ""),
+})
+failed = []
+KINDS = ("worker", "qa", "challenger", "chief")
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def write_models(lines):
+    path = os.path.join(copy, "models")
+    if lines is None:
+        if os.path.exists(path):
+            os.remove(path)
+    else:
+        with open(path, "w") as f:
+            f.write("".join(line + "\n" for line in lines))
+
+
+def installer(worker):
+    return os.path.join(copy, "workers", worker, "agents-config")
+
+
+def run_install(worker):
+    return subprocess.run([installer(worker), "install"], env=env, capture_output=True,
+                          text=True)
+
+
+def agents_dir(worker):
+    if worker == "claude":
+        return os.path.join(home, ".claude", "agents")
+    if worker == "codex":
+        return os.path.join(codex_home, "agents")
+    return os.path.join(copilot_home, "agents")
+
+
+def agent_path(worker, kind):
+    if worker == "claude":
+        name = f"haring-{kind}.md"
+    elif worker == "codex":
+        name = f"haring-{kind}.toml"
+    else:
+        name = f"haring-{kind}.agent.md"
+    return os.path.join(agents_dir(worker), name)
+
+
+def reset():
+    for worker in ("claude", "codex", "copilot-cli"):
+        folder = agents_dir(worker)
+        if os.path.isdir(folder):
+            shutil.rmtree(folder)
+    write_models(None)
+
+
+try:
+    # Case 1: no saved models skip every role, install nothing, and keep profile and respondent.
+    fresh_ok = True
+    details = []
+    reset()
+    for worker in ("claude", "codex", "copilot-cli"):
+        r = run_install(worker)
+        existing = [kind for kind in KINDS if os.path.exists(agent_path(worker, kind))]
+        skipped = [kind for kind in KINDS
+                   if f"haring-{kind}" not in r.stdout or "no model saved" not in r.stdout]
+        if r.returncode != 0 or existing or skipped:
+            fresh_ok = False
+            details.append(f"{worker}: exit {r.returncode}, existing {existing}, missing skips {skipped}, out {r.stdout!r}, err {r.stderr!r}")
+    profile = os.path.join(codex_home, "haring.config.toml")
+    respondent = os.path.join(copy, "workers", "opencode", "agents", "respondent.md")
+    if not os.path.isfile(profile) or "# haring source:" not in open(profile).read():
+        fresh_ok = False
+        details.append("codex profile missing")
+    if not os.path.isfile(respondent):
+        fresh_ok = False
+        details.append("opencode respondent missing")
+    check("no saved models skip every role, install no agents, and keep the Codex profile and OpenCode respondent",
+          fresh_ok, "; ".join(details))
+
+    # Case 2: partial saved models including explicit auto install only saved roles.
+    reset()
+    write_models(["claude qa qa-model", "claude worker auto",
+                  "codex qa qa-model", "codex worker auto",
+                  "copilot-cli qa qa-model", "copilot-cli worker auto high"])
+    partial_ok = True
+    details = []
+    for worker in ("claude", "codex", "copilot-cli"):
+        r = run_install(worker)
+        present = {kind: os.path.exists(agent_path(worker, kind)) for kind in KINDS}
+        if r.returncode != 0 or present != {
+                "worker": True, "qa": True, "challenger": False, "chief": False}:
+            partial_ok = False
+            details.append(f"{worker}: exit {r.returncode}, present {present}, out {r.stdout!r}, err {r.stderr!r}")
+            continue
+        worker_text = open(agent_path(worker, "worker")).read()
+        qa_text = open(agent_path(worker, "qa")).read()
+        if worker == "claude":
+            worker_ok = worker_text.count("model: auto") >= 1 and "haring source:" in worker_text
+            qa_ok = "model: qa-model" in qa_text
+        elif worker == "codex":
+            worker_ok = 'model = "auto"' in worker_text
+            qa_ok = 'model = "qa-model"' in qa_text
+        else:
+            worker_ok = "reasoning-effort: high" in worker_text \
+                and "model: auto" not in worker_text and "model: " not in worker_text
+            qa_ok = "model: qa-model" in qa_text
+        skip_lines = [line for line in r.stdout.splitlines() if "no model saved" in line]
+        if not worker_ok or not qa_ok or len(skip_lines) != 2:
+            partial_ok = False
+            details.append(f"{worker}: worker_ok {worker_ok}, qa_ok {qa_ok}, skips {skip_lines!r}")
+    check("partial saved models including explicit auto install only their roles and keep Copilot effort",
+          partial_ok, "; ".join(details))
+
+    # Case 3: removing models removes generated copies and own Claude link, leaving foreign entries.
+    reset()
+    all_models = []
+    for worker, prefix in (("claude", "claude"), ("codex", "codex"),
+                           ("copilot-cli", "copilot-cli")):
+        for kind in KINDS:
+            all_models.append(f"{prefix} {kind} {kind}-model")
+    write_models(all_models)
+    removed_ok = True
+    details = []
+    for worker in ("claude", "codex", "copilot-cli"):
+        write_models(all_models)
+        r = run_install(worker)
+        installed = all(os.path.exists(agent_path(worker, kind)) for kind in KINDS)
+        if r.returncode != 0 or not installed:
+            removed_ok = False
+            details.append(f"{worker}: initial exit {r.returncode}, installed {installed}")
+            continue
+        if worker == "claude":
+            own = agent_path(worker, "worker")
+            os.remove(own)
+            os.symlink(os.path.join(copy, "workers", "claude", "agents", "worker.md"), own)
+            own_kept = True
+        else:
+            own_kept = True
+        foreign_file = agent_path(worker, "qa")
+        if os.path.lexists(foreign_file):
+            os.remove(foreign_file)
+        with open(foreign_file, "w") as f:
+            f.write("foreign file\n")
+        foreign_target = os.path.join(scratch, f"{worker}-foreign-target")
+        with open(foreign_target, "w") as f:
+            f.write("foreign target\n")
+        foreign_link = agent_path(worker, "challenger")
+        if os.path.lexists(foreign_link):
+            os.remove(foreign_link)
+        os.symlink(foreign_target, foreign_link)
+        write_models(None)
+        r2 = run_install(worker)
+        chief_gone = not os.path.exists(agent_path(worker, "chief"))
+        qa_kept = os.path.isfile(foreign_file) and not os.path.islink(foreign_file) \
+            and open(foreign_file).read() == "foreign file\n"
+        link_kept = os.path.islink(foreign_link) and os.readlink(foreign_link) == foreign_target
+        own_gone = True
+        if worker == "claude":
+            own_gone = not os.path.lexists(agent_path(worker, "worker"))
+        skip_count = sum(1 for line in r2.stdout.splitlines() if "no model saved" in line)
+        if r2.returncode != 0 or not chief_gone or not qa_kept or not link_kept \
+                or not own_gone or skip_count != 4:
+            removed_ok = False
+            details.append(f"{worker}: exit {r2.returncode}, chief_gone {chief_gone}, qa_kept {qa_kept}, "
+                           f"link_kept {link_kept}, own_gone {own_gone}, skips {skip_count}, out {r2.stdout!r}")
+    check("removing models removes generated copies and own Claude link and leaves foreign files and links",
+          removed_ok, "; ".join(details))
+
+    # Case 4: a foreign file or link blocks a saved-model install without being removed.
+    reset()
+    write_models(["claude qa qa-model", "claude challenger challenger-model",
+                  "codex qa qa-model", "codex challenger challenger-model",
+                  "copilot-cli qa qa-model", "copilot-cli challenger challenger-model"])
+    foreign_ok = True
+    details = []
+    for worker in ("claude", "codex", "copilot-cli"):
+        os.makedirs(agents_dir(worker), exist_ok=True)
+        foreign_file = agent_path(worker, "qa")
+        with open(foreign_file, "w") as f:
+            f.write("foreign file\n")
+        foreign_target = os.path.join(scratch, f"{worker}-blocked-target")
+        with open(foreign_target, "w") as f:
+            f.write("foreign target\n")
+        foreign_link = agent_path(worker, "challenger")
+        os.symlink(foreign_target, foreign_link)
+        r = run_install(worker)
+        file_kept = os.path.isfile(foreign_file) and not os.path.islink(foreign_file) \
+            and open(foreign_file).read() == "foreign file\n"
+        link_kept = os.path.islink(foreign_link) and os.readlink(foreign_link) == foreign_target
+        if r.returncode != 1 or not file_kept or not link_kept or "SKIP" not in r.stderr:
+            foreign_ok = False
+            details.append(f"{worker}: exit {r.returncode}, file_kept {file_kept}, link_kept {link_kept}, "
+                           f"stderr {r.stderr!r}")
+    check("a foreign file or link blocks a saved-model install and is left alone",
+          foreign_ok, "; ".join(details))
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)

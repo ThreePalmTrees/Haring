@@ -5,10 +5,7 @@
 #     checks/report-shape
 #
 # Two cases, one line each — ok, or FAIL and why:
-#   1. agent-label: workers/copilot-cli/agents-config install, into a temporary Copilot
-#      home, writes haring-challenger.agent.md with the line saying the schema below is
-#      not the report right before the schema block, and a closing line saying "never
-#      the schema itself".
+#   1. agent-label: workers/copilot-cli/agents-config install, in a temporary copy with a saved challenger model and into a temporary Copilot home, writes haring-challenger.agent.md with the line saying the schema below is not the report right before the schema block, and a closing line saying "never the schema itself".
 #   2. schema-echo: haring-pulse in a Claude Code session, against a challenger
 #      subagent whose final message is the challenger schema itself, prints an ended
 #      line saying its report does not fit its schema and naming haring-transcript, not a
@@ -34,9 +31,13 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 # Case 1.
+copy=$scratch/haring
+mkdir -p "$copy"
+cp -R "$root/bin" "$root/lib" "$root/workers" "$root/kinds" "$copy/" || exit 2
+printf 'copilot-cli challenger check-model\n' > "$copy/models"
 agent=$scratch/copilot/agents/haring-challenger.agent.md
-if ! env COPILOT_HOME="$scratch/copilot" "$root/workers/copilot-cli/agents-config" install \
-     >/dev/null 2>&1 || [ ! -f "$agent" ]; then
+if ! env COPILOT_HOME="$scratch/copilot" "$copy/workers/copilot-cli/agents-config" install \
+     >/dev/null 2>/dev/null || [ ! -f "$agent" ]; then
   echo "FAIL agent-label: agents-config install did not write $agent"
   failed=1
 elif ! grep -B4 -x '```json' "$agent" | grep -q "It is not the report" ||

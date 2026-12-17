@@ -5,30 +5,20 @@
 #   agents-config remove
 #   agents-config check <kind>
 #
-# The agent files live in agents/<kind>.md beside this script. Claude Code names an
-# agent after the `name:` in its frontmatter, and finds it through the file it is linked
-# as, so each one is installed as ~/.claude/agents/haring-<kind>.md. When
-# <haring-root>/models has a line for `claude <kind>`, that file is a generated copy of
-# the source whose first `model:` line names that model and, when the models line saves
-# an effort level as its fourth word, whose next line is `effort: <level>`. When the
-# fourth word is manager-decides, no effort line is written, so the Agent tool's effort
-# parameter applies per launch. The copy ends with
-# a blank line and a marker naming its source; otherwise the installed file is a link to
-# the source, so a copy carrying the marker becomes a link again when the line goes.
-# A chief is installed only when such a line exists; without one install prints a skip
-# line and removes a chief copy a previous install left. The generated copy also fills
-# every @HARING@ with this installation's root, so the chief's Read paths find the rules.
-# Blank lines and lines whose first word starts with # in the models file are ignored, and
-# the last line for a worker and kind wins. A plain file without the marker is a SKIP. The
-# link rules and messages are the ones install.sh uses for every link, and copy installs
-# use the same words: same, new, updated, and SKIP when a plain file is in the way.
+# The agent files live in agents/<kind>.md beside this script.
+# Claude Code names an agent after the `name:` in its frontmatter, and finds it through the file it is linked as, so each one is installed as ~/.claude/agents/haring-<kind>.md.
+# When <haring-root>/models has a line for `claude <kind>` (an explicit `auto` counts), that file is a generated copy of the source whose first `model:` line names that model and, when the models line saves an effort level as its fourth word, whose next line is `effort: <level>`.
+# When the fourth word is manager-decides, no effort line is written, so the Agent tool's effort parameter applies per launch.
+# The copy ends with a blank line and a marker naming its source.
+# Every role is installed only when such a line exists; without one install prints a skip line and removes only a copy or own link a previous install left, never a foreign file or link.
+# The generated copy also fills every @HARING@ with this installation's root, so the chief's Read paths find the rules.
+# Blank lines and lines whose first word starts with # in the models file are ignored, and the last line for a worker and kind wins.
+# A plain file without the marker is a SKIP.
+# The messages for copy installs are same, new, updated, and SKIP when a plain file is in the way.
 #
-# remove deletes links that point into this directory's agents/, and regular files whose
-# marker points there, so a plain file and a link to somewhere else are left alone. A
-# marker whose path no longer exists but ends in /workers/claude/agents/<kind>.md is a
-# stale copy of this worker's source left by a deleted checkout; install replaces it and
-# remove deletes it. check exits 0 when claude is on PATH and the kind's agent is
-# installed, and 1 with the reason when either is missing.
+# remove deletes links that point into this directory's agents/, and regular files whose marker points there, so a plain file and a link to somewhere else are left alone.
+# A marker whose path no longer exists but ends in /workers/claude/agents/<kind>.md is a stale copy of this worker's source left by a deleted checkout; install replaces it and remove deletes it.
+# check exits 0 when claude is on PATH and the kind's agent is installed with a saved model, and 1 with the reason when either is missing.
 set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -77,8 +67,15 @@ render() {  # render <source> <destination> <model> <effort>
 
 install_copy() {  # install_copy <source> <destination> <model> <effort>
   i_src=$1; i_dest=$2; i_model=$3; i_effort=$4
-  if [ -L "$i_dest" ]; then rm -f "$i_dest"; fi
   i_stale=""
+  if [ -L "$i_dest" ]; then
+    case "$(readlink "$i_dest")" in
+      "$HERE"/agents/*) rm -f "$i_dest" ;;
+      *)
+        printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$i_dest" >&2
+        failed=1; return ;;
+    esac
+  fi
   if [ -e "$i_dest" ] && [ ! -f "$i_dest" ]; then
     printf '  SKIP    %s exists and was not made by this worker. Move it aside, then run this again.\n' "$i_dest" >&2
     failed=1; return
@@ -110,18 +107,18 @@ install_copy() {  # install_copy <source> <destination> <model> <effort>
   rm -f "$tmp"; tmp=""
 }
 
-link() {  # link <target> <linkname>
-  target=$1; name=$2
-  if [ -L "$name" ]; then
-    old=$(readlink "$name")
-    if [ "$old" = "$target" ]; then printf '  same    %s\n' "$name"; return; fi
-    ln -sfn "$target" "$name"; printf '  moved   %s\n            was %s\n' "$name" "$old"; return
+remove_generated() {  # remove_generated <source> <destination>
+  r_src=$1; r_dest=$2
+  if [ -L "$r_dest" ]; then
+    case "$(readlink "$r_dest")" in
+      "$HERE"/agents/*) rm -f "$r_dest" ;;
+    esac
+  elif [ -f "$r_dest" ]; then
+    r_marker=$(marker_source "$r_dest")
+    if [ "$r_marker" = "$r_src" ] || stale_copy "$r_marker" "agents/$(basename "$r_src")"; then
+      rm -f "$r_dest"
+    fi
   fi
-  if [ -e "$name" ]; then
-    printf '  SKIP    %s exists and is not a link. Move it aside, then run this again.\n' "$name" >&2
-    failed=1; return
-  fi
-  ln -sfn "$target" "$name"; printf '  new     %s\n' "$name"
 }
 
 do_install() {
@@ -132,36 +129,12 @@ do_install() {
     kind=$(basename "$f" .md)
     dest=$AGENTS/haring-$kind.md
     model_of "$kind"
-    if [ "$kind" = chief ] && [ -z "$model_of_value" ]; then
-      if [ -L "$dest" ]; then
-        case "$(readlink "$dest")" in
-          "$HERE"/agents/*) rm -f "$dest" ;;
-        esac
-      elif [ -f "$dest" ]; then
-        marker=$(marker_source "$dest")
-        if [ "$marker" = "$f" ] || stale_copy "$marker" "agents/chief.md"; then
-          rm -f "$dest"
-        fi
-      fi
-      printf '  skip    haring-chief: no model saved; run haring-model --worker claude --kind chief --model <model>\n'
+    if [ -z "$model_of_value" ]; then
+      remove_generated "$f" "$dest"
+      printf '  skip    haring-%s: no model saved; run haring-model --worker claude --kind %s --model <model>\n' "$kind" "$kind"
       continue
     fi
-    if [ -n "$model_of_value" ]; then
-      install_copy "$f" "$dest" "$model_of_value" "$model_of_effort"
-    else
-      if [ -f "$dest" ] && [ ! -L "$dest" ]; then
-        marker=$(marker_source "$dest")
-        if [ "$marker" = "$f" ]; then
-          rm -f "$dest"
-        elif stale_copy "$marker" "agents/$kind.md"; then
-          rm -f "$dest"
-          ln -sfn "$f" "$dest"
-          printf '  replaced %s (stale copy from %s)\n' "$dest" "$marker"
-          continue
-        fi
-      fi
-      link "$f" "$dest"
-    fi
+    install_copy "$f" "$dest" "$model_of_value" "$model_of_effort"
   done
   if ! command -v claude >/dev/null 2>&1; then
     echo "warning: claude is not on your PATH. The manager starts these agents from" >&2
@@ -197,12 +170,10 @@ do_remove() {
 
 do_check() {  # do_check <kind>
   kind=$1
-  if [ "$kind" = chief ]; then
-    model_of chief
-    [ -n "$model_of_value" ] || {
-      echo "haring-agent: haring-chief: no model saved; run haring-model --worker claude --kind chief --model <model>" >&2
-      exit 1; }
-  fi
+  model_of "$kind"
+  [ -n "$model_of_value" ] || {
+    echo "haring-agent: haring-$kind: no model saved; run haring-model --worker claude --kind $kind --model <model>" >&2
+    exit 1; }
   command -v claude >/dev/null 2>&1 || {
     echo "haring-agent: claude is not on PATH. Install Claude Code, then run ./install.sh again." >&2; exit 1; }
   [ -e "$AGENTS/haring-$kind.md" ] || {
