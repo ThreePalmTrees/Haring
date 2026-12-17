@@ -6,7 +6,7 @@
 It copies bin/haring-agent-driver and the lib modules it needs into a temporary haring
 root, so the real <haring-root>/drivers is never read or written. In that root it proves:
 
-- with no setting, qa-pass is always and the source is the default;
+- with no setting, qa-pass is manager-decides and the source is the default;
 - a write without --project sets the global value to manager-decides;
 - a write with --project sets on-demand and wins over the global value, while another
   project keeps the global one;
@@ -14,7 +14,7 @@ root, so the real <haring-root>/drivers is never read or written. In that root i
 - the old values every-job and on-request are each refused with exit 2 and change no
   file;
 - writing qa-pass leaves a `qa claude` driver line untouched;
-- a stored `qa-pass every-job` line settles as the default always;
+- a stored `qa-pass every-job` line settles as the default manager-decides;
 - haring-meta prints the right QA line for each of the three values;
 - haring-agent --phase validation prints the right QA line for each of the three values;
 - haring-agent --phase completed prints the QA reminder only under manager-decides;
@@ -77,8 +77,8 @@ def printed(result):
 try:
     # Case 1: no file, the default.
     r = run()
-    check("with no setting, qa-pass is always from the default",
-          r.returncode == 0 and printed(r) == "qa-pass: always (default)",
+    check("with no setting, qa-pass is manager-decides from the default",
+          r.returncode == 0 and printed(r) == "qa-pass: manager-decides (default)",
           f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 
     # Case 2: the global file.
@@ -134,8 +134,8 @@ try:
     with open(project_file, "w") as f:
         f.write("qa-pass every-job\n")
     r = run()
-    check("a stored qa-pass every-job line settles as the default always",
-          r.returncode == 0 and printed(r) == "qa-pass: always (default)",
+    check("a stored qa-pass every-job line settles as the default manager-decides",
+          r.returncode == 0 and printed(r) == "qa-pass: manager-decides (default)",
           f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 
     # Case 8: haring-meta prints the right QA line for each value.

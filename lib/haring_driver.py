@@ -190,27 +190,61 @@ def settle_challenge(root, haring):
     return CHALLENGE_DEFAULT, None
 
 
-# Whether QA runs. always: a QA pass in every job that produced commits, unless the
-# client says to skip it. manager-decides: the manager decides after its review whether
-# a QA pass runs. on-demand: a QA pass only when the client asks. It lives in the
-# drivers files as one line, `qa-pass <choice>`, settled like a kind's driver: the
-# project's file, then haring's, then the default. The key is qa-pass, never qa, because
-# `qa <driver>` already names the qa kind's driver.
-QA_PASS = ("always", "manager-decides", "on-demand")
-QA_PASS_DEFAULT = "always"
-QA_PASS_WORDS = {
-    "always": "a QA pass in every job that produced commits, unless the client says to skip it",
-    "manager-decides": "the manager decides after its review whether a QA pass runs",
-    "on-demand": "a QA pass only when the client asks",
+# Whether QA, the challenger and the chief run.
+# always: the role runs at its own place in the job flow, unless the client says to skip it.
+# manager-decides: the manager decides at that place whether the role runs.
+# on-demand: the role runs only when the client asks.
+# Each setting lives in the drivers files as one line, `<kind>-pass <choice>`, settled like a kind's driver: the job's own choice, then the project's file, then haring's file, then the default.
+# The keys are qa-pass, challenger-pass and chief-pass, never qa, because `qa <driver>` already names the qa kind's driver.
+PASS_KINDS = ("qa", "challenger", "chief")
+PASS = ("always", "manager-decides", "on-demand")
+PASS_DEFAULT = {
+    "qa": "manager-decides",
+    "challenger": "always",
+    "chief": "manager-decides",
+}
+PASS_WORDS = {
+    "qa": {
+        "always": "a QA pass in every job that produced commits, unless the client says to skip it",
+        "manager-decides": "the manager decides after its review whether a QA pass runs",
+        "on-demand": "a QA pass only when the client asks",
+    },
+    "challenger": {
+        "always": "a challenger at each place the challenge setting names, unless the client says to skip it",
+        "manager-decides": "the manager decides at each place the challenge setting names whether a challenger runs",
+        "on-demand": "a challenger only when the client asks",
+    },
+    "chief": {
+        "always": "the chief reviews each plan in every job, unless the client says to skip it",
+        "manager-decides": "the manager decides at planning whether the chief reviews the plan",
+        "on-demand": "the chief only when the client asks",
+    },
 }
 
 
-def canonical_qa_pass(choice):
-    """The canonical choice for a stored or typed qa-pass value, or None."""
-    return choice if choice in QA_PASS else None
+def canonical_pass(choice):
+    """The canonical choice for a stored or typed pass value, or None."""
+    return choice if choice in PASS else None
 
 
-def settle_qa_pass(root, haring):
+def job_pass(overrides, kind):
+    """A job's own choice for a kind from its override map, or None."""
+    if not isinstance(overrides, dict):
+        return None
+    return canonical_pass(overrides.get(kind))
+
+
+def settle_pass(root, haring, kind, overrides=None):
+    """A kind's effective pass choice and its source.
+
+    A job's own choice wins, then the project's drivers file, then haring's, then the
+    kind's default. The source is "job" for a job choice, the file that named the value,
+    or None for the default.
+    """
+    override = job_pass(overrides, kind)
+    if override:
+        return override, "job"
+    key = kind + "-pass"
     for path in (os.path.join(root, ".haring", "drivers"),
                  os.path.join(haring, "drivers")):
         choice = None
@@ -218,15 +252,15 @@ def settle_qa_pass(root, haring):
             with open(path) as f:
                 for line in f:
                     fields = line.split()
-                    if len(fields) >= 2 and fields[0] == "qa-pass":
-                        candidate = canonical_qa_pass(fields[1])
+                    if len(fields) >= 2 and fields[0] == key:
+                        candidate = canonical_pass(fields[1])
                         if candidate:
                             choice = candidate
         except OSError:
             continue
         if choice:
             return choice, path
-    return QA_PASS_DEFAULT, None
+    return PASS_DEFAULT[kind], None
 
 
 # The most haring-agent runs that may be live at once in a project. It lives in the
@@ -283,9 +317,10 @@ if __name__ == "__main__":
         when, source = settle_challenge(
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         print(when + "\t" + (source or ""))
-    elif len(sys.argv) == 3 and sys.argv[1] == "qa-pass":
-        choice, source = settle_qa_pass(
-            sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    elif len(sys.argv) == 4 and sys.argv[1] == "pass" and sys.argv[3] in PASS_DEFAULT:
+        choice, source = settle_pass(
+            sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            sys.argv[3])
         print(choice + "\t" + (source or ""))
     elif len(sys.argv) == 3 and sys.argv[1] == "max-parallel":
         count, source = settle_max_parallel(
@@ -307,7 +342,7 @@ if __name__ == "__main__":
         print("       haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
         print("       haring_driver.py challenge <project>", file=sys.stderr)
-        print("       haring_driver.py qa-pass <project>", file=sys.stderr)
+        print("       haring_driver.py pass <project> <kind>", file=sys.stderr)
         print("       haring_driver.py max-parallel <project>", file=sys.stderr)
         print("       haring_driver.py effort-policy <worker>", file=sys.stderr)
         print("       haring_driver.py levels <worker> <model>", file=sys.stderr)

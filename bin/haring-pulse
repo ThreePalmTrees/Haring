@@ -100,14 +100,14 @@ A challenger's question to the manager is an ask line tagged with its conversati
 
     <conversation> ask Q<n>: <question>
 
-A run's ended line may be followed by one more for the manager, as the challenge
-setting asks (see haring-agent-driver). worker-only and both ask for the run: the line
-says `challenge now`, for one challenger questioning the run, when it can be
-questioned, and `challenge skipped` when it cannot, without substituting the
-manager. manager-only adds nothing after a worker run; its challenge is the
-manager's plan, during planning. none adds no automatic line. A copilot-cli, Claude
-or Codex run is questioned from a replay of its recorded events. The setting never
-limits a challenge the client asks for.
+A run's ended line may be followed by one more for the manager, as the challenge setting and challenger-pass ask (see haring-agent-driver).
+worker-only and both ask for the run when the challenge target includes worker runs; manager-only adds nothing after a worker run, and none adds no automatic line.
+Under challenger-pass always the line says `challenge now`, for one challenger questioning the run, when it can be questioned, and `challenge skipped` when it cannot, without substituting the manager.
+Under manager-decides it says `challenge optional` with the same haring-ask target.
+Under on-demand it prints nothing.
+challenger-pass settles for the job the run belongs to, from its parent job, not the session's current job.
+A copilot-cli, Claude or Codex run is questioned from a replay of its recorded events.
+The setting never limits a challenge the client asks for.
 
 A question does not
 wait for a pass: it is surfaced the moment it lands, from the same one-second looking
@@ -224,7 +224,7 @@ HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers, the adoption helpers and each tool's home folder live in
 # lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report
+import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report, haring_workflow
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 # Claude Code writes the sidecar's "finished": true before the last transcript line is on
@@ -1100,18 +1100,24 @@ def end_suffix(run):
 def follow_up(run, meta):
     """What an ended run asks of the manager next, said on the line after its ending.
 
-    A worker run's automatic challenge is the setting's choice.
-    worker-only and both start one challenger questioning the run when it can be
-    questioned, and say the target was skipped when it cannot, without substituting
-    the manager. manager-only and none add nothing after a worker run: manager-only's
-    challenge is the manager's plan, during planning. A copilot-cli, Claude or Codex
-    run is questioned from a replay of its recorded events. The setting does not limit
-    an challenge the client asks for.
+    A worker run's automatic challenge follows the challenge target and challenger-pass.
+    worker-only and both start one challenger questioning the run when it can be questioned, and say the target was skipped when it cannot, without substituting the manager.
+    manager-only and none add nothing after a worker run: manager-only's challenge is the manager's plan, during planning.
+    challenger-pass is settled for the job the run belongs to, from its parent job, not the session's current job: always keeps challenge now and challenge skipped, manager-decides says challenge optional with the same haring-ask target, and on-demand prints nothing.
+    A copilot-cli, Claude or Codex run is questioned from a replay of its recorded events.
+    The setting does not limit a challenge the client asks for.
     """
     if meta.get("kind") != "worker" or os.path.exists(os.path.join(run, UNFINISHED)):
         return
     when = haring_driver.settle_challenge(project, HARING)[0]
     if when in ("none", "manager-only"):
+        return
+    try:
+        job_passes = haring_workflow.pass_overrides(haring_workflow.parent_of(run))
+    except Exception:
+        job_passes = {}
+    choice = haring_driver.settle_pass(project, HARING, "challenger", job_passes)[0]
+    if choice == "on-demand":
         return
     brief = f"brief with haring-meta --brief --target {os.path.basename(run)}"
     # Their questions to the manager come only through a pulse, and this one ends with
@@ -1119,11 +1125,17 @@ def follow_up(run, meta):
     watch = "start haring-pulse again first if this one has ended, since their questions reach you through it"
     ok, why = haring_question.questionable(run, meta)
     if not ok:
-        output.line(f"{head(run, meta)} challenge skipped: the setting asks only for "
-                    f"this run, and it cannot be questioned since {why}; no challenger "
-                    f"is started, and it does not fall back to the manager")
+        if choice == "manager-decides":
+            output.line(f"{head(run, meta)} challenge skipped: a challenger cannot question "
+                        f"this run since {why}; no challenger is started, and it does not "
+                        f"fall back to the manager")
+        else:
+            output.line(f"{head(run, meta)} challenge skipped: the setting asks only for "
+                        f"this run, and it cannot be questioned since {why}; no challenger "
+                        f"is started, and it does not fall back to the manager")
         return
-    output.line(f"{head(run, meta)} challenge now: one challenger questioning this "
+    word = "optional" if choice == "manager-decides" else "now"
+    output.line(f"{head(run, meta)} challenge {word}: one challenger questioning this "
                 f"run (haring-ask --to {os.path.basename(run)}); {brief}; {watch}")
 
 

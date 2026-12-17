@@ -7,7 +7,8 @@
 #                [--tools read,glob,grep,shell,edit] [--no-pulse]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file>
 #   haring-agent --job <label|manager-run id|none> [project]
-#   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [project]
+#   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]
+#   haring-agent --pass <kind>=<always|manager-decides|on-demand> [--pass ...] [--step ...] [--phase <phase>] [project]
 #
 # --job selects the manager run this session's new agent runs go under, and prints the
 # folder. It starts nothing, takes no launch lock, counts against no limit and needs no
@@ -15,13 +16,13 @@
 # back, an existing manager-run id is selected as it stands, and none clears the
 # selection so new runs go under the session fallback.
 #
-# --step and --phase write the job's workflow record, and print the state after the
-# write. They start nothing and need no pulse. The job is this session's current manager
-# run; with no session in the environment the write is refused, since it would land in a
-# throwaway run. A bare <section.step>=<status> with no / before its = is a step too, as
-# if --step preceded it; any other bare argument is the project. Statuses are pending,
-# in_progress, completed and skipped; phases are planning, implementation, validation and
-# completed. A manager write makes the manager the owner of each step it sets.
+# --step, --phase and --pass write the job's workflow record, and print the state after the write.
+# They start nothing and need no pulse.
+# The job is this session's current manager run; with no session in the environment the write is refused, since it would land in a throwaway run.
+# A bare <section.step>=<status> with no / before its = is a step too, as if --step preceded it; any other bare argument is the project.
+# Statuses are pending, in_progress, completed and skipped; phases are planning, implementation, validation and completed.
+# A manager write makes the manager the owner of each step it sets.
+# --pass records a choice for this job only: kind qa, challenger or chief, and value always, manager-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
 #
 # kind is one of: worker qa challenger chief
 #
@@ -150,20 +151,17 @@ fi
 # and nothing started. lib/haring_workflow.py resolves this session's current manager run
 # and refuses when the environment names no session.
 step_usage() {
-  echo "usage: haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [project]" >&2
+  echo "usage: haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
+  echo "       haring-agent --pass <qa|challenger|chief>=<always|manager-decides|on-demand> [--pass ...] [project]" >&2
   exit 2
 }
 case "${1-}" in
-  --step|--phase)
+  --step|--phase|--pass)
     step_dir=$(pwd)
     step_count=$#
     while [ "$step_count" -gt 0 ]; do
       case "$1" in
-        --step)
-          [ "$step_count" -ge 2 ] && [ -n "$2" ] || step_usage
-          step_option=$1; step_value=$2; shift 2; step_count=$((step_count - 2))
-          set -- "$@" "$step_option" "$step_value" ;;
-        --phase)
+        --step|--phase|--pass)
           [ "$step_count" -ge 2 ] && [ -n "$2" ] || step_usage
           step_option=$1; step_value=$2; shift 2; step_count=$((step_count - 2))
           set -- "$@" "$step_option" "$step_value" ;;
@@ -209,7 +207,8 @@ usage() {
   echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--no-pulse]" >&2
   echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file>" >&2
   echo "       haring-agent --job <label|manager-run id|none> [project]" >&2
-  echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [project]" >&2
+  echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
+  echo "       haring-agent --pass <qa|challenger|chief>=<always|manager-decides|on-demand> [--pass ...] [project]" >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
 }

@@ -6,6 +6,8 @@
 #   haring-agent-driver --kind <kind> --driver <driver>
 #   haring-agent-driver --challenge both|manager-only|worker-only|none
 #   haring-agent-driver --qa-pass always|manager-decides|on-demand
+#   haring-agent-driver --challenger-pass always|manager-decides|on-demand
+#   haring-agent-driver --chief-pass always|manager-decides|on-demand
 #   haring-agent-driver --max-parallel <n>
 #
 # With no argument, prints each kind and its driver, with the file the driver came
@@ -27,10 +29,9 @@
 # worker run, when it can be questioned; both does both; none starts none, and the client
 # may still ask for one. With no argument the effective choices are printed last.
 #
-# --qa-pass writes when QA runs, as the line `qa-pass <choice>` in the same file, settled
-# the same way: always (the default), manager-decides or on-demand, each explained in
-# lib/haring_driver.py. The key is qa-pass, never qa, because `qa <driver>` already names
-# the qa kind's driver.
+# --qa-pass, --challenger-pass and --chief-pass write whether QA, the challenger and the chief run, as the lines `qa-pass <choice>`, `challenger-pass <choice>` and `chief-pass <choice>` in the same file, settled the same way: always, manager-decides or on-demand, each explained in lib/haring_driver.py.
+# QA and chief default to manager-decides, and the challenger defaults to always.
+# The keys end in -pass, never qa, because `qa <driver>` already names the qa kind's driver.
 #
 # --max-parallel writes the most haring-agent runs that may be live at once in a project,
 # as the line `max-parallel <n>` in the same file, settled the same way. n is a whole
@@ -55,6 +56,8 @@ usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
   echo "       haring-agent-driver --challenge both|manager-only|worker-only|none [--project]" >&2
   echo "       haring-agent-driver --qa-pass always|manager-decides|on-demand [--project]" >&2
+  echo "       haring-agent-driver --challenger-pass always|manager-decides|on-demand [--project]" >&2
+  echo "       haring-agent-driver --chief-pass always|manager-decides|on-demand [--project]" >&2
   echo "       haring-agent-driver --max-parallel <n> [--project]" >&2
   echo "       haring-agent-driver" >&2
   exit 2
@@ -128,6 +131,8 @@ kind_flag=""
 driver_flag=""
 challenge_flag=""
 qa_pass_flag=""
+challenger_pass_flag=""
+chief_pass_flag=""
 max_parallel_flag=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -150,6 +155,16 @@ while [ $# -gt 0 ]; do
                    qa_pass_flag=$2; shift 2 ;;
                  *) echo "haring-agent-driver: --qa-pass is always, manager-decides or on-demand" >&2; usage ;;
                esac ;;
+    --challenger-pass) case "${2-}" in
+                 always|manager-decides|on-demand)
+                   challenger_pass_flag=$2; shift 2 ;;
+                 *) echo "haring-agent-driver: --challenger-pass is always, manager-decides or on-demand" >&2; usage ;;
+               esac ;;
+    --chief-pass) case "${2-}" in
+                 always|manager-decides|on-demand)
+                   chief_pass_flag=$2; shift 2 ;;
+                 *) echo "haring-agent-driver: --chief-pass is always, manager-decides or on-demand" >&2; usage ;;
+               esac ;;
     --max-parallel) case "${2-}" in
                       ''|-*|*[!0-9]*)
                         echo "haring-agent-driver: --max-parallel is a whole number of 1 or more" >&2; usage ;;
@@ -170,8 +185,8 @@ if [ -n "$kind_flag" ] && [ -z "$driver_flag" ]; then
   usage
 fi
 
-if [ -z "$driver_flag" ] && [ -z "$challenge_flag" ] && [ -z "$qa_pass_flag" ] && [ -z "$max_parallel_flag" ]; then
-  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver, --challenge, --qa-pass or --max-parallel" >&2; usage; }
+if [ -z "$driver_flag" ] && [ -z "$challenge_flag" ] && [ -z "$qa_pass_flag" ] && [ -z "$challenger_pass_flag" ] && [ -z "$chief_pass_flag" ] && [ -z "$max_parallel_flag" ]; then
+  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver, --challenge, a pass setting or --max-parallel" >&2; usage; }
   for kind in $KINDS; do
     driver_of "$kind"
     if [ -n "$driver_source" ]; then
@@ -184,10 +199,13 @@ if [ -z "$driver_flag" ] && [ -z "$challenge_flag" ] && [ -z "$qa_pass_flag" ] &
   when=${when_settled%%	*}
   when_source=${when_settled#*	}
   echo "challenge: $when (${when_source:-default})"
-  qa_settled=$(python3 "$HARING/lib/haring_driver.py" qa-pass "$project")
-  qa_choice=${qa_settled%%	*}
-  qa_source=${qa_settled#*	}
-  echo "qa-pass: $qa_choice (${qa_source:-default})"
+  for pass_kind in qa challenger chief; do
+    pass_settled=$(python3 "$HARING/lib/haring_driver.py" pass "$project" "$pass_kind")
+    IFS=$(printf '\t') read -r pass_choice pass_source <<EOF
+$pass_settled
+EOF
+    echo "$pass_kind-pass: $pass_choice (${pass_source:-default})"
+  done
   parallel_settled=$(python3 "$HARING/lib/haring_driver.py" max-parallel "$project")
   parallel_count=${parallel_settled%%	*}
   parallel_source=${parallel_settled#*	}
@@ -217,6 +235,8 @@ fi
 
 [ -z "$challenge_flag" ] || write_driver "$drivers_file" challenge "$challenge_flag"
 [ -z "$qa_pass_flag" ] || write_driver "$drivers_file" qa-pass "$qa_pass_flag"
+[ -z "$challenger_pass_flag" ] || write_driver "$drivers_file" challenger-pass "$challenger_pass_flag"
+[ -z "$chief_pass_flag" ] || write_driver "$drivers_file" chief-pass "$chief_pass_flag"
 [ -z "$max_parallel_flag" ] || write_driver "$drivers_file" max-parallel "$max_parallel_flag"
 if [ -z "$driver_flag" ]; then
   :

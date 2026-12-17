@@ -8,7 +8,7 @@ project-dir defaults to the current directory, resolved to its git top level the
 same way haring-agent resolves a workdir. The block hands a worker what it would
 otherwise spend turns finding out: the project's own name, the date and time with
 timezone, the operating system, whether the project is in git, each kind's driver,
-model and saved effort, when challenges and QA passes run, and a listing of the
+model and saved effort, when challenges, QA passes and the chief run, and a listing of the
 files and directories under the limits the block itself names — four levels deep, fifty
 entries per directory, names cut at fifty characters.
 Two kinds of directory are named and never walked, each with the reason beside its
@@ -216,6 +216,25 @@ def job_lines(root):
         return [f"Job: unreadable ({exc})"]
 
 
+def job_passes(root):
+    # The current job's own pass choices, read without making a job, or {}.
+    try:
+        folder = haring_runs.current_manager(root)
+        if folder is None:
+            return {}
+        return haring_workflow.pass_overrides(folder)
+    except Exception:
+        return {}
+
+
+def pass_description(root, haring, kind, overrides):
+    saved, _ = haring_driver.settle_pass(root, haring, kind)
+    override = haring_driver.job_pass(overrides, kind)
+    if override:
+        return f"{override} for this job (saved: {saved})"
+    return f"{saved} ({haring_driver.PASS_WORDS[kind][saved]})"
+
+
 def build(root, with_job=False):
     root = os.path.abspath(root)
     git = is_git(root)
@@ -225,6 +244,7 @@ def build(root, with_job=False):
     L.append(f"Operating system: {os_name()}")
     L.append(f"Git-tracked: {'Yes' if git else 'No'}")
     haring = HARING
+    overrides = job_passes(root)
     entries = []
     for kind in KINDS:
         driver, _ = settle_driver(root, haring, kind)
@@ -245,9 +265,10 @@ def build(root, with_job=False):
         "worker-only": "each finished worker run, when it can be questioned",
         "none": "no automatic challenge; only when the client asks",
     }[when]
-    L.append(f"Challenge: {when} ({automatic})")
-    qa_when, _ = haring_driver.settle_qa_pass(root, haring)
-    L.append(f"QA: {qa_when} ({haring_driver.QA_PASS_WORDS[qa_when]})")
+    challenger_pass = pass_description(root, haring, "challenger", overrides)
+    L.append(f"Challenge: {when} ({automatic}); challenger-pass: {challenger_pass}")
+    L.append(f"Chief: {pass_description(root, haring, 'chief', overrides)}")
+    L.append(f"QA: {pass_description(root, haring, 'qa', overrides)}")
     if with_job:
         L.extend(job_lines(root))
     L.append("")

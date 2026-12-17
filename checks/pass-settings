@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""checks/pass-settings — prove the three pass settings and job-only choices settle and persist.
+
+    checks/pass-settings
+
+It copies the haring tree into a temporary folder, so the real drivers file and real projects are never read or written.
+It proves:
+
+- qa-pass, challenger-pass and chief-pass default to manager-decides, always and manager-decides, and print their source;
+- each setting writes to the global or project drivers file, wins in project over global, refuses a bad value with exit 2 and changes no file, and leaves other lines untouched;
+- haring-meta prints each saved value with its short meaning on the Challenge, Chief and QA lines;
+- haring-agent --pass records job-only choices in workflow-state.json, combines with --step and --phase, repeats and merges, refuses a bad kind, value or form with exit 2 and usage, and leaves the record unchanged;
+- haring-meta shows a job's choice on the Challenge, Chief and QA lines, two jobs keep different choices, and a later --step, --phase, launch and report write keep the map;
+- validation and completed phase lines use each job's effective choices, including one reminder per role whose effective choice is manager-decides;
+- haring-pulse's worker-run challenge line follows the finished run's parent job rather than the session's current job: always says challenge now, manager-decides says challenge optional with the same haring-ask target, and on-demand prints nothing.
+
+It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
+1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
+"""
+import json, os, shutil, subprocess, sys, tempfile, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/pass-settings", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = tempfile.mkdtemp(prefix="haring-pass-settings.")
+haring = os.path.join(scratch, "haring")
+for name in ("bin", "lib", "workers", "kinds", "skills"):
+    shutil.copytree(os.path.join(ROOT, name), os.path.join(haring, name))
+DRIVER = os.path.join(haring, "bin", "haring-agent-driver")
+META = os.path.join(haring, "bin", "haring-meta")
+AGENT = os.path.join(haring, "bin", "haring-agent")
+PULSE = os.path.join(haring, "bin", "haring-pulse")
+GLOBAL_FILE = os.path.join(haring, "drivers")
+failed = []
+
+base_env = {k: v for k, v in os.environ.items()
+            if k not in ("HARING_NESTED", "CLAUDE_CODE_SESSION_ID",
+                         "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
+                         "OPENCODE_SESSION_ID")}
+base_env.update({
+    "HARING_CLAUDE_PROJECTS": os.path.join(scratch, "claude-projects"),
+    "HARING_CODEX_SESSIONS": os.path.join(scratch, "codex-sessions"),
+    "HARING_COPILOT_STATE": os.path.join(scratch, "copilot-state"),
+    "CLAUDE_CODE_SESSION_ID": "",
+    "CODEX_SESSION_ID": "",
+    "COPILOT_AGENT_SESSION_ID": "",
+    "OPENCODE_SESSION_ID": "",
+})
+for key in ("HARING_CLAUDE_PROJECTS", "HARING_CODEX_SESSIONS", "HARING_COPILOT_STATE"):
+    os.makedirs(base_env[key], exist_ok=True)
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def project_at(name):
+    path = os.path.join(scratch, name)
+    os.makedirs(path)
+    subprocess.run(["git", "init", "-q", path], check=True)
+    return path
+
+
+def session_env(session):
+    env = dict(base_env)
+    env["CLAUDE_CODE_SESSION_ID"] = session
+    return env
+
+
+def run_driver(*args, cwd):
+    return subprocess.run([DRIVER, *args], cwd=cwd, env=base_env,
+                          capture_output=True, text=True)
+
+
+def run_agent(project, session, *args):
+    return subprocess.run([AGENT, *args, project], cwd=project,
+                          env=session_env(session), capture_output=True, text=True)
+
+
+def run_meta(project, session=None, *args):
+    env = session_env(session) if session else base_env
+    return subprocess.run([META, *args, project], cwd=project, env=env,
+                          capture_output=True, text=True)
+
+
+def line_with(stdout, prefix):
+    return next((l for l in stdout.splitlines() if l.startswith(prefix)), "")
+
+
+def read_state(folder):
+    return json.load(open(os.path.join(folder, "workflow-state.json")))
+
+
+QA_WORDS = {
+    "always": "a QA pass in every job that produced commits, unless the client says to skip it",
+    "manager-decides": "the manager decides after its review whether a QA pass runs",
+    "on-demand": "a QA pass only when the client asks",
+}
+CHALLENGER_WORDS = {
+    "always": "a challenger at each place the challenge setting names, unless the client says to skip it",
+    "manager-decides": "the manager decides at each place the challenge setting names whether a challenger runs",
+    "on-demand": "a challenger only when the client asks",
+}
+CHIEF_WORDS = {
+    "always": "the chief reviews each plan in every job, unless the client says to skip it",
+    "manager-decides": "the manager decides at planning whether the chief reviews the plan",
+    "on-demand": "the chief only when the client asks",
+}
+
+try:
+    # Case 1: defaults and printing.
+    driver_project = project_at("driver-project")
+    other_project = project_at("driver-other")
+    project_file = os.path.join(driver_project, ".haring", "drivers")
+    r = run_driver(cwd=driver_project)
+    defaults_ok = (r.returncode == 0
+                   and line_with(r.stdout, "qa-pass:") == "qa-pass: manager-decides (default)"
+                   and line_with(r.stdout, "challenger-pass:") == "challenger-pass: always (default)"
+                   and line_with(r.stdout, "chief-pass:") == "chief-pass: manager-decides (default)"
+                   and line_with(r.stdout, "challenge:") == "challenge: manager-only (default)")
+    check("the three pass defaults and the challenge target default print with no drivers file",
+          defaults_ok, f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
+
+    # Case 2: each setting writes globally and a project value wins.
+    global_values = {"qa": "on-demand", "challenger": "manager-decides", "chief": "always"}
+    project_values = {"qa": "always", "challenger": "on-demand", "chief": "manager-decides"}
+    global_ok = True
+    details = []
+    for kind, value in global_values.items():
+        r = run_driver(f"--{kind}-pass", value, cwd=driver_project)
+        text = open(GLOBAL_FILE).read() if os.path.exists(GLOBAL_FILE) else ""
+        printed = line_with(subprocess.run([DRIVER], cwd=driver_project, env=base_env,
+                                           capture_output=True, text=True).stdout,
+                            f"{kind}-pass:")
+        if not (r.returncode == 0 and f"{kind}-pass {value}\n" in text
+                and printed == f"{kind}-pass: {value} ({GLOBAL_FILE})"):
+            global_ok = False
+            details.append(f"{kind}: exit {r.returncode}, printed {printed!r}, text {text!r}")
+    check("each pass setting writes the global file and prints that source",
+          global_ok, "; ".join(details))
+
+    project_source = os.path.realpath(project_file)
+    project_ok = True
+    details = []
+    for kind, value in project_values.items():
+        r = run_driver(f"--{kind}-pass", value, "--project", cwd=driver_project)
+        text = open(project_file).read() if os.path.exists(project_file) else ""
+        printed = line_with(subprocess.run([DRIVER], cwd=driver_project, env=base_env,
+                                           capture_output=True, text=True).stdout,
+                            f"{kind}-pass:")
+        other_printed = line_with(subprocess.run([DRIVER], cwd=other_project, env=base_env,
+                                                 capture_output=True, text=True).stdout,
+                                  f"{kind}-pass:")
+        if not (r.returncode == 0 and f"{kind}-pass {value}\n" in text
+                and printed == f"{kind}-pass: {value} ({project_source})"
+                and other_printed == f"{kind}-pass: {global_values[kind]} ({GLOBAL_FILE})"):
+            project_ok = False
+            details.append(f"{kind}: exit {r.returncode}, printed {printed!r}, "
+                           f"other {other_printed!r}, text {text!r}")
+    check("a project pass setting wins over the global one and leaves another project alone",
+          project_ok, "; ".join(details))
+
+    # Case 3: bad values are refused and change no file, and writes keep other lines.
+    global_before = open(GLOBAL_FILE).read()
+    project_before = open(project_file).read()
+    refused = []
+    for kind, bad in (("qa", "sometimes"), ("challenger", "every-job"), ("chief", "on-request")):
+        r = run_driver(f"--{kind}-pass", bad, "--project", cwd=driver_project)
+        refused.append(r.returncode == 2
+                       and f"--{kind}-pass is always, manager-decides or on-demand" in r.stderr
+                       and open(project_file).read() == project_before
+                       and open(GLOBAL_FILE).read() == global_before)
+    check("a bad challenger-pass or chief-pass value is refused with exit 2 and changes no file",
+          all(refused), f"refused {refused}")
+
+    with open(project_file, "a") as f:
+        f.write("qa claude\nchallenge none\n")
+    r = run_driver("--chief-pass", "on-demand", "--project", cwd=driver_project)
+    lines = open(project_file).read().splitlines()
+    check("a pass write leaves driver and challenge lines untouched",
+          r.returncode == 0 and "qa claude" in lines and "challenge none" in lines
+          and sum(1 for l in lines if l.startswith("chief-pass ")) == 1
+          and "chief-pass on-demand" in lines,
+          f"exit {r.returncode}, file {lines!r}")
+
+    os.remove(GLOBAL_FILE)
+
+    # Case 4: haring-meta prints each saved pass value with its short meaning.
+    meta_project = project_at("meta-saved")
+    meta_file = os.path.join(meta_project, ".haring", "drivers")
+    os.makedirs(os.path.dirname(meta_file), exist_ok=True)
+    meta_ok = True
+    details = []
+    for value in ("always", "manager-decides", "on-demand"):
+        with open(meta_file, "w") as f:
+            f.write(f"qa-pass {value}\n")
+        line = line_with(run_meta(meta_project, None, "--no-guide").stdout, "QA:")
+        if line != f"QA: {value} ({QA_WORDS[value]})":
+            meta_ok = False
+            details.append(f"QA {value}: {line!r}")
+        with open(meta_file, "w") as f:
+            f.write(f"challenger-pass {value}\n")
+        line = line_with(run_meta(meta_project, None, "--no-guide").stdout, "Challenge:")
+        if f"challenger-pass: {value} ({CHALLENGER_WORDS[value]})" not in line:
+            meta_ok = False
+            details.append(f"challenger {value}: {line!r}")
+        with open(meta_file, "w") as f:
+            f.write(f"chief-pass {value}\n")
+        line = line_with(run_meta(meta_project, None, "--no-guide").stdout, "Chief:")
+        if line != f"Chief: {value} ({CHIEF_WORDS[value]})":
+            meta_ok = False
+            details.append(f"chief {value}: {line!r}")
+    check("haring-meta prints each saved pass value with its short meaning",
+          meta_ok, "; ".join(details))
+
+    # Case 5: --pass records job-only choices and combines with --step and --phase.
+    job_project = project_at("job-project")
+    job_file = os.path.join(job_project, ".haring", "drivers")
+    os.makedirs(os.path.dirname(job_file), exist_ok=True)
+    with open(job_file, "w") as f:
+        f.write("challenge both\nqa-pass always\nchallenger-pass always\nchief-pass always\n")
+    session = "check-pass-settings"
+    r = run_agent(job_project, session, "--job", "alpha")
+    alpha = r.stdout.strip()
+    if r.returncode == 0 and alpha:
+        r = run_agent(job_project, session, "--pass", "qa=on-demand",
+                      "--pass", "challenger=manager-decides",
+                      "--step", "planning.research=completed", "--phase", "validation")
+    state = read_state(alpha) if alpha else {}
+    lines = r.stdout.splitlines() if alpha else []
+    combined_ok = (r.returncode == 0 and state.get("phase") == "validation"
+                   and state.get("planning", {}).get("research") == "completed"
+                   and state.get("passes") == {"qa": "on-demand",
+                                               "challenger": "manager-decides"}
+                   and any(l.startswith("QA: on-demand for this job (saved: always)") for l in lines))
+    check("haring-agent --pass records choices and combines with --step and --phase",
+          combined_ok, f"exit {getattr(r, 'returncode', None)}, stdout {getattr(r, 'stdout', '')!r}, "
+                       f"stderr {getattr(r, 'stderr', '')!r}, state {state!r}")
+
+    r = run_agent(job_project, session, "--pass", "chief=manager-decides")
+    state = read_state(alpha) if alpha else {}
+    check("a repeated --pass merges and keeps the job's other choices",
+          r.returncode == 0 and state.get("passes") == {
+              "qa": "on-demand", "challenger": "manager-decides", "chief": "manager-decides"},
+          f"exit {r.returncode}, state {state!r}, stderr {r.stderr!r}")
+
+    # Case 6: bad --pass kind, value and form exit 2 with usage and change nothing.
+    state_before = open(os.path.join(alpha, "workflow-state.json")).read()
+    bad_args = (("worker=always", "qa, challenger, chief"),
+                ("qa=sometimes", "always, manager-decides, on-demand"),
+                ("qa", "a pass is <kind>=<always|manager-decides|on-demand>"))
+    bad_results = []
+    for value, message in bad_args:
+        r = run_agent(job_project, session, "--pass", value)
+        bad_results.append(r.returncode == 2 and message in r.stderr
+                           and "usage:" in r.stderr
+                           and open(os.path.join(alpha, "workflow-state.json")).read() == state_before)
+    check("a bad --pass kind, value or form exits 2 with usage and changes no record",
+          all(bad_results), f"results {bad_results!r}")
+
+    # Case 7: haring-meta shows the job's choices on Challenge, Chief and QA, and keeps Job after QA.
+    meta_out = run_meta(job_project, session).stdout.splitlines()
+    qa_line = next((l for l in meta_out if l.startswith("QA:")), "")
+    chief_line = next((l for l in meta_out if l.startswith("Chief:")), "")
+    challenge_line = next((l for l in meta_out if l.startswith("Challenge:")), "")
+    qa_index = next((i for i, l in enumerate(meta_out) if l.startswith("QA:")), -1)
+    job_after_qa = qa_index >= 0 and qa_index + 1 < len(meta_out) \
+        and meta_out[qa_index + 1].startswith("Job: ")
+    meta_job_ok = (qa_line == "QA: on-demand for this job (saved: always)"
+                   and chief_line == "Chief: manager-decides for this job (saved: always)"
+                   and "challenger-pass: manager-decides for this job (saved: always)"
+                       in challenge_line
+                   and job_after_qa)
+    no_guide_out = run_meta(job_project, session, "--no-guide").stdout
+    check("haring-meta shows a job's choices with saved values and keeps Job after QA",
+          meta_job_ok and "QA: on-demand for this job (saved: always)" in no_guide_out,
+          f"QA {qa_line!r}, Chief {chief_line!r}, Challenge {challenge_line!r}, "
+          f"job-after-qa {job_after_qa}, no-guide {no_guide_out!r}")
+
+    # Case 8: a later --step, --phase, launch and report write keep the map.
+    r = run_agent(job_project, session, "--step", "implementation.execution=in_progress")
+    state_step = read_state(alpha) if alpha else {}
+    step_kept = (r.returncode == 0 and state_step.get("passes") == {
+        "qa": "on-demand", "challenger": "manager-decides", "chief": "manager-decides"})
+    r_phase = run_agent(job_project, session, "--phase", "completed")
+    state_phase = read_state(alpha) if alpha else {}
+    phase_lines = [l for l in r_phase.stdout.splitlines() if l.startswith("QA:")]
+    phase_kept = (r_phase.returncode == 0 and state_phase.get("passes") == {
+        "qa": "on-demand", "challenger": "manager-decides", "chief": "manager-decides"}
+        and any(l.startswith("Challenger: manager-decides —") for l in r_phase.stdout.splitlines())
+        and any(l.startswith("Chief: manager-decides —") for l in r_phase.stdout.splitlines())
+        and not any(l.startswith("QA: manager-decides") for l in phase_lines))
+    report_run = os.path.join(alpha, "agents", "2026-01-01-000000-chief-check")
+    os.makedirs(report_run)
+    with open(os.path.join(report_run, "meta"), "w") as f:
+        f.write("kind=chief\nworker=claude\n")
+    probe = ("import json, os, sys\n"
+             "sys.path.insert(0, sys.argv[1])\n"
+             "import haring_report, haring_workflow\n"
+             "run = sys.argv[2]\n"
+             "haring_workflow.launched(run)\n"
+             "state1 = json.load(open(os.path.join(os.path.dirname(os.path.dirname(run)), 'workflow-state.json')))\n"
+             "haring_report.write_report(run, {'is_error': False, 'structured_output': {'ok': True}})\n"
+             "state2 = json.load(open(os.path.join(os.path.dirname(os.path.dirname(run)), 'workflow-state.json')))\n"
+             "print(json.dumps({'launch_pass': state1.get('passes'), 'launch_step': state1['planning']['chief'],"
+             " 'report_pass': state2.get('passes'), 'report_step': state2['planning']['chief']}))\n")
+    probe_out = subprocess.run([sys.executable, "-c", probe, os.path.join(haring, "lib"), report_run],
+                               env=base_env, capture_output=True, text=True)
+    try:
+        report_facts = json.loads(probe_out.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        report_facts = {}
+    wanted_passes = {"qa": "on-demand", "challenger": "manager-decides", "chief": "manager-decides"}
+    report_kept = (probe_out.returncode == 0
+                   and report_facts.get("launch_pass") == wanted_passes
+                   and report_facts.get("launch_step") == "in_progress"
+                   and report_facts.get("report_pass") == wanted_passes
+                   and report_facts.get("report_step") == "completed")
+    check("a later --step, --phase, launch and report write keep the job's pass map",
+          step_kept and phase_kept and report_kept,
+          f"step {state_step.get('passes')!r}, phase stdout {r_phase.stdout!r}, "
+          f"phase state {state_phase.get('passes')!r}, report {report_facts!r}, "
+          f"probe stderr {probe_out.stderr!r}")
+
+    # Case 9: two jobs keep different choices, and completed reminders follow each job.
+    r = run_agent(job_project, session, "--job", "beta")
+    beta = r.stdout.strip()
+    beta_ok = r.returncode == 0 and beta and beta != alpha
+    fresh_ok = beta_ok and "passes" not in read_state(beta)
+    if beta_ok:
+        r = run_agent(job_project, session, "--pass", "qa=manager-decides",
+                      "--pass", "challenger=on-demand", "--pass", "chief=always")
+        beta_ok = (r.returncode == 0 and read_state(beta).get("passes") == {
+            "qa": "manager-decides", "challenger": "on-demand", "chief": "always"})
+    else:
+        beta_ok = False
+    if beta_ok:
+        beta_meta = run_meta(job_project, session).stdout.splitlines()
+        beta_lines_ok = (
+            "QA: manager-decides for this job (saved: always)" in beta_meta
+            and "Chief: always for this job (saved: always)" in beta_meta
+            and any("challenger-pass: on-demand for this job (saved: always)" in l
+                    for l in beta_meta))
+        r_comp = run_agent(job_project, session, "--phase", "completed")
+        beta_reminders = [l for l in r_comp.stdout.splitlines()
+                          if l.startswith(("QA:", "Challenger:", "Chief:"))]
+        reminders_ok = (r_comp.returncode == 0
+                        and beta_reminders == [
+                            "QA: manager-decides — the summary says in one line whether QA ran and why."]
+                        and read_state(beta).get("passes") == {
+                            "qa": "manager-decides", "challenger": "on-demand", "chief": "always"})
+    else:
+        beta_lines_ok = reminders_ok = False
+    r = run_agent(job_project, session, "--job", "alpha")
+    alpha_back = r.stdout.strip() if r.returncode == 0 else ""
+    alpha_meta = run_meta(job_project, session).stdout if alpha_back == alpha else ""
+    alpha_back_ok = ("QA: on-demand for this job (saved: always)" in alpha_meta
+                     and "Chief: manager-decides for this job (saved: always)" in alpha_meta)
+    check("two jobs keep different choices and completed reminders follow each job",
+          bool(fresh_ok and beta_ok and beta_lines_ok and reminders_ok and alpha_back_ok),
+          f"fresh {fresh_ok}, beta ok {beta_ok}, beta lines {beta_lines_ok}, "
+          f"reminders {reminders_ok}, alpha back {alpha_back_ok}")
+
+    # Case 10: the pulse follows the finished run's parent job, not the session's current job.
+    def pulse_case(name, saved_pass, current_pass, run_pass, want):
+        project = project_at(name)
+        drivers = os.path.join(project, ".haring", "drivers")
+        os.makedirs(os.path.dirname(drivers), exist_ok=True)
+        with open(drivers, "w") as f:
+            f.write(f"challenge both\nchallenger-pass {saved_pass}\n")
+        sess = "check-pulse-" + name
+        current = run_agent(project, sess, "--job", "current").stdout.strip()
+        if current_pass:
+            run_agent(project, sess, "--pass", f"challenger={current_pass}")
+        other = run_agent(project, sess, "--job", "other").stdout.strip()
+        if run_pass:
+            run_agent(project, sess, "--pass", f"challenger={run_pass}")
+        run_agent(project, sess, "--job", "current")
+        run = os.path.join(other, "agents", "2026-01-01-000000-worker-check")
+        os.makedirs(run)
+        with open(os.path.join(run, "meta"), "w") as f:
+            f.write(f"kind=worker\nworker=copilot-cli\npid=999991\nstarted={int(time.time())}\n")
+        open(os.path.join(run, "events.jsonl"), "w").close()
+        with open(os.path.join(run, "report.json"), "w") as f:
+            json.dump({"subtype": "success"}, f)
+        with open(os.path.join(run, "pulse.pos"), "w") as f:
+            f.write("0\n")
+        out = subprocess.run([PULSE, project, "--once"], env=session_env(sess),
+                             capture_output=True, text=True, timeout=30)
+        text = out.stdout
+        tag = os.path.basename(run)
+        challenge = [l for l in text.splitlines() if tag in l and "challenge" in l]
+        if want == "optional":
+            return (out.returncode == 0 and len(challenge) == 1
+                    and "challenge optional" in challenge[0]
+                    and f"--to {tag}" in challenge[0]), text
+        if want == "none":
+            return (out.returncode == 0 and tag in text and challenge == []), text
+        return (out.returncode == 0 and len(challenge) == 1
+                and "challenge now" in challenge[0]
+                and f"--to {tag}" in challenge[0]), text
+
+    optional_ok, optional_out = pulse_case(
+        "pulse-optional", "always", "always", "manager-decides", "optional")
+    check("the pulse prints challenge optional from the run's own manager-decides job",
+          optional_ok, optional_out)
+    none_ok, none_out = pulse_case(
+        "pulse-none", "always", "always", "on-demand", "none")
+    check("the pulse prints no challenge line from the run's own on-demand job",
+          none_ok, none_out)
+    now_ok, now_out = pulse_case(
+        "pulse-now", "on-demand", "on-demand", "always", "now")
+    check("the pulse prints challenge now from the run's own always job over the current job",
+          now_ok, now_out)
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)

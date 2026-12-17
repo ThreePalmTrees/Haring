@@ -10,6 +10,9 @@ A manager run holds <manager-run>/workflow-state.json in the shape the owner's s
      "validation": {"qa", "findingsEvaluation", "corrections", "finalReview"},
      "updatedAt": null}
 
+A job may also hold an optional "passes" map with one job-only choice per role, such as {"qa": "on-demand"}.
+A record without the map is read as having no job choices, and every write keeps the map it read.
+
 Every step is a plain status: pending, in_progress, completed or skipped. The phase is
 planning, implementation, validation or completed. updatedAt is the ISO time of the last
 write. Who last set each step lives beside the JSON in
@@ -30,7 +33,7 @@ a step a newer run holds.
 
     python3 haring_workflow.py init <manager-run folder>
     python3 haring_workflow.py show <manager-run folder>
-    python3 haring_workflow.py set <project> [--phase P] <section.step>=<status>...
+    python3 haring_workflow.py set <project> [--phase P] [--pass <kind>=<choice>] <section.step>=<status>...
     python3 haring_workflow.py launch <agent-run folder>
 
 Every write takes an exclusive lock on <manager-run>/workflow-state.lock, reads, applies,
@@ -58,8 +61,13 @@ PHASES = ("planning", "implementation", "validation", "completed")
 # step it takes.
 OBSERVED = {"chief": "planning.chief", "qa": "validation.qa"}
 USAGE = ("usage: haring_workflow.py init <manager-run folder> | "
-         "show <manager-run folder> | set <project> [--phase P] <step>=<status>... | "
+         "show <manager-run folder> | set <project> [--phase P] [--pass <kind>=<choice>] <step>=<status>... | "
          "launch <agent-run folder>")
+PASS_REMINDERS = {
+    "qa": "QA: manager-decides — the summary says in one line whether QA ran and why.",
+    "challenger": "Challenger: manager-decides — the summary says in one line whether a challenger ran and why.",
+    "chief": "Chief: manager-decides — the summary says in one line whether the chief ran and why.",
+}
 
 
 class WorkflowError(Exception):
@@ -160,7 +168,30 @@ def _read_state(folder):
     if stamp is not None and not isinstance(stamp, str):
         raise WorkflowError(f"{state_path(folder)} has a bad updatedAt: {stamp!r}")
     state["updatedAt"] = stamp
+    raw_passes = raw.get("passes")
+    if raw_passes is not None:
+        if not isinstance(raw_passes, dict):
+            raise WorkflowError(f"{state_path(folder)} has a bad passes map: {raw_passes!r}")
+        passes = {}
+        for kind, choice in raw_passes.items():
+            if kind not in haring_driver.PASS_KINDS:
+                raise WorkflowError(f"{state_path(folder)} has a bad pass kind: {kind!r}")
+            if haring_driver.canonical_pass(choice) is None:
+                raise WorkflowError(f"{state_path(folder)} has a bad pass value for {kind}: {choice!r}")
+            passes[kind] = choice
+        state["passes"] = passes
     return state
+
+
+def pass_overrides(folder):
+    """The job's own pass choices, read without writing, or {} when it has none."""
+    try:
+        state = _read_state(folder)
+    except (WorkflowError, OSError):
+        return {}
+    if not state:
+        return {}
+    return dict(state.get("passes", {}))
 
 
 def _read_owners(folder):
@@ -248,23 +279,33 @@ def init(folder):
         _read_or_init(folder)
 
 
-def update(folder, steps=None, phase=None, by="manager"):
+def update(folder, steps=None, phase=None, by="manager", passes=None):
     """Apply manager writes and say whether the record was written.
 
-    by is "manager" or ("haring", run id); a manager write always applies and makes the
-    owner manager. Unknown step names, statuses and phases are errors.
+    by is "manager" or ("haring", run id); a manager write always applies and makes the owner manager.
+    Unknown step names, statuses, phases and pass choices are errors.
+    A pass choice merges into the job's optional passes map, keeping the other choices.
     """
     changes = _valid_steps(steps or {})
     if phase is not None:
         _valid_phase(phase)
+    valid_passes = {}
+    for kind, choice in (passes or {}).items():
+        if kind not in haring_driver.PASS_KINDS:
+            raise WorkflowError(f"bad pass kind: {kind} — the kinds are: "
+                                f"{', '.join(haring_driver.PASS_KINDS)}\n{USAGE}")
+        if haring_driver.canonical_pass(choice) is None:
+            raise WorkflowError(f"bad pass value for {kind}: {choice} — the values are: "
+                                f"{', '.join(haring_driver.PASS)}\n{USAGE}")
+        valid_passes[kind] = choice
     if by == "manager":
         owner = ("manager", None)
     elif (isinstance(by, tuple) and len(by) == 2 and by[0] == "haring" and by[1]):
         owner = ("haring", by[1])
     else:
         raise WorkflowError(f"bad writer: {by!r}")
-    if not changes and phase is None:
-        raise WorkflowError("nothing to write: name a step or a phase")
+    if not changes and phase is None and not valid_passes:
+        raise WorkflowError("nothing to write: name a step, a phase or a pass")
 
     def change(state, owners):
         for name, status in changes.items():
@@ -272,6 +313,8 @@ def update(folder, steps=None, phase=None, by="manager"):
             owners[name] = owner
         if phase is not None:
             state["phase"] = phase
+        if valid_passes:
+            state.setdefault("passes", {}).update(valid_passes)
         return True
 
     return _change(folder, change)
@@ -418,12 +461,12 @@ def show(folder):
 
 
 def parse_set(args):
-    """The steps and phase of a set invocation, or a WorkflowError."""
-    steps, phase = {}, None
+    """The steps, phase and pass choices of a set invocation, or a WorkflowError."""
+    steps, phase, passes = {}, None, {}
     i = 0
     while i < len(args):
         arg = args[i]
-        if arg in ("--step", "--phase"):
+        if arg in ("--step", "--phase", "--pass"):
             if i + 1 >= len(args):
                 raise WorkflowError(f"{arg} needs a value")
             value = args[i + 1]
@@ -436,46 +479,65 @@ def parse_set(args):
         if arg == "--phase":
             phase = _valid_phase(value)
             continue
+        if arg == "--pass":
+            kind, sep, choice = value.partition("=")
+            if not sep or not kind:
+                raise WorkflowError(
+                    f"a pass is <kind>=<always|manager-decides|on-demand>, not {value!r}\n{USAGE}")
+            if kind not in haring_driver.PASS_KINDS:
+                raise WorkflowError(f"bad pass kind: {kind} — the kinds are: "
+                                    f"{', '.join(haring_driver.PASS_KINDS)}\n{USAGE}")
+            if haring_driver.canonical_pass(choice) is None:
+                raise WorkflowError(f"bad pass value for {kind}: {choice} — the values are: "
+                                    f"{', '.join(haring_driver.PASS)}\n{USAGE}")
+            passes[kind] = choice
+            continue
         name, sep, status = value.partition("=")
         if not sep or not name:
             raise WorkflowError(f"a step is <section.step>=<status>, not {value!r}")
         steps[name] = status
-    if not steps and phase is None:
-        raise WorkflowError("nothing to write: name a step or a phase")
-    return steps, phase
+    if not steps and phase is None and not passes:
+        raise WorkflowError("nothing to write: name a step, a phase or a pass")
+    return steps, phase, passes
 
 
 def set_current(project, args):
-    """Write the session's current job from a --step/--phase invocation.
+    """Write the session's current job from a --step/--phase/--pass invocation.
 
     With no session in the environment the write is refused: parent_for would make a
     throwaway manager run, and the state would land where the manager never looks.
     """
-    steps, phase = parse_set(args)
+    steps, phase, passes = parse_set(args)
     harness, session = haring_runs.harness_session()
     if not session:
         raise WorkflowError("no manager session in the environment, so the write would "
                             "land in a throwaway job. Run it from the manager's session.")
     folder = haring_runs.parent_for(project)
-    return update(folder, steps, phase), folder, phase
+    return update(folder, steps, phase, passes=passes), folder, phase
 
 
-def qa_lines(project, phase):
-    """The QA lines a --step/--phase write prints after the job lines.
+def qa_lines(project, phase, overrides=None):
+    """The pass lines a --step/--phase write prints after the job lines.
 
-    A validation phase prints the effective setting on the same QA line haring-meta
-    prints. A completed phase under manager-decides asks for the summary line. Other
-    phases print nothing.
+    A validation phase prints the effective QA setting on the same QA line haring-meta prints, using the job's choice when it has one.
+    A completed phase reminds the summary about each role whose effective choice is manager-decides.
+    Other phases print nothing.
     """
     if phase not in ("validation", "completed"):
         return []
     haring = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-    choice, _ = haring_driver.settle_qa_pass(project, haring)
     if phase == "validation":
-        return [f"QA: {choice} ({haring_driver.QA_PASS_WORDS[choice]})"]
-    if choice == "manager-decides":
-        return ["QA: manager-decides — the summary says in one line whether QA ran and why."]
-    return []
+        choice, _ = haring_driver.settle_pass(project, haring, "qa", overrides)
+        if haring_driver.job_pass(overrides, "qa"):
+            saved, _ = haring_driver.settle_pass(project, haring, "qa")
+            return [f"QA: {choice} for this job (saved: {saved})"]
+        return [f"QA: {choice} ({haring_driver.PASS_WORDS['qa'][choice]})"]
+    lines = []
+    for kind in haring_driver.PASS_KINDS:
+        choice, _ = haring_driver.settle_pass(project, haring, kind, overrides)
+        if choice == "manager-decides":
+            lines.append(PASS_REMINDERS[kind])
+    return lines
 
 
 def main(argv):
@@ -491,10 +553,10 @@ def main(argv):
             _, folder, phase = set_current(argv[2], argv[3:])
             print("\n".join(show(folder)))
             try:
-                for line in qa_lines(argv[2], phase):
+                for line in qa_lines(argv[2], phase, pass_overrides(folder)):
                     print(line)
             except Exception as exc:
-                print(f"haring: QA line not printed: {exc}", file=sys.stderr)
+                print(f"haring: pass line not printed: {exc}", file=sys.stderr)
             return 0
         if command == "launch" and len(argv) == 3:
             launched(argv[2])
