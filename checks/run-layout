@@ -495,8 +495,9 @@ PY
   cp -R "$root/bin" "$root/lib" "$root/workers" "$root/kinds" "$tree/" || exit 2
   printf '#!/bin/sh\nexit 0\n' > "$tree/workers/opencode/start"
   chmod +x "$tree/workers/opencode/start"
-  # The qa launch below settles on opencode, whose start is the stub above.
-  printf 'qa opencode\nchief opencode\n' > "$tree/drivers"
+  # The worker, qa and chief launches below settle on opencode, whose start is the stub above.
+  printf 'worker opencode\nqa opencode\nchief opencode\n' > "$tree/drivers"
+  printf 'opencode worker test-model\nopencode qa test-model\nopencode chief test-model\n' > "$tree/models"
   fake_home=$scratch/home
   mkdir -p "$fake_home/.config/opencode/agents"
   : > "$fake_home/.config/opencode/agents/haring-worker.md"

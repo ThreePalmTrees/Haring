@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""checks/unset-roles — prove roles with no saved driver or model are handled as not set.
+
+    checks/unset-roles
+
+It copies the haring tree into a temporary folder and uses temporary HOME, Codex home, Copilot home and session roots, so no real preferences or agent homes are read or written.
+It proves:
+
+- fresh haring-meta prints not set for every role, prints the setup block only in the manager form, and keeps only the manager guide section;
+- partial and complete saved settings update the Drivers and models line, the setup block and the guide sections;
+- haring-model with no argument prints <kind>: not set for a missing driver or model;
+- haring-agent-driver with no argument prints each unset kind as not set;
+- haring-agent --job, --step, --phase and --pass succeed with no saved roles;
+- a refused fresh launch of an unset role exits 2, says the manager asks the client for its driver and model, and writes no file;
+- a saved native driver under another manager is shown not usable under this manager and its launch is refused with that reason;
+- a continue uses its recorded worker, model and effort although saved settings changed;
+- a legacy run whose meta has no worker line continues as opencode with its recorded model and effort.
+
+It prints one line per case, ok or FAIL and why.
+It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
+Nothing outside the temporary folder is written.
+"""
+import json, os, shutil, subprocess, sys, tempfile, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/unset-roles", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = tempfile.mkdtemp(prefix="haring-unset-roles.")
+haring = os.path.join(scratch, "haring")
+for name in ("bin", "lib", "workers", "kinds", "skills"):
+    shutil.copytree(os.path.join(ROOT, name), os.path.join(haring, name),
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+DRIVER = os.path.join(haring, "bin", "haring-agent-driver")
+META = os.path.join(haring, "bin", "haring-meta")
+MODEL = os.path.join(haring, "bin", "haring-model")
+AGENT = os.path.join(haring, "bin", "haring-agent")
+KINDS = ("worker", "qa", "challenger", "chief")
+failed = []
+
+home = os.path.join(scratch, "home")
+paths = {
+    "CODEX_HOME": os.path.join(scratch, "codex-home"),
+    "COPILOT_HOME": os.path.join(scratch, "copilot-home"),
+    "HARING_CLAUDE_PROJECTS": os.path.join(scratch, "claude-projects"),
+    "HARING_CODEX_SESSIONS": os.path.join(scratch, "codex-sessions"),
+    "HARING_COPILOT_STATE": os.path.join(scratch, "copilot-state"),
+    "XDG_DATA_HOME": os.path.join(scratch, "xdg-data"),
+}
+for path in (home, *paths.values()):
+    os.makedirs(path, exist_ok=True)
+
+base_env = {k: v for k, v in os.environ.items()
+            if k not in ("HARING_NESTED", "MAX_PARALLEL_WORKERS",
+                         "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                         "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID",
+                         "OPENCODE_SESSION_ID")}
+base_env.update(paths)
+base_env.update({
+    "HOME": home,
+    "CLAUDE_CODE_SESSION_ID": "",
+    "CODEX_SESSION_ID": "",
+    "COPILOT_AGENT_SESSION_ID": "",
+    "OPENCODE_SESSION_ID": "",
+})
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def env_for(session=None, manager="claude"):
+    env = dict(base_env)
+    if session:
+        env["CLAUDE_CODE_SESSION_ID"] = session
+    if manager == "codex":
+        env["CODEX_SESSION_ID"] = "check-unset-codex"
+    elif manager == "copilot-cli":
+        env["COPILOT_AGENT_SESSION_ID"] = "check-unset-copilot"
+    return env
+
+
+def project_at(name):
+    path = os.path.join(scratch, name)
+    os.makedirs(path)
+    subprocess.run(["git", "init", "-q", path], check=True)
+    return path
+
+
+def clear_prefs():
+    for path in (os.path.join(haring, "models"), os.path.join(haring, "drivers")):
+        if os.path.exists(path):
+            os.remove(path)
+
+
+def write_lines(path, lines):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write("".join(line + "\n" for line in lines))
+
+
+def run(cmd, cwd, env):
+    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def line_with(stdout, prefix):
+    return next((l for l in stdout.splitlines() if l.startswith(prefix)), "")
+
+
+def first_line(path):
+    with open(path) as f:
+        for line in f:
+            if line.strip():
+                return line.strip()
+    return ""
+
+
+def snapshot(path):
+    out = {}
+    for folder, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            full = os.path.join(folder, name)
+            rel = os.path.relpath(full, path)
+            try:
+                out[rel] = open(full, "rb").read()
+            except OSError:
+                out[rel] = None
+    return out
+
+
+def wait_done(run_folder, marker_file, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end:
+        if os.path.exists(marker_file) and not os.path.exists(
+                os.path.join(run_folder, "run.sh")):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+try:
+    # Case 1: fresh, partial and complete haring-meta settings and guide sections.
+    clear_prefs()
+    meta_project = project_at("meta-project")
+    env = env_for(session="check-unset-meta")
+    r = run([META, meta_project], cwd=meta_project, env=env)
+    drivers_line = line_with(r.stdout, "Drivers and models:")
+    setup_lines = [l for l in r.stdout.splitlines() if l.startswith("Setup:") or l.startswith("  ")]
+    manager_head = first_line(os.path.join(haring, "skills", "haring", "guide", "manager-claude.md"))
+    driver_heads = [first_line(os.path.join(haring, "skills", "haring", "guide", "driver-" + name + ".md"))
+                    for name in ("claude", "codex-cli", "codex", "copilot-cli", "opencode")]
+    fresh_ok = (r.returncode == 0
+                and all(f"{kind} not set" in drivers_line for kind in KINDS)
+                and any(l.startswith("Setup:") for l in setup_lines)
+                and all(f"  {kind}: driver not set, model not set" in setup_lines for kind in KINDS)
+                and manager_head in r.stdout
+                and all(head not in r.stdout for head in driver_heads))
+    no_guide = run([META, "--no-guide", meta_project], cwd=meta_project, env=env)
+    no_guide_ok = (no_guide.returncode == 0
+                   and "not set" in line_with(no_guide.stdout, "Drivers and models:")
+                   and "Setup:" not in no_guide.stdout
+                   and "<guide>" not in no_guide.stdout)
+    check("fresh haring-meta prints not set, the manager setup block and only the manager guide",
+          fresh_ok and no_guide_ok,
+          f"exit {r.returncode}, drivers {drivers_line!r}, setup {setup_lines!r}, "
+          f"no-guide exit {no_guide.returncode}")
+
+    write_lines(os.path.join(haring, "drivers"), ["worker opencode"])
+    write_lines(os.path.join(haring, "models"), ["opencode worker test-model"])
+    partial = run([META, meta_project], cwd=meta_project, env=env)
+    partial_drivers = line_with(partial.stdout, "Drivers and models:")
+    partial_ok = (partial.returncode == 0
+                  and "worker opencode test-model" in partial_drivers
+                  and all(f"{kind} not set" in partial_drivers for kind in KINDS[1:])
+                  and "Setup:" in partial.stdout
+                  and "  worker:" not in partial.stdout
+                  and "  qa: driver not set, model not set" in partial.stdout)
+    clear_prefs()
+    write_lines(os.path.join(haring, "drivers"), [f"{kind} opencode" for kind in KINDS])
+    write_lines(os.path.join(haring, "models"), [f"opencode {kind} test-model" for kind in KINDS])
+    complete = run([META, meta_project], cwd=meta_project, env=env)
+    complete_drivers = line_with(complete.stdout, "Drivers and models:")
+    opencode_head = first_line(os.path.join(haring, "skills", "haring", "guide", "driver-opencode.md"))
+    complete_ok = (complete.returncode == 0
+                   and all(f"{kind} opencode test-model" in complete_drivers for kind in KINDS)
+                   and "Setup:" not in complete.stdout
+                   and opencode_head in complete.stdout)
+    check("partial and complete settings update Drivers and models, setup and guide",
+          partial_ok and complete_ok,
+          f"partial {partial_drivers!r}, complete {complete_drivers!r}")
+
+    # Case 2: haring-model no argument.
+    clear_prefs()
+    r = run([MODEL], cwd=meta_project, env=base_env)
+    model_lines = r.stdout.splitlines()
+    model_fresh_ok = (r.returncode == 0
+                      and [l for l in model_lines if l.startswith(tuple(k + ":" for k in KINDS))]
+                      == [f"{kind}: not set" for kind in KINDS])
+    write_lines(os.path.join(haring, "drivers"), ["worker opencode"])
+    r_driver = run([MODEL], cwd=meta_project, env=base_env)
+    r_model = None
+    write_lines(os.path.join(haring, "models"), ["opencode worker test-model"])
+    r_model = run([MODEL], cwd=meta_project, env=base_env)
+    model_ok = (r_driver.returncode == 0
+                and line_with(r_driver.stdout, "worker:") == "worker: not set"
+                and r_model.returncode == 0
+                and line_with(r_model.stdout, "worker:")
+                    == f"worker: opencode test-model ({os.path.join(haring, 'models')})")
+    check("haring-model prints <kind>: not set for a missing driver or model",
+          model_fresh_ok and model_ok,
+          f"fresh {r.stdout!r}, driver-only {r_driver.stdout!r}, model {r_model.stdout!r}")
+
+    # Case 3: haring-agent-driver no argument.
+    clear_prefs()
+    driver_project = project_at("driver-project")
+    r = run([DRIVER], cwd=driver_project, env=base_env)
+    kind_lines = [l for l in r.stdout.splitlines()
+                  if any(l.startswith(kind + ":") for kind in KINDS)]
+    driver_fresh_ok = r.returncode == 0 and kind_lines == [f"{kind}: not set" for kind in KINDS]
+    driver_file = os.path.join(driver_project, ".haring", "drivers")
+    write_lines(driver_file, ["qa opencode"])
+    r2 = run([DRIVER], cwd=driver_project, env=base_env)
+    driver_ok = (r2.returncode == 0
+                 and line_with(r2.stdout, "qa:") == f"qa: opencode ({os.path.realpath(driver_file)})"
+                 and line_with(r2.stdout, "worker:") == "worker: not set")
+    check("haring-agent-driver prints unset kinds as not set and saved kinds with their source",
+          driver_fresh_ok and driver_ok,
+          f"fresh {r.stdout!r}, saved {r2.stdout!r}")
+
+    # Case 4: haring-agent --job, --step, --phase and --pass with no saved settings.
+    clear_prefs()
+    cmd_project = project_at("cmd-project")
+    env = env_for(session="check-unset-commands")
+    job = run([AGENT, "--job", "alpha", cmd_project], cwd=cmd_project, env=env)
+    step = run([AGENT, "--step", "planning.research=completed", cmd_project],
+               cwd=cmd_project, env=env)
+    phase = run([AGENT, "--phase", "implementation", cmd_project],
+                cwd=cmd_project, env=env)
+    pass_cmd = run([AGENT, "--pass", "qa=on-demand", cmd_project],
+                   cwd=cmd_project, env=env)
+    commands_ok = (job.returncode == 0 and os.path.isfile(os.path.join(job.stdout.strip(), "manager"))
+                   and step.returncode == 0 and "planning.research completed" in step.stdout
+                   and phase.returncode == 0 and "phase implementation" in phase.stdout
+                   and pass_cmd.returncode == 0)
+    check("haring-agent --job, --step, --phase and --pass succeed with unset roles",
+          commands_ok,
+          f"job {job.returncode} {job.stdout!r} {job.stderr!r}, step {step.returncode} "
+          f"{step.stderr!r}, phase {phase.returncode} {phase.stderr!r}, pass {pass_cmd.returncode} "
+          f"{pass_cmd.stderr!r}")
+
+    # Case 5: refused fresh launches of unset roles write nothing.
+    prompt = os.path.join(scratch, "task.md")
+    with open(prompt, "w") as f:
+        f.write("Check the unset launch.\n")
+    clear_prefs()
+    refuse_project = project_at("refuse-project")
+    env = env_for(session="check-unset-launch")
+    before = snapshot(refuse_project)
+    r = run([AGENT, "worker", refuse_project, prompt, "--no-pulse"],
+            cwd=refuse_project, env=env)
+    no_driver_ok = (r.returncode == 2 and "not set" in r.stderr
+                    and "worker" in r.stderr
+                    and "asks the client" in r.stderr
+                    and "driver and model" in r.stderr
+                    and snapshot(refuse_project) == before
+                    and not os.path.exists(os.path.join(refuse_project, ".haring")))
+    r_model = run([AGENT, "worker", refuse_project, prompt, "--model", "test-model", "--no-pulse"],
+                  cwd=refuse_project, env=env)
+    model_override_ok = (r_model.returncode == 2 and "not set" in r_model.stderr
+                         and snapshot(refuse_project) == before
+                         and not os.path.exists(os.path.join(refuse_project, ".haring")))
+    write_lines(os.path.join(refuse_project, ".haring", "drivers"), ["worker"])
+    before_empty = snapshot(refuse_project)
+    r_empty = run([AGENT, "worker", refuse_project, prompt, "--model", "test-model", "--no-pulse"],
+                  cwd=refuse_project, env=env)
+    empty_driver_ok = (r_empty.returncode == 2 and "not set" in r_empty.stderr
+                       and "unknown worker" not in r_empty.stderr
+                       and snapshot(refuse_project) == before_empty)
+    write_lines(os.path.join(refuse_project, ".haring", "drivers"), ["worker opencode"])
+    before_model = snapshot(refuse_project)
+    r_no_model = run([AGENT, "worker", refuse_project, prompt, "--no-pulse"],
+                     cwd=refuse_project, env=env)
+    no_model_ok = (r_no_model.returncode == 2 and "not set" in r_no_model.stderr
+                   and "no model" in r_no_model.stderr
+                   and "asks the client" in r_no_model.stderr
+                   and "driver and model" in r_no_model.stderr
+                   and snapshot(refuse_project) == before_model
+                   and not os.path.exists(os.path.join(refuse_project, ".haring", "runs")))
+    check("a refused launch of an unset role exits 2, asks the client and writes no file",
+          no_driver_ok and model_override_ok and empty_driver_ok and no_model_ok,
+          f"no-driver {no_driver_ok} {r.stderr!r}, override {model_override_ok} {r_model.stderr!r}, "
+          f"empty {empty_driver_ok} {r_empty.stderr!r}, no-model {no_model_ok} {r_no_model.stderr!r}")
+
+    # Case 6: a native driver under another manager is not usable and is refused.
+    clear_prefs()
+    native_project = project_at("native-project")
+    write_lines(os.path.join(haring, "models"),
+                [f"{driver} worker {driver}-test" for driver in ("claude", "codex", "copilot-cli")])
+    native_meta_ok = True
+    details = []
+    for driver, manager in (("claude", "codex"), ("codex", "claude"),
+                            ("copilot-cli", "claude")):
+        write_lines(os.path.join(native_project, ".haring", "drivers"), [f"worker {driver}"])
+        meta = run([META, "--no-guide", native_project], cwd=native_project,
+                   env=env_for(manager=manager))
+        line = line_with(meta.stdout, "Drivers and models:")
+        wanted = f"worker {driver} not usable under this manager ({manager})"
+        if meta.returncode != 0 or wanted not in line or f"worker {driver} not set" in line:
+            native_meta_ok = False
+            details.append(f"{driver}/{manager}: exit {meta.returncode}, line {line!r}")
+        matching = run([META, "--no-guide", native_project], cwd=native_project,
+                       env=env_for(manager=driver))
+        match_line = line_with(matching.stdout, "Drivers and models:")
+        if matching.returncode != 0 or f"worker {driver} {driver}-test" not in match_line \
+                or "not usable" in match_line:
+            native_meta_ok = False
+            details.append(f"matching {driver}: exit {matching.returncode}, line {match_line!r}")
+    write_lines(os.path.join(native_project, ".haring", "drivers"), ["worker claude"])
+    before = snapshot(native_project)
+    r_native = run([AGENT, "worker", native_project, prompt, "--no-pulse"],
+                   cwd=native_project, env=env_for(session="check-native-launch", manager="codex"))
+    native_launch_ok = (r_native.returncode == 2
+                        and "not usable under this manager" in r_native.stderr
+                        and "codex" in r_native.stderr
+                        and snapshot(native_project) == before
+                        and not os.path.exists(os.path.join(native_project, ".haring", "runs")))
+    check("a saved native driver under another manager is shown not usable and its launch is refused",
+          native_meta_ok and native_launch_ok,
+          f"meta {details!r}, launch {r_native.returncode} {r_native.stderr!r}")
+
+    # Case 7: a continue uses its recorded worker, model and effort after saved settings change.
+    clear_prefs()
+    stub = os.path.join(haring, "workers", "stub")
+    os.makedirs(os.path.join(stub, "agents"), exist_ok=True)
+    with open(os.path.join(stub, "start"), "w") as f:
+        f.write("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$STUB_ARGS\"\nexit 0\n")
+    with open(os.path.join(stub, "agents-config"), "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    with open(os.path.join(stub, "variants"), "w") as f:
+        f.write("#!/bin/sh\nprintf 'low high\\n'\n")
+    with open(os.path.join(stub, "efforts"), "w") as f:
+        f.write("low high\n")
+    for name in ("start", "agents-config", "variants"):
+        os.chmod(os.path.join(stub, name), 0o755)
+    write_lines(os.path.join(haring, "drivers"), ["worker stub"])
+    write_lines(os.path.join(haring, "models"), ["stub worker stub/a low"])
+    continue_project = project_at("continue-project")
+    first_log = os.path.join(scratch, "first.args")
+    env = env_for(session="check-unset-continue")
+    env["STUB_ARGS"] = first_log
+    r_first = run([AGENT, "worker", continue_project, prompt, "--no-pulse"],
+                  cwd=continue_project, env=env)
+    first_run = r_first.stdout.strip()
+    first_started = bool(first_run) and wait_done(first_run, first_log)
+    if first_started:
+        with open(os.path.join(first_run, "report.json"), "w") as f:
+            json.dump({"session_id": "ses_recorded_fixture"}, f)
+        write_lines(os.path.join(haring, "drivers"), ["worker opencode"])
+        write_lines(os.path.join(haring, "models"), ["opencode worker saved-now-model high"])
+        second_log = os.path.join(scratch, "second.args")
+        env2 = env_for(session="check-unset-continue")
+        env2["STUB_ARGS"] = second_log
+        r_second = run([AGENT, "continue", "worker", first_run, prompt, "--no-pulse"],
+                       cwd=continue_project, env=env2)
+        second_run = r_second.stdout.strip()
+        second_started = bool(second_run) and wait_done(second_run, second_log)
+    else:
+        r_second = r_first
+        second_run = ""
+        second_started = False
+        second_log = ""
+    if second_started:
+        second_meta = open(os.path.join(second_run, "meta")).read().splitlines()
+        second_args = open(second_log).read()
+        continue_ok = (r_first.returncode == 0 and r_second.returncode == 0
+                       and "worker=stub" in second_meta
+                       and "model=stub/a" in second_meta
+                       and "effort=low" in second_meta
+                       and "effort_policy=low" in second_meta
+                       and "--model stub/a" in second_args
+                       and "--effort low" in second_args
+                       and "saved-now-model" not in second_args)
+    else:
+        second_meta = []
+        second_args = ""
+        continue_ok = False
+    check("a continue uses its recorded worker, model and effort after saved settings change",
+          continue_ok,
+          f"first {r_first.returncode} {r_first.stdout!r} {r_first.stderr!r}, "
+          f"second {r_second.returncode} {r_second.stderr!r}, meta {second_meta!r}, "
+          f"args {second_args!r}")
+
+    # Case 8: a legacy run without a worker line continues as opencode.
+    clear_prefs()
+    opencode = os.path.join(haring, "workers", "opencode")
+    with open(os.path.join(opencode, "start"), "w") as f:
+        f.write("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$OPENCODE_ARGS\"\nexit 0\n")
+    with open(os.path.join(opencode, "agents-config"), "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    with open(os.path.join(opencode, "variants"), "w") as f:
+        f.write("#!/bin/sh\nprintf 'low medium high\\n'\n")
+    os.chmod(os.path.join(opencode, "start"), 0o755)
+    os.chmod(os.path.join(opencode, "agents-config"), 0o755)
+    os.chmod(os.path.join(opencode, "variants"), 0o755)
+    legacy_project = project_at("legacy-project")
+    legacy_manager = os.path.join(legacy_project, ".haring", "runs", "legacy-manager")
+    legacy_run = os.path.join(legacy_manager, "agents", "2026-01-01-000000-worker-legacy")
+    os.makedirs(legacy_run, exist_ok=True)
+    write_lines(os.path.join(legacy_manager, "manager"),
+                ["id=legacy-manager", "label=legacy", "harness=claude", "session=", "created=0"])
+    write_lines(os.path.join(legacy_run, "meta"),
+                ["kind=worker", "model=legacy-model", "effort=medium",
+                 f"workdir='{legacy_project}'", "started=0"])
+    with open(os.path.join(legacy_run, "report.json"), "w") as f:
+        json.dump({"session_id": "ses_legacy_fixture"}, f)
+    legacy_log = os.path.join(scratch, "legacy.args")
+    env = env_for(session="check-unset-legacy")
+    env["OPENCODE_ARGS"] = legacy_log
+    r_legacy = run([AGENT, "continue", "worker", legacy_run, prompt, "--no-pulse"],
+                   cwd=legacy_project, env=env)
+    legacy_new = r_legacy.stdout.strip()
+    legacy_started = bool(legacy_new) and wait_done(legacy_new, legacy_log)
+    if legacy_started:
+        legacy_meta = open(os.path.join(legacy_new, "meta")).read().splitlines()
+        legacy_args = open(legacy_log).read()
+        legacy_ok = (r_legacy.returncode == 0
+                     and "worker=opencode" in legacy_meta
+                     and "model=legacy-model" in legacy_meta
+                     and "effort=medium" in legacy_meta
+                     and "--model legacy-model" in legacy_args
+                     and "--effort medium" in legacy_args
+                     and not os.path.exists(os.path.join(haring, "drivers"))
+                     and not os.path.exists(os.path.join(haring, "models")))
+    else:
+        legacy_meta = []
+        legacy_args = ""
+        legacy_ok = False
+    check("a legacy run without a worker line continues as opencode with its recorded settings",
+          legacy_ok,
+          f"exit {r_legacy.returncode} {r_legacy.stdout!r} {r_legacy.stderr!r}, "
+          f"meta {legacy_meta!r}, args {legacy_args!r}")
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)

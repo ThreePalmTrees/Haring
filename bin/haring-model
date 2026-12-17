@@ -5,16 +5,13 @@
 #   haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]
 #   haring-model --worker <name> --kind <kind> --clear
 #
-# With no argument, prints one line per kind, worker, qa, challenger and chief:
-# <kind>: <driver> <model> [effort <level>] (<file the model came from>). A kind's driver
-# settles from <project>/.haring/drivers, then <haring-root>/drivers, then the default:
-# codex under a Codex session, copilot-cli under a Copilot session, else qa, challenger
-# and chief are claude and every other kind is opencode. A kind's model is its line in
-# <haring-root>/models,
-# <worker> <kind> <model> [<effort>], one setting per line; else the model: line of
-# workers/<worker>/agents/<kind>.md. A missing model prints none with the agent file
-# path; a model from the models file prints that file's path. The effort is printed only
-# when the models line saves one.
+# With no argument, prints one line per kind, worker, qa, challenger and chief.
+# A kind with no saved driver or no saved model prints <kind>: not set.
+# Otherwise the line is <kind>: <driver> <model> [effort <level>] (<file the model came from>).
+# A kind's driver settles from <project>/.haring/drivers, then <haring-root>/drivers, and is not set when neither names it.
+# A kind's model is its line in <haring-root>/models, <worker> <kind> <model> [<effort>], one setting per line; an agent file supplies no default.
+# The model's source is the models file path.
+# The effort is printed only when the models line saves one.
 #
 # --worker <name> --kind <kind> --model <model> [--effort <level>] writes that worker and
 # kind's model, and the effort when given, into <haring-root>/models, replacing any line
@@ -76,8 +73,7 @@ HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd) || { echo "haring-mode
 # bin/haring-agent resolves a workdir.
 project=$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null || pwd)
 
-# A kind's driver is settled by lib/haring_driver.py: the project's drivers file, then
-# haring's, then the kind's default.
+# A kind's driver is settled by lib/haring_driver.py: the project's drivers file, then haring's, or not set.
 driver_of() {  # driver_of <kind>
   driver_settled=$(python3 "$HARING/lib/haring_driver.py" settle "$project" "$1")
   IFS=$(printf '\t') read -r driver driver_rest <<EOF
@@ -98,10 +94,8 @@ $models_output
 EOF
 }
 
-# A kind's model is the models file's line for the worker and kind, else the model:
-# line of its agent file. The line is read from column 1, the rest of the line is the
-# model, and surrounding whitespace is not part of it. The effort is the models line's
-# fourth word, and is empty when the model came from the agent file.
+# A kind's model is the models file's line for the worker and kind, or not set.
+# The effort is the models line's fourth word, and the source is the models file path.
 agent_model_of() {  # agent_model_of <worker> <kind>
   agent_output=$(python3 "$HARING/lib/haring_driver.py" model "$1" "$2")
   {
@@ -259,15 +253,19 @@ done
 if [ -z "$worker_flag" ] && [ -z "$kind_flag" ] && [ -z "$model_flag" ] && [ -z "$clear_flag" ] && [ -z "$effort_flag" ]; then
   for kind in $KINDS; do
     driver_of "$kind"
+    if [ -z "$driver" ] || [ "$driver" = "not set" ]; then
+      echo "$kind: not set"
+      continue
+    fi
     agent_model_of "$driver" "$kind"
-    if [ -n "$agent_model" ]; then
-      if [ -n "$agent_effort" ]; then
-        echo "$kind: $driver $agent_model effort $agent_effort ($agent_file)"
-      else
-        echo "$kind: $driver $agent_model ($agent_file)"
-      fi
+    if [ -z "$agent_model" ] || [ "$agent_model" = "not set" ]; then
+      echo "$kind: not set"
+      continue
+    fi
+    if [ -n "$agent_effort" ]; then
+      echo "$kind: $driver $agent_model effort $agent_effort ($agent_file)"
     else
-      echo "$kind: $driver none ($agent_file)"
+      echo "$kind: $driver $agent_model ($agent_file)"
     fi
   done
   exit 0

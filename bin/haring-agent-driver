@@ -10,8 +10,7 @@
 #   haring-agent-driver --chief-pass always|manager-decides|on-demand
 #   haring-agent-driver --max-parallel <n>
 #
-# With no argument, prints each kind and its driver, with the file the driver came
-# from, or default.
+# With no argument, prints each kind and its saved driver, with the file the driver came from, or not set.
 #
 # --driver writes the driver for every kind, and --kind writes it for one. With
 # --project the write goes to <project>/.haring/drivers, else to <haring-root>/drivers.
@@ -19,9 +18,8 @@
 # word starts with # are ignored, and the last line for a kind wins. A write replaces
 # that kind's line and keeps every other line.
 #
-# A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, then the
-# default: codex under a Codex session, copilot-cli under a Copilot session, else qa,
-# challenger and chief are claude and every other kind is opencode.
+# A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, and is not set when neither names the kind.
+# A native driver (claude, codex or copilot-cli) is usable only under its own manager.
 #
 # --challenge writes the challenge setting, as the line `challenge <choice>` in the
 # same file, settled the same way. manager-only (the default) questions the manager's plan
@@ -79,8 +77,8 @@ HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd) || { echo "haring-agen
 # bin/haring-agent resolves a workdir.
 project=$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null || pwd)
 
-# A kind's driver and its source are settled by lib/haring_driver.py: the project's
-# drivers file, then haring's, then the kind's default. An empty source is the default.
+# A kind's driver and its source are settled by lib/haring_driver.py: the project's drivers file, then haring's, or not set.
+# An empty source means the driver is not set.
 driver_of() {  # driver_of <kind>
   driver_settled=$(python3 "$HARING/lib/haring_driver.py" settle "$project" "$1")
   IFS=$(printf '\t') read -r driver driver_source <<EOF
@@ -189,10 +187,10 @@ if [ -z "$driver_flag" ] && [ -z "$challenge_flag" ] && [ -z "$qa_pass_flag" ] &
   [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver, --challenge, a pass setting or --max-parallel" >&2; usage; }
   for kind in $KINDS; do
     driver_of "$kind"
-    if [ -n "$driver_source" ]; then
-      echo "$kind: $driver ($driver_source)"
+    if [ -z "$driver" ] || [ "$driver" = "not set" ]; then
+      echo "$kind: not set"
     else
-      echo "$kind: $driver (default)"
+      echo "$kind: $driver ($driver_source)"
     fi
   done
   when_settled=$(python3 "$HARING/lib/haring_driver.py" challenge "$project")

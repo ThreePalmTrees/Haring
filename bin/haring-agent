@@ -26,21 +26,15 @@
 #
 # kind is one of: worker qa challenger chief
 #
-# The worker is the folder under workers/<name>/: its start program runs one turn. A
-# fresh run settles <name> for its kind from <project>/.haring/drivers, then
-# <haring-root>/drivers, then the kind's default: codex under a Codex session,
-# copilot-cli under a Copilot session, else qa, challenger and chief are claude and
-# every other kind is opencode. A continue keeps the worker recorded in the run it
-# continues.
-# A fresh run's model is the line for its worker and kind in <haring-root>/models,
-# <worker> <kind> <model> [<effort>], else the model: line of the worker's agent file
-# for the kind, workers/<worker>/agents/<kind>.md, except a chief, which runs only on a
-# saved model. A missing model in both stops the
-# launch with exit 2 and names the agent file. --model is a one-run override and is
-# passed through unchecked; it exists only when the person who asked for the work asks
-# for it. A continue keeps the model of the run it continues, recorded in that run's meta.
-# A fresh run's effort is --effort when given, else the effort saved on the models line
-# that gave the model; with neither it is none, and the model runs at its own default.
+# The worker is the folder under workers/<name>/: its start program runs one turn.
+# A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers; a role with no saved driver is refused as not set before any further check or file write, and the manager asks the client for its driver and model.
+# A saved native driver (claude, codex or copilot-cli) is refused when its manager is not the running one.
+# A continue keeps the worker, model and effort recorded in the run it continues, whatever is saved now; a legacy run whose meta has no worker line is read as opencode.
+# A fresh run's model is the line for its worker and kind in <haring-root>/models, <worker> <kind> <model> [<effort>]; an agent file supplies no default.
+# A fresh role with no saved model is refused with exit 2 before any further check or file write, and the manager asks the client for its driver and model.
+# --model is a one-run override and is passed through unchecked; it exists only when the person who asked for the work asks for it.
+# A continue keeps the model of the run it continues, recorded in that run's meta.
+# A fresh run's effort is --effort when given, else the effort saved on the models line that gave the model; with neither it is none, and the model runs at its own default.
 # A models line may save the policy manager-decides instead of a level; a fresh launch
 # then needs a concrete --effort, and is refused before anything is created when it has
 # none. Sending manager-decides as --effort is refused on every launch, since it is a
@@ -83,13 +77,10 @@ while [ -L "$self" ]; do
 done
 HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
 
-# The default driver for a kind, and the last fallback for a continued run whose meta
-# has no worker line. lib/haring_driver.py holds the choice, shared with
-# haring-agent-driver, haring-model and haring-meta.
-default_driver() {  # default_driver <kind>
-  python3 "$HARING/lib/haring_driver.py" "$1"
+# Why a saved driver cannot run under the running manager, or nothing when it can.
+driver_unusable() {  # driver_unusable <driver>
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.driver_unusable_reason(sys.argv[2]) or "")' "$HARING/lib" "$1"
 }
-WORKER_DEFAULT=$(default_driver worker)
 
 # The most haring-agent runs that may be live at once in one project. It is a choice, not
 # a measured provider limit: more in flight means more steering when one report changes
@@ -231,6 +222,7 @@ resume_id=""
 # with none and may take them from --effort or from the models line below.
 effort=""
 effort_policy=""
+model_effort=""
 model_override=""
 effort_override=""
 tools=""
@@ -336,29 +328,66 @@ EOF
   max_parallel_source=${max_parallel_source:-default}
 fi
 
-# A fresh run's driver is settled by lib/haring_driver.py: the project's drivers file,
-# then haring's, then the kind's default. A continue keeps the worker recorded in the
-# run it continues.
+# A fresh run's driver is settled by lib/haring_driver.py: the project's drivers file, then haring's, or not set.
+# A fresh role with no saved driver is refused before any driver check or file write.
+# A continue keeps the worker recorded in the run it continues; a legacy meta with no worker line is read as opencode.
 if [ -z "$resume_id" ]; then
   worker_settled=$(python3 "$HARING/lib/haring_driver.py" settle "$project" "$kind")
   IFS=$(printf '\t') read -r worker worker_source <<EOF
 $worker_settled
 EOF
-  if [ -z "$worker_source" ]; then
-    worker_source="the default: $worker"
+  if [ -z "$worker" ] || [ "$worker" = "not set" ]; then
+    echo "haring-agent: the $kind role is not set: no driver is saved for it." >&2
+    echo "  The manager asks the client for its driver and model." >&2
+    exit 2
   fi
 else
   if [ -z "$worker" ]; then
-    worker=$WORKER_DEFAULT
-    worker_source="the default: $WORKER_DEFAULT"
+    worker=opencode
+    worker_source="legacy meta without a worker line (opencode)"
   else
     worker_source=$prev/meta
   fi
 fi
 
+# A saved native driver whose manager is not the running one cannot run here.
+unusable=$(driver_unusable "$worker")
+if [ -n "$unusable" ]; then
+  echo "haring-agent: the $kind role uses $worker, which is $unusable." >&2
+  echo "  Choose a driver this manager can use, or ask the client." >&2
+  exit 2
+fi
+
+# A fresh run's model is its saved line, or not set; an agent file supplies no default.
+# A fresh role with no saved model is refused before any further check or file write.
+# A continued run keeps the model recorded in its meta, whatever is saved now.
+if [ -z "$resume_id" ]; then
+  if [ -z "$model" ]; then
+    model_output=$(python3 "$HARING/lib/haring_driver.py" model "$worker" "$kind")
+    {
+      IFS= read -r model
+      IFS= read -r model_effort
+    } <<EOF
+$model_output
+EOF
+    if [ -z "$model" ] || [ "$model" = "not set" ]; then
+      echo "haring-agent: the $kind role is not set: no model is saved for $worker." >&2
+      echo "  The manager asks the client for its driver and model." >&2
+      exit 2
+    fi
+  fi
+elif [ -z "$model" ] || [ "$model" = "not set" ]; then
+  echo "haring-agent: the previous run $prev/meta records no model, so it cannot be continued." >&2
+  exit 2
+fi
+
 # A worker with no folder cannot run: its events.py and every program live there.
 # Refused before the run folder or anything else is created.
-if [ ! -d "$HARING/workers/$worker" ]; then
+if [ -z "$worker" ] || [ "$worker" = "not set" ]; then
+  echo "haring-agent: the $kind role is not set: no driver is saved for it." >&2
+  echo "  The manager asks the client for its driver and model." >&2
+  exit 2
+elif [ ! -d "$HARING/workers/$worker" ]; then
   worker_names=""
   for worker_dir in "$HARING"/workers/*/; do
     [ -d "$worker_dir" ] || continue
@@ -412,14 +441,9 @@ if [ "$worker" = opencode ]; then
   fi
 fi
 
-# A kind's model is set in <haring-root>/models, one <worker> <kind> <model> [<effort>]
-# per line, and falls back to the model: line in the frontmatter of
-# workers/<worker>/agents/<kind>.md, the same file that sets the kind's tools and
-# limits, except a chief, which runs only on a saved model. Blank lines and lines whose
-# first word starts with # are ignored, and the last line for a worker and kind wins.
-# It is read after the worker settles and before anything is created; a missing model in
-# both places is refused here. --model above is a one-run override and is passed through
-# unchecked, and a continue already carries the model from its run's meta.
+# A kind's model is set in <haring-root>/models, one <worker> <kind> <model> [<effort>] per line; an agent file supplies no default.
+# Blank lines and lines whose first word starts with # are ignored, and the last line for a worker and kind wins.
+# A fresh role with no saved model was refused above, --model is a one-run override passed through unchecked, and a continue already carries the model from its run's meta.
 case "$kind" in
   worker|qa|challenger|chief) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
@@ -487,26 +511,6 @@ if [ -n "$effort_override" ] && [ "$effort" = "manager-decides" ]; then
     echo "  The $worker worker takes: $(cat "$HARING/workers/$worker/efforts")." >&2
   fi
   exit 2
-fi
-
-model_effort=""
-if [ -z "$model" ]; then
-  agent_file="$HARING/workers/$worker/agents/$kind.md"
-  models_file="$HARING/models"
-  model_output=$(python3 "$HARING/lib/haring_driver.py" model "$worker" "$kind")
-  {
-    IFS= read -r model
-    IFS= read -r model_effort
-  } <<EOF
-$model_output
-EOF
-  if [ -z "$model" ]; then
-    echo "haring-agent: the $kind kind has no model: $models_file has no $worker $kind line and $agent_file is missing or has no model: line." >&2
-    if [ "$kind" = chief ]; then
-      echo "  Set one with: haring-model --worker $worker --kind chief --model <model>" >&2
-    fi
-    exit 2
-  fi
 fi
 
 # A worker and model's effort levels come from lib/haring_driver.py: the worker's variants
@@ -591,10 +595,9 @@ fi
 
 # Each kind runs as its own OpenCode agent, workers/opencode/agents/<kind>.md, linked
 # into ~/.config/opencode/agents by workers/opencode/agents-config, which install.sh
-# runs. The model is the models file's line for the kind when it has one, else the
-# agent file's model: line above. The agent is where a kind's limits live: a deny rule
-# there removes the tool from the session outright, so a read-only kind has no write
-# tool to be talked out of.
+# runs. The model is the models file's saved line for the kind. The agent is where a
+# kind's limits live: a deny rule there removes the tool from the session outright, so
+# a read-only kind has no write tool to be talked out of.
 # qa is denied edit (which covers write and patch too), and every kind is denied
 # question, subagent, skill, webfetch and websearch. The private paths every worker is
 # refused are refused twice: to the read and edit tools by the global

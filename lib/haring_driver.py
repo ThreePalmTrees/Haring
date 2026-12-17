@@ -1,26 +1,24 @@
-"""The driver a kind runs on when no drivers file names it.
+"""The driver and model each kind runs on when its settings are saved.
 
-Haring runs under a Claude Code manager, a Codex CLI manager or a Copilot CLI
-manager, and the environment names the session: CODEX_SESSION_ID under Codex CLI,
-COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code.
-Under a Codex session every kind runs on codex, and under a Copilot session every kind
-runs on copilot-cli. Otherwise the defaults are the ones main has always had: qa,
-challenger and chief run on claude and every other kind on opencode. A continued run
-whose meta names no worker uses the default for a worker. When more than one session
-variable is set, CODEX wins over COPILOT, and both win over the Claude defaults; the
-environment is not expected to name two managers at once.
+A kind's driver and model are not set unless a saved line names them.
+NOT_SET is the one explicit result settle_driver and settle_model return when no line names the setting; shell callers read the same words from the command-line entry.
+Haring runs under a Claude Code manager, a Codex CLI manager or a Copilot CLI manager, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code.
+When more than one session variable is set, CODEX wins over COPILOT, and both win over Claude; the environment is not expected to name two managers at once.
+A native driver (claude, codex or copilot-cli) is usable only under its own manager; opencode and codex-cli start programs work under any manager.
 
-The shell commands run this file, and haring-meta imports it, so the choice is made in
-one place.
+The shell commands run this file, and haring-meta imports it, so the choice is made in one place.
 """
 import os, subprocess, sys
+
+NOT_SET = "not set"
+NATIVE_DRIVERS = ("claude", "codex", "copilot-cli")
 
 
 def manager():
     # Which manager session is running. The environment names it: CODEX_SESSION_ID
     # under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, and otherwise the
     # manager is Claude Code. When more than one variable is set, CODEX wins over
-    # COPILOT, the same order the default driver follows.
+    # COPILOT, the same order the native drivers follow.
     if os.environ.get("CODEX_SESSION_ID"):
         return "codex"
     if os.environ.get("COPILOT_AGENT_SESSION_ID"):
@@ -28,21 +26,18 @@ def manager():
     return "claude"
 
 
-def default_driver(kind):
-    chosen = manager()
-    if chosen != "claude":
-        return chosen
-    # The challenger and chief review the manager's work: by default they run where
-    # qa does, on a different model from the opencode worker.
-    return "claude" if kind in ("qa", "challenger", "chief") else "opencode"
+def driver_unusable_reason(driver):
+    """Why a saved driver cannot run under the running manager, or None when it can."""
+    if driver in NATIVE_DRIVERS and driver != manager():
+        return f"not usable under this manager ({manager()})"
+    return None
 
 
 def settle_driver(root, haring, kind):
-    # A kind's driver settles from the project's drivers file, then haring's, then the
-    # kind's default. Within a file the last line for the kind wins; blank lines and
-    # lines whose first word starts with # are ignored. The source is the file that
-    # named the driver, or None when the default did. The kinds, the file order and the
-    # line format are the ones haring-meta prints.
+    # A kind's driver settles from the project's drivers file, then haring's, and is NOT_SET when neither names it.
+    # Within a file the last line for the kind wins; blank lines and lines whose first word starts with # are ignored.
+    # The source is the file that named the driver, or None when it is not set.
+    # The kinds, the file order and the line format are the ones haring-meta prints.
     for path in (os.path.join(root, ".haring", "drivers"),
                  os.path.join(haring, "drivers")):
         driver = None
@@ -58,7 +53,7 @@ def settle_driver(root, haring, kind):
             continue
         if driver:
             return driver, path
-    return default_driver(kind), None
+    return NOT_SET, None
 
 
 def saved_model(haring, worker, kind):
@@ -87,28 +82,18 @@ def saved_model(haring, worker, kind):
 
 
 def settle_model(haring, worker, kind):
-    """A worker and kind's model, effort and source file.
+    """A worker and kind's saved model, effort and source file, or NOT_SET.
 
-    The models file's saved line wins, else the first model: line of the agent file
-    stripped at its ends. A chief never falls back to its agent file, and its source is
-    then the models file path. The source is the models file path for a saved line and
-    the agent file path otherwise, even when no model is found.
+    The models file's saved line is the only source; an agent file's model: line is never a default.
+    The source is the models file path even when no line is found.
     """
+    models_path = os.path.join(haring, "models")
+    if not worker or worker == NOT_SET:
+        return NOT_SET, None, models_path
     model, effort, models_path = saved_model(haring, worker, kind)
     if model:
         return model, effort, models_path
-    if kind == "chief":
-        return None, None, models_path
-    path = os.path.join(haring, "workers", worker, "agents", kind + ".md")
-    try:
-        with open(path) as f:
-            for line in f:
-                if line.startswith("model:"):
-                    model = line.split(":", 1)[1].strip()
-                    return (model or None), None, path
-    except OSError:
-        pass
-    return None, None, path
+    return NOT_SET, None, models_path
 
 
 def supports_effort_policy(haring, worker):
@@ -335,11 +320,8 @@ if __name__ == "__main__":
         print(levels)
         print(source)
         print(warning)
-    elif len(sys.argv) == 2:
-        print(default_driver(sys.argv[1]))
     else:
-        print("usage: haring_driver.py <kind>", file=sys.stderr)
-        print("       haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
+        print("usage: haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
         print("       haring_driver.py challenge <project>", file=sys.stderr)
         print("       haring_driver.py pass <project> <kind>", file=sys.stderr)

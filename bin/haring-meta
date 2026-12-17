@@ -15,12 +15,11 @@ Two kinds of directory are named and never walked, each with the reason beside i
 name: anything `git check-ignore` calls ignored, and anything on a fixed list of
 dependency and tooling directories. Nothing else is special-cased.
 
-When it is the manager's own form, and only then, the block also prints the current
-job's workflow lines right after the QA line: its id and phase, and each step that is
-not pending. With no session, or with no job named yet, it says so in one line. The
-lines come from lib/haring_workflow.py and are read only: asking for the block never
-makes a job or a workflow file. --no-guide leaves them out, so agent prompts never
-carry them.
+When it is the manager's own form, and only then, the block also prints the current job's workflow lines right after the QA line: its id and phase, and each step that is not pending.
+With no session, or with no job named yet, it says so in one line.
+The lines come from lib/haring_workflow.py and are read only: asking for the block never makes a job or a workflow file.
+The manager's form also prints a setup block naming each role with a missing driver or model.
+--no-guide leaves both out, so agent prompts never carry them.
 
 Between the listing and the closing line the block carries a <facts> section
 holding `<project>/.haring/FACTS.md` verbatim — no cap, no cut, no reflow. A file
@@ -29,13 +28,11 @@ with one line saying the list is empty and naming the path where it would live: 
 reader that sees no tags at all cannot tell an empty list from a feature that is
 not there.
 
-After the block comes a <guide> section: the guidance for the manager in use, then
-one section for each distinct driver the worker, qa, challenger and chief kinds settle on, read from
-skills/haring/guide/. The manager is the session the environment names (Codex under
-CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code otherwise), as
-lib/haring_driver.py decides. So the manager reads only the text for itself and the
-drivers it uses. --no-guide leaves the <guide> section out; haring-agent passes it,
-because a worker needs the project, not the manager's guidance.
+After the block comes a <guide> section: the guidance for the manager in use, then one section for each distinct usable driver the worker, qa, challenger and chief kinds settle on, read from skills/haring/guide/.
+The manager is the session the environment names (Codex under CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code otherwise), as lib/haring_driver.py decides.
+An unset driver or one not usable under this manager has no driver section.
+So the manager reads only the text for itself and the drivers it uses.
+--no-guide leaves the <guide> section out; haring-agent passes it, because a worker needs the project, not the manager's guidance.
 
 --brief writes one briefing file for a challenger under <project>/.haring/briefs/
 and prints its path: the project's facts and instruction files, the running manager's
@@ -245,16 +242,29 @@ def build(root, with_job=False):
     L.append(f"Git-tracked: {'Yes' if git else 'No'}")
     haring = HARING
     overrides = job_passes(root)
-    entries = []
+    entries, setup = [], []
     for kind in KINDS:
         driver, _ = settle_driver(root, haring, kind)
-        model, effort, path = haring_driver.settle_model(haring, driver, kind)
-        if model and effort:
+        if not driver or driver == haring_driver.NOT_SET:
+            entries.append(f"{kind} not set")
+            setup.append(f"  {kind}: driver not set, model not set")
+            continue
+        unusable = haring_driver.driver_unusable_reason(driver)
+        model, effort, _ = haring_driver.settle_model(haring, driver, kind)
+        model_set = bool(model) and model != haring_driver.NOT_SET
+        if unusable:
+            entries.append(f"{kind} {driver} {unusable}")
+            if not model_set:
+                setup.append(f"  {kind}: model not set; driver {driver} is {unusable}")
+            continue
+        if not model_set:
+            entries.append(f"{kind} not set")
+            setup.append(f"  {kind}: model not set (driver {driver})")
+            continue
+        if effort:
             entries.append(f"{kind} {driver} {model} effort {effort}")
-        elif model:
-            entries.append(f"{kind} {driver} {model}")
         else:
-            entries.append(f"{kind} {driver} none ({path})")
+            entries.append(f"{kind} {driver} {model}")
     L.append("Drivers and models: " + ", ".join(entries))
     parallel_count, _ = haring_driver.settle_max_parallel(root, haring)
     L.append(f"Parallel workers: {parallel_count} (at most {parallel_count} haring-agent runs at once in a project)")
@@ -271,6 +281,9 @@ def build(root, with_job=False):
     L.append(f"QA: {pass_description(root, haring, 'qa', overrides)}")
     if with_job:
         L.extend(job_lines(root))
+        if setup:
+            L.append("Setup: the manager asks the client for each missing driver and model.")
+            L.extend(setup)
     L.append("")
     L.append(f"Files and directories, {MAXD} levels deep, {PERDIR} entries per directory,\nnames cut at {NAMEMAX} characters. Anything")
     L.append("not listed says why beside its name. Open what you need yourself, or send a worker.")
@@ -292,11 +305,16 @@ MANAGER_SECTION = {"claude": "manager-claude", "codex": "manager-codex",
 
 
 def guide(root):
-    # The manager's section, then one section per distinct driver the kinds settle on,
-    # in that order. Returns the lines and the names of the sections that are missing.
+    # The manager's section, then one section per distinct usable driver the kinds settle on, in that order.
+    # Unset drivers and drivers not usable under this manager have no section.
+    # Returns the lines and the names of the sections that are missing.
     names = [MANAGER_SECTION[haring_driver.manager()]]
     for kind in KINDS:
         driver, _ = settle_driver(root, HARING, kind)
+        if not driver or driver == haring_driver.NOT_SET:
+            continue
+        if haring_driver.driver_unusable_reason(driver):
+            continue
         if "driver-" + driver not in names:
             names.append("driver-" + driver)
     parts, missing = [], []
