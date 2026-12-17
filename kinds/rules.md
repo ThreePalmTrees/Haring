@@ -178,6 +178,7 @@ Fix the failure or stop and say you could not.
 Always verify before reporting success because you know which checks matter.
 You choose how.
 Run the project's tests, write a probe, check the behaviour directly.
+Run every command the task or the project facts name in the exact form given, prefixes such as `env PATH=/usr/bin:/bin` included, because that form is often what keeps it safe.
 Then say exactly what you ran and what it returned.
 "It should work" is not verification.
 
