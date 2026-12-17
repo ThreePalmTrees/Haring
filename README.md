@@ -171,7 +171,7 @@ flowchart TD
     linkStyle 4,8,13,19,25,27,28 stroke:#dc2626,color:#dc2626
 ```
 
-The challenger and QA steps follow the challenge and qa-pass settings (both on by default).
+The challenger, chief and QA steps run where the chart shows them, as their run settings say (challenger always, chief and QA manager-decides by default); the challenge setting says whom the challenger questions.
 
 </details>
 

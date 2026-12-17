@@ -132,6 +132,7 @@ The client never has to name files, kinds or flags.
 "Don't run <role>" or "run <role> only when I ask" saves `on-demand` with `haring-agent-driver --<role>-pass on-demand`.
 These changes are Haring-wide unless the client says "for this project" (then add `--project` to a driver or run-setting command) or "for this task" (then use a job-only `haring-agent --pass <kind>=<value>` for the run setting).
 A saved model is always Haring-wide; a model change for one run or session is passed at launch.
+After every Haring-wide change, tell the client "The default <setting> for Haring is now set to <value>."
 
 ---
 
