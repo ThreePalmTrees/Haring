@@ -1,0 +1,149 @@
+#!/bin/sh
+# checks/model-driver — prove a model write saves the kind's driver and keeps drivers on clear.
+#
+#     checks/model-driver
+#
+# It copies this checkout (without .git, .haring, models and drivers) to a temporary
+# folder, uses a temporary HOME and COPILOT_HOME, and runs the copy's bin/haring-model
+# from temporary directories, so neither the real homes nor the worktree's models and
+# drivers files are touched. Five cases, one line each — ok, or FAIL and why:
+#   1. write: a model write saves `worker copilot-cli` in the copy's drivers file and
+#      keeps that file's other lines.
+#   2. list: haring-model shows worker on copilot-cli with test-model with no session
+#      variable, with COPILOT_AGENT_SESSION_ID set, and from a second directory.
+#   3. clear: --clear leaves the drivers file byte-for-byte unchanged.
+#   4. project: a project .haring/drivers naming claude makes the write print the note
+#      naming that file.
+#   5. failure: a failing driver write exits 1 with the driver-was-not-saved message.
+# It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/model-driver" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-model-driver.XXXXXX") || exit 2
+scratch=$(CDPATH= cd "$scratch" && pwd) || exit 2
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+
+copy=$scratch/haring
+project=$scratch/project
+other=$scratch/other
+home=$scratch/home
+copilot_home=$scratch/copilot
+if ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers \
+       "$root/" "$copy/" || ! mkdir -p "$project" "$other" "$home" "$copilot_home" ||
+   ! git -C "$project" init -q 2>/dev/null; then
+  echo "FAIL setup: cannot make the temporary copy in $scratch"
+  exit 1
+fi
+project_real=$(CDPATH= cd "$project" && pwd -P)
+failed=0
+
+show() {  # show <file> — its lines on one line for a FAIL message
+  tr '\n' ';' < "$1"
+}
+
+# Run the copy's haring-model with temporary homes and no session variables.
+model() {  # model <dir> <stdout> <stderr> <haring-model arguments...>
+  dir=$1
+  out=$2
+  err=$3
+  shift 3
+  (cd "$dir" && env HOME="$home" COPILOT_HOME="$copilot_home" \
+      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
+      OPENCODE_SESSION_ID= "$copy/bin/haring-model" "$@") >"$out" 2>"$err"
+}
+
+model_copilot() {  # model_copilot <dir> <stdout> <stderr> <haring-model arguments...>
+  dir=$1
+  out=$2
+  err=$3
+  shift 3
+  (cd "$dir" && env HOME="$home" COPILOT_HOME="$copilot_home" \
+      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= \
+      COPILOT_AGENT_SESSION_ID=check-model-driver OPENCODE_SESSION_ID= \
+      "$copy/bin/haring-model" "$@") >"$out" 2>"$err"
+}
+
+printf 'worker opencode\nqa claude\nchallenge manager-only\n' > "$copy/drivers"
+
+# 1. write
+model "$project" "$scratch/write.out" "$scratch/write.err" \
+  --worker copilot-cli --kind worker --model test-model
+write_rc=$?
+if [ "$write_rc" -eq 0 ] && [ -f "$copy/drivers" ] \
+   && [ "$(grep -c '^worker copilot-cli$' "$copy/drivers")" = 1 ] \
+   && ! grep -q '^worker opencode$' "$copy/drivers" \
+   && grep -qx 'qa claude' "$copy/drivers" \
+   && grep -qx 'challenge manager-only' "$copy/drivers"; then
+  echo "ok write: drivers has worker copilot-cli and kept qa and challenge lines"
+else
+  echo "FAIL write: rc=$write_rc stderr=$(show "$scratch/write.err") drivers=$([ -f "$copy/drivers" ] && show "$copy/drivers" || echo missing)"
+  failed=1
+fi
+
+# 2. list
+model "$project" "$scratch/plain.out" "$scratch/plain.err"
+plain_rc=$?
+model_copilot "$project" "$scratch/copilot.out" "$scratch/copilot.err"
+copilot_rc=$?
+model "$other" "$scratch/other.out" "$scratch/other.err"
+other_rc=$?
+worker_line="worker: copilot-cli test-model ($copy/models)"
+if [ "$plain_rc" -eq 0 ] && [ "$copilot_rc" -eq 0 ] && [ "$other_rc" -eq 0 ] \
+   && grep -Fqx "$worker_line" "$scratch/plain.out" \
+   && grep -Fqx "$worker_line" "$scratch/copilot.out" \
+   && grep -Fqx "$worker_line" "$scratch/other.out"; then
+  echo "ok list: worker shows copilot-cli test-model with no session, with Copilot session and from another directory"
+else
+  echo "FAIL list: plain rc=$plain_rc out=$(show "$scratch/plain.out") copilot rc=$copilot_rc out=$(show "$scratch/copilot.out") other rc=$other_rc out=$(show "$scratch/other.out")"
+  failed=1
+fi
+
+# 3. clear
+cp "$copy/drivers" "$scratch/drivers.before"
+model "$project" "$scratch/clear.out" "$scratch/clear.err" \
+  --worker copilot-cli --kind worker --clear
+clear_rc=$?
+if [ "$clear_rc" -eq 0 ] && cmp -s "$scratch/drivers.before" "$copy/drivers"; then
+  echo "ok clear: the drivers file is byte-for-byte unchanged"
+else
+  echo "FAIL clear: rc=$clear_rc stderr=$(show "$scratch/clear.err") before=$(show "$scratch/drivers.before") after=$(show "$copy/drivers")"
+  failed=1
+fi
+
+# 4. project override note
+mkdir -p "$project_real/.haring"
+printf 'worker claude\n' > "$project_real/.haring/drivers"
+project_file=$project_real/.haring/drivers
+model "$project" "$scratch/project.out" "$scratch/project.err" \
+  --worker copilot-cli --kind worker --model test-model
+project_rc=$?
+project_note="note: worker runs on claude in this project ($project_file), not copilot-cli"
+if [ "$project_rc" -eq 0 ] && grep -Fqx "$project_note" "$scratch/project.out"; then
+  echo "ok project: the write prints the note naming $project_file"
+else
+  echo "FAIL project: rc=$project_rc out=$(show "$scratch/project.out") stderr=$(show "$scratch/project.err")"
+  failed=1
+fi
+
+# 5. failing driver write
+rm -f "$project_file"
+printf '%s\n' '#!/bin/sh' 'echo "haring-agent-driver: could not write" >&2' 'exit 1' \
+  > "$copy/bin/haring-agent-driver"
+chmod +x "$copy/bin/haring-agent-driver"
+model "$project" "$scratch/fail.out" "$scratch/fail.err" \
+  --worker copilot-cli --kind worker --model failing-model
+fail_rc=$?
+if [ "$fail_rc" -eq 1 ] && grep -Fq 'driver was not saved' "$scratch/fail.err"; then
+  echo "ok failure: a failing driver write exits 1 and says the driver was not saved"
+else
+  echo "FAIL failure: rc=$fail_rc stderr=$(show "$scratch/fail.err")"
+  failed=1
+fi
+
+exit $failed
