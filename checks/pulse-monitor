@@ -14,6 +14,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -163,7 +164,7 @@ def stop_line(project, count):
                          capture_output=True, text=True).stdout.strip()
     project = top or os.path.realpath(project)
     return (f"pulse stopping before Monitor's 30-minute limit with {count} runs live: "
-            f"start it again with Monitor: cd {project} && haring-pulse --monitor")
+            f"start it again with Monitor: cd {shlex.quote(project)} && haring-pulse --monitor")
 
 
 def wait_text(path, text, seconds):
@@ -191,7 +192,7 @@ thread.start()
 
 try:
     # Case 1: stop at the shortened deadline and hand over steps, a question and an ending.
-    project, manager = project_at("handover")
+    project, manager = project_at("handover space")
     keeper = live_run(manager, "2026-01-01-000000-worker-keeper")
     ending = live_run(manager, "2026-01-01-000001-worker-ending")
     append_step(keeper, "initial", "INITIAL-STEP")

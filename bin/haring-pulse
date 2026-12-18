@@ -221,7 +221,7 @@ There is no way to be called rightly and still fail, except one: a haring-pulse
 already watches this project, and one pulse to a project is the design — that
 refusal exits 1.
 """
-import sys, os, time, json, subprocess, signal, importlib.util
+import sys, os, time, json, subprocess, signal, shlex, importlib.util
 
 USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once] [--monitor]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -1507,7 +1507,7 @@ def stop_monitor(runs):
     save_positions()
     take_pulse_down()
     output.line(f"pulse stopping before Monitor's 30-minute limit with {len(runs)} runs live: "
-                f"start it again with Monitor: cd {project} && haring-pulse --monitor")
+                f"start it again with Monitor: cd {shlex.quote(project)} && haring-pulse --monitor")
     sys.exit(0)
 
 

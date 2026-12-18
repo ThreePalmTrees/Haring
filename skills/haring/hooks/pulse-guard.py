@@ -8,6 +8,7 @@ Only a Bash or Monitor call matching one of the two plain forms below is checked
     cd <dir> && haring-pulse [args]
 
 A background Bash call in either form is denied and names the supported Monitor command.
+Unquoted paths and command names may use backslash escapes.
 A Monitor call in either form is denied when `--monitor` is missing, when timeout_ms is
 missing, or when timeout_ms is below 1800000.
 Its reason names the exact command `cd <project> && haring-pulse --monitor` and
@@ -26,8 +27,8 @@ import sys
 PLAIN = re.compile(
     r"""
     ^\s*
-    (?:cd\s+(?:'[^']*'|"[^"]*"|[^\s;&|]+)\s+&&\s+)?
-    (?P<command>'[^']*'|"[^"]*"|[^\s;&|]+)
+    (?:cd\s+(?:'[^']*'|"[^"]*"|(?:\\.|[^\s;&|\\])+)\s+&&\s+)?
+    (?P<command>'[^']*'|"[^"]*"|(?:\\.|[^\s;&|\\])+)
     (?P<args>(?:[ \t]+[^\n;&|]*)?)
     \s*$
     """,
@@ -107,7 +108,7 @@ def main():
         return deny(
             "This Monitor call starts haring-pulse without --monitor. Use exactly "
             f"{SUPPORTED_MONITOR} with timeout_ms 1800000; this call's command was "
-            f"{command!r}."
+            f"`{command}`."
         )
     timeout = tool_input.get("timeout_ms")
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) \
@@ -116,7 +117,7 @@ def main():
         return deny(
             f"This Monitor call has timeout_ms {shown}, which is missing or below "
             f"timeout_ms 1800000. Use exactly {SUPPORTED_MONITOR} with timeout_ms "
-            f"1800000; this call's command was {command!r}."
+            f"1800000; this call's command was `{command}`."
         )
     return 0
 
