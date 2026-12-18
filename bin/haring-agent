@@ -931,15 +931,17 @@ schema="$HARING/kinds/$kind/schema.json"
 # session with what is wrong, at most REPORT_RETRIES times, and the last answer is kept
 # either way — written without structured_output, so the manager reads the raw text.
 #
-# The watchdog stops a run that has gone silent. The longest silence any run has
-# recorded is 7.0 minutes and every run near it finished with a report, so fifteen
-# minutes with no new event is a run that is not working. OpenCode writes a tool call
-# only once it has finished, so a long command counts as silence until it returns.
-# HARING_STALL_SECONDS overrides the fifteen minutes, so the stop can be tested in
-# seconds rather than minutes. Killing the process group is
-# not enough on its own: the session lives in the OpenCode server and goes on working
-# with nobody reading it, so it is interrupted there first. The `stalled` file is
-# written before the group is signalled, because the watchdog is in that group.
+# The watchdog stops a run that has gone silent.
+# The longest silence any run has recorded is 7.0 minutes and every run near it finished with a report, so fifteen minutes of observed silence is a run that is not working.
+# Each 15-second check adds the time since the previous check only when that interval is at most 60 seconds, four missed checks.
+# A longer interval is an observation gap: it is not counted, the silence already counted is kept, and one from=<ISO local time> to=<ISO local time> line is appended to <run>/gaps.
+# events.jsonl growing or its mtime moving counts as a new event and resets the silence count to zero.
+# HARING_STALL_SECONDS overrides the fifteen minutes, so the stop can be tested in seconds rather than minutes.
+# OpenCode writes a tool call only once it has finished, so a long command counts as silence until it returns.
+# Killing the process group is not enough on its own: the session lives in the OpenCode server and goes on working with nobody reading it, so it is interrupted there first.
+# The `stalled` file is written before the group is signalled, because the watchdog is in that group.
+# After closing the admission lock, the runner starts `/usr/bin/caffeinate -i -w <runner pid>` in the background when it exists, so the Mac stays awake while the run lives; a failure changes nothing.
+# Caffeinate starts after the admission lock is closed, keeps its standard streams on /dev/null, and each run's caffeinate ends when its runner ends.
 # The runner's own heartbeat is a background loop that touches <run>/alive every second.
 # Every liveness test reads that file's age, so a run is alive from the moment it is
 # launched and not alive once the loop stops. The same loop checks <run>/stopped every
@@ -967,6 +969,9 @@ print(haring_events.live_session(sys.argv[2]))' "$HARING/lib" "$run" 2>/dev/null
 : > "$run/alive" || exit 1
 echo "pid=\$\$" >> "$run/meta" || exit 1
 exec 9>&- || exit 1
+if [ -x /usr/bin/caffeinate ]; then
+  /usr/bin/caffeinate -i -w \$\$ </dev/null >/dev/null 2>&1 &
+fi
 (
   while :; do
     touch "$run/alive"
@@ -982,12 +987,21 @@ exec 9>&- || exit 1
 heartbeat=\$!
 (
   limit=$stall_limit
+  checked=-
+  silence=0
+  size=-
+  mtime=-
   while :; do
     sleep 15
-    [ -f "$run/events.jsonl" ] || continue
-    age=\$(( \$(date +%s) - \$(stat -f %m "$run/events.jsonl") ))
-    [ "\$age" -ge "\$limit" ] || continue
-    printf 'at=%s\nsilent=%s\n' "\$(date +%Y-%m-%dT%H:%M:%S)" "\$age" > "$run/stalled"
+    now=\$(date +%s)
+    result=\$(python3 "$HARING/lib/haring_stall.py" check "$run" "\$limit" "\$now" "\$checked" "\$silence" "\$size" "\$mtime") || continue
+    set -- \$result
+    checked=\$1
+    silence=\$2
+    size=\$3
+    mtime=\$4
+    [ "\$5" = stop ] || continue
+    printf 'at=%s\nsilent=%s\n' "\$(date +%Y-%m-%dT%H:%M:%S)" "\$silence" > "$run/stalled"
     sid=\$(live_session)
     [ -n "\$sid" ] || sid=$resume_id
     [ -z "\$sid" ] || "$HARING/workers/$worker/stop" "\$sid" </dev/null >/dev/null 2>&1

@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""checks/stall-watchdog — prove counted silence ignores observation gaps and resets on events.
+
+    checks/stall-watchdog
+
+It uses temporary run folders and fed clocks only.
+It proves:
+- an interval up to 60 seconds is counted, while a longer interval is excluded and prior silence is kept;
+- the observation gap appends one from=<ISO local time> to=<ISO local time> line to <run>/gaps;
+- growth in events.jsonl or a moved mtime resets the silence count to zero;
+- stop stays false below the limit and becomes true when counted silence reaches the limit;
+- the CLI used by run.sh carries state across checks.
+
+It prints one line per case, ok or FAIL and why.
+It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
+"""
+import datetime, os, shutil, subprocess, sys, tempfile
+
+if len(sys.argv) != 1:
+    print("usage: checks/stall-watchdog", file=sys.stderr)
+    sys.exit(2)
+
+sys.dont_write_bytecode = True
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+import haring_stall
+
+scratch = tempfile.mkdtemp(prefix="haring-stall-watchdog.")
+failed = 0
+BASE = 1_700_000_000
+
+
+def report(name, ok, why=""):
+    global failed
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed += 1
+
+
+def iso(when):
+    return datetime.datetime.fromtimestamp(when).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def make_run(name, mtime=BASE):
+    run = os.path.join(scratch, name)
+    os.makedirs(run)
+    events = os.path.join(run, "events.jsonl")
+    with open(events, "w") as f:
+        f.write("{}\n")
+    os.utime(events, ns=(mtime * 10**9, mtime * 10**9))
+    return run
+
+
+def gaps_lines(run):
+    try:
+        with open(os.path.join(run, "gaps")) as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+try:
+    # A 60-second interval is counted; a 61-second interval is an observation gap.
+    run = make_run("boundary")
+    state = haring_stall.check(run, haring_stall.initial_state(), BASE, 1000)
+    state = haring_stall.check(run, state, BASE + 60, 1000)
+    counted_60 = state["silence"]
+    state = haring_stall.check(run, state, BASE + 121, 1000)
+    report("interval-60-counted-61-gap",
+           counted_60 == 60 and state["silence"] == 60
+           and gaps_lines(run) == [f"from={iso(BASE + 60)} to={iso(BASE + 121)}"],
+           f"counted_60={counted_60} after_gap={state['silence']} gaps={gaps_lines(run)}")
+
+    # A long sleep gap is not counted, prior silence is kept, and later checks continue from it.
+    run = make_run("long-gap")
+    state = haring_stall.check(run, haring_stall.initial_state(), BASE, 1000)
+    state = haring_stall.check(run, state, BASE + 15, 1000)
+    state = haring_stall.check(run, state, BASE + 30, 1000)
+    state = haring_stall.check(run, state, BASE + 4 * 3600, 1000)
+    after_sleep = state["silence"]
+    state = haring_stall.check(run, state, BASE + 4 * 3600 + 15, 1000)
+    report("gap-excluded-and-earlier-silence-kept",
+           after_sleep == 30 and state["silence"] == 45
+           and gaps_lines(run) == [f"from={iso(BASE + 30)} to={iso(BASE + 4 * 3600)}"],
+           f"after_sleep={after_sleep} next={state['silence']} gaps={gaps_lines(run)}")
+
+    # Growth in events.jsonl resets silence to zero even when its mtime is unchanged.
+    run = make_run("grew")
+    state = haring_stall.check(run, haring_stall.initial_state(), BASE, 1000)
+    state = haring_stall.check(run, state, BASE + 15, 1000)
+    events = os.path.join(run, "events.jsonl")
+    before = os.stat(events)
+    with open(events, "a") as f:
+        f.write('{"type":"event"}\n')
+    os.utime(events, ns=(before.st_atime_ns, before.st_mtime_ns))
+    state = haring_stall.check(run, state, BASE + 30, 1000)
+    report("events-growth-resets-silence", state["silence"] == 0,
+           f"silence={state['silence']}")
+
+    # A moved mtime resets silence to zero even when events.jsonl keeps its size.
+    run = make_run("mtime")
+    state = haring_stall.check(run, haring_stall.initial_state(), BASE, 1000)
+    state = haring_stall.check(run, state, BASE + 15, 1000)
+    events = os.path.join(run, "events.jsonl")
+    os.utime(events, ns=((BASE + 20) * 10**9, (BASE + 20) * 10**9))
+    state = haring_stall.check(run, state, BASE + 30, 1000)
+    report("events-mtime-resets-silence", state["silence"] == 0,
+           f"silence={state['silence']}")
+
+    # Stop is false below the limit and true when counted silence reaches it.
+    run = make_run("limit")
+    state = haring_stall.check(run, haring_stall.initial_state(), BASE, 45)
+    below = []
+    for offset in (15, 30):
+        state = haring_stall.check(run, state, BASE + offset, 45)
+        below.append(state["stop"])
+    state = haring_stall.check(run, state, BASE + 45, 45)
+    report("stop-at-limit",
+           below == [False, False] and state["silence"] == 45 and state["stop"] is True,
+           f"below={below} silence={state['silence']} stop={state['stop']}")
+
+    # The runner's CLI round-trip keeps counted silence and logs a gap.
+    run = make_run("cli")
+    module = os.path.join(ROOT, "lib", "haring_stall.py")
+    first = subprocess.run(
+        [sys.executable, module, "check", run, "900", str(BASE), "-", "0", "-", "-"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    second = subprocess.run(
+        [sys.executable, module, "check", run, "900", str(BASE + 15), first[0],
+         first[1], first[2], first[3]],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    third = subprocess.run(
+        [sys.executable, module, "check", run, "900", str(BASE + 3600), second[0],
+         second[1], second[2], second[3]],
+        capture_output=True, text=True, check=True,
+    ).stdout.split()
+    report("runner-cli-state",
+           len(first) == 5 and first[4] == "wait" and second[4] == "wait"
+           and second[1] == "15" and third[1] == "15" and third[4] == "wait"
+           and gaps_lines(run) == [f"from={iso(BASE + 15)} to={iso(BASE + 3600)}"],
+           f"first={first} second={second} third={third} gaps={gaps_lines(run)}")
+finally:
+    shutil.rmtree(scratch)
+
+sys.exit(1 if failed else 0)
