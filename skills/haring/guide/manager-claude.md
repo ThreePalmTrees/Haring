@@ -22,6 +22,10 @@ Claude Code documents that skill hooks stay active through compaction.
 The SessionStart `compact` hook repeats the Monitor command and cleanup rule.
 If the reminder is missing, reread this section before starting a watcher.
 
+A project that wants to stop the manager from reading a folder of untrusted material can add Claude Code `permissions.deny` Read rules for that folder in its own settings.
+Those rules cover the Read, Grep and Glob tools but not shell commands such as cat or grep, so they catch mistakes and are not a wall.
+Haring adds no hook for this.
+
 Each driver has a folder under `workers/`.
 For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a kind with no driver named there is not set.
 `haring-agent-driver` lists drivers.

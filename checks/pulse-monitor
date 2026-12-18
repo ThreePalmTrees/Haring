@@ -4,9 +4,10 @@
     checks/pulse-monitor
 
 Each case runs bin/haring-pulse with a shortened MONITOR_LIMIT patched in memory from the
-module constant. It prints one line per case: ok, or FAIL and why. It exits 0 only when
-every case passes, 1 otherwise, and 2 when called wrongly. Nothing outside temporary
-folders is read or written.
+module constant. Cases cover monitor handover, held hand-backs, continued runs, and observation gaps.
+It prints one line per case: ok, or FAIL and why. It exits 0 only when every case passes,
+1 otherwise, and 2 when called wrongly. Nothing outside temporary folders is read or
+written.
 """
 
 import datetime
@@ -113,6 +114,35 @@ def append_ask(run, text):
 def write_report(run):
     with open(os.path.join(run, "report.json"), "w") as f:
         json.dump({"type": "result", "subtype": "success", "is_error": False}, f)
+
+
+def append_gap(run, start, end):
+    line = f"from={start} to={end}\n"
+    with open(os.path.join(run, "gaps"), "a") as f:
+        f.write(line)
+    return line
+
+
+def gap_line_count(text, run, start, end):
+    pattern = re.compile(
+        rf"^\S+ \({re.escape(os.path.basename(run))}\) \S+ was not observed from "
+        rf"{re.escape(start)} to {re.escape(end)} "
+        r"\(the machine was probably asleep\)$"
+    )
+    return sum(bool(pattern.match(line)) for line in text.splitlines())
+
+
+def start_plain(name, project, env):
+    out = os.path.join(scratch, name + ".out")
+    err = os.path.join(scratch, name + ".err")
+    with open(out, "w") as stdout, open(err, "w") as stderr:
+        proc = subprocess.Popen(
+            [sys.executable, "-c", PATCHER, PULSE, "60", project,
+             "--first", "60", "--every", "60"],
+            env=env, stdout=stdout, stderr=stderr,
+        )
+    pulses.append(proc)
+    return proc, out, err
 
 
 def start_monitor(name, project, limit, env, *extra_args):
@@ -400,6 +430,94 @@ try:
           f"exit {rc1}/{rc2}/{rc3}; stdout1 {text1!r}; stdout2 {text2!r}; "
           f"stdout3 {text3!r}; stderr1 {read(err1)!r}; stderr2 {read(err2)!r}; "
           f"stderr3 {read(err3)!r}")
+
+    # Case 6: an observation gap on a live run prints once on a plain pulse.
+    gap_project, gap_manager = project_at("plain-gaps")
+    gaps_run = live_run(gap_manager, "2026-01-01-000000-worker-gaps")
+    gap_from, gap_to = "2026-01-01T10:00:00", "2026-01-01T10:05:00"
+    append_gap(gaps_run, gap_from, gap_to)
+    proc, out, err = start_plain("plain-gaps", gap_project, env)
+    time.sleep(3.5)
+    if proc.poll() is None:
+        proc.terminate()
+        proc.wait(timeout=10)
+    text = read(out)
+    gap_count = gap_line_count(text, gaps_run, gap_from, gap_to)
+    check("plain-gaps", gap_count == 1,
+          f"gap count {gap_count}; stdout {text!r}; stderr {read(err)!r}")
+
+    # Case 7: under --monitor, a gap written between pulses prints once by the next pulse.
+    mg_project, mg_manager = project_at("monitor-gaps")
+    mg_run = live_run(mg_manager, "2026-01-01-000000-worker-gapmon")
+    proc, out, err = start_monitor("monitor-gaps1", mg_project, 3, env)
+    try:
+        rc1 = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc1 = None
+    text1 = read(out)
+    gap_line = append_gap(mg_run, gap_from, gap_to)
+    proc, out, err = start_monitor("monitor-gaps2", mg_project, 4, env)
+    try:
+        rc2 = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc2 = None
+    text2 = read(out)
+    saved_pos = None
+    try:
+        saved_pos = int(read(os.path.join(mg_run, "gaps.pos")).strip())
+    except ValueError:
+        pass
+    proc, out, err = start_monitor("monitor-gaps3", mg_project, 3, env)
+    try:
+        rc3 = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc3 = None
+    text3 = read(out)
+    count1 = gap_line_count(text1, mg_run, gap_from, gap_to)
+    count2 = gap_line_count(text2, mg_run, gap_from, gap_to)
+    count3 = gap_line_count(text3, mg_run, gap_from, gap_to)
+    check("monitor-gaps",
+          rc1 == 0 and rc2 == 0 and rc3 == 0
+          and count1 == 0 and count2 == 1 and count3 == 0
+          and saved_pos == len(gap_line.encode()),
+          f"exit {rc1}/{rc2}/{rc3}; gap counts {count1}/{count2}/{count3}; "
+          f"saved pos {saved_pos}/{len(gap_line.encode())}; stdout1 {text1!r}; "
+          f"stdout2 {text2!r}; stdout3 {text3!r}; stderr {read(err)!r}")
+
+    # Case 8: an ended-by-silence line names the last observation gap.
+    sg_project, sg_manager = project_at("silence-gaps")
+    sg_run = os.path.join(sg_manager, "agents",
+                          "2026-01-01-000000-worker-check-copilot")
+    sg_log = os.path.join(scratch, "silence-copilot.log")
+    os.makedirs(sg_run)
+    moment = datetime.datetime.now(datetime.timezone.utc)
+    stamp = lambda t: t.isoformat().replace("+00:00", "Z")
+    with open(os.path.join(sg_run, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker=copilot-cli\nagent_id=check-copilot\n"
+                f"transcript={sg_log}\nstarted={moment.timestamp()}\n")
+    open(os.path.join(sg_run, "events.jsonl"), "w").close()
+    old = moment - datetime.timedelta(minutes=14, seconds=55)
+    with open(sg_log, "w") as f:
+        f.write(json.dumps({"type": "subagent.started", "agentId": "check-copilot",
+                            "timestamp": stamp(old)}) + "\n")
+        f.write(json.dumps({"type": "assistant.message",
+                            "timestamp": stamp(moment)}) + "\n")
+    silence_from, silence_to = "2026-01-01T02:00:00", "2026-01-01T03:00:00"
+    append_gap(sg_run, silence_from, silence_to)
+    proc, out, err = start_plain("silence-gaps", sg_project, env)
+    try:
+        rc = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc = None
+    text = read(out)
+    ended = [line for line in text.splitlines() if "ended by silence" in line]
+    silence_count = gap_line_count(text, sg_run, silence_from, silence_to)
+    check("silence-gaps",
+          rc == 0 and silence_count == 1 and len(ended) == 1
+          and "observation gaps" in ended[0]
+          and f"last from {silence_from} to {silence_to}" in ended[0],
+          f"exit {rc}; gap count {silence_count}; ended {ended!r}; "
+          f"stdout {text!r}; stderr {read(err)!r}")
 finally:
     beat.set()
     for proc in pulses:

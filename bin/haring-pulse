@@ -24,7 +24,7 @@ interval again. Each adoption, limit, clearing and refusal is printed on stdout 
 line starting `cadence`, once each when it happens, so a reader of this stream never
 has to guess why the pace moved or failed to.
 
-Everything that wakes the manager is on stdout: an end line, a question, a cadence
+Everything that wakes the manager is on stdout: an end line, a question, an observation gap line, a cadence
 change, a quiet line, and at a pass the newest steps that fit one notification. Stderr
 carries the client's live view, which the monitor shows and never notifies: each step
 within about a second of it landing, a run of the same tool folded the way haring-wait
@@ -111,7 +111,7 @@ The setting never limits a challenge the client asks for.
 
 A question does not
 wait for a pass: it is surfaced the moment it lands, from the same one-second looking
-that ends this when the workers end. A pass that has nothing new for a run still says
+that ends this when the workers end. An observation gap line written to <run>/gaps is surfaced the same way as <run head> was not observed from X to Y (the machine was probably asleep). A pass that has nothing new for a run still says
 so once the run's last step is more than QUIET_AFTER seconds old: one line naming the
 run as ever, saying how long since that step and how long since anything at all was
 written to events.jsonl. When the stream has carried a thought — a thinking entry or a
@@ -157,7 +157,7 @@ A report, a stopped marker or a stalled marker still ends it at once, and a run 
 earlier poll already ended is not held again. A subagent read as
 ended by fifteen minutes of silence, with no end of its own written, gets no report and an
 ended line saying it may still be working; its report is written by whichever pulse finds
-it ended for real. Each run is reported ended once.
+it ended for real. When its gaps file is non-empty, that ended line also says the run had observation gaps and names the last one. Each run is reported ended once.
 
 A Claude Code subagent can say finished in its sidecar before the transcript's last line
 is on disk. An adopted run this pulse took on, read as ended without its SubagentHandback
@@ -204,7 +204,7 @@ pulse.pos is a run an earlier poll took on, so it is followed to its ended line 
 it ended before this poll began; the poll that prints that line writes <run>/pulse.ended,
 and a later poll reading the marker does not print that ending again. It writes
 <run>/ask.pos the ask.jsonl position it printed to, so each question is printed by one
-poll and not again by the next. A poll that exits while runs it took on are still
+poll and not again by the next. It writes <run>/gaps.pos the gaps position it printed to, so each observation gap is printed by one pulse and not again by the next. A poll that exits while runs it took on are still
 live says so on its last line, naming them and the command that starts the next poll.
 With --monitor the pulse checks a deadline of MONITOR_LIMIT seconds, 29 minutes, from its start inside its one-second loop.
 At that deadline with runs still live, it writes the same checkpoint a --once poll writes for every run it took on, removes its pid file, prints one line naming how many runs are live and the command to start the next Monitor call, and exits 0.
@@ -673,6 +673,7 @@ def end_continued(run, meta, meta_path):
     feed = take_feed(run, meta)
     feed.drain()
     output.rows(*stream_rows(run, meta, feed.take()))
+    surface_gaps([(run, meta, meta_path)])
     surface_asks([(run, meta, meta_path)])
     if ADOPTING and meta.get("worker") == MANAGER:
         ADOPT.finish(run, meta)
@@ -794,6 +795,8 @@ POLL_ENDED = "pulse.ended"  # <run>/pulse.ended, the poll's printed ending
 UNFINISHED = "unfinished"   # <run>/unfinished, a subagent read as ended with no end of its own
 CONTINUED = "continued"     # <run>/continued, a reported subagent given another turn
 POLL_ASKS = "ask.pos"       # <run>/ask.pos, the poll's ask.jsonl position
+POLL_GAPS = "gaps.pos"      # <run>/gaps.pos, the pulse's gaps position
+GAPS = "gaps"               # <run>/gaps, observation gaps recorded by the watchdog
 
 
 def new_reader(run):
@@ -825,6 +828,15 @@ def saved_ask_pos(run):
         return 0
 
 
+def saved_gaps_pos(run):
+    """The gaps position an earlier checkpointing pulse left in this run."""
+    try:
+        with open(os.path.join(run, POLL_GAPS)) as f:
+            return max(int(f.read().strip()), 0)
+    except (OSError, ValueError):
+        return 0
+
+
 def save_positions():
     """Under --once or --monitor, leave the position each run's printed steps reached.
 
@@ -833,8 +845,8 @@ def save_positions():
     the one the last take printed; a poll that exits with entries still held leaves them
     for the next poll. A --monitor pulse also gives every run it took on a pulse.pos, so
     a run that ended before it had a feed is still known as taken by the next pulse. The
-    ask position is kept the same way, so a question printed by one pulse is not printed
-    by the next.
+    ask and gaps positions are kept the same way, so a question or observation gap printed
+    by one pulse is not printed by the next.
     """
     if not checkpointing:
         return
@@ -857,6 +869,12 @@ def save_positions():
     for run, pos in ask_pos.items():
         try:
             with open(os.path.join(run, POLL_ASKS), "w") as f:
+                f.write(f"{pos}\n")
+        except OSError:
+            pass
+    for run, pos in gaps_pos.items():
+        try:
+            with open(os.path.join(run, POLL_GAPS), "w") as f:
                 f.write(f"{pos}\n")
         except OSError:
             pass
@@ -1067,6 +1085,32 @@ def marker_value(path):
         return {}
 
 
+def gap_bounds(line):
+    """The from and to values on one observation gap line, or None when incomplete."""
+    fields = {}
+    for token in line.split():
+        if "=" in token:
+            key, value = token.split("=", 1)
+            fields[key] = value
+    start, end = fields.get("from", ""), fields.get("to", "")
+    return (start, end) if start and end else None
+
+
+def last_gap(run):
+    """The last observation gap a run recorded, for its ended-by-silence line."""
+    try:
+        with open(os.path.join(run, GAPS)) as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except OSError:
+        return ""
+    if not lines:
+        return ""
+    bounds = gap_bounds(lines[-1])
+    if bounds is None:
+        return lines[-1]
+    return f"from {bounds[0]} to {bounds[1]} (the machine was probably asleep)"
+
+
 def report_problems(run):
     """How many problems lib/haring_report.py found with a run's report, 0 for none."""
     try:
@@ -1105,10 +1149,14 @@ def end_suffix(run):
                 f"by {rec.get('user', '?')}; no report; read {name}/PROGRESS.md and its "
                 f"events before building on it")
     if os.path.exists(os.path.join(run, UNFINISHED)):
-        return ("ended by silence: no step and no end of its own for 15 minutes; the "
+        line = ("ended by silence: no step and no end of its own for 15 minutes; the "
                 "subagent may still be working and may yet finish, and no tool stops it; no "
                 "report; tell the client, and start nothing on the same work until its "
                 "completion notice comes or the client decides")
+        gap = last_gap(run)
+        if gap:
+            line += f"; it had observation gaps, last {gap}"
+        return line
     stalled = os.path.join(run, "stalled")
     if os.path.exists(stalled):
         rec = marker_value(stalled)
@@ -1163,10 +1211,11 @@ def follow_up(run, meta):
 def report_ended(runs):
     """Add each taken run's new stream and its ending to this moment, once for each run.
 
-    A question the worker wrote in the same second it ended is added here before its
-    ended line: surface_asks is given only the live runs, so this is the run's last look
-    at ask.jsonl. True when an ending was added, which tells the main loop that a run it
-    took on has ended even if no pass ever found it live.
+    A question or observation gap the worker wrote in the same second it ended is added
+    here before its ended line: surface_asks and surface_gaps are given only the live
+    runs, so this is the run's last look at ask.jsonl and gaps. True when an ending was
+    added, which tells the main loop that a run it took on has ended even if no pass ever
+    found it live.
     """
     said = False
     for run, meta, meta_path in runs:
@@ -1192,6 +1241,7 @@ def report_ended(runs):
         feed = take_feed(run, meta)
         feed.drain()
         output.rows(*stream_rows(run, meta, feed.take()))
+        surface_gaps([(run, meta, meta_path)])
         surface_asks([(run, meta, meta_path)])
         output.line(f"{head(run, meta)} {end_suffix(run)}")
         follow_up(run, meta)
@@ -1250,6 +1300,43 @@ def surface_asks(runs):
             for row in (question.splitlines() or [""]):
                 output.line(f"{prefix} ask {row}")
         said = True
+    return said
+
+
+# How far into each live run's gaps this pulse has read, kept the same way as ask_pos.
+gaps_pos = {}
+
+
+def surface_gaps(runs):
+    """Add each observation gap these live runs recorded since the last look.
+
+    True when a gap line was added, so the caller counts the pace as reported. A line
+    still being written is left for the next look, whole. Under --once or --monitor the
+    offset starts at the one the pulse before saved, so each gap prints once.
+    """
+    said = False
+    for run, meta, meta_path in runs:
+        if run not in gaps_pos:
+            gaps_pos[run] = saved_gaps_pos(run) if checkpointing else 0
+        try:
+            with open(os.path.join(run, GAPS), "rb") as f:
+                f.seek(gaps_pos[run])
+                fresh = f.read()
+        except OSError:
+            continue
+        if not fresh.endswith(b"\n"):
+            fresh = fresh[:fresh.rfind(b"\n") + 1]
+        if not fresh:
+            continue
+        gaps_pos[run] += len(fresh)
+        prefix = head(run, meta)
+        for line in fresh.decode(errors="replace").splitlines():
+            bounds = gap_bounds(line)
+            if bounds is None:
+                continue
+            output.line(f"{prefix} was not observed from {bounds[0]} to {bounds[1]} "
+                        f"(the machine was probably asleep)")
+            said = True
     return said
 
 
@@ -1491,8 +1578,11 @@ try:
                         feed.reader.has_thought, feed.reader.thinking_tokens,
                         subagent(meta)))
                     reported = True
-            # The pass above took a moment to gather; anything asked while it did is
-            # caught here rather than held until the next look a whole gap later.
+            # The pass above took a moment to gather; anything asked or recorded as an
+            # observation gap while it did is caught here rather than held until the next
+            # look a whole gap later.
+            if surface_gaps(runs):
+                reported = True
             if surface_asks(runs):
                 reported = True
         if once and reported and (not pending or asked_manager):
@@ -1539,6 +1629,8 @@ try:
                 feed = take_feed(run, meta)
                 feed.drain()
                 feed.waiting(meta_path)
+            if surface_gaps(now_live):
+                reported = True
             if surface_asks(now_live):
                 reported = True
             if surface_questions():
