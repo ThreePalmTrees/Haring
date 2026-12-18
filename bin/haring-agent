@@ -4,8 +4,8 @@
 # that follows it.
 #
 #   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L]
-#                [--tools read,glob,grep,shell,edit] [--data] [--no-pulse]
-#   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data]
+#                [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]
+#   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]
 #   haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
 #   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]
 #   haring-agent --pass <kind>=<always|manager-decides|on-demand> [--pass ...] [--step ...] [--phase <phase>] [project]
@@ -59,6 +59,8 @@
 # --data gives the run its own <run>/schema.json with the kind's schema plus a required top-level data object of type object; the first message and every report check use that file.
 # --data needs the opencode driver, and meta records data=1.
 # A continue keeps data=1 only when it names the same kind unless --data is given again.
+# --untrusted-instructions refuses a workdir whose instruction or configuration files OpenCode would load before the run folder is created.
+# It needs the opencode driver, meta records untrusted_instructions=1, and a continue does not inherit it.
 #
 # The project's live-run limit is the `max-parallel <n>` setting in the drivers files,
 # settled from <project>/.haring/drivers, then <haring-root>/drivers, then the default 4.
@@ -247,8 +249,8 @@ if [ -n "${MAX_PARALLEL_WORKERS+x}" ]; then
 fi
 
 usage() {
-  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--no-pulse]" >&2
-  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data]" >&2
+  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]" >&2
+  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]" >&2
   echo "       haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief>=<always|manager-decides|on-demand> [--pass ...] [project]" >&2
@@ -281,6 +283,7 @@ tools=""
 tools_set=""
 prev_tools=""
 data=""
+untrusted_instructions=""
 prev_kind=""
 prev_data=""
 if [ "$1" = "continue" ]; then
@@ -357,6 +360,7 @@ while [ $# -gt 0 ]; do
     --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; effort_override=1; shift 2 ;;
     --tools) [ $# -ge 2 ] || usage; tools=$2; tools_set=1; shift 2 ;;
     --data) data=1; shift ;;
+    --untrusted-instructions) untrusted_instructions=1; shift ;;
     --no-pulse) no_pulse=1; shift ;;
     *) echo "haring-agent: unknown argument: $1" >&2; usage ;;
   esac
@@ -415,6 +419,13 @@ fi
 if [ -n "$data" ] && [ "$worker" != opencode ]; then
   echo "haring-agent: --data needs the opencode driver." >&2
   exit 2
+fi
+if [ -n "$untrusted_instructions" ] && [ "$worker" != opencode ]; then
+  echo "haring-agent: --untrusted-instructions needs the opencode driver." >&2
+  exit 2
+fi
+if [ -n "$untrusted_instructions" ]; then
+  python3 "$HARING/workers/$worker/tools.py" instructions "$workdir" || exit $?
 fi
 
 # A saved native driver whose manager is not the running one cannot run here.
@@ -863,6 +874,7 @@ fi
   [ -z "$effort" ] || echo "effort=$effort"
   echo "effort_policy=$effort_policy"
   [ -z "$data" ] || echo "data=1"
+  [ -z "$untrusted_instructions" ] || echo "untrusted_instructions=1"
 } > "$run/meta"
 [ -n "$resume_id" ] && { echo "resumed_from='$prev'" >> "$run/meta"; echo "resumed_session='$resume_id'" >> "$run/meta"; }
 # The run that started this one, when the caller was a worker. It is what counts children

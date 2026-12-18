@@ -8,7 +8,8 @@ It copies this checkout into a temporary folder, uses a stub OpenCode start and 
 - a valid report with data passes the derived schema, a report missing its last brace names a line and column, and a report with missing or non-object data names data;
 - retry uses the derived schema and sends a problem naming data;
 - a fresh run without --data uses the kind schema, and continue keeps data=1 only for the same kind unless --data is given again;
-- fresh and continue codex-cli worker launches with --data exit 2 with a one-line refusal and create no run folder.
+- --untrusted-instructions refuses a workdir with AGENTS.md before a run folder, accepts a clean workdir and records meta, and is not inherited by continue;
+- fresh and continue codex-cli worker launches with --data or --untrusted-instructions exit 2 with a one-line refusal and create no run folder.
 
 It prints one line per case, ok or FAIL and why.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
@@ -315,6 +316,84 @@ try:
                                            os.path.join(retry_run, "schema.json")),
               f"rc={retry_result.returncode} run={retry_run} retry_prompt={retry_prompt!r} report={retry_report}")
 
+    refused_project = project_at("untrusted-refused")
+    with open(os.path.join(refused_project, "AGENTS.md"), "w") as f:
+        f.write("Untrusted local instructions.\n")
+    refused_before = count_runs(refused_project)
+    refused_result, refused_run = launch(
+        refused_project, ["worker", refused_project, TASK, "--untrusted-instructions"],
+        os.path.join(scratch, "untrusted-refused.message"))
+    refused_tools_result, refused_tools_run = launch(
+        refused_project, ["worker", refused_project, TASK, "--untrusted-instructions",
+                          "--tools", "read"],
+        os.path.join(scratch, "untrusted-refused-tools.message"))
+    refused_after = count_runs(refused_project)
+    refused_lines = refused_result.stderr.strip().splitlines()
+    refused_tools_lines = refused_tools_result.stderr.strip().splitlines()
+    check("untrusted-refused-workdir",
+          refused_result.returncode == 2 and not refused_run and refused_result.stdout == ""
+          and len(refused_lines) == 1 and "AGENTS.md" in refused_lines[0]
+          and "instruction or configuration" in refused_lines[0]
+          and refused_tools_result.returncode == 2 and not refused_tools_run
+          and refused_tools_result.stdout == ""
+          and len(refused_tools_lines) == 1 and "AGENTS.md" in refused_tools_lines[0]
+          and refused_before == refused_after
+          and not os.path.exists(os.path.join(refused_project, ".haring", "runs")),
+          f"rc={refused_result.returncode}/{refused_tools_result.returncode} out={refused_result.stdout!r}/{refused_tools_result.stdout!r} err={refused_result.stderr!r}/{refused_tools_result.stderr!r} runs={refused_before}->{refused_after}")
+
+    clean_project = project_at("untrusted-clean")
+    clean_result, clean_run = launch(
+        clean_project, ["worker", clean_project, TASK, "--untrusted-instructions"],
+        os.path.join(scratch, "untrusted-clean.message"))
+    check("untrusted-clean-launch-meta",
+          clean_result.returncode == 0 and clean_run
+          and has_meta(clean_run, "untrusted_instructions=1"),
+          f"rc={clean_result.returncode} run={clean_run} stderr={clean_result.stderr.strip()}")
+
+    if clean_run:
+        with open(os.path.join(clean_run, "report.json"), "w") as f:
+            json.dump({"session_id": "ses_untrusted_parent"}, f)
+        inherited_result, inherited_run = launch(
+            clean_project, ["continue", "worker", clean_run, TASK],
+            os.path.join(scratch, "untrusted-inherited.message"))
+        check("continue-without-flag-has-no-line",
+              inherited_result.returncode == 0 and inherited_run
+              and not has_meta(inherited_run, "untrusted_instructions=1"),
+              f"rc={inherited_result.returncode} run={inherited_run} stderr={inherited_result.stderr.strip()}")
+        reflag_result, reflag_run = launch(
+            clean_project, ["continue", "worker", clean_run, TASK, "--untrusted-instructions"],
+            os.path.join(scratch, "untrusted-reflag.message"))
+        check("continue-with-flag-records-line",
+              reflag_result.returncode == 0 and reflag_run
+              and has_meta(reflag_run, "untrusted_instructions=1"),
+              f"rc={reflag_result.returncode} run={reflag_run} stderr={reflag_result.stderr.strip()}")
+
+    continue_refuse_project = project_at("untrusted-continue-refused")
+    parent_result, parent_run = launch(
+        continue_refuse_project, ["worker", continue_refuse_project, TASK],
+        os.path.join(scratch, "untrusted-parent.message"))
+    if parent_run:
+        with open(os.path.join(parent_run, "report.json"), "w") as f:
+            json.dump({"session_id": "ses_untrusted_refused_parent"}, f)
+        with open(os.path.join(continue_refuse_project, "AGENTS.md"), "w") as f:
+            f.write("Untrusted local instructions.\n")
+        before = count_runs(continue_refuse_project)
+        continue_refused_result, continue_refused_run = launch(
+            continue_refuse_project,
+            ["continue", "worker", parent_run, TASK, "--untrusted-instructions"],
+            os.path.join(scratch, "untrusted-continue-refused.message"))
+        after = count_runs(continue_refuse_project)
+        check("continue-flag-refused-by-parent-workdir",
+              parent_result.returncode == 0 and continue_refused_result.returncode == 2
+              and not continue_refused_run and continue_refused_result.stdout == ""
+              and len(continue_refused_result.stderr.strip().splitlines()) == 1
+              and "AGENTS.md" in continue_refused_result.stderr
+              and before == after,
+              f"parent_rc={parent_result.returncode} rc={continue_refused_result.returncode} out={continue_refused_result.stdout!r} err={continue_refused_result.stderr!r} runs={before}->{after}")
+    else:
+        check("continue-flag-refused-by-parent-workdir", False,
+              f"parent launch failed: rc={parent_result.returncode} stderr={parent_result.stderr.strip()}")
+
     codex_project = project_at("codex-project")
     os.makedirs(os.path.join(codex_project, ".haring"))
     with open(os.path.join(codex_project, ".haring", "drivers"), "w") as f:
@@ -346,6 +425,23 @@ try:
           and codex_continue.stderr.strip() == "haring-agent: --data needs the opencode driver."
           and before == after and not os.path.exists(os.path.join(codex_project, ".haring", "runs")),
           f"rc={codex_continue.returncode} out={codex_continue.stdout!r} err={codex_continue.stderr!r} runs={before}->{after}")
+
+    before = count_runs(codex_project)
+    codex_untrusted_fresh = subprocess.run(
+        [AGENT, "worker", codex_project, TASK, "--untrusted-instructions", "--no-pulse"],
+        cwd=codex_project, env=base_env, capture_output=True, text=True)
+    codex_untrusted_continue = subprocess.run(
+        [AGENT, "continue", "worker", codex_prev, TASK, "--untrusted-instructions", "--no-pulse"],
+        cwd=codex_project, env=base_env, capture_output=True, text=True)
+    after = count_runs(codex_project)
+    codex_untrusted_error = "haring-agent: --untrusted-instructions needs the opencode driver."
+    check("codex-cli-untrusted-refused",
+          codex_untrusted_fresh.returncode == 2 and codex_untrusted_fresh.stdout == ""
+          and codex_untrusted_fresh.stderr.strip() == codex_untrusted_error
+          and codex_untrusted_continue.returncode == 2 and codex_untrusted_continue.stdout == ""
+          and codex_untrusted_continue.stderr.strip() == codex_untrusted_error
+          and before == after and not os.path.exists(os.path.join(codex_project, ".haring", "runs")),
+          f"fresh rc={codex_untrusted_fresh.returncode} out={codex_untrusted_fresh.stdout!r} err={codex_untrusted_fresh.stderr!r} continue rc={codex_untrusted_continue.returncode} out={codex_untrusted_continue.stdout!r} err={codex_untrusted_continue.stderr!r} runs={before}->{after}")
 finally:
     shutil.rmtree(scratch)
 
