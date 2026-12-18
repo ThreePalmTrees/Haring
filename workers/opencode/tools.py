@@ -185,8 +185,8 @@ def refuse_external_links(workdir):
 
 
 def refuse_instructions(workdir):
-    root = os.path.abspath(workdir)
-    home = os.path.abspath(os.path.expanduser("~"))
+    root = os.path.realpath(workdir)
+    home = os.path.realpath(os.path.expanduser("~"))
     under_home = root == home or root.startswith(home.rstrip(os.sep) + os.sep)
     stop = home if under_home else os.sep
     config_names = {"opencode.json", "opencode.jsonc", ".opencode"}

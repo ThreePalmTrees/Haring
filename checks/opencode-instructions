@@ -16,9 +16,11 @@
 #   8. opencode-dir: a .opencode folder at the root is refused naming its path.
 #   9. parent-opencode-jsonc: opencode.jsonc in a parent is refused naming its path.
 #  10. home-opencode-json: opencode.json in the temporary HOME stop is refused.
-#  11. symlink-not-followed: a symlinked folder outside the workdir holding AGENTS.md
+#  11. symlinked-workdir: a symlink outside HOME pointing to a workdir under HOME
+#      with AGENTS.md in HOME is refused like its real path.
+#  12. symlink-not-followed: a symlinked folder outside the workdir holding AGENTS.md
 #      is not followed, so the workdir passes.
-#  12. many: six matches are refused on one line naming five paths and 1 more.
+#  13. many: six matches are refused on one line naming five paths and 1 more.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
 set -u
 
@@ -114,6 +116,14 @@ worktree home-config
 : > "$home/opencode.json"
 expect_refused home-opencode-json "$dir" "../../opencode.json"
 rm -f "$home/opencode.json"
+
+rm -f "$scratch/AGENTS.md"
+worktree symlinked-workdir
+: > "$home/AGENTS.md"
+link=$scratch/symlinked-workdir
+ln -s "$dir" "$link" || exit 2
+expect_refused symlinked-workdir "$link" "../../AGENTS.md"
+rm -f "$home/AGENTS.md"
 
 worktree link-outside
 outside=$scratch/outside
