@@ -33,6 +33,7 @@ for — a pasted block, a command's output, a diff — and a field cut short sen
 manager to report.json with a hand-written script, which costs two turns and prints
 the same thing. A report too long to read is a task that asked a worker to transcribe,
 and that is fixed in the task.
+The data field is printed whole as stored, with no pruning inside it; its machine location in report.json is structured_output.data.
 
 A run that reported without making a single one of those calls says so beside its
 report: nothing in it was read from anything, so every claim in it needs checking
@@ -55,10 +56,13 @@ import haring_events, haring_runs
 # Task — spends work without gathering any.
 EVIDENCE = ("Read", "Glob", "Grep", "Bash")
 
-def prune(x, depth=0):
+def prune(x, depth=0, keep_data=False):
     if isinstance(x, dict):
         out = {}
         for k, v in x.items():
+            if keep_data and depth == 0 and k == "data":
+                out[k] = v
+                continue
             v = prune(v, depth + 1)
             if v in (None, "", [], {}):
                 continue
@@ -384,7 +388,7 @@ if so is None:
     print((d.get("result") or "")[:4000])
     warn_unread(calls)
     sys.exit(0)
-print(json.dumps(prune(so), indent=1, ensure_ascii=False))
+print(json.dumps(prune(so, keep_data=True), indent=1, ensure_ascii=False))
 if d.get("is_error"):
     print(f"!! the run reported an error. ended={d.get('terminal_reason') or d.get('stop_reason')}",
           file=sys.stderr)

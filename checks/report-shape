@@ -1,16 +1,20 @@
 #!/bin/sh
 # checks/report-shape — prove a report that is not the kind's report is named as such,
-# and that the generated agent files say the schema is not the report.
+# the generated agent files say the schema is not the report, and plain haring-report
+# prints structured_output.data whole.
 #
 #     checks/report-shape
 #
-# Two cases, one line each — ok, or FAIL and why:
+# Three cases, one line each — ok, or FAIL and why:
 #   1. agent-label: workers/copilot-cli/agents-config install, in a temporary copy with a saved challenger model and into a temporary Copilot home, writes haring-challenger.agent.md with the line saying the schema below is not the report right before the schema block, and a closing line saying "never the schema itself".
 #   2. schema-echo: haring-pulse in a Claude Code session, against a challenger
 #      subagent whose final message is the challenger schema itself, prints an ended
 #      line saying its report does not fit its schema and naming haring-transcript, not a
 #      plain "ended, reported".
-# It takes a few seconds, exits 0 only when both pass, 1 otherwise, and 2 when called
+#   3. report-data: plain haring-report on a fixture report prints structured_output.data
+#      with an empty string, an empty list, a null and an array with an empty object
+#      intact, while other empty fields are still pruned.
+# It takes a few seconds, exits 0 only when all pass, 1 otherwise, and 2 when called
 # wrongly. Nothing outside a temporary folder is read or written.
 set -u
 
@@ -89,6 +93,38 @@ if grep -q "challenger-echo.*does not fit its schema.*haring-transcript" "$scrat
   echo "ok schema-echo: the ended line says the report does not fit and names the transcript"
 else
   echo "FAIL schema-echo: the pulse printed: $(cat "$scratch/pulse.out")"
+  failed=1
+fi
+
+# Case 3: plain haring-report keeps every value and array position in structured_output.data.
+data_run=$scratch/data-run
+mkdir -p "$data_run" || exit 2
+printf 'kind=worker\nworkdir=/tmp\nworker=opencode\n' > "$data_run/meta"
+python3 - "$data_run/report.json" <<'PY' || exit 2
+import json, sys
+data = {"empty_string": "", "empty_list": [], "nothing": None,
+        "array": [{}, {"kept": "yes"}], "empty_object": {}}
+with open(sys.argv[1], "w") as f:
+    json.dump({"structured_output": {
+        "task_as_i_read_it": "check data", "narrowed_reading": "",
+        "pruned_list": [], "pruned_object": {}, "data": data}}, f)
+PY
+"$root/bin/haring-report" "$data_run" > "$scratch/data.out" 2> "$scratch/data.err"
+data_rc=$?
+if [ "$data_rc" -eq 0 ] && python3 - "$scratch/data.out" <<'PY'
+import json, sys
+out = json.load(open(sys.argv[1]))
+data = out.get("data")
+assert data == {"empty_string": "", "empty_list": [], "nothing": None,
+                "array": [{}, {"kept": "yes"}], "empty_object": {}}, data
+assert out.get("task_as_i_read_it") == "check data", out
+assert "narrowed_reading" not in out and "pruned_list" not in out \
+    and "pruned_object" not in out, out
+PY
+then
+  echo "ok report-data: structured_output.data prints empty values and array slots whole"
+else
+  echo "FAIL report-data: exit $data_rc: $(cat "$scratch/data.out") $(cat "$scratch/data.err")"
   failed=1
 fi
 exit $failed
