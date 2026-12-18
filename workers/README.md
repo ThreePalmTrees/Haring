@@ -53,6 +53,7 @@ The core uses these files.
   It prints a model's levels for the core to check; without it the efforts file is used.
 - `tools` is optional.
   It lists the neutral tool names the driver supports for `haring-agent --tools`, one space-separated line; only `workers/opencode/tools` exists, listing `read glob grep shell edit`.
+  `workers/opencode/tools.py` implements the opencode-only `instructions <workdir>` check for `haring-agent --untrusted-instructions`, refusing a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; other launches read those files and `--tools` does not remove them.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
 - `adopt.py` is the module for a worker whose harness is also a manager here.
@@ -203,6 +204,7 @@ For a known kind without `--no-answer`, when the final message and the error tex
 The no-schema mode — a schema file of `-`, or no schema argument — writes the final text as a success with no `structured_output`; a run with no answer gets one error report with an empty result.
 `--no-answer` writes that error report instead of exiting 2.
 `haring-pulse` uses the no-schema mode for an adopted subagent of an unknown kind, and `--no-answer` for an adopted run that ended with no answer.
+`--data` (opencode only) gives a run its own `<run>/schema.json` with the kind's schema plus a required top-level `data` object, used for the first message and every report check and retry.
 
 ### alive(run, meta)
 
@@ -322,6 +324,8 @@ The arguments are:
 - `--fork`: start a new session as a copy of the resumed one; a `start` that cannot fork ignores it and resumes the session.
 - the last argument: the path of a file that holds the whole message.
 
+A run's `meta` records `tools=<kept list>`, `data=1` or `untrusted_instructions=1` when those options apply; a continue keeps `tools`, keeps `data=1` only for the same kind or when `--data` is given again, and does not inherit `untrusted_instructions=1`.
+
 The core gives `start` no input on standard input.
 Standard input is `/dev/null`.
 The program must not wait for input.
@@ -387,7 +391,8 @@ Exit 2 means the call was wrong, with a usage line on standard error.
 
 `haring-kill` writes the run's stop request and calls `stop` for a clean interrupt.
 The run's runner calls `stop` too when it sees the request, then ends the run's process group.
-The stall watchdog inside the run calls `stop` when the event stream has been silent for the stall limit.
+The stall watchdog inside the run calls `stop` when the event stream has been silent for the stall limit of observed time.
+The watchdog counts only observed silence: an interval over 60 seconds between checks appends a `from=... to=...` line to `<run>/gaps` and is not counted, and `haring-pulse` prints each gap.
 The watchdog ignores both output and exit code.
 The request is a file, so `haring-kill` itself sends no signal; the runner is the one exception and ends the worker it started.
 

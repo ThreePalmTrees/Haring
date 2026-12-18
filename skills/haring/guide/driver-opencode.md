@@ -31,6 +31,7 @@ Deny rules remove tools.
 A narrowed launch is refused when the workdir holds a symlink pointing outside it; hard links are not detected, so a workdir must not contain hard links to private files.
 A setup failure stops the launch instead of falling back to an unnarrowed run.
 A narrowed continue rebuilds the rules from the kind named on the continue, forks through the API, and reads the rules back before running.
+`haring-agent --untrusted-instructions` is an opt-in opencode-only launch flag that refuses a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; default launches read instructions, and `--tools` does not remove them.
 `worker` and `qa` get `Read`, `Glob`, `Grep` and a shell.
 `worker` also gets edit tools.
 QA has none so it reports defects without fixing them.
@@ -51,6 +52,7 @@ Only nonempty `stderr.txt` remains.
 `ask.jsonl` timestamps questions and `said.jsonl` timestamps delivered `haring-say` messages.
 A killed run retains its questions, progress and events.
 `haring-kill` leaves `stopped` to distinguish a deliberate stop from a crash.
+`haring-agent --data` (opencode only) gives the run its own `schema.json` with the kind's schema plus a required top-level `data` object, checked and retried like the report; `haring-report` prints it whole (machine location `structured_output.data`).
 
 For a slow run, read `PROGRESS.md` first, then the live `events.jsonl` stream the pulse reads.
 API retries are silent and calls appear only on completion, so silence often means a long command.
@@ -60,6 +62,9 @@ API retries are silent and calls appear only on completion, so silence often mea
 - Unrelated reads suggest an unclear or oversized task.
 - Let large tasks making steady progress finish and split them next time.
 - With few calls and no new events from a live worker, check the last reasoning and progress line for a long thought, command or unresponsive endpoint.
-  Wait because the run stops after 15 minutes without events, even during one command.
+  Wait because the run stops after 15 minutes of observed silence, even during one command.
   Supply the design next time.
 - When the process ends, read the report.
+
+The runner starts `/usr/bin/caffeinate -i` while a run is live to stop idle sleep; closing the lid on battery still sleeps, so keep the lid open or the charger in for long jobs.
+A gap over 60 seconds between the watchdog's 15-second checks is recorded in `<run>/gaps` and not counted as silence; `haring-pulse` prints a line saying the run was not observed from X to Y (the machine was probably asleep).

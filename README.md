@@ -323,7 +323,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `haring-kill` | stop a running worker on purpose |
 | | `haring-say` | say a word to a running worker, or answer a challenger's question |
 | | `haring-ask` | a worker's question to its manager, asked at once and answered at the worker's next turn; with `--to`, `--in`, `--wait` and `--end`, a challenger's question to a finished worker run or to the manager, which waits for the answer |
-| | `haring-report` | print a report, with the empty parts removed, the run's Read, Glob, Grep and Bash calls listed above it, and a warning when it made no such call |
+| | `haring-report` | print a report, with the empty parts removed, the run's Read, Glob, Grep and Bash calls listed above it, and a warning when it made no such call; `--audit <job>` prints each run's tool counts, outside-workdir and `.haring` paths and shell or write calls, with a clean line only when every run's evidence is complete |
 | | `haring-transcript` | print what a run did, in the order it did it: every tool call, thought and line of speech, read from `events.jsonl` |
 | | `haring-stats` | one line of numbers from a run |
 | | `haring-stats-page` | write one self-contained HTML page of every run, openable from disk with no server |
