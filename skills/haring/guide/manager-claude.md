@@ -5,7 +5,8 @@ Start `opencode` and `codex-cli` only through `haring-agent`.
 
 ## Watching a run under Monitor
 
-Before the first worker, make one Monitor call with exactly `cd <project> && haring-pulse`.
+Before the first worker, make one Monitor call with exactly `cd <project> && haring-pulse --monitor` and `timeout_ms` 1800000.
+When the pulse prints its stopping line before Monitor's 30-minute limit, start the same Monitor command again.
 Use Monitor only for this.
 Use exactly "haring pulse" as the description because the client sees it in the task list.
 Never run the pulse through Bash with `run_in_background: true` or start another Monitor on `tail -f` or a file.
@@ -15,8 +16,8 @@ Never use `2>&1` because stdout wakes you and stderr shows the client live progr
 After the last run check the background list and confirm the pulse exited.
 Monitor's "x" stops only the pulse.
 
-The skill's PreToolUse hook blocks direct `haring-pulse` in background Bash and gives the Monitor command.
-It allows other Bash calls and Monitor.
+The skill's PreToolUse hook blocks direct `haring-pulse` in background Bash and Monitor calls without `--monitor` or `timeout_ms` 1800000, and gives the Monitor command.
+It allows other Bash calls and Monitor commands.
 Claude Code documents that skill hooks stay active through compaction.
 The SessionStart `compact` hook repeats the Monitor command and cleanup rule.
 If the reminder is missing, reread this section before starting a watcher.

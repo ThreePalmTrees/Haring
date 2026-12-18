@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Prove the Claude pulse guard refuses a background Bash pulse and allows the rest.
+"""Prove the Claude pulse guard refuses bad Bash and Monitor pulse calls and allows the rest.
 
     checks/claude-pulse-guard
 
 The haring skill's PreToolUse hook must deny the two observed plain haring-pulse Bash
-forms when they set run_in_background, must allow the same command under Monitor or in the
-foreground, and must leave unrelated Bash commands alone. Its SessionStart compact hook
-must print the Monitor recipe and cleanup rule. The check also reads the skill's frontmatter
-to prove those two hooks are registered. It prints one line per case, exits 0 only when
-every case passes, 1 otherwise, and 2 when called wrongly. Nothing outside this checkout is
-read or written.
+forms when they set run_in_background, and must deny Monitor calls in those forms when
+they lack --monitor, lack timeout_ms, or give timeout_ms below 1800000. Each refusal must
+name the exact Monitor command and timeout_ms 1800000. The hook must allow the same
+command under a complete Monitor call or in the foreground, and must leave unrelated
+Bash and Monitor commands alone. Its SessionStart compact hook must print the Monitor
+recipe and cleanup rule. The check also reads the skill's frontmatter to prove those two
+hooks are registered. It prints one line per case, exits 0 only when every case passes,
+1 otherwise, and 2 when called wrongly. Nothing outside this checkout is read or written.
 """
 
 import json
@@ -21,6 +23,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL = os.path.join(ROOT, "skills", "haring", "SKILL.md")
 GUARD = os.path.join(ROOT, "skills", "haring", "hooks", "pulse-guard.py")
 REMINDER = os.path.join(ROOT, "skills", "haring", "hooks", "compact-reminder.py")
+OMIT = object()
+SUPPORTED = "cd <project> && haring-pulse --monitor"
 
 
 def frontmatter_hooks():
@@ -64,19 +68,27 @@ def run_hook(script, event):
     return output.get("permissionDecision", "allow"), output.get("permissionDecisionReason", "")
 
 
-def guard_case(name, tool, command, background, want):
+def guard_case(name, tool, command, background, want, timeout_ms=OMIT):
+    tool_input = {"command": command, "run_in_background": background}
+    if timeout_ms is not OMIT:
+        tool_input["timeout_ms"] = timeout_ms
     decision, reason = run_hook(GUARD, {
         "hook_event_name": "PreToolUse",
         "tool_name": tool,
-        "tool_input": {"command": command, "run_in_background": background},
+        "tool_input": tool_input,
         "transcript_path": "/haring-does-not-read-this-transcript",
     })
     if decision != want:
         print("FAIL %s: %s gave %s, wanted %s" % (name, command, decision, want))
         return False
-    if want == "deny" and "Monitor" not in reason:
-        print("FAIL %s: the refusal does not name Monitor" % name)
-        return False
+    if want == "deny":
+        missing = [part for part in ("Monitor", SUPPORTED, "timeout_ms 1800000")
+                   if part not in reason]
+        if tool == "Monitor" and command not in reason:
+            missing.append(command)
+        if missing:
+            print("FAIL %s: the refusal does not name %s" % (name, ", ".join(missing)))
+            return False
     if want == "allow" and reason:
         print("FAIL %s: an allowed call carries a reason" % name)
         return False
@@ -115,7 +127,10 @@ def reminder_case(name, event, want):
         print("ok %s: silent" % name)
         return True
     missing = [part for part in (
-        "cd <project> && haring-pulse",
+        SUPPORTED,
+        "timeout_ms 1800000",
+        "stopping line",
+        "start the same Monitor command again",
         "stop only the Haring tasks you",
         "grep pattern with no file",
     ) if part not in text]
@@ -151,13 +166,25 @@ def main():
         ("background pulse by path", "Bash", "/opt/haring/bin/haring-pulse", True, "deny"),
         ("background pulse after cd", "Bash", "cd /tmp/project && haring-pulse --every 60", True, "deny"),
         ("background pulse after quoted cd", "Bash", 'cd "/tmp/my project" && haring-pulse', True, "deny"),
+        ("background monitor pulse", "Bash", "haring-pulse --monitor", True, "deny"),
         ("background mention", "Bash", "echo haring-pulse", True, "allow"),
         ("background grep", "Bash", "grep -R haring-pulse .", True, "allow"),
         ("background read", "Bash", "cat .haring/tasks/run.md", True, "allow"),
         ("background test script", "Bash", "sh checks/pulse-asks", True, "allow"),
         ("background quoted operator", "Bash", "printf '%s\\n' 'cd /tmp && haring-pulse'", True, "allow"),
         ("background other command", "Bash", "cd /tmp/project && git status", True, "allow"),
-        ("monitor pulse", "Monitor", "cd /tmp/project && haring-pulse", True, "allow"),
+        ("monitor pulse without monitor", "Monitor", "cd /tmp/project && haring-pulse",
+         True, "deny", 1800000),
+        ("monitor pulse without timeout", "Monitor", "cd /tmp/project && haring-pulse --monitor",
+         True, "deny", OMIT),
+        ("monitor pulse short timeout", "Monitor", "cd /tmp/project && haring-pulse --monitor",
+         True, "deny", 300000),
+        ("monitor pulse complete", "Monitor", "cd /tmp/project && haring-pulse --monitor",
+         True, "allow", 1800000),
+        ("monitor plain pulse complete", "Monitor", "haring-pulse --monitor",
+         True, "allow", 1800000),
+        ("monitor other command", "Monitor", "tail -f /tmp/run.log",
+         True, "allow", OMIT),
     ]
     passed = all([guard_case(*case) for case in cases])
     passed = foreground_case("foreground pulse", "haring-pulse", "allow") and passed

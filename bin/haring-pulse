@@ -2,7 +2,7 @@
 """haring-pulse — each live worker's stream since the last pass, then how each run it
 took on ended, opening fast and then at a pace the manager can retune while it runs.
 
-    haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once]
+    haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once] [--monitor]
 
 project-dir defaults to the current directory, resolved to its git top level the same
 way haring-agent resolves a workdir. --every is the gap between passes once something
@@ -206,7 +206,11 @@ and a later poll reading the marker does not print that ending again. It writes
 <run>/ask.pos the ask.jsonl position it printed to, so each question is printed by one
 poll and not again by the next. A poll that exits while runs it took on are still
 live says so on its last line, naming them and the command that starts the next poll.
-Without --once nothing about cadence, output or exit changes.
+With --monitor the pulse checks a deadline of MONITOR_LIMIT seconds, 29 minutes, from its start inside its one-second loop.
+At that deadline with runs still live, it writes the same checkpoint a --once poll writes for every run it took on, removes its pid file, prints one line naming how many runs are live and the command to start the next Monitor call, and exits 0.
+With no run live it ends exactly as a plain pulse does.
+A --monitor pulse starts from the checkpoint the way a --once poll does, so a step, question or ending from the gap prints once and a run that ended in the gap gets its ended line.
+Without --once or --monitor a plain pulse changes nothing about cadence, output or exit.
 
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no
 worker ever appears at all — how long this waits for a first worker is what keeps a
@@ -219,13 +223,14 @@ refusal exits 1.
 """
 import sys, os, time, json, subprocess, signal, importlib.util
 
-USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once]"
+USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once] [--monitor]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers, the adoption helpers and each tool's home folder live in
 # lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
 import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report, haring_workflow
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
+MONITOR_LIMIT = 29 * 60  # seconds before a --monitor pulse hands its place to the next one
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 # Claude Code writes the sidecar's "finished": true before the last transcript line is on
 # disk; the SubagentHandback call carrying the report can follow seconds later. An ended
@@ -348,6 +353,7 @@ def limited(flag, value, ceiling):
 argv = sys.argv[1:]
 project_arg, every, first = None, 300, 180
 once = False
+monitor = False
 i = 0
 while i < len(argv):
     a = argv[i]
@@ -363,6 +369,8 @@ while i < len(argv):
         first = limited("--first", whole_seconds("--first", argv[i]), FIRST_CEILING)
     elif a == "--once":
         once = True
+    elif a == "--monitor":
+        monitor = True
     elif a.startswith("-") and a != "-":
         die(f"unknown option: {a}", 2)
     elif project_arg is None:
@@ -380,6 +388,7 @@ if OPENCODE_SHELL and not any(os.environ.get(name) for name in
                               ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
                                "COPILOT_AGENT_SESSION_ID")):
     once = True
+checkpointing = once or monitor
 
 project_arg = project_arg or os.getcwd()
 if not os.path.isdir(project_arg):
@@ -690,7 +699,7 @@ def end_continued(run, meta, meta_path):
     except OSError:
         pass
     reported_ended.add(run)
-    if once:
+    if checkpointing:
         try:
             with open(os.path.join(run, POLL_ENDED), "w") as f:
                 f.write(f"at={int(time.time())}\n")
@@ -788,10 +797,10 @@ POLL_ASKS = "ask.pos"       # <run>/ask.pos, the poll's ask.jsonl position
 
 
 def new_reader(run):
-    """A reader for one run, starting at its saved poll position under --once, and
-    never before the bytes it held when its manager continued it."""
+    """A reader for one run, starting at its saved checkpoint under --once or
+    --monitor, and never before the bytes it held when its manager continued it."""
     reader = haring_events.RunReader()
-    if once:
+    if checkpointing:
         try:
             with open(os.path.join(run, POLL_POS)) as f:
                 saved = int(f.read().strip())
@@ -808,7 +817,7 @@ def new_reader(run):
 
 
 def saved_ask_pos(run):
-    """Under --once, the ask.jsonl position an earlier poll left in this run."""
+    """The ask.jsonl position an earlier checkpointing pulse left in this run."""
     try:
         with open(os.path.join(run, POLL_ASKS)) as f:
             return max(int(f.read().strip()), 0)
@@ -817,20 +826,32 @@ def saved_ask_pos(run):
 
 
 def save_positions():
-    """Under --once, leave the position each run's printed steps reached.
+    """Under --once or --monitor, leave the position each run's printed steps reached.
 
     A poll drains each feed on every one-second look and prints only at a pass, so the
     reader's position can be past entries the poll never printed. The position saved is
     the one the last take printed; a poll that exits with entries still held leaves them
-    for the next poll. The ask position is kept the same way, so a question printed by one
-    poll is not printed by the next.
+    for the next poll. A --monitor pulse also gives every run it took on a pulse.pos, so
+    a run that ended before it had a feed is still known as taken by the next pulse. The
+    ask position is kept the same way, so a question printed by one pulse is not printed
+    by the next.
     """
-    if not once:
+    if not checkpointing:
         return
-    for run, feed in feeds.items():
+    if once:
+        positions = {run: feed.printed_pos for run, feed in feeds.items()}
+    else:
+        positions = {}
+        for run in taken:
+            feed = feeds.get(run)
+            if feed is not None:
+                positions[run] = feed.printed_pos
+            elif not os.path.exists(os.path.join(run, POLL_POS)):
+                positions[run] = 0
+    for run, pos in positions.items():
         try:
             with open(os.path.join(run, POLL_POS), "w") as f:
-                f.write(f"{feed.printed_pos}\n")
+                f.write(f"{pos}\n")
         except OSError:
             pass
     for run, pos in ask_pos.items():
@@ -842,14 +863,14 @@ def save_positions():
 
 
 def seed_polls():
-    """Under --once, read the state an earlier poll left in each run folder.
+    """Under --once or --monitor, read the state an earlier pulse left in each run folder.
 
-    Each poll is a new process, so a run an earlier poll took on is known here only by
+    Each pulse is a new process, so a run an earlier pulse took on is known here only by
     the pulse.pos it left, and an ending it printed is known by pulse.ended. Seeding
-    both is what follows a run across polls: a run that ended between two polls still
+    both is what follows a run across pulses: a run that ended between two pulses still
     gets its one ended line, and never a second.
     """
-    if not once:
+    if not checkpointing:
         return
     for run in haring_runs.agent_runs(project):
         if os.path.exists(os.path.join(run, POLL_POS)) or \
@@ -1163,9 +1184,9 @@ def report_ended(runs):
             continue
         if run not in taken or run in reported_ended:
             continue
-        # A poll that printed this ending is gone, so its memory of doing it is the
+        # A pulse that printed this ending is gone, so its memory of doing it is the
         # marker it left in the run folder.
-        if once and os.path.exists(os.path.join(run, POLL_ENDED)):
+        if checkpointing and os.path.exists(os.path.join(run, POLL_ENDED)):
             reported_ended.add(run)
             continue
         feed = take_feed(run, meta)
@@ -1175,7 +1196,7 @@ def report_ended(runs):
         output.line(f"{head(run, meta)} {end_suffix(run)}")
         follow_up(run, meta)
         reported_ended.add(run)
-        if once:
+        if checkpointing:
             try:
                 with open(os.path.join(run, POLL_ENDED), "w") as f:
                     f.write(f"at={int(time.time())}\n")
@@ -1188,8 +1209,9 @@ def report_ended(runs):
 # How far into each live run's ask.jsonl this pulse has read. A question is surfaced
 # from the one-second looking between passes, not held for the next one, and the offset
 # is what keeps a question that lands while a pass is being printed from being printed
-# twice: it is consumed once, wherever the look that catches it falls. Under --once the
-# offset starts at the one the poll before saved, so each question is printed once.
+# twice: it is consumed once, wherever the look that catches it falls. Under --once or
+# --monitor the offset starts at the one the pulse before saved, so each question is
+# printed once.
 ask_pos = {}
 
 
@@ -1203,7 +1225,7 @@ def surface_asks(runs):
     said = False
     for run, meta, meta_path in runs:
         if run not in ask_pos:
-            ask_pos[run] = saved_ask_pos(run) if once else 0
+            ask_pos[run] = saved_ask_pos(run) if checkpointing else 0
         try:
             with open(os.path.join(run, "ask.jsonl"), "rb") as f:
                 f.seek(ask_pos[run])
@@ -1386,6 +1408,22 @@ def look():
     return live, reopened, report_ended(ended + reported_runs)
 
 
+def live_runs(runs, reopened):
+    """Every run still live, including a continued run reopened on this look."""
+    seen = {run for run, _, _ in runs}
+    return list(runs) + [item for item in reopened if item[0] not in seen]
+
+
+def stop_monitor(runs):
+    """Write the checkpoint, remove the pid file, name the live runs and exit 0."""
+    output.flush()
+    save_positions()
+    take_pulse_down()
+    output.line(f"pulse stopping before Monitor's 30-minute limit with {len(runs)} runs live: "
+                f"start it again with Monitor: cd {project} && haring-pulse --monitor")
+    sys.exit(0)
+
+
 def leave(signum, frame):
     global stopping
     stopping = True
@@ -1396,6 +1434,7 @@ signal.signal(signal.SIGTERM, leave)
 
 try:
     start = time.time()
+    monitor_deadline = start + MONITOR_LIMIT
     # Nothing has been reported yet, so the opening interval still governs: a worker found
     # here has a stream already going, and waiting a whole long gap to read it is what
     # makes the first words arrive after the route they name has already been paid for.
@@ -1466,6 +1505,10 @@ try:
 
         take_cadence()
         output.flush()
+        if monitor and not once and time.time() >= monitor_deadline:
+            live_now = live_runs(runs, reopened)
+            if live_now:
+                stop_monitor(live_now)
 
         if not ever_live:
             # Look again every second until the first worker appears, rather than sleeping a
@@ -1506,6 +1549,10 @@ try:
                 end_poll(now_live + reopened, pending)
             if not now_live and not reopened and not pending:
                 sys.exit(0)
+            if monitor and not once and time.time() >= monitor_deadline:
+                live_now = live_runs(now_live, reopened)
+                if live_now:
+                    stop_monitor(live_now)
 finally:
     output.flush()
     save_positions()

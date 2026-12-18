@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""Prove haring-pulse --monitor stops before Monitor's limit and hands over its place.
+
+    checks/pulse-monitor
+
+Each case runs bin/haring-pulse with a shortened MONITOR_LIMIT patched in memory from the
+module constant. It prints one line per case: ok, or FAIL and why. It exits 0 only when
+every case passes, 1 otherwise, and 2 when called wrongly. Nothing outside temporary
+folders is read or written.
+"""
+
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+PULSE = os.path.join(ROOT, "bin", "haring-pulse")
+PATCHER = """
+import re, sys
+path, limit = sys.argv[1], sys.argv[2]
+source = open(path).read()
+patched, count = re.subn(
+    r"(?m)^MONITOR_LIMIT = .*$", f"MONITOR_LIMIT = {int(limit)}", source, count=1
+)
+if count != 1:
+    raise SystemExit("MONITOR_LIMIT constant not found")
+sys.argv = [path] + sys.argv[3:]
+__file__ = path
+exec(compile(patched, path, "exec"), {"__name__": "__main__", "__file__": path})
+"""
+
+if len(sys.argv) != 1:
+    print("usage: checks/pulse-monitor", file=sys.stderr)
+    sys.exit(2)
+
+scratch = tempfile.mkdtemp(prefix="haring-pulse-monitor.")
+beat = threading.Event()
+pulses = []
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def clean_env(session="", **extra):
+    env = dict(os.environ,
+               HARING_CLAUDE_PROJECTS=os.path.join(scratch, "claude-projects"),
+               HARING_CODEX_SESSIONS=os.path.join(scratch, "codex-sessions"),
+               HARING_COPILOT_STATE=os.path.join(scratch, "copilot-state"),
+               CLAUDE_CODE_SESSION_ID=session, CODEX_SESSION_ID="",
+               COPILOT_AGENT_SESSION_ID="", OPENCODE_SESSION_ID="")
+    env.pop("HARING_NESTED", None)
+    env.update(extra)
+    return env
+
+
+def project_at(name):
+    path = os.path.join(scratch, name)
+    os.makedirs(path)
+    subprocess.run(["git", "init", "-q", path], check=True)
+    manager = os.path.join(path, ".haring", "runs", "check-manager")
+    os.makedirs(os.path.join(manager, "agents"), exist_ok=True)
+    with open(os.path.join(manager, "manager"), "w") as f:
+        f.write("id=check-manager\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
+    return path, manager
+
+
+def touch_loop():
+    while not beat.is_set():
+        for path in alive_paths:
+            try:
+                open(path, "a").close()
+                os.utime(path, None)
+            except OSError:
+                pass
+        beat.wait(0.4)
+
+
+def live_run(manager, name, kind="worker"):
+    run = os.path.join(manager, "agents", name)
+    os.makedirs(run)
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write(f"kind={kind}\nworker=opencode\npid=999999\nstarted={time.time()}\n")
+    open(os.path.join(run, "events.jsonl"), "w").close()
+    alive = os.path.join(run, "alive")
+    open(alive, "w").close()
+    alive_paths.append(alive)
+    return run
+
+
+def append_step(run, part_id, text):
+    line = {"type": "text", "timestamp": int(time.time() * 1000),
+            "part": {"id": part_id, "text": text, "messageID": "m-" + part_id}}
+    with open(os.path.join(run, "events.jsonl"), "a") as f:
+        f.write(json.dumps(line) + "\n")
+
+
+def append_ask(run, text):
+    with open(os.path.join(run, "ask.jsonl"), "a") as f:
+        f.write(json.dumps({"content": text}) + "\n")
+
+
+def write_report(run):
+    with open(os.path.join(run, "report.json"), "w") as f:
+        json.dump({"type": "result", "subtype": "success", "is_error": False}, f)
+
+
+def start_monitor(name, project, limit, env, *extra_args):
+    out = os.path.join(scratch, name + ".out")
+    err = os.path.join(scratch, name + ".err")
+    with open(out, "w") as stdout, open(err, "w") as stderr:
+        proc = subprocess.Popen(
+            [sys.executable, "-c", PATCHER, PULSE, str(limit), project,
+             "--monitor", "--first", "60", "--every", "60", *extra_args],
+            env=env, stdout=stdout, stderr=stderr,
+        )
+    pulses.append(proc)
+    return proc, out, err
+
+
+def stop_line(project, count):
+    top = subprocess.run(["git", "-C", project, "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True).stdout.strip()
+    project = top or os.path.realpath(project)
+    return (f"pulse stopping before Monitor's 30-minute limit with {count} runs live: "
+            f"start it again with Monitor: cd {project} && haring-pulse --monitor")
+
+
+def wait_text(path, text, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if text in open(path).read():
+                return True
+        except OSError:
+            pass
+        time.sleep(0.05)
+    return False
+
+
+def read(path):
+    try:
+        return open(path).read()
+    except OSError:
+        return ""
+
+
+alive_paths = []
+thread = threading.Thread(target=touch_loop, daemon=True)
+thread.start()
+
+try:
+    # Case 1: stop at the shortened deadline and hand over steps, a question and an ending.
+    project, manager = project_at("handover")
+    keeper = live_run(manager, "2026-01-01-000000-worker-keeper")
+    ending = live_run(manager, "2026-01-01-000001-worker-ending")
+    append_step(keeper, "initial", "INITIAL-STEP")
+    append_step(ending, "ending-initial", "ENDING-INITIAL")
+    env = clean_env()
+    proc, out, err = start_monitor("handover1", project, 4, env)
+    try:
+        rc = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc = None
+    text1 = read(out)
+    stop1 = stop_line(project, 2)
+    check("stop", rc == 0 and stop1 in text1.splitlines()
+          and not os.path.exists(os.path.join(project, ".haring", "pulse")),
+          f"exit {rc}; pid exists {os.path.exists(os.path.join(project, '.haring', 'pulse'))}; "
+          f"stdout {text1!r}; stderr {read(err)!r}")
+
+    append_step(keeper, "gap", "GAP-STEP")
+    append_ask(keeper, "QUESTION-IN-THE-GAP")
+    write_report(ending)
+    proc, out, err = start_monitor("handover2", project, 4, env)
+    try:
+        rc = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc = None
+    text2 = read(out)
+    combined = text1 + text2
+    stop2 = stop_line(project, 1)
+    question_count = sum("QUESTION-IN-THE-GAP" in line for line in combined.splitlines())
+    initial_count = sum("INITIAL-STEP" in line for line in combined.splitlines())
+    gap_count = sum("GAP-STEP" in line for line in combined.splitlines())
+    ending_count = sum(
+        "worker-ending)" in line and "ended, reported" in line
+        for line in combined.splitlines()
+    )
+    check("handover",
+          rc == 0 and stop2 in text2.splitlines()
+          and not os.path.exists(os.path.join(project, ".haring", "pulse"))
+          and question_count == 1 and initial_count == 1 and gap_count == 1
+          and ending_count == 1,
+          f"exit {rc}; question {question_count}; initial {initial_count}; "
+          f"gap {gap_count}; ending {ending_count}; stdout1 {text1!r}; "
+          f"stdout2 {text2!r}; stderr {read(err)!r}")
+
+    # Case 2: with no run live at the deadline, a monitor pulse ends as a plain pulse does.
+    plain_project, plain_manager = project_at("no-live")
+    run = live_run(plain_manager, "2026-01-01-000000-worker-done")
+    proc, out, err = start_monitor("nolive", plain_project, 4, env)
+    time.sleep(1.5)
+    write_report(run)
+    try:
+        rc = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc = None
+    text = read(out)
+    check("no-live",
+          rc == 0 and "ended, reported" in text
+          and "pulse stopping" not in text
+          and not os.path.exists(os.path.join(plain_project, ".haring", "pulse")),
+          f"exit {rc}; stdout {text!r}; stderr {read(err)!r}")
+
+    # Case 3: a plain pulse ignores the monitor deadline.
+    plain_project, plain_manager = project_at("plain")
+    live_run(plain_manager, "2026-01-01-000000-worker-plain")
+    pid_file = os.path.join(plain_project, ".haring", "pulse")
+    out = os.path.join(scratch, "plain.out")
+    err = os.path.join(scratch, "plain.err")
+    with open(out, "w") as stdout, open(err, "w") as stderr:
+        proc = subprocess.Popen(
+            [sys.executable, "-c", PATCHER, PULSE, "3", plain_project,
+             "--first", "60", "--every", "60"],
+            env=env, stdout=stdout, stderr=stderr,
+        )
+    pulses.append(proc)
+    time.sleep(4.5)
+    still = proc.poll() is None and os.path.exists(pid_file)
+    if proc.poll() is None:
+        proc.terminate()
+        proc.wait(timeout=10)
+    check("plain-unchanged",
+          still and "pulse stopping" not in read(out),
+          f"still running and pid file exists {still}; stdout {read(out)!r}; "
+          f"stderr {read(err)!r}")
+
+    # Case 4: a held Claude hand-back stays taken across the handover and gets its report.
+    hb_project, hb_manager = project_at("handback")
+    live_run(hb_manager, "2026-01-01-000000-worker-keeper")
+    agents = os.path.join(scratch, "claude-projects", "p", "cl-session", "subagents")
+    os.makedirs(agents)
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    base = os.path.join(agents, "agent-race")
+    partial = [
+        {"type": "user", "timestamp": now, "uuid": "u-race-1", "cwd": hb_project,
+         "message": {"role": "user", "content": "Task for race."}},
+        {"type": "assistant", "timestamp": now, "uuid": "u-race-2",
+         "message": {"model": "check-model",
+                     "content": [{"type": "tool_use", "name": "Bash",
+                                  "input": {"command": "true"}}]}},
+    ]
+    with open(base + ".jsonl", "w") as f:
+        for line in partial:
+            f.write(json.dumps(line) + "\n")
+    with open(base + ".meta.json", "w") as f:
+        json.dump({"agentType": "haring-worker"}, f)
+    env_claude = clean_env("cl-session")
+    proc, out1, err1 = start_monitor("handback1", hb_project, 5, env_claude)
+    race_run = None
+    end = time.time() + 8
+    while time.time() < end and proc.poll() is None:
+        found = []
+        for root, dirs, files in os.walk(os.path.join(hb_project, ".haring", "runs")):
+            if os.path.basename(root).endswith("-worker-race") and "meta" in files:
+                found.append(root)
+        if found:
+            race_run = found[0]
+            break
+        time.sleep(0.02)
+    if race_run:
+        time.sleep(0.2)
+        with open(base + ".meta.json", "w") as f:
+            json.dump({"agentType": "haring-worker", "finished": True}, f)
+    try:
+        rc1 = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc1 = None
+    text1 = read(out1)
+    held_without_report = (race_run is not None
+                           and not os.path.exists(os.path.join(race_run, "report.json")))
+    report = {
+        "task_as_i_read_it": "monitor hand-back",
+        "narrowest_reading": "",
+        "followups": [],
+        "answers": [],
+        "files_changed": [],
+        "verification": [{"command": "true", "output": ""}],
+        "commit": "",
+        "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+        "redacted": False,
+        "one_true_thing": "nothing",
+        "environment": {"ok": True, "what_failed": ""},
+    }
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    handback = {"type": "assistant", "timestamp": now, "uuid": "u-race-3",
+                "message": {"model": "check-model",
+                            "content": [{"type": "tool_use", "name": "SubagentHandback",
+                                         "input": {"message": json.dumps(report)}}]}}
+    with open(base + ".jsonl", "a") as f:
+        f.write(json.dumps(handback) + "\n")
+    proc, out2, err2 = start_monitor("handback2", hb_project, 4, env_claude)
+    try:
+        rc2 = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc2 = None
+    text2 = read(out2)
+    good_report = False
+    if race_run and os.path.exists(os.path.join(race_run, "report.json")):
+        try:
+            data = json.load(open(os.path.join(race_run, "report.json")))
+            good_report = (data.get("structured_output", {}).get("task_as_i_read_it")
+                           == "monitor hand-back" and "report_problems" not in data)
+        except (OSError, ValueError):
+            pass
+    check("held-handback",
+          race_run is not None and held_without_report and rc1 == 0 and rc2 == 0
+          and good_report and stop_line(hb_project, 1) in text1.splitlines()
+          and sum("worker-race)" in line and "ended, reported" in line
+                  for line in text2.splitlines()) == 1
+          and "report repaired" not in text2 and "no answer" not in text2,
+          f"race {race_run}; held without report {held_without_report}; "
+          f"exit {rc1}/{rc2}; report ok {good_report}; "
+          f"stdout1 {text1!r}; stdout2 {text2!r}; stderr1 {read(err1)!r}; "
+          f"stderr2 {read(err2)!r}")
+
+    # Case 5: a continued run that goes idle between pulses says so once, not again.
+    cont_project, cont_manager = project_at("continued")
+    agents = os.path.join(scratch, "claude-projects", "p", "cl-session", "subagents")
+    os.makedirs(agents, exist_ok=True)
+    base = os.path.join(agents, "agent-follow")
+    first = [
+        {"type": "user", "timestamp": now, "uuid": "u-follow-1", "cwd": cont_project,
+         "message": {"role": "user", "content": "Task for follow."}},
+        {"type": "assistant", "timestamp": now, "uuid": "u-follow-2",
+         "message": {"model": "check-model",
+                     "content": [{"type": "text", "text": "FIRST"}]}},
+    ]
+    with open(base + ".jsonl", "w") as f:
+        for line in first:
+            f.write(json.dumps(line) + "\n")
+    with open(base + ".meta.json", "w") as f:
+        json.dump({"agentType": "haring-worker", "finished": True}, f)
+    follow = os.path.join(cont_manager, "agents", "2026-01-01-000000-worker-follow")
+    os.makedirs(follow)
+    with open(os.path.join(follow, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker=claude\nagent_id=follow\ntranscript={base}.jsonl\n"
+                f"started={time.time()}\n")
+    shutil.copyfile(base + ".jsonl", os.path.join(follow, "events.jsonl"))
+    with open(os.path.join(follow, "report.json"), "w") as f:
+        json.dump({"structured_output": {"summary": "FIRST"}}, f)
+    live_run(cont_manager, "2026-01-01-000001-worker-keeper")
+    proc, out1, err1 = start_monitor("continued1", cont_project, 5, env_claude)
+    time.sleep(2)
+    with open(base + ".meta.json", "w") as f:
+        json.dump({"agentType": "haring-worker"}, f)
+    second = {"type": "assistant", "timestamp": now, "uuid": "u-follow-3",
+              "message": {"model": "check-model",
+                          "content": [{"type": "text", "text": "SECOND"}]}}
+    with open(base + ".jsonl", "a") as f:
+        f.write(json.dumps(second) + "\n")
+    wait_text(out1, "continued: following", 8)
+    try:
+        rc1 = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc1 = None
+    text1 = read(out1)
+    with open(base + ".meta.json", "w") as f:
+        json.dump({"agentType": "haring-worker", "finished": True}, f)
+    proc, out2, err2 = start_monitor("continued2", cont_project, 4, env_claude)
+    try:
+        rc2 = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc2 = None
+    text2 = read(out2)
+    proc, out3, err3 = start_monitor("continued3", cont_project, 4, env_claude)
+    try:
+        rc3 = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc3 = None
+    text3 = read(out3)
+    check("continued-run",
+          rc1 == 0 and rc2 == 0 and rc3 == 0
+          and "continued: following" in text1
+          and "SECOND" in text2 and "idle again" in text2
+          and "FIRST" not in text2
+          and not os.path.exists(os.path.join(follow, "continued"))
+          and "worker-follow)" not in text3,
+          f"exit {rc1}/{rc2}/{rc3}; stdout1 {text1!r}; stdout2 {text2!r}; "
+          f"stdout3 {text3!r}; stderr1 {read(err1)!r}; stderr2 {read(err2)!r}; "
+          f"stderr3 {read(err3)!r}")
+finally:
+    beat.set()
+    for proc in pulses:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    shutil.rmtree(scratch, ignore_errors=True)
+
+if failed:
+    sys.exit(1)
+sys.exit(0)
