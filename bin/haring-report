@@ -2,6 +2,7 @@
 """haring-report — a worker's report, with the empty parts removed.
 
     haring-report <run-folder>
+    haring-report --audit <job-folder or job-name>
 
 Before the report it prints the run's evidence: every call to a tool that can put a
 fact in a report — Read, Glob, Grep or Bash — in the order it was made, one numbered
@@ -9,6 +10,19 @@ line per call naming the tool and its arguments. A claim in the report can then 
 checked against the list, because a claim about a file the list never names rests on
 nothing. A list longer than 120 lines stops at 120 and says how many calls were left
 out.
+
+With --audit it resolves the job read-only, without changing the session's selected
+job, and prints one block per run folder in the job, adopted subagent runs included.
+Each block names the run, kind, driver, absolute recorded workdir, --tools when the run
+was narrowed, and untrusted_instructions=1 when its meta carries that line, then the
+tool-call counts per tool name. It lists every path argument outside the workdir, every
+path under a .haring folder, and every shell, edit or write call, each with the tool
+name; failed calls are marked failed. A run whose evidence is missing, still live,
+malformed, an adopted run whose events.jsonl is still a link to an outside transcript,
+or from a driver whose events do not record paths is marked unknown with the reason.
+The last line says "clean: no shell, no write, no read outside the workdir in N runs"
+only when every run's evidence is complete and clean, and otherwise names the runs that
+prevent it.
 
 Prints the structured output only, dropping nulls, empty lists and empty strings.
 The whole report.json is roughly twice this size and most of the difference is
@@ -32,7 +46,7 @@ when it was called rightly but the run has no report worth reading yet.
 """
 import sys, json, os
 
-USAGE = "usage: haring-report <run-folder>"
+USAGE = "usage: haring-report <run-folder> | haring-report --audit <job-folder or job-name>"
 HAIRING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HAIRING_LIB)
 import haring_events, haring_runs
@@ -113,7 +127,218 @@ def die(message, code):
     sys.exit(code)
 
 
-if len(sys.argv) != 2:
+# Argument keys that name a filesystem path in a structured tool call.
+PATH_KEYS = ("path", "filepath", "file_path", "file", "directory", "cwd",
+             "workdir", "notebook_path")
+SHELL_TOOLS = {"bash", "shell", "exec", "terminal"}
+WRITE_TOOLS = {"edit", "write", "patch", "multiedit", "notebookedit",
+               "create", "str_replace", "str_replace_editor", "apply_patch"}
+
+
+def unquote(value):
+    """A meta value without one pair of surrounding single or double quotes."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        return value[1:-1]
+    return value
+
+
+def read_meta(run):
+    """A run's meta as a dict, or None when the file cannot be read."""
+    fields = {}
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            for line in f:
+                if "=" not in line:
+                    continue
+                key, value = line.rstrip("\n").split("=", 1)
+                fields[key.strip()] = unquote(value)
+    except OSError:
+        return None
+    return fields
+
+
+def absolute_workdir(raw, project):
+    """The run's workdir made absolute; a relative one is taken under the project."""
+    raw = unquote(raw or "")
+    if not raw:
+        return None
+    raw = os.path.expanduser(raw)
+    if not os.path.isabs(raw):
+        raw = os.path.join(project or os.getcwd(), raw)
+    return os.path.abspath(raw)
+
+
+def path_arguments(args):
+    """Every path-valued argument in one structured tool entry."""
+    out = []
+    for key, value in args.items():
+        if key.lower() in PATH_KEYS and isinstance(value, str) and value.strip():
+            out.append(value.strip())
+    return out
+
+
+def resolve_argument(value, workdir):
+    """A tool call's path argument resolved against the run's recorded workdir."""
+    return os.path.abspath(os.path.join(workdir, os.path.expanduser(value)))
+
+
+def inside_workdir(path, workdir):
+    """Whether an absolute path is the workdir itself or below it."""
+    prefix = workdir.rstrip(os.sep) + os.sep
+    return path == workdir or path.startswith(prefix)
+
+
+def failed_note(call):
+    """The failed marker appended to a listed call when the stream marked it failed."""
+    if not call["failed"]:
+        return ""
+    error = " ".join(call["error"].split())
+    return " — failed" + (f": {error[:300]}" if error else "")
+
+
+def call_summary(call, workdir):
+    """What a listed shell, edit or write call carried, from its structured arguments."""
+    args = call["args"]
+    lower = call["name"].lower()
+    if lower in SHELL_TOOLS or "command" in args:
+        command = args.get("command")
+        if command is not None:
+            return str(command).replace("\n", "\\n")
+    for key in ("filePath", "file_path", "path", "filepath"):
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            return resolve_argument(value.strip(), workdir)
+    visible = {k: v for k, v in args.items()
+               if k not in ("content", "oldString", "newString", "patchText")}
+    if visible:
+        return json.dumps(visible, ensure_ascii=False, sort_keys=True)
+    return ""
+
+
+def audit_block(run, project):
+    """One audit block for a run folder, and whether its evidence is complete and clean."""
+    name = os.path.basename(run)
+    meta = read_meta(run)
+    known = meta is not None
+    fields = meta or {}
+    kind = fields.get("kind") or "?"
+    driver = fields.get("worker") or ("?" if not known else "opencode")
+    workdir = absolute_workdir(fields.get("workdir"), project)
+    lines = [f"run {name}", f"  kind={kind}", f"  driver={driver}",
+             f"  workdir={workdir or 'unknown'}"]
+    if fields.get("tools"):
+        lines.append(f"  --tools {fields['tools']}")
+    if fields.get("untrusted_instructions") == "1":
+        lines.append("  untrusted_instructions=1")
+
+    def finish(unknown_reason=None, calls=None, outside=None, haring=None,
+               calls_flagged=None):
+        if unknown_reason is not None:
+            lines.append("  tool counts: unknown")
+            lines.append(f"  status: unknown — {unknown_reason}")
+            return {"name": name, "lines": list(lines), "clean": False,
+                    "reason": unknown_reason, "preventing": f"unknown: {unknown_reason}"}
+        counts = {}
+        for call in calls:
+            counts[call["name"]] = counts.get(call["name"], 0) + 1
+        tally = " ".join(f"{tool}={counts[tool]}" for tool in sorted(counts))
+        lines.append(f"  tool counts: {tally or 'none'}")
+        for value in outside:
+            lines.append("  outside: " + value)
+        for value in haring:
+            lines.append("  haring: " + value)
+        for value in calls_flagged:
+            lines.append("  " + value)
+        trouble = []
+        if outside:
+            trouble.append("outside path")
+        if calls_flagged:
+            trouble.append("shell/edit/write")
+        if trouble:
+            lines.append("  status: violations")
+            return {"name": name, "lines": list(lines), "clean": False,
+                    "preventing": ", ".join(trouble)}
+        lines.append("  status: clean")
+        return {"name": name, "lines": list(lines), "clean": True,
+                "preventing": ""}
+
+    if not known:
+        return finish("no meta file")
+    if workdir is None:
+        return finish("no workdir in meta")
+    events = os.path.join(run, "events.jsonl")
+    if os.path.islink(events):
+        return finish("events.jsonl is still a link to an outside transcript")
+    if driver not in haring_events.PATH_WORKERS:
+        return finish(f"driver {driver} events do not record paths")
+    if not os.path.isfile(events):
+        return finish("events.jsonl is missing")
+    try:
+        alive = haring_events.run_alive(run, fields)
+    except (SystemExit, Exception) as exc:
+        return finish(f"cannot check liveness: {exc}")
+    if alive:
+        return finish("run is still live")
+    if os.path.getsize(events) == 0:
+        return finish("events.jsonl is empty")
+    try:
+        calls = haring_events.structured_tools(events)
+    except haring_events.StreamError as exc:
+        return finish(f"malformed stream: {exc}")
+    except OSError as exc:
+        return finish(f"events.jsonl is missing: {exc}")
+    except (SystemExit, Exception) as exc:
+        return finish(f"malformed stream: {exc}")
+
+    outside = []
+    haring = []
+    calls_flagged = []
+    for call in calls:
+        tool = call["name"]
+        note = failed_note(call)
+        if tool.lower() in SHELL_TOOLS:
+            summary = call_summary(call, workdir)
+            calls_flagged.append(f"shell: {tool} {summary}{note}".rstrip())
+        elif tool.lower() in WRITE_TOOLS:
+            summary = call_summary(call, workdir)
+            calls_flagged.append(f"edit: {tool} {summary}{note}".rstrip())
+        for value in path_arguments(call["args"]):
+            resolved = resolve_argument(value, workdir)
+            if not inside_workdir(resolved, workdir):
+                outside.append(f"{tool} {resolved}{note}")
+            if ".haring" in resolved.split(os.sep):
+                haring.append(f"{tool} {resolved}{note}")
+    return finish(calls=calls, outside=outside, haring=haring,
+                  calls_flagged=calls_flagged)
+
+
+def audit(job_arg):
+    """Print the audit blocks for one job, then the one-line verdict for the job."""
+    try:
+        job = haring_runs.resolve_job(job_arg)
+    except haring_runs.RunError as exc:
+        die(str(exc), 2)
+    project = haring_runs.project_of_run(job) or haring_runs.project_of(job)
+    runs = haring_runs.job_runs(job)
+    blocks = [audit_block(run, project) for run in runs]
+    for block in blocks:
+        for line in block["lines"]:
+            print(line)
+    if not blocks:
+        print(f"not clean: no runs in job {os.path.basename(job)}")
+        return
+    bad = [b for b in blocks if not b["clean"]]
+    if bad:
+        print("not clean: " + ", ".join(f"{b['name']} ({b['preventing']})" for b in bad))
+    else:
+        print(f"clean: no shell, no write, no read outside the workdir in {len(blocks)} runs")
+
+
+if len(sys.argv) == 3 and sys.argv[1] == "--audit":
+    audit(sys.argv[2])
+    sys.exit(0)
+if len(sys.argv) != 2 or sys.argv[1] == "--audit":
     print(USAGE, file=sys.stderr)
     sys.exit(2)
 

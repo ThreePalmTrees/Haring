@@ -305,3 +305,58 @@ class RunReader:
                 self.retry_next = self.retries * 2
                 return ("api_retry", f"x{self.retries} waiting on the endpoint", ts)
         return None
+
+
+class StreamError(Exception):
+    """An event stream that cannot be read whole as structured tool entries."""
+
+
+# Workers whose structured tool entries carry the path arguments a call used.
+# Codex and codex-cli report reads inside shell commands, not as path arguments, so their
+# streams cannot prove which files were read.
+PATH_WORKERS = ("opencode", "claude", "copilot-cli")
+
+
+def structured_tools(path):
+    """Every tool entry one run's events.jsonl records, with its structured arguments.
+
+    Each item is a dict with name, args, failed and error keys. The worker module for the
+    stream is asked for the entries, so the arguments are the worker's own rather than the
+    shortened display text. An unreadable line, an unterminated final line or an empty
+    stream raises StreamError.
+    """
+    worker = worker_events(os.path.dirname(path))
+    with open(path, "rb") as f:
+        data = f.read()
+    if not data:
+        raise StreamError("events.jsonl is empty")
+    if not data.endswith(b"\n"):
+        raise StreamError("events.jsonl has an unterminated line")
+    seen = set()
+    calls = []
+    for number, raw in enumerate(data.split(b"\n")[:-1], 1):
+        if not raw.strip():
+            continue
+        try:
+            event = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError as exc:
+            raise StreamError(f"events.jsonl line {number} is not JSON: {exc}")
+        if not isinstance(event, dict):
+            raise StreamError(f"events.jsonl line {number} is not a JSON object")
+        try:
+            entries = worker.entries(event, seen)
+        except Exception as exc:
+            raise StreamError(f"events module failed on line {number}: {exc}")
+        if not isinstance(entries, list):
+            raise StreamError(f"events module returned no list on line {number}")
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise StreamError(f"events module returned a malformed entry on line {number}")
+            if entry.get("kind") != "tool":
+                continue
+            args = entry.get("args")
+            calls.append({"name": str(entry.get("name") or "?"),
+                          "args": args if isinstance(args, dict) else {},
+                          "failed": "error" in entry,
+                          "error": str(entry.get("error") or "")})
+    return calls

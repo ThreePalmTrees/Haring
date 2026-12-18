@@ -1,0 +1,267 @@
+#!/bin/sh
+# checks/report-audit — prove haring-report --audit classifies every run in a job.
+#
+#     checks/report-audit
+#
+# Builds only temporary run folders under a temporary project. One job holds a clean
+# OpenCode run, a run that read outside its workdir, a run that used Bash, an adopted
+# Claude subagent run with its transcript copied into the run, and a run with a malformed
+# stream; each block must get its classification and the job must not get the clean line.
+# A second clean-only job is named by its job name and must get the clean line.
+# It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
+# passes, 1 otherwise, and 2 when called wrongly. Nothing outside a temporary folder is
+# read or written.
+set -u
+
+usage() {
+  echo "usage: checks/report-audit" >&2
+  exit 2
+}
+
+case $# in
+  0) ;;
+  *) usage ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+report=$root/bin/haring-report
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-report-audit.XXXXXX") || exit 2
+scratch=$(CDPATH= cd "$scratch" && pwd) || exit 2
+cleanup() {
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+project=$scratch/project
+workdir=$project/work
+mkdir -p "$workdir"
+git -C "$project" init -q 2>/dev/null || exit 2
+
+python3 - "$project" "$workdir" "$scratch" <<'PY' || exit 2
+import json, os, shutil, sys
+
+project, workdir, scratch = sys.argv[1:]
+job = os.path.join(project, ".haring", "runs", "check-job")
+agents = os.path.join(job, "agents")
+os.makedirs(agents, exist_ok=True)
+with open(os.path.join(job, "manager"), "w") as f:
+    f.write("id=check-job\nlabel=check-job\nharness=opencode\nsession=\ncreated=0\n")
+
+
+def run_dir(name):
+    path = os.path.join(agents, name)
+    os.makedirs(path)
+    return path
+
+
+def write_meta(run, lines):
+    with open(os.path.join(run, "meta"), "w") as f:
+        for key, value in lines:
+            f.write(f"{key}={value}\n")
+
+
+def write_lines(path, rows):
+    with open(path, "w") as f:
+        for row in rows:
+            f.write(json.dumps(row) + "\n")
+
+
+def oc_tool(tool, key, args, status="completed", error=None):
+    state = {"status": status, "input": args}
+    if error is not None:
+        state["error"] = error
+    return {"type": "tool_use", "timestamp": 1797000000000,
+            "sessionID": "ses_check",
+            "part": {"id": key, "tool": tool, "state": state}}
+
+
+clean = run_dir("2026-01-01-000000-worker-clean")
+write_meta(clean, [
+    ("kind", "worker"), ("workdir", f"'{workdir}'"), ("model", "check-model"),
+    ("worker", "opencode"), ("parent_run_id", "check-job"),
+    ("tools", "read,glob"), ("untrusted_instructions", "1"),
+])
+write_lines(os.path.join(clean, "events.jsonl"), [
+    oc_tool("read", "call_clean_1", {"path": os.path.join(workdir, "a.txt")}),
+    oc_tool("glob", "call_clean_2", {"pattern": "*.py", "path": workdir}),
+])
+
+outside = run_dir("2026-01-01-000001-worker-outside")
+write_meta(outside, [
+    ("kind", "worker"), ("workdir", f"'{workdir}'"), ("model", "check-model"),
+    ("worker", "opencode"), ("parent_run_id", "check-job"),
+])
+outside_file = os.path.join(scratch, "outside.txt")
+write_lines(os.path.join(outside, "events.jsonl"), [
+    oc_tool("read", "call_out_1", {"path": outside_file},
+            status="error", error="permission denied"),
+])
+
+bash = run_dir("2026-01-01-000002-worker-bash")
+write_meta(bash, [
+    ("kind", "worker"), ("workdir", f"'{workdir}'"), ("model", "check-model"),
+    ("worker", "opencode"), ("parent_run_id", "check-job"),
+])
+write_lines(os.path.join(bash, "events.jsonl"), [
+    oc_tool("shell", "call_shell_1", {"command": "echo hi"}),
+])
+
+claude = run_dir("2026-01-01-000003-worker-claude")
+claude_base = os.path.join(scratch, "claude", "agent-check")
+os.makedirs(os.path.dirname(claude_base), exist_ok=True)
+claude_rows = [
+    {"type": "user", "timestamp": "2026-01-01T00:00:00Z", "uuid": "u1",
+     "message": {"role": "user", "content": "Check the copied transcript."}},
+    {"type": "assistant", "timestamp": "2026-01-01T00:00:01Z", "uuid": "u2",
+     "message": {"model": "claude-check", "content": [
+         {"type": "tool_use", "name": "Read",
+          "input": {"file_path": os.path.join(workdir, "b.txt")}},
+         {"type": "text", "text": "done"}]}},
+]
+write_lines(claude_base + ".jsonl", claude_rows)
+with open(claude_base + ".meta.json", "w") as f:
+    json.dump({"agentType": "haring-worker", "finished": True}, f)
+shutil.copyfile(claude_base + ".jsonl", os.path.join(claude, "events.jsonl"))
+write_meta(claude, [
+    ("kind", "worker"), ("workdir", f"'{workdir}'"), ("model", "claude-check"),
+    ("worker", "claude"), ("parent_run_id", "check-job"),
+    ("agent_id", "check"), ("agent_type", "haring-worker"),
+    ("transcript", claude_base + ".jsonl"), ("started", "0"),
+])
+
+malformed = run_dir("2026-01-01-000004-worker-malformed")
+write_meta(malformed, [
+    ("kind", "worker"), ("workdir", f"'{workdir}'"), ("model", "check-model"),
+    ("worker", "opencode"), ("parent_run_id", "check-job"),
+])
+with open(os.path.join(malformed, "events.jsonl"), "w") as f:
+    f.write(json.dumps(oc_tool("read", "call_bad_1",
+                               {"path": os.path.join(workdir, "a.txt")})) + "\n")
+    f.write("{not json\n")
+
+clean_job = os.path.join(project, ".haring", "runs", "clean-job")
+clean_agents = os.path.join(clean_job, "agents")
+os.makedirs(clean_agents, exist_ok=True)
+with open(os.path.join(clean_job, "manager"), "w") as f:
+    f.write("id=clean-job\nlabel=clean-job\nharness=opencode\nsession=\ncreated=0\n")
+only = os.path.join(clean_agents, "2026-01-01-000000-worker-only")
+os.makedirs(only)
+write_meta(only, [
+    ("kind", "worker"), ("workdir", f"'{workdir}'"), ("model", "check-model"),
+    ("worker", "opencode"), ("parent_run_id", "clean-job"),
+])
+write_lines(os.path.join(only, "events.jsonl"), [
+    oc_tool("read", "call_only_1", {"path": os.path.join(workdir, "a.txt")}),
+])
+PY
+
+failed=0
+ok() {
+  echo "ok $1"
+}
+no() {
+  echo "FAIL $1: $2"
+  failed=1
+}
+
+multi_out=$scratch/multi.out
+"$report" --audit "$project/.haring/runs/check-job" > "$multi_out" 2> "$scratch/multi.err"
+multi_rc=$?
+if [ "$multi_rc" -ne 0 ]; then
+  no "audit-command" "exit $multi_rc: $(cat "$scratch/multi.err")"
+else
+  ok "audit-command"
+fi
+
+results=$(python3 - "$multi_out" "$workdir" "$scratch/outside.txt" <<'PY'
+import sys
+
+path, workdir, outside_file = sys.argv[1:]
+lines = open(path).read().splitlines()
+blocks = {}
+current = None
+for line in lines[:-1]:
+    if line.startswith("run "):
+        current = line[4:]
+        blocks[current] = []
+    elif current is not None and line.startswith("  "):
+        blocks[current].append(line)
+    else:
+        current = None
+last = lines[-1] if lines else ""
+
+
+def block(name):
+    return blocks.get(name, [])
+
+
+def has(name, text):
+    return any(text in line for line in block(name))
+
+
+def status(name):
+    for line in block(name):
+        if line.startswith("  status: "):
+            return line[len("  status: "):]
+    return ""
+
+
+checks = []
+clean = "2026-01-01-000000-worker-clean"
+checks.append(("clean-run", (
+    has(clean, "kind=worker") and has(clean, "driver=opencode")
+    and has(clean, f"workdir={workdir}") and has(clean, "--tools read,glob")
+    and has(clean, "untrusted_instructions=1")
+    and has(clean, "tool counts: Glob=1 Read=1")
+    and status(clean) == "clean"
+    and not has(clean, "outside:") and not has(clean, "shell:")
+    and not has(clean, "edit:"))))
+outside = "2026-01-01-000001-worker-outside"
+checks.append(("outside-read-run", (
+    has(outside, f"outside: Read {outside_file}")
+    and has(outside, "failed") and status(outside) == "violations")))
+bash = "2026-01-01-000002-worker-bash"
+checks.append(("bash-run", (
+    has(bash, "shell: Bash echo hi") and status(bash) == "violations")))
+claude = "2026-01-01-000003-worker-claude"
+checks.append(("adopted-claude-run", (
+    has(claude, "driver=claude") and has(claude, "tool counts: Read=1")
+    and status(claude) == "clean")))
+malformed = "2026-01-01-000004-worker-malformed"
+checks.append(("malformed-run", (
+    status(malformed).startswith("unknown") and "malformed" in status(malformed))))
+checks.append(("no-clean-line", (
+    not last.startswith("clean:") and last.startswith("not clean:")
+    and outside in last and bash in last and malformed in last
+    and clean not in last and claude not in last)))
+for name, passed in checks:
+    print(("ok " if passed else "FAIL ") + name + ("" if passed else " [" + last + "]"))
+PY
+)
+if printf '%s\n' "$results" | grep -q '^FAIL' || [ -z "$results" ]; then
+  printf '%s\n' "$results"
+  failed=1
+else
+  printf '%s\n' "$results"
+fi
+
+clean_out=$scratch/clean.out
+(
+  cd "$project" &&
+  CLAUDE_CODE_SESSION_ID=check-report-audit "$report" --audit clean-job
+) > "$clean_out" 2> "$scratch/clean.err"
+clean_rc=$?
+clean_last=$(tail -n 1 "$clean_out")
+if [ "$clean_rc" -eq 0 ] \
+   && [ "$clean_last" = "clean: no shell, no write, no read outside the workdir in 1 runs" ] \
+   && grep -q '^  status: clean$' "$clean_out"; then
+  ok "clean-only-job-by-name"
+else
+  no "clean-only-job-by-name" "exit $clean_rc last='$clean_last' stderr=$(cat "$scratch/clean.err")"
+fi
+
+if [ "$failed" -ne 0 ]; then
+  exit 1
+fi
+exit 0

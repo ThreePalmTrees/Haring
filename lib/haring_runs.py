@@ -105,6 +105,50 @@ def resolve_run(arg, cwd=None):
     return found[0]
 
 
+def resolve_job(arg, cwd=None):
+    """A manager-run folder from a path or a job name under the project's runs.
+
+    Read-only: it never changes a session's selection and never creates a job. A path
+    holds its answer when it is a folder with a manager file. A bare name is a job folder
+    name under runs/, or an id or label that names exactly one manager run there.
+    """
+    cwd = os.path.abspath(cwd or os.getcwd())
+    name = arg.rstrip("/") or arg
+    if os.path.isdir(name) and os.path.isfile(os.path.join(name, "manager")):
+        return os.path.abspath(name)
+    if "/" in name:
+        raise RunError(f"not a haring job folder: {name}")
+    project = project_of(cwd)
+    direct = os.path.join(runs_root(project), name)
+    if os.path.isdir(direct) and os.path.isfile(os.path.join(direct, "manager")):
+        return direct
+    matches = []
+    for folder in _manager_folders(project):
+        fields = _manager_fields(folder)
+        if not fields:
+            continue
+        if fields.get("id") == name or fields.get("label") == name:
+            matches.append(folder)
+    if not matches:
+        raise RunError(f"no job named {name} under {runs_root(project)}")
+    if len(matches) > 1:
+        raise RunError("ambiguous job name: %s names more than one job:\n  %s"
+                       % (name, "\n  ".join(matches)))
+    return matches[0]
+
+
+def job_runs(job):
+    """Every agent run folder in one job, sorted by folder name."""
+    agents = os.path.join(os.path.abspath(job), "agents")
+    try:
+        names = sorted(os.listdir(agents))
+    except OSError:
+        return []
+    return [os.path.join(agents, name) for name in names
+            if os.path.isdir(os.path.join(agents, name))
+            and os.path.isfile(os.path.join(agents, name, "meta"))]
+
+
 def harness_session():
     """The running manager's harness and full session id, or (harness, None).
 
