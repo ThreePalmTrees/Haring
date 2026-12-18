@@ -1,0 +1,142 @@
+#!/bin/sh
+# checks/opencode-instructions — prove tools.py instructions refuses workdirs holding paths OpenCode would load.
+#
+#     checks/opencode-instructions
+#
+# Runs workers/opencode/tools.py instructions against temporary folders under a
+# temporary HOME whose own parent holds an AGENTS.md, so the ancestor walk must stop
+# at that HOME. Cases, one line each — ok, or FAIL and why:
+#   1. clean: an ordinary workdir exits 0 and prints nothing.
+#   2. root-agents-md: AGENTS.md at the workdir root is refused naming AGENTS.md.
+#   3. nested-agents-md: AGENTS.md in a nested folder is refused naming its path.
+#   4. lower-agents-md: a lower-case agents.md is refused naming its path.
+#   5. parent-agents-md: AGENTS.md in the workdir's parent is refused naming ../AGENTS.md.
+#   6. opencode-json: opencode.json at the root is refused naming its path.
+#   7. opencode-jsonc: opencode.jsonc at the root is refused naming its path.
+#   8. opencode-dir: a .opencode folder at the root is refused naming its path.
+#   9. parent-opencode-jsonc: opencode.jsonc in a parent is refused naming its path.
+#  10. home-opencode-json: opencode.json in the temporary HOME stop is refused.
+#  11. symlink-not-followed: a symlinked folder outside the workdir holding AGENTS.md
+#      is not followed, so the workdir passes.
+#  12. many: six matches are refused on one line naming five paths and 1 more.
+# It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
+set -u
+
+case $# in
+  0) ;;
+  *) echo "usage: checks/opencode-instructions" >&2; exit 2 ;;
+esac
+
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-opencode-instructions.XXXXXX") || exit 2
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 1' HUP INT TERM
+
+home=$scratch/home
+tools=$root/workers/opencode/tools.py
+mkdir -p "$home" || exit 2
+: > "$scratch/AGENTS.md"
+failed=0
+
+run_instructions() {  # run_instructions <workdir>
+  HOME="$home" python3 "$tools" instructions "$1" >"$scratch/out" 2>"$scratch/err"
+}
+
+worktree() {  # worktree <name>; sets dir to a fresh workdir under the temporary HOME
+  dir=$home/projects/$1/work
+  rm -rf "$home/projects/$1"
+  mkdir -p "$dir" || exit 2
+}
+
+expect_clean() {  # expect_clean <name> <workdir>
+  run_instructions "$2"
+  rc=$?
+  if [ "$rc" -eq 0 ] && [ ! -s "$scratch/out" ] && [ ! -s "$scratch/err" ]; then
+    echo "ok $1: exit 0 with no output"
+  else
+    echo "FAIL $1: exit $rc, stdout: $(tr '\n' '|' < "$scratch/out"), stderr: $(tr '\n' '|' < "$scratch/err")"
+    failed=1
+  fi
+}
+
+expect_refused() {  # expect_refused <name> <workdir> <path>
+  run_instructions "$2"
+  rc=$?
+  lines=$(wc -l < "$scratch/err" | tr -d ' ')
+  if [ "$rc" -eq 2 ] && [ ! -s "$scratch/out" ] && [ "$lines" -eq 1 ] &&
+     grep -qF -- "$3" "$scratch/err"; then
+    echo "ok $1: exit 2 on one stderr line naming $3"
+  else
+    echo "FAIL $1: exit $rc, lines $lines, path $3, stdout: $(tr '\n' '|' < "$scratch/out"), stderr: $(tr '\n' '|' < "$scratch/err")"
+    failed=1
+  fi
+}
+
+worktree clean
+mkdir -p "$dir/sub"
+: > "$dir/sub/notes.txt"
+expect_clean clean "$dir"
+
+worktree root
+: > "$dir/AGENTS.md"
+expect_refused root-agents-md "$dir" "AGENTS.md"
+
+worktree nested
+mkdir -p "$dir/a/b"
+: > "$dir/a/b/AGENTS.md"
+expect_refused nested-agents-md "$dir" "a/b/AGENTS.md"
+
+worktree lower
+: > "$dir/agents.md"
+expect_refused lower-agents-md "$dir" "agents.md"
+
+worktree parent
+: > "$home/projects/parent/AGENTS.md"
+expect_refused parent-agents-md "$dir" "../AGENTS.md"
+
+worktree config-json
+: > "$dir/opencode.json"
+expect_refused opencode-json "$dir" "opencode.json"
+
+worktree config-jsonc
+: > "$dir/opencode.jsonc"
+expect_refused opencode-jsonc "$dir" "opencode.jsonc"
+
+worktree config-dir
+mkdir -p "$dir/.opencode"
+expect_refused opencode-dir "$dir" ".opencode"
+
+worktree parent-config
+: > "$home/projects/parent-config/opencode.jsonc"
+expect_refused parent-opencode-jsonc "$dir" "../opencode.jsonc"
+
+worktree home-config
+: > "$home/opencode.json"
+expect_refused home-opencode-json "$dir" "../../opencode.json"
+rm -f "$home/opencode.json"
+
+worktree link-outside
+outside=$scratch/outside
+mkdir -p "$outside" || exit 2
+: > "$outside/AGENTS.md"
+ln -s "$outside" "$dir/link" || exit 2
+expect_clean symlink-not-followed "$dir"
+
+worktree many
+: > "$dir/AGENTS.md"
+for n in 1 2 3 4 5; do
+  mkdir -p "$dir/d$n" && : > "$dir/d$n/AGENTS.md" || exit 2
+done
+run_instructions "$dir"
+rc=$?
+lines=$(wc -l < "$scratch/err" | tr -d ' ')
+if [ "$rc" -eq 2 ] && [ ! -s "$scratch/out" ] && [ "$lines" -eq 1 ] &&
+   grep -q 'has 6 instruction or configuration paths' "$scratch/err" &&
+   grep -q 'and 1 more' "$scratch/err"; then
+  echo "ok many: six matches refused naming five paths and 1 more"
+else
+  echo "FAIL many: exit $rc, lines $lines, stderr: $(tr '\n' '|' < "$scratch/err")"
+  failed=1
+fi
+
+exit "$failed"

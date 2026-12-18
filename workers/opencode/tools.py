@@ -5,6 +5,7 @@
     tools.py create <kind> <tools> <session> <workdir>
     tools.py fork <session>
     tools.py fork <session> <kind> <tools> <workdir>
+    tools.py instructions <workdir>
 
 A narrowed run keeps only the neutral tools named in the comma list, mapped to OpenCode
 actions read, glob, grep, shell and edit. Its session rules start with deny "*" "*" and
@@ -17,9 +18,12 @@ was sent. Every narrowed check, create and fork refuses a workdir holding a syml
 target, existing or not, resolves outside the workdir or cannot be resolved. `fork` with kind and tools
 builds fresh rules from that agent's current rules, forks through the API, applies the
 rules and reads them back. `fork` without tools prints nothing for an unnarrowed session
-and refuses a session that stores permissions. Exits 2 when called wrongly or when a tool,
-symlink or continuation is refused, and 1 when an agent rule list or session cannot be
-read, created or forked.
+and refuses a session that stores permissions. `instructions` refuses a workdir whose
+tree holds a file or folder named AGENTS.md, or whose root or ancestors up to $HOME (or
+/ outside $HOME) hold AGENTS.md, opencode.json, opencode.jsonc or .opencode, compared
+case-insensitively; the tree walk does not follow symlinks. Exits 2 when called wrongly
+or when a tool, symlink, instruction path or continuation is refused, and 1 when an
+agent rule list or session cannot be read, created or forked.
 """
 import fnmatch, json, os, sys, urllib.parse
 import api
@@ -180,6 +184,48 @@ def refuse_external_links(workdir):
             f"{shown}{more}")
 
 
+def refuse_instructions(workdir):
+    root = os.path.abspath(workdir)
+    home = os.path.abspath(os.path.expanduser("~"))
+    under_home = root == home or root.startswith(home.rstrip(os.sep) + os.sep)
+    stop = home if under_home else os.sep
+    config_names = {"opencode.json", "opencode.jsonc", ".opencode"}
+    bad = []
+    try:
+        stack = [root]
+        while stack:
+            directory = stack.pop()
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.name.lower() == "agents.md":
+                        bad.append(entry.path)
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+        directory = root
+        while True:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    name = entry.name.lower()
+                    if name in config_names or (directory != root and name == "agents.md"):
+                        bad.append(entry.path)
+            if directory == stop:
+                break
+            parent = os.path.dirname(directory)
+            if parent == directory:
+                break
+            directory = parent
+    except OSError as exc:
+        raise Refused(f"could not scan workdir {workdir}: {exc}")
+    if bad:
+        bad.sort(key=lambda path: os.path.relpath(path, root))
+        shown = ", ".join(os.path.relpath(path, root) for path in bad[:5])
+        more = f", and {len(bad) - 5} more" if len(bad) > 5 else ""
+        noun = "path" if len(bad) == 1 else "paths"
+        raise Refused(
+            f"workdir {workdir} has {len(bad)} instruction or configuration {noun} "
+            f"OpenCode would load: {shown}{more}")
+
+
 def narrowed_rules(kind, text, workdir):
     kept = parse_tools(text)
     refuse_external_links(workdir)
@@ -243,6 +289,14 @@ def fork_with_rules(parent, rules):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "instructions":
+        prefix = "haring-agent: "
+        try:
+            refuse_instructions(argv[1])
+        except Refused as exc:
+            print(prefix + str(exc), file=sys.stderr)
+            return 2
+        return 0
     if len(argv) == 2 and argv[0] == "fork":
         try:
             forked = fork_session(argv[1])
@@ -295,7 +349,8 @@ def main(argv):
     print("usage: tools.py check <kind> <tools> <workdir>\n"
           "       tools.py create <kind> <tools> <session> <workdir>\n"
           "       tools.py fork <session>\n"
-          "       tools.py fork <session> <kind> <tools> <workdir>", file=sys.stderr)
+          "       tools.py fork <session> <kind> <tools> <workdir>\n"
+          "       tools.py instructions <workdir>", file=sys.stderr)
     return 2
 
 
