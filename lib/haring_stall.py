@@ -4,7 +4,7 @@
     python3 lib/haring_stall.py check <run> <limit> <now> <checked> <silence> <size> <mtime>
 
 The runner calls `check` every 15 seconds with the current clock.
-Silence grows only over observed intervals: an interval longer than OBSERVATION_GAP_SECONDS is an observation gap, so it is not counted and a from/to line is appended to <run>/gaps.
+Silence grows only over observed intervals: an interval longer than OBSERVATION_GAP_SECONDS is an observation gap, so it is not counted and its <run>/gaps line is best effort.
 Any change to events.jsonl in size or mtime resets the silence count to zero.
 The stop itself stays in the runner: this module only reports when counted silence reaches the limit.
 """
@@ -40,7 +40,7 @@ def check(run, state, now, limit=DEFAULT_STALL_SECONDS):
 
     state carries checked, silence, size and mtime from the previous check.
     A change in events.jsonl's size or mtime resets silence to zero.
-    An interval over OBSERVATION_GAP_SECONDS is appended to <run>/gaps and not counted.
+    An interval over OBSERVATION_GAP_SECONDS is not counted, and its <run>/gaps line is best effort.
     The returned state's stop is True once counted silence reaches limit.
     """
     previous = state.get("checked")
@@ -55,8 +55,11 @@ def check(run, state, now, limit=DEFAULT_STALL_SECONDS):
     elapsed = None if previous is None else now - previous
     gap = elapsed is not None and elapsed > OBSERVATION_GAP_SECONDS
     if gap:
-        with open(os.path.join(run, "gaps"), "a") as f:
-            f.write(f"from={_iso_local(previous)} to={_iso_local(now)}\n")
+        try:
+            with open(os.path.join(run, "gaps"), "a") as f:
+                f.write(f"from={_iso_local(previous)} to={_iso_local(now)}\n")
+        except OSError:
+            pass
     if changed:
         silence = 0
     elif seen is not None and elapsed is not None and not gap and elapsed >= 0:

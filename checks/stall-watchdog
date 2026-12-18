@@ -3,18 +3,21 @@
 
     checks/stall-watchdog
 
-It uses temporary run folders and fed clocks only.
+It uses temporary run folders, fed clocks and a temporary haring copy for the shell fallback case.
 It proves:
 - an interval up to 60 seconds is counted, while a longer interval is excluded and prior silence is kept;
 - the observation gap appends one from=<ISO local time> to=<ISO local time> line to <run>/gaps;
 - growth in events.jsonl or a moved mtime resets the silence count to zero;
 - stop stays false below the limit and becomes true when counted silence reaches the limit;
-- the CLI used by run.sh carries state across checks.
+- a gaps directory leaves state advancing and the stop still comes;
+- the CLI used by run.sh carries state across checks;
+- a failing haring_stall helper falls back to events.jsonl mtime age and stops the run.
 
 It prints one line per case, ok or FAIL and why.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
+Nothing outside the temporary folder is read or written.
 """
-import datetime, os, shutil, subprocess, sys, tempfile
+import datetime, os, shutil, subprocess, sys, tempfile, time
 
 if len(sys.argv) != 1:
     print("usage: checks/stall-watchdog", file=sys.stderr)
@@ -141,6 +144,94 @@ try:
            and second[1] == "15" and third[1] == "15" and third[4] == "wait"
            and gaps_lines(run) == [f"from={iso(BASE + 15)} to={iso(BASE + 3600)}"],
            f"first={first} second={second} third={third} gaps={gaps_lines(run)}")
+
+    # A directory at <run>/gaps must not stop the check, state advance, or the stop.
+    run = make_run("gaps-dir")
+    os.makedirs(os.path.join(run, "gaps"))
+    module = os.path.join(ROOT, "lib", "haring_stall.py")
+    state = haring_stall.check(run, haring_stall.initial_state(), BASE, 45)
+    state = haring_stall.check(run, state, BASE + 15, 45)
+    state = haring_stall.check(run, state, BASE + 30, 45)
+    cli = subprocess.run(
+        [sys.executable, module, "check", run, "45", str(BASE + 3600),
+         str(state["checked"]), str(state["silence"]), str(state["size"]),
+         str(state["mtime"])],
+        capture_output=True, text=True,
+    )
+    state = haring_stall.check(run, state, BASE + 3600, 45)
+    after_gap = (state["checked"], state["silence"], state["stop"])
+    state = haring_stall.check(run, state, BASE + 3615, 45)
+    report("gaps-directory-state-advances-and-stops",
+           cli.returncode == 0 and len(cli.stdout.split()) == 5
+           and cli.stdout.split()[0] == str(BASE + 3600)
+           and cli.stdout.split()[1] == "30" and cli.stdout.split()[4] == "wait"
+           and after_gap == (BASE + 3600, 30, False)
+           and state["checked"] == BASE + 3615 and state["silence"] == 45
+           and state["stop"] is True
+           and os.path.isdir(os.path.join(run, "gaps")),
+           f"cli_rc={cli.returncode} cli={cli.stdout.strip()!r} cli_err={cli.stderr.strip()!r} after_gap={after_gap} next={state}")
+
+    # A failing helper falls back to events.jsonl mtime age and still stops the run.
+    fallback_home = os.path.join(scratch, "fallback-home")
+    fallback_bin = os.path.join(scratch, "fallback-bin")
+    fallback_haring = os.path.join(scratch, "fallback-haring")
+    fallback_project = os.path.join(scratch, "fallback-project")
+    os.makedirs(os.path.join(fallback_home, ".config", "opencode", "agents"))
+    os.makedirs(fallback_bin)
+    os.makedirs(fallback_haring)
+    os.makedirs(fallback_project)
+    for name in ("bin", "lib", "workers", "kinds"):
+        shutil.copytree(os.path.join(ROOT, name), os.path.join(fallback_haring, name),
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    with open(os.path.join(fallback_home, ".config", "opencode", "agents",
+                           "haring-worker.md"), "w"):
+        pass
+    fake_opencode = os.path.join(fallback_bin, "opencode")
+    with open(fake_opencode, "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(fake_opencode, 0o755)
+    with open(os.path.join(fallback_haring, "lib", "haring_stall.py"), "w") as f:
+        f.write("#!/usr/bin/env python3\nimport sys\nsys.exit(1)\n")
+    stub_start = os.path.join(fallback_haring, "workers", "opencode", "start")
+    with open(stub_start, "w") as f:
+        f.write("#!/bin/sh\nsleep 30\n")
+    os.chmod(stub_start, 0o755)
+    with open(os.path.join(fallback_haring, "drivers"), "w") as f:
+        f.write("worker opencode\n")
+    with open(os.path.join(fallback_haring, "models"), "w") as f:
+        f.write("opencode worker test-model\n")
+    task = os.path.join(scratch, "fallback-task.md")
+    with open(task, "w") as f:
+        f.write("Check the watchdog helper fallback.\n")
+    subprocess.run(["git", "-C", fallback_project, "init", "-q"], check=True)
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("HARING_NESTED", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                        "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID")}
+    env.update({
+        "HOME": fallback_home,
+        "PATH": fallback_bin + os.pathsep + env.get("PATH", ""),
+        "CLAUDE_CODE_SESSION_ID": "check-stall-fallback",
+        "HARING_STALL_SECONDS": "1",
+    })
+    launched = subprocess.run(
+        [os.path.join(fallback_haring, "bin", "haring-agent"), "worker",
+         fallback_project, task, "--no-pulse"],
+        cwd=fallback_project, env=env, capture_output=True, text=True)
+    fallback_run = launched.stdout.strip() if launched.returncode == 0 else ""
+    stalled_path = os.path.join(fallback_run, "stalled") if fallback_run else ""
+    deadline = time.time() + 25
+    while stalled_path and not os.path.exists(stalled_path) and time.time() < deadline:
+        time.sleep(0.2)
+    stalled_text = ""
+    if stalled_path and os.path.exists(stalled_path):
+        with open(stalled_path) as f:
+            stalled_text = f.read()
+    fields = dict(line.split("=", 1) for line in stalled_text.splitlines() if "=" in line)
+    report("helper-failure-falls-back-and-stops",
+           launched.returncode == 0 and bool(fallback_run)
+           and bool(stalled_text) and fields.get("at")
+           and fields.get("silent", "").isdigit() and int(fields["silent"]) >= 1,
+           f"launch_rc={launched.returncode} out={launched.stdout.strip()!r} err={launched.stderr.strip()!r} stalled={stalled_text!r}")
 finally:
     shutil.rmtree(scratch)
 

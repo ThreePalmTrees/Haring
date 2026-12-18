@@ -1089,13 +1089,18 @@ heartbeat=\$!
   while :; do
     sleep 15
     now=\$(date +%s)
-    result=\$(python3 "$HARING/lib/haring_stall.py" check "$run" "\$limit" "\$now" "\$checked" "\$silence" "\$size" "\$mtime") || continue
-    set -- \$result
-    checked=\$1
-    silence=\$2
-    size=\$3
-    mtime=\$4
-    [ "\$5" = stop ] || continue
+    if result=\$(python3 "$HARING/lib/haring_stall.py" check "$run" "\$limit" "\$now" "\$checked" "\$silence" "\$size" "\$mtime"); then
+      set -- \$result
+      checked=\$1
+      silence=\$2
+      size=\$3
+      mtime=\$4
+      [ "\$5" = stop ] || continue
+    else
+      [ -f "$run/events.jsonl" ] || continue
+      silence=\$(( now - \$(stat -f %m "$run/events.jsonl") ))
+      [ "\$silence" -ge "\$limit" ] || continue
+    fi
     printf 'at=%s\nsilent=%s\n' "\$(date +%Y-%m-%dT%H:%M:%S)" "\$silence" > "$run/stalled"
     sid=\$(live_session)
     [ -n "\$sid" ] || sid=$resume_id
