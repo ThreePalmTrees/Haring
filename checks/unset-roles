@@ -12,7 +12,7 @@ It proves:
 - haring-agent-driver with no argument prints each unset kind as not set;
 - haring-agent --job, --step, --phase and --pass succeed with no saved roles;
 - a refused fresh launch of an unset role exits 2, says the manager asks the client for its driver and model, and writes no file;
-- a saved native driver under another named manager is shown not usable under this manager and its launch is refused with that reason;
+- a saved native driver under another named manager is shown not usable under this manager, listed in the manager's setup block, and its launch is refused with that reason;
 - a plain terminal names no manager, so a saved native driver shows the saved setup without the not-usable note;
 - a continue uses its recorded worker, model and effort although saved settings changed;
 - a legacy run whose meta has no worker line continues as opencode with its recorded model and effort.
@@ -332,6 +332,10 @@ try:
                 or "not usable" in match_line:
             native_meta_ok = False
             details.append(f"matching {driver}: exit {matching.returncode}, line {match_line!r}")
+        full = run([META, native_project], cwd=native_project, env=env_for(manager=manager))
+        if f"  worker: driver {driver} is not usable under this manager ({manager})" not in full.stdout:
+            native_meta_ok = False
+            details.append(f"setup {driver}/{manager}: no setup line in {full.stdout[-400:]!r}")
         terminal = run([META, "--no-guide", native_project], cwd=native_project,
                        env=base_env)
         terminal_line = line_with(terminal.stdout, "Drivers and models:")

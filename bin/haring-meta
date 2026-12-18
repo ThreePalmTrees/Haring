@@ -18,7 +18,7 @@ dependency and tooling directories. Nothing else is special-cased.
 When it is the manager's own form, and only then, the block also prints the current job's workflow lines right after the QA line: its id and phase, and each step that is not pending.
 With no session, or with no job named yet, it says so in one line.
 The lines come from lib/haring_workflow.py and are read only: asking for the block never makes a job or a workflow file.
-The manager's form also prints a setup block naming each role with a missing driver or model.
+The manager's form also prints a setup block naming each role with a missing driver or model, or a driver not usable under this manager.
 --no-guide leaves both out, so agent prompts never carry them.
 
 Between the listing and the closing line the block carries a <facts> section
@@ -254,8 +254,7 @@ def build(root, with_job=False):
         model_set = bool(model) and model != haring_driver.NOT_SET
         if unusable:
             entries.append(f"{kind} {driver} {unusable}")
-            if not model_set:
-                setup.append(f"  {kind}: model not set; driver {driver} is {unusable}")
+            setup.append(f"  {kind}: driver {driver} is {unusable}")
             continue
         if not model_set:
             entries.append(f"{kind} not set")
@@ -282,7 +281,7 @@ def build(root, with_job=False):
     if with_job:
         L.extend(job_lines(root))
         if setup:
-            L.append("Setup: the manager asks the client for each missing driver and model.")
+            L.append("Setup: the manager asks the client for each missing or unusable driver and model.")
             L.extend(setup)
     L.append("")
     L.append(f"Files and directories, {MAXD} levels deep, {PERDIR} entries per directory,\nnames cut at {NAMEMAX} characters. Anything")

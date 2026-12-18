@@ -45,7 +45,7 @@ The core uses these files.
 - `agents/<kind>.md` is one file per kind.
   It sets the kind's tools and limits; a line for that worker and kind in `<haring-root>/models` supplies its model, and an agent file's `model:` line is not a default.
   A fresh launch of a role with no saved model is refused as not set.
-  The worker's own `agents-config` installs the file into the harness only when the role's model is saved, as a generated copy carrying that model.
+  A native worker's `agents-config` (claude, codex, copilot-cli) installs the file into its harness only when the role's model is saved, as a generated copy carrying that model; opencode links its agents, and codex-cli installs none.
 - `efforts` is optional.
   It names the effort levels the worker takes, one space-separated line, used when the worker has no `variants` program or that program fails; `haring-model` and `haring-agent` refuse any other level, and a worker with neither takes no effort.
   `haring-model --effort` saves one beside the worker's model.
@@ -81,7 +81,7 @@ The Claude Code example has this shape.
 The manager starts it with Claude Code's Agent tool, and haring reads the transcript the subagent writes.
 
 - `workers/claude/events.py` reads a subagent transcript and turns its user and assistant turns into haring's entries and summary.
-- `workers/claude/agents-config` links `agents/<kind>.md` into `~/.claude/agents` as `haring-<kind>.md`.
+- `workers/claude/agents-config` installs `agents/<kind>.md` into `~/.claude/agents` as a generated copy named `haring-<kind>.md` when the role's claude model is saved.
 - `workers/claude/agents/worker.md`, `qa.md` and `challenger.md` are the Claude Code agents, one for each kind.
 - It has no `start`, `steer` or `stop`.
   The manager starts the subagent with the Agent tool, steers it with SendMessage and stops it with TaskStop.

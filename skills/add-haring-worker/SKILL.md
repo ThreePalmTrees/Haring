@@ -51,9 +51,8 @@ Never edit `bin/` or `lib/`.
 Add helpers only as needed.
 
 - Set tools and limits in one `agents/<kind>.md` per kind.
-  For fresh runs `haring-agent` tries `--model`, the worker and kind entry in `<haring-root>/models`, then the agent's `model:` line.
-  `chief` never uses the agent file's model.
-  Without a model launch stops.
+  For fresh runs `haring-agent` uses `--model`, else the worker and kind entry in `<haring-root>/models`; the agent's `model:` line is never a default.
+  Without either, the role is not set and the launch is refused.
   Otherwise `start` receives `--model`.
 
 - `events.py` implements `session(event)`, `entries(event, seen)` and `summary(events)` with the exact entry and summary shapes in `workers/README.md` section 3.
