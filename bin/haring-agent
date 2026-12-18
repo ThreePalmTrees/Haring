@@ -6,7 +6,7 @@
 #   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L]
 #                [--tools read,glob,grep,shell,edit] [--data] [--no-pulse]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data]
-#   haring-agent --job <label|manager-run id|none> [project]
+#   haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
 #   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]
 #   haring-agent --pass <kind>=<always|manager-decides|on-demand> [--pass ...] [--step ...] [--phase <phase>] [project]
 #
@@ -15,6 +15,8 @@
 # pulse. A new label creates a manager run, a label this session selected before comes
 # back, an existing manager-run id is selected as it stands, and none clears the
 # selection so new runs go under the session fallback.
+# With --step, --phase or --pass, --job validates the whole write before selecting the job, then prints the selection line followed by the workflow summary.
+# --job none cannot be combined with --step, --phase or --pass.
 #
 # --step, --phase and --pass write the job's workflow record, and print the state after the write.
 # They start nothing and need no pulse.
@@ -121,23 +123,70 @@ if [ -n "$HARING_NESTED" ] && [ "$MAX_NESTED_WORKERS" -eq 0 ]; then
   exit 2
 fi
 
-# --job only selects the manager run; it must reach no launch step below. It sits here,
-# after the nesting guard and before the launch arguments are parsed, so it takes no
-# lock, counts against no limit, needs no pulse and starts nothing.
+# --job alone selects the manager run; with --step, --phase or --pass it validates the
+# whole workflow write before selecting the job and then applies the writes to that job's
+# folder. Both must reach no launch step below, so they sit here after the nesting guard
+# and before the launch arguments are parsed: no lock, no limit, no pulse, nothing started.
+job_usage() {
+  echo "usage: haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
+  exit 2
+}
 if [ "${1-}" = "--job" ]; then
-  case $# in
-    2) job_label=$2; job_dir=$(pwd) ;;
-    3) job_label=$2; job_dir=$3 ;;
-    *) echo "usage: haring-agent --job <label|manager-run id|none> [project]" >&2
-       exit 2 ;;
-  esac
-  [ -n "$job_label" ] || {
-    echo "usage: haring-agent --job <label|manager-run id|none> [project]" >&2
-    exit 2; }
+  [ $# -ge 2 ] && [ -n "$2" ] || job_usage
+  job_label=$2
+  shift 2
+  job_combined=""
+  if [ $# -eq 1 ]; then
+    case "$1" in
+      --step|--phase|--pass) job_combined=1 ;;
+      *)
+        job_step=${1%%=*}
+        if [ "${1#*=}" != "$1" ] && [ "${job_step#*/}" = "$job_step" ] && [ ! -d "$1" ]; then
+          job_combined=1
+        else
+          job_dir=$1
+        fi ;;
+    esac
+  elif [ $# -gt 1 ]; then
+    job_combined=1
+  fi
+  if [ -z "$job_combined" ]; then
+    [ -n "${job_dir-}" ] || job_dir=$(pwd)
+    [ -d "$job_dir" ] || {
+      echo "haring-agent: no such project directory: $job_dir" >&2
+      exit 2; }
+    exec python3 "$HARING/lib/haring_runs.py" select "$job_dir" "$job_label"
+  fi
+  job_dir=$(pwd)
+  job_count=$#
+  while [ "$job_count" -gt 0 ]; do
+    case "$1" in
+      --step|--phase|--pass)
+        [ "$job_count" -ge 2 ] && [ -n "$2" ] || job_usage
+        job_option=$1; job_value=$2; shift 2; job_count=$((job_count - 2))
+        set -- "$@" "$job_option" "$job_value" ;;
+      -*)
+        echo "haring-agent: unknown argument: $1" >&2; job_usage ;;
+      *)
+        job_step=${1%%=*}
+        if [ "${1#*=}" != "$1" ] && [ "${job_step#*/}" = "$job_step" ] && [ ! -d "$1" ]; then
+          job_option=$1; shift; job_count=$((job_count - 1))
+          set -- "$@" "--step" "$job_option"
+        else
+          job_dir=$1; shift; job_count=$((job_count - 1))
+          [ "$job_count" -eq 0 ] || job_usage
+        fi ;;
+    esac
+  done
+  [ $# -gt 0 ] || job_usage
   [ -d "$job_dir" ] || {
     echo "haring-agent: no such project directory: $job_dir" >&2
     exit 2; }
-  exec python3 "$HARING/lib/haring_runs.py" select "$job_dir" "$job_label"
+  if [ "$job_label" = "none" ]; then
+    echo "haring-agent: --job none cannot be combined with --step, --phase or --pass." >&2
+    exit 2
+  fi
+  exec python3 "$HARING/lib/haring_workflow.py" set-job "$job_dir" "$job_label" "$@"
 fi
 
 # --step and --phase only write the job's workflow record; they must reach no launch step
@@ -200,7 +249,7 @@ fi
 usage() {
   echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--no-pulse]" >&2
   echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data]" >&2
-  echo "       haring-agent --job <label|manager-run id|none> [project]" >&2
+  echo "       haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief>=<always|manager-decides|on-demand> [--pass ...] [project]" >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2

@@ -11,7 +11,9 @@
 # --job: a new label and the same label again, none, a label reselected after none, an
 # existing manager-run id, and a bad label refused; and --step/--phase: the initial
 # record, a write, a write with bare step pairs, an unknown step and status refused, and
-# a write with no session refused. The workflow record is also checked from the three places that write it: a
+# a write with no session refused.
+# Combined --job calls with workflow writes are checked for selecting and writing the named job, keeping the selection on a bad step or missing session, and refusing --job none with steps.
+# The workflow record is also checked from the three places that write it: a
 # qa launch under the current selection takes validation.qa, a matching report completes
 # a step and a failed one does not, and no late report replaces a later manager decision
 # or a newer run's take. haring-meta's manager form shows the job's lines after QA,
@@ -412,6 +414,81 @@ PY
   else
     no "step-refused-without-a-session" \
        "exit $wf_no_session_rc: $wf_no_session / runs $wf_runs_before -> $wf_runs_after"
+  fi
+
+  combo_out=$(agent_run "$agent_session" --job combo --step planning.research=completed \
+              --phase implementation "$agent_project" 2>&1)
+  combo_rc=$?
+  combo_selection=$(printf '%s\n' "$combo_out" | sed -n 1p)
+  combo_summary=$(printf '%s\n' "$combo_out" | sed '1d')
+  combo_folder=$combo_selection
+  combo_state=$(wf_read_state "$combo_folder" planning research 2>/dev/null || :)
+  combo_meta=$(CLAUDE_CODE_SESSION_ID="$agent_session" "$root/bin/haring-meta" \
+               "$agent_project" 2>&1 | grep '^Job:')
+  combo_plain_summary=$(agent_run "$agent_session" --step planning.research=completed \
+                        --phase implementation "$agent_project" 2>&1)
+  combo_plain_job=$(agent_run "$agent_session" --job combo "$agent_project" 2>&1)
+  if [ "$combo_rc" -eq 0 ] && [ -n "$combo_folder" ] \
+          && [ -f "$combo_folder/manager" ] && grep -qx 'label=combo' "$combo_folder/manager" \
+          && [ "$combo_selection" = "$combo_plain_job" ] \
+          && [ "$combo_summary" = "$combo_plain_summary" ] \
+          && printf '%s\n' "$combo_summary" | grep -q 'phase implementation' \
+          && [ "$combo_state" = "completed manager implementation set" ] \
+          && [ "$combo_meta" = "Job: $(basename "$combo_folder") — phase implementation" ]; then
+    ok "job-combined-step-writes-selected-job"
+  else
+    no "job-combined-step-writes-selected-job" \
+       "exit $combo_rc: $combo_out / folder=$combo_folder state=$combo_state meta=$combo_meta plain_job=$combo_plain_job summary=$combo_summary plain=$combo_plain_summary"
+  fi
+
+  combo_before=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 \
+                 -type d | wc -l | tr -d ' ')
+  bad_combo=$(agent_run "$agent_session" --job untouched --step planning.nope=completed \
+              "$agent_project" 2>&1)
+  bad_combo_rc=$?
+  combo_after=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 \
+                -type d | wc -l | tr -d ' ')
+  combo_meta_after_bad=$(CLAUDE_CODE_SESSION_ID="$agent_session" "$root/bin/haring-meta" \
+                         "$agent_project" 2>&1 | grep '^Job:')
+  if [ "$bad_combo_rc" -eq 2 ] && printf '%s\n' "$bad_combo" | grep -q 'unknown step' \
+          && [ "$combo_before" = "$combo_after" ] \
+          && [ "$combo_meta_after_bad" = "$combo_meta" ]; then
+    ok "job-combined-bad-step-keeps-selection"
+  else
+    no "job-combined-bad-step-keeps-selection" \
+       "exit $bad_combo_rc: $bad_combo / runs $combo_before -> $combo_after / job=$combo_meta_after_bad wanted=$combo_meta"
+  fi
+
+  combo_none=$(agent_run "$agent_session" --job none --step planning.research=completed \
+               "$agent_project" 2>&1)
+  combo_none_rc=$?
+  combo_meta_after_none=$(CLAUDE_CODE_SESSION_ID="$agent_session" "$root/bin/haring-meta" \
+                          "$agent_project" 2>&1 | grep '^Job:')
+  if [ "$combo_none_rc" -eq 2 ] \
+          && printf '%s\n' "$combo_none" | grep -q -- '--job none' \
+          && [ "$combo_meta_after_none" = "$combo_meta" ]; then
+    ok "job-none-with-step-refused"
+  else
+    no "job-none-with-step-refused" \
+       "exit $combo_none_rc: $combo_none / job=$combo_meta_after_none wanted=$combo_meta"
+  fi
+
+  combo_no_session_before=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 \
+                           -type d | wc -l | tr -d ' ')
+  combo_no_session=$(env -u HARING_NESTED -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID \
+                     -u COPILOT_AGENT_SESSION_ID -u OPENCODE_SESSION_ID \
+                     "$agent" --job no-session-probe --step planning.research=completed \
+                     "$agent_project" 2>&1)
+  combo_no_session_rc=$?
+  combo_no_session_after=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 \
+                          -type d | wc -l | tr -d ' ')
+  if [ "$combo_no_session_rc" -eq 2 ] \
+          && printf '%s\n' "$combo_no_session" | grep -q 'no manager session' \
+          && [ "$combo_no_session_before" = "$combo_no_session_after" ]; then
+    ok "job-combined-missing-session-refused"
+  else
+    no "job-combined-missing-session-refused" \
+       "exit $combo_no_session_rc: $combo_no_session / runs $combo_no_session_before -> $combo_no_session_after"
   fi
 
   # The manager's own haring-meta form shows the job's lines right after QA. The agent

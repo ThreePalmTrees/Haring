@@ -34,6 +34,7 @@ a step a newer run holds.
     python3 haring_workflow.py init <manager-run folder>
     python3 haring_workflow.py show <manager-run folder>
     python3 haring_workflow.py set <project> [--phase P] [--pass <kind>=<choice>] <section.step>=<status>...
+    python3 haring_workflow.py set-job <project> <label|manager-run id> [--phase P] [--pass <kind>=<choice>] <section.step>=<status>...
     python3 haring_workflow.py launch <agent-run folder>
 
 Every write takes an exclusive lock on <manager-run>/workflow-state.lock, reads, applies,
@@ -62,6 +63,7 @@ PHASES = ("planning", "implementation", "validation", "completed")
 OBSERVED = {"chief": "planning.chief", "qa": "validation.qa"}
 USAGE = ("usage: haring_workflow.py init <manager-run folder> | "
          "show <manager-run folder> | set <project> [--phase P] [--pass <kind>=<choice>] <step>=<status>... | "
+         "set-job <project> <label|manager-run id> [--phase P] [--pass <kind>=<choice>] <step>=<status>... | "
          "launch <agent-run folder>")
 PASS_REMINDERS = {
     "qa": "QA: manager-decides — the summary says in one line whether QA ran and why.",
@@ -516,6 +518,28 @@ def set_current(project, args):
     return update(folder, steps, phase, passes=passes), folder, phase
 
 
+def set_job(project, label, args):
+    """Validate a combined --job write, select the job, and write its workflow record.
+
+    Every step, status, phase, pass value and the manager session are checked before
+    selection, so a bad invocation leaves the session's selected job unchanged.
+    """
+    steps, phase, passes = parse_set(args)
+    steps = _valid_steps(steps)
+    harness, session = haring_runs.harness_session()
+    if not session:
+        raise WorkflowError("no manager session in the environment, so the write would "
+                            "land in a throwaway job. Run it from the manager's session.")
+    if label == "none":
+        raise WorkflowError("--job none cannot be combined with --step, --phase or --pass")
+    try:
+        folder = haring_runs.select(project, label)
+    except haring_runs.RunError as exc:
+        raise WorkflowError(str(exc))
+    update(folder, steps, phase, passes=passes)
+    return folder, phase
+
+
 def qa_lines(project, phase, overrides=None):
     """The pass lines a --step/--phase write prints after the job lines.
 
@@ -551,6 +575,16 @@ def main(argv):
             return 0
         if command == "set" and len(argv) >= 3:
             _, folder, phase = set_current(argv[2], argv[3:])
+            print("\n".join(show(folder)))
+            try:
+                for line in qa_lines(argv[2], phase, pass_overrides(folder)):
+                    print(line)
+            except Exception as exc:
+                print(f"haring: pass line not printed: {exc}", file=sys.stderr)
+            return 0
+        if command == "set-job" and len(argv) >= 5:
+            folder, phase = set_job(argv[2], argv[3], argv[4:])
+            print(folder)
             print("\n".join(show(folder)))
             try:
                 for line in qa_lines(argv[2], phase, pass_overrides(folder)):
