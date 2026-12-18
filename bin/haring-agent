@@ -379,6 +379,8 @@ fi
 # in continue mode the workdir comes out of the previous run's meta, and in a fresh run
 # it is the caller's own argument.
 [ -d "$workdir" ] || { echo "no such workdir: $workdir" >&2; usage; }
+# meta records the workdir as an absolute path, so a reader from any folder finds the same one.
+workdir=$(cd "$workdir" && pwd -P) || exit 1
 
 # The project is the git top level of the workdir when there is one, else the workdir.
 project=$(git -C "$workdir" rev-parse --show-toplevel 2>/dev/null || echo "$workdir")
