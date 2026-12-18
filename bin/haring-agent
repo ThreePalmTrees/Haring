@@ -4,8 +4,8 @@
 # that follows it.
 #
 #   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L]
-#                [--tools read,glob,grep,shell,edit] [--no-pulse]
-#   haring-agent continue <kind> <previous-run-folder> <prompt-file>
+#                [--tools read,glob,grep,shell,edit] [--data] [--no-pulse]
+#   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data]
 #   haring-agent --job <label|manager-run id|none> [project]
 #   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]
 #   haring-agent --pass <kind>=<always|manager-decides|on-demand> [--pass ...] [--step ...] [--phase <phase>] [project]
@@ -54,6 +54,9 @@
 # builds the named kind's rules for them on the fork; passing --tools on a continue is
 # refused. --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
+# --data gives the run its own <run>/schema.json with the kind's schema plus a required top-level data object of type object; the first message and every report check use that file.
+# --data needs the opencode driver, and meta records data=1.
+# A continue keeps data=1 only when it names the same kind unless --data is given again.
 #
 # The project's live-run limit is the `max-parallel <n>` setting in the drivers files,
 # settled from <project>/.haring/drivers, then <haring-root>/drivers, then the default 4.
@@ -195,8 +198,8 @@ if [ -n "${MAX_PARALLEL_WORKERS+x}" ]; then
 fi
 
 usage() {
-  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--no-pulse]" >&2
-  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file>" >&2
+  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--no-pulse]" >&2
+  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data]" >&2
   echo "       haring-agent --job <label|manager-run id|none> [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief>=<always|manager-decides|on-demand> [--pass ...] [project]" >&2
@@ -228,6 +231,9 @@ effort_override=""
 tools=""
 tools_set=""
 prev_tools=""
+data=""
+prev_kind=""
+prev_data=""
 if [ "$1" = "continue" ]; then
   kind=$2; prev=$3; promptfile=$4
   [ -n "$kind" ] && [ -n "$prev" ] && [ -n "$promptfile" ] || usage
@@ -257,10 +263,12 @@ if [ "$1" = "continue" ]; then
     IFS= read -r effort
     IFS= read -r effort_policy
     IFS= read -r prev_tools
+    IFS= read -r prev_kind
+    IFS= read -r prev_data
   } <<EOF
 $(python3 -c '
 import sys
-wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools")
+wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data")
 values = {key: "" for key in wanted}
 with open(sys.argv[1]) as meta:
     for line in meta:
@@ -299,10 +307,15 @@ while [ $# -gt 0 ]; do
              echo "  who asked for the work asked for it." >&2 ;;
     --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; effort_override=1; shift 2 ;;
     --tools) [ $# -ge 2 ] || usage; tools=$2; tools_set=1; shift 2 ;;
+    --data) data=1; shift ;;
     --no-pulse) no_pulse=1; shift ;;
     *) echo "haring-agent: unknown argument: $1" >&2; usage ;;
   esac
 done
+
+if [ -n "$resume_id" ] && [ -z "$data" ] && [ "$prev_data" = "1" ] && [ "$kind" = "$prev_kind" ]; then
+  data=1
+fi
 
 if [ -n "$tools_set" ] && [ -n "$resume_id" ]; then
   echo "haring-agent: --tools is only for a fresh run; a continue keeps the run it continues." >&2
@@ -348,6 +361,11 @@ else
   else
     worker_source=$prev/meta
   fi
+fi
+
+if [ -n "$data" ] && [ "$worker" != opencode ]; then
+  echo "haring-agent: --data needs the opencode driver." >&2
+  exit 2
 fi
 
 # A saved native driver whose manager is not the running one cannot run here.
@@ -764,6 +782,22 @@ parent_id=${parent##*/}
 # two workers started in the same second would otherwise share a folder.
 run="$parent/agents/$(date +%Y-%m-%d-%H%M%S)-$kind-$$"
 mkdir -p "$run"
+schema="$HARING/kinds/$kind/schema.json"
+if [ -n "$data" ]; then
+  schema="$run/schema.json"
+  python3 - "$HARING/kinds/$kind/schema.json" "$schema" <<'PY' || exit 1
+import json, sys
+with open(sys.argv[1]) as f:
+    schema = json.load(f)
+schema.setdefault("properties", {})["data"] = {"type": "object"}
+required = schema.setdefault("required", [])
+if "data" not in required:
+    required.append("data")
+with open(sys.argv[2], "w") as f:
+    json.dump(schema, f, indent=1)
+    f.write("\n")
+PY
+fi
 
 # The session is the worker's start program's to name: it chooses an id beginning ses_,
 # writes it to the run's session file, and launches the harness with it. A continued run
@@ -779,6 +813,7 @@ mkdir -p "$run"
   [ -z "$tools" ] || echo "tools=$tools"
   [ -z "$effort" ] || echo "effort=$effort"
   echo "effort_policy=$effort_policy"
+  [ -z "$data" ] || echo "data=1"
 } > "$run/meta"
 [ -n "$resume_id" ] && { echo "resumed_from='$prev'" >> "$run/meta"; echo "resumed_session='$resume_id'" >> "$run/meta"; }
 # The run that started this one, when the caller was a worker. It is what counts children
@@ -875,7 +910,6 @@ else
   export HARING_NESTED="$run"
 fi
 
-schema="$HARING/kinds/$kind/schema.json"
 # The worker's first message: the rules, the report it owes and the schema that report
 # must match, then the task. OpenCode takes no system prompt from the command line, and
 # an agent's own prompt would replace OpenCode's, so the rules travel in the message

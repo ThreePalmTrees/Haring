@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""checks/data-flag — prove --data derives the schema, records meta, and reports JSON errors by position.
+
+    checks/data-flag
+
+It copies this checkout into a temporary folder, uses a stub OpenCode start and temporary homes, and tests:
+- a fresh --data launch writes its own schema with required object data, shows that schema in the first message, and records data=1;
+- a valid report with data passes the derived schema, a report missing its last brace names a line and column, and a report with missing or non-object data names data;
+- retry uses the derived schema and sends a problem naming data;
+- a fresh run without --data uses the kind schema, and continue keeps data=1 only for the same kind unless --data is given again;
+- fresh and continue codex-cli worker launches with --data exit 2 with a one-line refusal and create no run folder.
+
+It prints one line per case, ok or FAIL and why.
+It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
+Nothing outside the temporary folder is read or written.
+"""
+import json, os, re, shutil, subprocess, sys, tempfile, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/data-flag", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = tempfile.mkdtemp(prefix="haring-data-flag.")
+haring = os.path.join(scratch, "haring")
+for name in ("bin", "lib", "workers", "kinds"):
+    shutil.copytree(os.path.join(ROOT, name), os.path.join(haring, name),
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+AGENT = os.path.join(haring, "bin", "haring-agent")
+REPORT = os.path.join(haring, "lib", "haring_report.py")
+TASK = os.path.join(scratch, "task.md")
+with open(TASK, "w") as f:
+    f.write("Check the --data flag.\n")
+failed = []
+
+base_env = {k: v for k, v in os.environ.items()
+            if k not in ("HARING_NESTED", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                         "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID")}
+fake_home = os.path.join(scratch, "home")
+fake_bin = os.path.join(scratch, "bin")
+os.makedirs(os.path.join(fake_home, ".config", "opencode", "agents"))
+os.makedirs(fake_bin)
+for kind in ("worker", "qa", "chief"):
+    open(os.path.join(fake_home, ".config", "opencode", "agents",
+                      f"haring-{kind}.md"), "w").close()
+with open(os.path.join(fake_bin, "opencode"), "w") as f:
+    f.write("#!/bin/sh\nexit 0\n")
+os.chmod(os.path.join(fake_bin, "opencode"), 0o755)
+base_env.update({
+    "HOME": fake_home,
+    "PATH": fake_bin + os.pathsep + base_env.get("PATH", ""),
+    "CLAUDE_CODE_SESSION_ID": "check-data-flag",
+})
+
+stub_start = os.path.join(haring, "workers", "opencode", "start")
+with open(stub_start, "w") as f:
+    f.write("""#!/usr/bin/env python3
+import json, os, shutil, sys
+last = sys.argv[-1]
+if os.environ.get("STUB_MODE") == "retry":
+    retry = os.path.basename(last) == "retry.tmp"
+    shutil.copy(last, os.environ["STUB_MESSAGE"] + (".retry" if retry else ""))
+    path = os.environ["STUB_GOOD"] if retry else os.environ["STUB_BAD"]
+    with open(path) as report_file:
+        report = json.load(report_file)
+    part = "p2" if retry else "p1"
+    print(json.dumps({"sessionID": "ses_data_retry", "type": "text",
+                      "timestamp": 1700000000000,
+                      "part": {"id": part, "messageID": "m" + part,
+                               "text": json.dumps(report)}}))
+else:
+    shutil.copy(last, os.environ["STUB_MESSAGE"])
+    sys.exit(0)
+""")
+os.chmod(stub_start, 0o755)
+with open(os.path.join(haring, "drivers"), "w") as f:
+    f.write("worker opencode\nqa opencode\nchief opencode\n")
+with open(os.path.join(haring, "models"), "w") as f:
+    f.write("opencode worker test-model\nopencode qa test-model\n"
+            "opencode chief test-model\ncodex-cli worker test-model\n")
+
+REPORT_DATA = {
+    "task_as_i_read_it": "check --data",
+    "narrowest_reading": "",
+    "followups": [],
+    "answers": [{"n": 1, "verdict": "answered", "detail": "checked",
+                 "where": "checks/data-flag", "evidence": "ran_a_command"}],
+    "files_changed": [],
+    "verification": [],
+    "one_true_thing": "none",
+    "environment": {"ok": True, "what_failed": ""},
+    "commit": "",
+    "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+    "redacted": False,
+    "data": {"rows": [1, 2], "nested": {"ok": True}},
+}
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def project_at(name):
+    path = os.path.join(scratch, name)
+    os.makedirs(path)
+    subprocess.run(["git", "init", "-q", path], check=True)
+    return path
+
+
+def wait_run(run):
+    run_sh = os.path.join(run, "run.sh")
+    for _ in range(150):
+        if not os.path.exists(run_sh):
+            break
+        time.sleep(0.05)
+    try:
+        os.remove(os.path.join(run, "alive"))
+    except OSError:
+        pass
+
+
+def launch(project, args, message_path, extra_env=None):
+    env = dict(base_env)
+    env["STUB_MESSAGE"] = message_path
+    if extra_env:
+        env.update(extra_env)
+    result = subprocess.run([AGENT, *args, "--no-pulse"], cwd=project, env=env,
+                            capture_output=True, text=True)
+    run = result.stdout.strip() if result.returncode == 0 else ""
+    if run:
+        wait_run(run)
+    return result, run
+
+
+def write_events(run, text, session="ses_data_flag", write_meta=True):
+    os.makedirs(run, exist_ok=True)
+    if write_meta:
+        with open(os.path.join(run, "meta"), "w") as f:
+            f.write(f"kind=worker\nworkdir='{scratch}'\nmodel=test-model\nworker=opencode\n")
+    with open(os.path.join(run, "events.jsonl"), "w") as f:
+        f.write(json.dumps({"sessionID": session, "type": "text",
+                            "timestamp": 1700000000000,
+                            "part": {"id": "p1", "messageID": "m1", "text": text}}) + "\n")
+
+
+def run_report(run, schema):
+    return subprocess.run([sys.executable, REPORT, run, schema], env=base_env,
+                          capture_output=True, text=True)
+
+
+def schema_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def message_contains_message(path, schema_path):
+    with open(path) as f:
+        message = f.read()
+    with open(schema_path) as f:
+        schema = f.read()
+    return schema in message
+
+
+def has_meta(run, line):
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            return line in f.read().splitlines()
+    except OSError:
+        return False
+
+
+def count_runs(project):
+    return sum(1 for _, _, files in os.walk(os.path.join(project, ".haring", "runs"))
+               if "meta" in files)
+
+
+try:
+    project = project_at("project")
+    first_message = os.path.join(scratch, "first-message.schema")
+    result, data_run = launch(project, ["worker", project, TASK, "--data"], first_message)
+    kind_schema = schema_json(os.path.join(haring, "kinds", "worker", "schema.json"))
+    ok = result.returncode == 0 and bool(data_run) \
+        and has_meta(data_run, "data=1") \
+        and os.path.isfile(os.path.join(data_run, "schema.json"))
+    why = f"rc={result.returncode} stderr={result.stderr.strip()} run={data_run}"
+    if ok:
+        derived_path = os.path.join(data_run, "schema.json")
+        derived = schema_json(derived_path)
+        expected_props = dict(kind_schema["properties"])
+        expected_props["data"] = {"type": "object"}
+        ok = derived.get("properties") == expected_props \
+            and derived.get("required") == kind_schema["required"] + ["data"] \
+            and derived.get("additionalProperties") is False \
+            and all(derived.get(k) == v for k, v in kind_schema.items()
+                    if k not in ("properties", "required")) \
+            and message_contains_message(first_message, derived_path)
+        why = f"derived={derived} message_has_schema={message_contains_message(first_message, derived_path)}"
+    check("fresh-data-schema-meta-message", ok, why)
+
+    if data_run:
+        write_events(data_run, json.dumps(REPORT_DATA), write_meta=False)
+        good = run_report(data_run, os.path.join(data_run, "schema.json"))
+        report_json = {}
+        try:
+            report_json = schema_json(os.path.join(data_run, "report.json"))
+        except (OSError, ValueError):
+            pass
+        payload = (report_json.get("structured_output") or {})
+        check("good-report-with-data",
+              good.returncode == 0 and payload.get("data") == REPORT_DATA["data"],
+              f"rc={good.returncode} out={good.stdout.strip()} err={good.stderr.strip()} payload={payload}")
+
+        bad_run = os.path.join(scratch, "bad-brace")
+        write_events(bad_run, json.dumps(REPORT_DATA, indent=2)[:-1])
+        bad = run_report(bad_run, os.path.join(data_run, "schema.json"))
+        check("missing-brace-names-line-and-column",
+              bad.returncode == 1 and bool(re.search(r"line \d+ column \d+", bad.stdout)),
+              f"rc={bad.returncode} out={bad.stdout.strip()} err={bad.stderr.strip()}")
+
+        missing_run = os.path.join(scratch, "missing-data")
+        no_data = dict(REPORT_DATA)
+        no_data.pop("data")
+        write_events(missing_run, json.dumps(no_data))
+        missing = run_report(missing_run, os.path.join(data_run, "schema.json"))
+        check("report-without-data-names-data",
+              missing.returncode == 1 and "data" in missing.stdout,
+              f"rc={missing.returncode} out={missing.stdout.strip()} err={missing.stderr.strip()}")
+
+        wrong_run = os.path.join(scratch, "non-object-data")
+        wrong_data = dict(REPORT_DATA)
+        wrong_data["data"] = "text"
+        write_events(wrong_run, json.dumps(wrong_data))
+        wrong = run_report(wrong_run, os.path.join(data_run, "schema.json"))
+        check("report-non-object-data-names-data",
+              wrong.returncode == 1 and "data" in wrong.stdout,
+              f"rc={wrong.returncode} out={wrong.stdout.strip()} err={wrong.stderr.strip()}")
+
+        plain_message = os.path.join(scratch, "plain-message.schema")
+        plain_result, plain_run = launch(project, ["worker", project, TASK], plain_message)
+        plain_schema = os.path.join(haring, "kinds", "worker", "schema.json")
+        check("fresh-without-data-keeps-kind-schema",
+              plain_result.returncode == 0 and plain_run
+              and not has_meta(plain_run, "data=1")
+              and not os.path.exists(os.path.join(plain_run, "schema.json"))
+              and message_contains_message(plain_message, plain_schema),
+              f"rc={plain_result.returncode} run={plain_run} stderr={plain_result.stderr.strip()}")
+
+        same_message = os.path.join(scratch, "same-message.schema")
+        same_result, same_run = launch(project, ["continue", "worker", data_run, TASK],
+                                       same_message)
+        same_schema = os.path.join(same_run, "schema.json") if same_run else ""
+        same_meta = has_meta(same_run, "data=1") if same_run else False
+        same_has_schema = os.path.isfile(same_schema) if same_run else False
+        same_props = schema_json(same_schema).get("properties", {"data": None}) if same_has_schema else {}
+        same_message_ok = message_contains_message(same_message, same_schema) if same_has_schema else False
+        check("continue-same-kind-keeps-data",
+              same_result.returncode == 0 and same_run and same_meta
+              and same_has_schema and same_props.get("data") == {"type": "object"}
+              and same_message_ok,
+              f"rc={same_result.returncode} run={same_run} meta_data={same_meta} has_schema={same_has_schema} props={same_props} message_ok={same_message_ok} stderr={same_result.stderr.strip()}")
+
+        changed_message = os.path.join(scratch, "changed-message.schema")
+        changed_result, changed_run = launch(project, ["continue", "qa", data_run, TASK],
+                                             changed_message)
+        qa_schema = os.path.join(haring, "kinds", "qa", "schema.json")
+        check("continue-kind-change-drops-data",
+              changed_result.returncode == 0 and changed_run
+              and not has_meta(changed_run, "data=1")
+              and not os.path.exists(os.path.join(changed_run, "schema.json"))
+              and "data" not in schema_json(qa_schema).get("properties", {})
+              and message_contains_message(changed_message, qa_schema),
+              f"rc={changed_result.returncode} run={changed_run} stderr={changed_result.stderr.strip()}")
+
+        again_message = os.path.join(scratch, "again-message.schema")
+        again_result, again_run = launch(project, ["continue", "qa", data_run, TASK, "--data"],
+                                         again_message)
+        again_schema = os.path.join(again_run, "schema.json") if again_run else ""
+        check("continue-kind-change-with-data-again",
+              again_result.returncode == 0 and again_run and has_meta(again_run, "data=1")
+              and os.path.isfile(again_schema)
+              and schema_json(again_schema).get("properties", {}).get("data") == {"type": "object"}
+              and message_contains_message(again_message, again_schema),
+              f"rc={again_result.returncode} run={again_run} stderr={again_result.stderr.strip()}")
+
+        bad_report_path = os.path.join(scratch, "bad-retry-report.json")
+        good_report_path = os.path.join(scratch, "good-retry-report.json")
+        with open(bad_report_path, "w") as f:
+            json.dump(no_data, f)
+        with open(good_report_path, "w") as f:
+            json.dump(REPORT_DATA, f)
+        retry_message = os.path.join(scratch, "retry-message.schema")
+        retry_result, retry_run = launch(
+            project, ["worker", project, TASK, "--data"], retry_message,
+            {"STUB_MODE": "retry", "STUB_BAD": bad_report_path,
+             "STUB_GOOD": good_report_path})
+        retry_report = {}
+        retry_prompt = ""
+        if retry_run:
+            try:
+                retry_report = schema_json(os.path.join(retry_run, "report.json"))
+            except (OSError, ValueError):
+                pass
+            try:
+                with open(retry_message + ".retry") as f:
+                    retry_prompt = f.read()
+            except OSError:
+                pass
+        check("retry-uses-data-schema-and-names-data",
+              retry_result.returncode == 0 and retry_run
+              and "data" in retry_prompt
+              and (retry_report.get("structured_output") or {}).get("data") == REPORT_DATA["data"]
+              and message_contains_message(retry_message,
+                                           os.path.join(retry_run, "schema.json")),
+              f"rc={retry_result.returncode} run={retry_run} retry_prompt={retry_prompt!r} report={retry_report}")
+
+    codex_project = project_at("codex-project")
+    os.makedirs(os.path.join(codex_project, ".haring"))
+    with open(os.path.join(codex_project, ".haring", "drivers"), "w") as f:
+        f.write("worker codex-cli\n")
+    before = count_runs(codex_project)
+    codex_fresh = subprocess.run(
+        [AGENT, "worker", codex_project, TASK, "--data", "--no-pulse"],
+        cwd=codex_project, env=base_env, capture_output=True, text=True)
+    after = count_runs(codex_project)
+    check("codex-cli-fresh-data-refused",
+          codex_fresh.returncode == 2 and codex_fresh.stdout == ""
+          and codex_fresh.stderr.strip() == "haring-agent: --data needs the opencode driver."
+          and before == after and not os.path.exists(os.path.join(codex_project, ".haring", "runs")),
+          f"rc={codex_fresh.returncode} out={codex_fresh.stdout!r} err={codex_fresh.stderr!r} runs={before}->{after}")
+
+    codex_prev = os.path.join(scratch, "codex-prev")
+    os.makedirs(codex_prev)
+    with open(os.path.join(codex_prev, "meta"), "w") as f:
+        f.write(f"kind=worker\nworkdir='{codex_project}'\nmodel=test-model\nworker=codex-cli\n")
+    with open(os.path.join(codex_prev, "report.json"), "w") as f:
+        json.dump({"session_id": "ses_codex_prev"}, f)
+    before = count_runs(codex_project)
+    codex_continue = subprocess.run(
+        [AGENT, "continue", "worker", codex_prev, TASK, "--data", "--no-pulse"],
+        cwd=codex_project, env=base_env, capture_output=True, text=True)
+    after = count_runs(codex_project)
+    check("codex-cli-continue-data-refused",
+          codex_continue.returncode == 2 and codex_continue.stdout == ""
+          and codex_continue.stderr.strip() == "haring-agent: --data needs the opencode driver."
+          and before == after and not os.path.exists(os.path.join(codex_project, ".haring", "runs")),
+          f"rc={codex_continue.returncode} out={codex_continue.stdout!r} err={codex_continue.stderr!r} runs={before}->{after}")
+finally:
+    shutil.rmtree(scratch)
+
+sys.exit(1 if failed else 0)

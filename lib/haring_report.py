@@ -66,10 +66,10 @@ def problems(value, schema, where="report"):
     return out
 
 
-def parse(text):
-    """The JSON object a final message holds, or None. A clean object is the contract;
-    a fenced one or one with words around it is taken too, since the fields are what
-    the manager needs and refusing them over a fence costs a whole extra turn."""
+def parse_result(text):
+    """The JSON object a final message holds and the last decode error on failure.
+    A clean object is the contract; a fenced one or one with words around it is taken too, since the fields are what the manager needs and refusing them over a fence costs a whole extra turn.
+    The error is the decoder error from the last failed attempt when no candidate parsed as JSON, and None when a candidate was valid JSON but not an object."""
     text = text.strip()
     candidates = [text]
     if text.startswith("```"):
@@ -78,14 +78,23 @@ def parse(text):
     start, end = text.find("{"), text.rfind("}")
     if 0 <= start < end:
         candidates.append(text[start:end + 1])
+    last_error = None
+    parsed_json = False
     for c in candidates:
         try:
             value = json.loads(c)
-        except ValueError:
+        except ValueError as error:
+            last_error = error
             continue
+        parsed_json = True
         if isinstance(value, dict):
-            return value
-    return None
+            return value, None
+    return None, None if parsed_json else last_error
+
+
+def parse(text):
+    """The JSON object a final message holds, or None."""
+    return parse_result(text)[0]
 
 
 def read_events(path, strict=False):
@@ -205,10 +214,17 @@ def write(run, schema_path="-", final=False, no_answer=False):
     if not s["final"] and not s["error"]:
         return 2, []
 
-    found = parse(s["final"]) if s["final"] else None
+    if s["final"]:
+        found, parse_error = parse_result(s["final"])
+    else:
+        found, parse_error = None, None
     if found is None:
-        trouble = (["the final message is not a JSON object"] if s["final"]
-                   else [f"the run ended on an error before any answer: {s['error']}"])
+        if not s["final"]:
+            trouble = [f"the run ended on an error before any answer: {s['error']}"]
+        elif parse_error is not None:
+            trouble = [f"the final message is not valid JSON: {parse_error}"]
+        else:
+            trouble = ["the final message is not a JSON object"]
     else:
         trouble = problems(found, schema)
     if trouble and not final:
