@@ -157,7 +157,7 @@ A report, a stopped marker or a stalled marker still ends it at once, and a run 
 earlier poll already ended is not held again. A subagent read as
 ended by fifteen minutes of silence, with no end of its own written, gets no report and an
 ended line saying it may still be working; its report is written by whichever pulse finds
-it ended for real. When its gaps file is non-empty, that ended line also says the run had observation gaps and names the last one. Each run is reported ended once.
+it ended for real. When a run that stopped itself for silence has a non-empty gaps file, its ended line also says the run had observation gaps and names the last one. Each run is reported ended once.
 
 A Claude Code subagent can say finished in its sidecar before the transcript's last line
 is on disk. An adopted run this pulse took on, read as ended without its SubagentHandback
@@ -1149,19 +1149,19 @@ def end_suffix(run):
                 f"by {rec.get('user', '?')}; no report; read {name}/PROGRESS.md and its "
                 f"events before building on it")
     if os.path.exists(os.path.join(run, UNFINISHED)):
-        line = ("ended by silence: no step and no end of its own for 15 minutes; the "
+        return ("ended by silence: no step and no end of its own for 15 minutes; the "
                 "subagent may still be working and may yet finish, and no tool stops it; no "
                 "report; tell the client, and start nothing on the same work until its "
                 "completion notice comes or the client decides")
+    stalled = os.path.join(run, "stalled")
+    if os.path.exists(stalled):
+        rec = marker_value(stalled)
+        line = (f"ended, stopped itself after {rec.get('silent', '?')}s of silence; "
+                f"no report; read {name}/PROGRESS.md before building on it")
         gap = last_gap(run)
         if gap:
             line += f"; it had observation gaps, last {gap}"
         return line
-    stalled = os.path.join(run, "stalled")
-    if os.path.exists(stalled):
-        rec = marker_value(stalled)
-        return (f"ended, stopped itself after {rec.get('silent', '?')}s of silence; "
-                f"no report; read {name}/PROGRESS.md before building on it")
     return (f"ended, gone without a report; read {name}/PROGRESS.md and the tree before "
             f"believing anything about it")
 
