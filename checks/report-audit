@@ -5,8 +5,10 @@
 #
 # Builds only temporary run folders under a temporary project. One job holds a clean
 # OpenCode run, a run that read outside its workdir, a run that used Bash, an adopted
-# Claude subagent run with its transcript copied into the run, and a run with a malformed
-# stream; each block must get its classification and the job must not get the clean line.
+# Claude subagent run with its transcript copied into the run, a run with a malformed
+# stream, a run whose read path goes through a symlink outside its workdir, a folder
+# without meta, and a run whose meta workdir is relative; each block must get its
+# classification and the job must not get the clean line.
 # A second clean-only job is named by its job name and must get the clean line.
 # It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
 # passes, 1 otherwise, and 2 when called wrongly. Nothing outside a temporary folder is
@@ -140,6 +142,34 @@ with open(os.path.join(malformed, "events.jsonl"), "w") as f:
                                {"path": os.path.join(workdir, "a.txt")})) + "\n")
     f.write("{not json\n")
 
+outside_dir = os.path.join(scratch, "outside-dir")
+os.makedirs(outside_dir)
+with open(os.path.join(outside_dir, "passwd"), "w") as f:
+    f.write("outside the workdir\n")
+os.symlink(outside_dir, os.path.join(workdir, "linkout"))
+symlink = run_dir("2026-01-01-000005-worker-symlink")
+write_meta(symlink, [
+    ("kind", "worker"), ("workdir", f"'{workdir}'"), ("model", "check-model"),
+    ("worker", "opencode"), ("parent_run_id", "check-job"),
+])
+write_lines(os.path.join(symlink, "events.jsonl"), [
+    oc_tool("read", "call_symlink_1", {"path": os.path.join(workdir, "linkout", "passwd")}),
+])
+
+no_meta = run_dir("2026-01-01-000006-worker-nometa")
+write_lines(os.path.join(no_meta, "events.jsonl"), [
+    oc_tool("read", "call_nometa_1", {"path": outside_file}),
+])
+
+relative = run_dir("2026-01-01-000007-worker-relative")
+write_meta(relative, [
+    ("kind", "worker"), ("workdir", "'work'"), ("model", "check-model"),
+    ("worker", "opencode"), ("parent_run_id", "check-job"),
+])
+write_lines(os.path.join(relative, "events.jsonl"), [
+    oc_tool("read", "call_relative_1", {"path": os.path.join(workdir, "a.txt")}),
+])
+
 clean_job = os.path.join(project, ".haring", "runs", "clean-job")
 clean_agents = os.path.join(clean_job, "agents")
 os.makedirs(clean_agents, exist_ok=True)
@@ -175,7 +205,7 @@ else
 fi
 
 results=$(python3 - "$multi_out" "$workdir" "$scratch/outside.txt" <<'PY'
-import sys
+import os, sys
 
 path, workdir, outside_file = sys.argv[1:]
 lines = open(path).read().splitlines()
@@ -231,9 +261,21 @@ checks.append(("adopted-claude-run", (
 malformed = "2026-01-01-000004-worker-malformed"
 checks.append(("malformed-run", (
     status(malformed).startswith("unknown") and "malformed" in status(malformed))))
+symlink = "2026-01-01-000005-worker-symlink"
+symlink_path = os.path.join(workdir, "linkout", "passwd")
+checks.append(("symlink-outside-run", (
+    has(symlink, f"outside: Read {symlink_path}")
+    and status(symlink) == "violations")))
+no_meta = "2026-01-01-000006-worker-nometa"
+checks.append(("missing-meta-run", (
+    status(no_meta) == "unknown — no meta file")))
+relative = "2026-01-01-000007-worker-relative"
+checks.append(("relative-workdir-run", (
+    status(relative) == "unknown — relative workdir in meta")))
 checks.append(("no-clean-line", (
     not last.startswith("clean:") and last.startswith("not clean:")
     and outside in last and bash in last and malformed in last
+    and symlink in last and no_meta in last and relative in last
     and clean not in last and claude not in last)))
 for name, passed in checks:
     print(("ok " if passed else "FAIL ") + name + ("" if passed else " [" + last + "]"))

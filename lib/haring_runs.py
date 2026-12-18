@@ -149,6 +149,17 @@ def job_runs(job):
             and os.path.isfile(os.path.join(agents, name, "meta"))]
 
 
+def job_agent_folders(job):
+    """Every folder under one job's agents folder, sorted, with or without meta."""
+    agents = os.path.join(os.path.abspath(job), "agents")
+    try:
+        names = sorted(os.listdir(agents))
+    except OSError:
+        return []
+    return [os.path.join(agents, name) for name in names
+            if os.path.isdir(os.path.join(agents, name))]
+
+
 def harness_session():
     """The running manager's harness and full session id, or (harness, None).
 

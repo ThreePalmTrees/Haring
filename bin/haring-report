@@ -162,14 +162,14 @@ def read_meta(run):
     return fields
 
 
-def absolute_workdir(raw, project):
-    """The run's workdir made absolute; a relative one is taken under the project."""
-    raw = unquote(raw or "")
+def absolute_workdir(raw):
+    """The run's absolute workdir from meta, or None when it is missing or relative."""
+    raw = unquote(raw or "").strip()
     if not raw:
         return None
     raw = os.path.expanduser(raw)
     if not os.path.isabs(raw):
-        raw = os.path.join(project or os.getcwd(), raw)
+        return None
     return os.path.abspath(raw)
 
 
@@ -188,9 +188,11 @@ def resolve_argument(value, workdir):
 
 
 def inside_workdir(path, workdir):
-    """Whether an absolute path is the workdir itself or below it."""
-    prefix = workdir.rstrip(os.sep) + os.sep
-    return path == workdir or path.startswith(prefix)
+    """Whether a path's real location is the workdir's real location or below it."""
+    real = os.path.realpath(path)
+    base = os.path.realpath(workdir)
+    prefix = base.rstrip(os.sep) + os.sep
+    return real == base or real.startswith(prefix)
 
 
 def failed_note(call):
@@ -220,7 +222,7 @@ def call_summary(call, workdir):
     return ""
 
 
-def audit_block(run, project):
+def audit_block(run):
     """One audit block for a run folder, and whether its evidence is complete and clean."""
     name = os.path.basename(run)
     meta = read_meta(run)
@@ -228,9 +230,11 @@ def audit_block(run, project):
     fields = meta or {}
     kind = fields.get("kind") or "?"
     driver = fields.get("worker") or ("?" if not known else "opencode")
-    workdir = absolute_workdir(fields.get("workdir"), project)
+    raw_workdir = unquote(fields.get("workdir") or "").strip()
+    relative = bool(raw_workdir) and not os.path.isabs(os.path.expanduser(raw_workdir))
+    workdir = absolute_workdir(raw_workdir)
     lines = [f"run {name}", f"  kind={kind}", f"  driver={driver}",
-             f"  workdir={workdir or 'unknown'}"]
+             f"  workdir={workdir or raw_workdir or 'unknown'}"]
     if fields.get("tools"):
         lines.append(f"  --tools {fields['tools']}")
     if fields.get("untrusted_instructions") == "1":
@@ -269,6 +273,8 @@ def audit_block(run, project):
 
     if not known:
         return finish("no meta file")
+    if relative:
+        return finish("relative workdir in meta")
     if workdir is None:
         return finish("no workdir in meta")
     events = os.path.join(run, "events.jsonl")
@@ -323,9 +329,8 @@ def audit(job_arg):
         job = haring_runs.resolve_job(job_arg)
     except haring_runs.RunError as exc:
         die(str(exc), 2)
-    project = haring_runs.project_of_run(job) or haring_runs.project_of(job)
-    runs = haring_runs.job_runs(job)
-    blocks = [audit_block(run, project) for run in runs]
+    runs = haring_runs.job_agent_folders(job)
+    blocks = [audit_block(run) for run in runs]
     for block in blocks:
         for line in block["lines"]:
             print(line)
