@@ -273,6 +273,15 @@ def settle_launch(kind, workdir, task_file, model, effort, tools, data,
     return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
 
 
+def require_fresh_pulse(project):
+    """Refuse a command that starts a dispatcher unless a fresh pulse watches the project."""
+    pulse_file = os.path.join(project, ".haring", "pulse")
+    if not haring_live.fresh(pulse_file):
+        raise QueueError("refused: nobody is watching this queue's project; a fresh "
+                         f"haring-pulse is needed ({pulse_file} is missing or stale). "
+                         f"Start it again: haring-pulse {project}")
+
+
 def parse_start(args):
     """Parse start arguments and its launch options."""
     options = {"model": None, "effort": None, "tools": None, "data": False,
@@ -342,6 +351,7 @@ def cmd_start(args):
         parallel = cap
     project = settled["project"]
     workdir = settled["workdir"]
+    require_fresh_pulse(project)
     job = queue_job(project)
     haring_ignore.ignore_folder(project)
     queues_dir = os.path.join(job, "queues")
@@ -436,11 +446,18 @@ def cmd_add(args):
     queue_dir = resolve_queue_arg(queue_arg)
     identity = current_identity()
     copied = []
+    reopen = False
     try:
         with queue_lock(queue_dir):
             record = load_record(queue_dir)
             check_owner(record, "add", identity)
             ensure_not_closed(record)
+            state = record.get("state")
+            if state in ("stopping", "closed"):
+                raise QueueError(f"cannot add items to a queue in state {state}")
+            reopen = state == "drained"
+            if reopen:
+                require_fresh_pulse(record["project"])
             items = record.setdefault("items", [])
             at = options["at"]
             if at is None:
@@ -464,6 +481,9 @@ def cmd_add(args):
             for offset, item in enumerate(new_items):
                 append_event(record, "item_added", f"added {item['id']} at position {position + offset}",
                              item=item["id"], position=position + offset, task=item["task"])
+            if reopen:
+                record["state"] = "running"
+                append_event(record, "resumed", "queue resumed by add", requeued=[])
             save_record_locked(queue_dir, record)
     except Exception:
         for path in copied:
@@ -472,6 +492,8 @@ def cmd_add(args):
             except OSError:
                 pass
         raise
+    if reopen:
+        start_dispatcher(queue_dir)
     return 0
 
 
@@ -576,12 +598,7 @@ def cmd_resume(args):
         state = record.get("state")
         if state not in ("paused", "running"):
             raise QueueError(f"cannot resume a queue in state {state}")
-        project = record["project"]
-        pulse_file = os.path.join(project, ".haring", "pulse")
-        if not haring_live.fresh(pulse_file):
-            raise QueueError("refused: nobody is watching this queue's project; a fresh "
-                             f"haring-pulse is needed ({pulse_file} is missing or stale). "
-                             f"Start it again: haring-pulse {project}")
+        require_fresh_pulse(record["project"])
         record["state"] = "running"
         requeued = []
         now = time.time()
@@ -658,7 +675,15 @@ def cmd_stop(args):
         if kill:
             for item in record.get("items", []):
                 for attempt in item.get("attempts", []):
-                    if mark_stop_requested(record, item, attempt, identity):
+                    if attempt.get("state") == "starting":
+                        if not attempt.get("stop_requested"):
+                            attempt["stop_requested"] = now
+                            append_event(record, "stop_requested",
+                                         f"stop requested for {item.get('id')} attempt {attempt.get('id')}",
+                                         item=item.get("id"), attempt=attempt.get("id"),
+                                         by=identity)
+                            changed = True
+                    elif mark_stop_requested(record, item, attempt, identity):
                         changed = True
         if changed:
             save_record_locked(queue_dir, record)
@@ -733,8 +758,14 @@ def cmd_continue(args):
                 raise QueueError("queue is closed and cannot be continued")
             if state == "stopping":
                 raise QueueError("cannot continue an item while the queue is stopping")
+            if state in ("running", "drained"):
+                require_fresh_pulse(record["project"])
             item = find_item(record, args[1])
             attempts = item.get("attempts", [])
+            for existing in attempts:
+                if existing.get("state") in ("waiting", "starting"):
+                    raise QueueError(f"item {item.get('id')} already has a "
+                                     f"{existing.get('state')} attempt; wait for it before continuing")
             previous = None
             for attempt in reversed(attempts):
                 run = attempt.get("run")
@@ -765,12 +796,6 @@ def cmd_continue(args):
                               f"{item.get('id')} attempt {number} waiting (continue from {previous})",
                               correction=True, continue_from=previous)
             if state == "drained":
-                project = record["project"]
-                pulse_file = os.path.join(project, ".haring", "pulse")
-                if not haring_live.fresh(pulse_file):
-                    raise QueueError("refused: nobody is watching this queue's project; a fresh "
-                                     f"haring-pulse is needed ({pulse_file} is missing or stale). "
-                                     f"Start it again: haring-pulse {project}")
                 record["state"] = "running"
             append_event(record, "continued", f"item {item.get('id')} continues {previous}",
                          item=item.get("id"), attempt=number, continue_from=previous,
@@ -819,6 +844,8 @@ def cmd_claim(args):
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
         check_owner(record, "claim", identity)
+        if record.get("state") == "running":
+            require_fresh_pulse(record["project"])
         previous = record.get("owner_lost_from")
         record["owner"] = identity
         record.pop("owner_lost_from", None)
@@ -1098,9 +1125,10 @@ def heartbeat_loop(queue_dir, progress_limit, started):
     alive_path = os.path.join(queue_dir, "alive")
     while True:
         try:
-            age = time.time() - os.path.getmtime(progress_path)
+            stamp = max(os.path.getmtime(progress_path), started)
         except OSError:
-            age = time.time() - started
+            stamp = started
+        age = time.time() - stamp
         if age >= progress_limit:
             os._exit(0)
         touch(alive_path)
@@ -1565,10 +1593,15 @@ class Dispatcher:
             else:
                 attempt_id = next_queue_attempt_id(record)
                 settings = record.get("settings", {})
+                correction = bool(last is not None and last.get("state") == "launch_error"
+                                  and last.get("correction") and last.get("continue_from"))
+                continue_from = last.get("continue_from") if correction else None
+                tools = (last.get("tools", "") if correction
+                         else settings.get("tools", "") or "")
                 attempt = {"id": attempt_id, "state": None, "run": None, "result": None,
-                           "launch_error": None, "correction": False,
-                           "continue_from": None,
-                           "tools": settings.get("tools", "") or "",
+                           "launch_error": None, "correction": correction,
+                           "continue_from": continue_from,
+                           "tools": tools or "",
                            "created_at": now, "updated_at": now,
                            "ask_pos": 0, "ask_count": 0}
                 attempts.append(attempt)
@@ -1644,6 +1677,24 @@ class Dispatcher:
                             item["state"] = "waiting"
                         item["updated_at"] = time.time()
                         save_record_locked(self.queue_dir, record)
+            elif rc == 76:
+                with queue_lock(self.queue_dir):
+                    record = load_record(self.queue_dir)
+                    item, attempt = find_attempt_in_record(record, info["item_id"], info["attempt_id"])
+                    if attempt is not None and attempt.get("state") == "starting":
+                        now = time.time()
+                        if record.get("state") == "stopping":
+                            set_attempt_state(record, item, attempt, "never_started",
+                                              f"{item.get('id')} attempt {attempt.get('id')} never_started after queue stopped")
+                            item["state"] = "never_started"
+                        else:
+                            set_attempt_state(record, item, attempt, "waiting",
+                                              f"{item.get('id')} attempt {attempt.get('id')} waiting after queue paused")
+                            if item.get("state") not in ("removed", "done", "failed", "killed",
+                                                         "launch_error", "never_started"):
+                                item["state"] = "waiting"
+                        item["updated_at"] = now
+                        save_record_locked(self.queue_dir, record)
             elif rc == 0:
                 lines = (result.stdout or "").strip().splitlines() if result is not None else []
                 run = lines[-1].strip() if lines else ""
@@ -1713,6 +1764,8 @@ class Dispatcher:
             item["updated_at"] = time.time()
             if record.get("state") in ("running", "paused"):
                 record["state"] = "paused"
+                append_event(record, "paused", f"queue paused after launch error: {reason}",
+                             reason=reason)
             save_record_locked(self.queue_dir, record)
 
     def dispatcher_pass(self):
@@ -1862,8 +1915,13 @@ def cmd_queued_verify(args):
         raise QueueError(f"queued launch attempt does not exist: {attempt_id}")
     if attempt.get("state") != "starting":
         raise QueueError(f"queued launch attempt {attempt_id} is {attempt.get('state')}, not starting")
-    if record.get("state") != "running":
-        raise QueueError(f"queue state {record.get('state')} does not allow dispatch")
+    state = record.get("state")
+    if state in ("stopping", "paused"):
+        raise QueueError(f"queue state {state} does not allow dispatch", 76)
+    if record.get("owner_lost_at") is not None:
+        raise QueueError("queue owner loss has frozen dispatch", 75)
+    if state != "running":
+        raise QueueError(f"queue state {state} does not allow dispatch")
     pinned = record.get("settings", {})
     comparisons = (
         ("driver", pinned.get("driver"), driver),
@@ -1904,6 +1962,8 @@ def cmd_queued_started(args):
             raise QueueError(f"queued launch attempt {attempt_id} is {attempt.get('state')}, not starting", 1)
         attempt["run"] = run_folder
         attempt["tools"] = tools or ""
+        if attempt.get("stop_requested"):
+            haring_live.request_stop(run_folder)
         set_attempt_state(record, item, attempt, "running",
                           f"{item.get('id')} attempt {attempt.get('id')} running")
         item["state"] = "running"

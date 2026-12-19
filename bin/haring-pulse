@@ -1273,12 +1273,12 @@ def queue_event_lines(queue_dir, record, event):
             lines = [f"queue {queue_id}: item {item_id} attempt {attempt_id} {state}"
                      + (f": {reason}" if reason else "")
                      + (f"; haring-report {os.path.basename(run)}" if run else "")]
-            if state == "launch_error" and record.get("state") == "paused":
-                pause_reason = (event.get("error") or event.get("launch_error")
-                                or event.get("message") or "unknown")
-                lines.append(f"queue {queue_id}: paused after launch error: "
-                             f"{pause_reason}; resume with haring-agent queue resume {queue_id}")
             return lines, False
+    elif event_type == "paused":
+        reason = event.get("reason")
+        if reason:
+            return [f"queue {queue_id}: paused after launch error: {reason}; "
+                    f"resume with haring-agent queue resume {queue_id}"], False
     elif event_type == "owner_lost":
         owner = event.get("owner") or record.get("owner_lost_from") or "unknown"
         return [f"queue {queue_id}: owner lost: {owner}; dispatch frozen"], False
@@ -1303,12 +1303,19 @@ def look_queues():
         record = load_queue_record(path)
         if record is None:
             continue
+        ended_marker = os.path.join(queue_dir, QUEUE_ENDED)
         if queue_dir not in queue_pos:
             queue_pos[queue_dir] = saved_queue_pos(queue_dir)
-            if os.path.exists(os.path.join(queue_dir, QUEUE_ENDED)):
+            if os.path.exists(ended_marker):
                 queue_ended.add(queue_dir)
         if queue_dir not in queue_summary:
             queue_summary[queue_dir] = saved_queue_summary(queue_dir)
+        if not queue_is_ended(record):
+            queue_ended.discard(queue_dir)
+            try:
+                os.remove(ended_marker)
+            except OSError:
+                pass
         events = sorted(record.get("events", []),
                         key=lambda event: int(event.get("seq", 0) or 0))
         cursor = queue_pos[queue_dir]
@@ -1319,6 +1326,12 @@ def look_queues():
                 continue
             if seq <= cursor:
                 continue
+            if event.get("type") in ("continued", "resumed") and queue_dir in queue_ended:
+                queue_ended.discard(queue_dir)
+                try:
+                    os.remove(ended_marker)
+                except OSError:
+                    pass
             lines, ended_now = queue_event_lines(queue_dir, record, event)
             for line in lines:
                 output.line(line)
