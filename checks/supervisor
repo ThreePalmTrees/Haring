@@ -3,17 +3,22 @@
 
     checks/supervisor
 
-It copies bin, lib, workers and kinds into a temporary haring root, creates a stub
-start-program driver whose supervisor side calls haring-agent queue and whose worker
+It copies bin, lib, workers, kinds and skills into a temporary haring root, creates a
+stub start-program driver whose supervisor side calls haring-agent queue and whose worker
 side writes a final report event, and runs against temporary git projects. It covers a
 three-item queue finishing with a valid bulk report, a queue pausing on a dead child,
 pulse filtering of a supervisor and its queue child, audit tool comparison with a
-supervisor report mismatch warning, and refusals for drivers without a supervisor agent.
+supervisor report mismatch warning, refusals for drivers without a supervisor agent,
+supervisor queue tool authority, refused direct commands and workflow writes, queue
+binding isolation, cap and parallel refusals, supervisor-tools widening and history,
+correction inheritance and the one-correction limit, two failed checks pausing and a done
+resetting the count, native Claude supervisor identity and hook behaviour, and queued qa
+workflow isolation.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
 """
-import glob, json, os, shutil, subprocess, sys, tempfile, threading, time
+import datetime, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 if len(sys.argv) != 1:
     print("usage: checks/supervisor", file=sys.stderr)
@@ -22,7 +27,7 @@ if len(sys.argv) != 1:
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-supervisor."))
 tree = os.path.join(scratch, "haring")
-for name in ("bin", "lib", "workers", "kinds"):
+for name in ("bin", "lib", "workers", "kinds", "skills"):
     shutil.copytree(os.path.join(ROOT, name), os.path.join(tree, name))
 pulse_copy = os.path.join(tree, "bin", "haring-pulse")
 pulse_source = open(pulse_copy).read()
@@ -90,11 +95,20 @@ if kind == "worker":
     if "STUB_DIE=1" in text:
         sys.stderr.write("stub worker dies\n")
         sys.exit(1)
+    if "STUB_RETRY_REPORT=1" in text and "--session-file" in args:
+        emit({"not_the_worker_schema": True})
+        sys.exit(0)
     emit({"task_as_i_read_it": "Complete the stub item.", "answers": [],
           "files_changed": [], "verification": [], "one_true_thing": "stub item",
           "environment": {"ok": True, "what_failed": ""}, "commit": "",
           "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
           "redacted": False})
+    sys.exit(0)
+if kind == "qa":
+    emit({"task_as_i_read_it": "Complete the stub qa.", "findings": [],
+          "one_true_thing": "stub qa", "environment": {"ok": True, "what_failed": ""},
+          "redacted": False,
+          "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []}})
     sys.exit(0)
 if kind != "supervisor":
     sys.exit(2)
@@ -298,6 +312,108 @@ def launch(project, case):
         wait_until(lambda: os.path.exists(os.path.join(run_dir, "report.json"))
                    and os.path.getsize(os.path.join(run_dir, "report.json")) > 0)
     return result, run_dir
+
+
+def write_meta(run, fields):
+    os.makedirs(run, exist_ok=True)
+    with open(os.path.join(run, "meta"), "w") as f:
+        for key, value in fields:
+            f.write(f"{key}={value}\n")
+
+
+def fixture_job(project, name):
+    job = os.path.join(project, ".haring", "runs", name)
+    os.makedirs(os.path.join(job, "agents"), exist_ok=True)
+    with open(os.path.join(job, "orchestrator"), "w") as f:
+        f.write(f"id={name}\nlabel={name}\nharness=opencode\nsession=\ncreated=0\n")
+    return job
+
+
+def fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-sup",
+                       worker_tools="read,glob,grep", live=True, kind="supervisor"):
+    run = os.path.join(job, "agents", name)
+    fields = [("kind", kind), ("workdir", f"'{project}'"), ("model", "stub-model"),
+              ("worker", "stub"), ("parent_run_id", os.path.basename(job)),
+              ("effort", "high"), ("effort_policy", "high"),
+              ("started", f"{time.time():.3f}")]
+    if kind == "supervisor":
+        fields.append(("pid", "999981"))
+        if worker_tools is not None:
+            fields.append(("worker_tools", worker_tools))
+    write_meta(run, fields)
+    if live:
+        touch(os.path.join(run, "alive"))
+    return run
+
+
+def fixture_queue(project, job, queue_id, sup_run, items, state="paused",
+                  owner=None, settings_tools="read,glob", parallel=2, cap=4,
+                  binding=None):
+    queue_dir = os.path.join(job, "queues", queue_id)
+    os.makedirs(queue_dir, exist_ok=True)
+    record_items = []
+    for raw in items:
+        item = dict(raw)
+        content = item.pop("task_content", None)
+        if content is not None:
+            rel = item.get("task") or os.path.join("tasks", f"{item['id']}-task.md")
+            target = os.path.join(queue_dir, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w") as f:
+                f.write(content)
+            item["task"] = rel
+        item.setdefault("state", "waiting")
+        item.setdefault("attempts", [])
+        item.setdefault("correction_used", False)
+        item.setdefault("created_at", time.time())
+        item.setdefault("updated_at", time.time())
+        record_items.append(item)
+    if binding is None:
+        binding = {"project": project, "job": job, "supervisor_run": sup_run,
+                   "supervisor_root": sup_run}
+    record = {
+        "id": queue_id, "revision": 1, "owner": owner or sup_run, "state": state,
+        "kind": "worker", "workdir": project, "project": project, "job": job,
+        "settings": {"driver": "stub", "model": "stub-model", "effort": "high",
+                     "effort_policy": "high", "tools": settings_tools, "data": False,
+                     "untrusted_instructions": False},
+        "parallel": parallel, "project_cap": cap, "created_at": time.time(),
+        "updated_at": time.time(), "items": record_items, "events": [],
+        "supervisor_binding": binding,
+    }
+    with open(os.path.join(queue_dir, "queue.json"), "w") as f:
+        json.dump(record, f, indent=2)
+    return queue_dir
+
+
+def read_queue(queue_dir):
+    with open(os.path.join(queue_dir, "queue.json")) as f:
+        return json.load(f)
+
+
+def run_bin(name, args, cwd, nested=None, extra=None, session="check-supervisor"):
+    env = env_for()
+    if session is None:
+        env.pop("CLAUDE_CODE_SESSION_ID", None)
+    else:
+        env["CLAUDE_CODE_SESSION_ID"] = session
+    if nested:
+        env["HARING_NESTED"] = nested
+    if extra:
+        env.update(extra)
+    return subprocess.run([os.path.join(tree, "bin", name), *args], cwd=cwd, env=env,
+                          capture_output=True, text=True, timeout=30)
+
+
+def run_agent(args, cwd, nested=None, extra=None, session="check-supervisor"):
+    return run_bin("haring-agent", args, cwd, nested=nested, extra=extra, session=session)
+
+
+def task_file(name, content="Stub task.\n"):
+    path = os.path.join(scratch, name)
+    with open(path, "w") as f:
+        f.write(content)
+    return path
 
 
 try:
@@ -784,6 +900,499 @@ try:
                            f"{sorted(os.listdir(os.path.join(project, '.haring')))!r}")
     check("agent-supervisor-refuses-unsupported-driver-before-run-folder",
           all(launch_refusals), "; ".join(details))
+    with open(os.path.join(tree, "drivers"), "w") as f:
+        f.write("supervisor stub\nworker stub\nqa stub\n")
+    with open(os.path.join(tree, "models"), "w") as f:
+        f.write("stub supervisor stub-model high\nstub worker stub-model high\n"
+                "stub qa stub-model high\n")
+
+    # 6. Supervisor queue start needs an explicit tool list inside worker_tools, and a
+    #    permitted subset on queue add is pinned on the new item.
+    project = make_project("tools-authority")
+    job = fixture_job(project, "tools-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-tools")
+    task = task_file("authority-task.md", "Stub task.\n")
+    r_outside = run_agent(["queue", "start", "worker", project, task,
+                           "--tools", "read,edit"], project, nested=sup_run)
+    r_missing = run_agent(["queue", "start", "worker", project, task],
+                          project, nested=sup_run)
+    no_queues = not glob.glob(os.path.join(project, ".haring", "runs", "*", "queues", "*", "queue.json"))
+    q_dir = fixture_queue(project, job, "q-add", sup_run,
+                          [{"id": "item-1", "state": "done",
+                            "attempts": [{"id": 1, "state": "done", "run": None}]}],
+                          state="paused")
+    r_add = run_agent(["queue", "add", q_dir, task_file("authority-add.md", "Added task.\n"),
+                       "--tools", "read,glob"], project, nested=sup_run)
+    rec = read_queue(q_dir)
+    added = next((item for item in rec.get("items", []) if item.get("id") == "item-2"), {})
+    check("supervisor-queue-tools-authority-and-add-pin",
+          r_outside.returncode == 2
+          and "outside this supervisor's worker_tools" in r_outside.stderr
+          and "edit" in r_outside.stderr
+          and r_missing.returncode == 2
+          and "needs an explicit --tools list" in r_missing.stderr
+          and no_queues
+          and r_add.returncode == 0
+          and added.get("tools") == "read,glob"
+          and added.get("correction_used") is False
+          and added.get("state") == "waiting"
+          and added.get("attempts") == [],
+          f"outside=({r_outside.returncode},{r_outside.stderr!r}) "
+          f"missing=({r_missing.returncode},{r_missing.stderr!r}) no_queues={no_queues} "
+          f"add=({r_add.returncode},{r_add.stderr!r}) added={added!r}")
+
+    # 7. A supervisor cannot launch directly, kill, say, write workflow state or bypass
+    #    the pulse rule; every attempt exits 2 and leaves files untouched.
+    project = make_project("guard")
+    job = fixture_job(project, "guard-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-guard")
+    child_run = os.path.join(job, "agents", "2026-01-01-000001-worker-guard")
+    write_meta(child_run, [("kind", "worker"), ("workdir", f"'{project}'"),
+                           ("model", "stub-model"), ("worker", "stub"), ("pid", "999982")])
+    touch(os.path.join(child_run, "alive"))
+    prompt = task_file("guard-prompt.md", "Refused supervisor command.\n")
+    guard_commands = [
+        ("direct-worker", "haring-agent", ["worker", project, prompt]),
+        ("direct-supervisor", "haring-agent",
+         ["supervisor", project, prompt, "--tools", "read,glob,grep"]),
+        ("kill", "haring-kill", [child_run]),
+        ("say", "haring-say", [child_run, "hello"]),
+        ("step", "haring-agent", ["--step", "planning.research=completed", project]),
+        ("phase", "haring-agent", ["--phase", "implementation", project]),
+        ("pass", "haring-agent", ["--pass", "qa=on-demand", project]),
+        ("job", "haring-agent", ["--job", "guard-label", project]),
+        ("no-pulse", "haring-agent", ["worker", project, prompt, "--no-pulse"]),
+    ]
+    guard_failures = []
+    for label, tool, args in guard_commands:
+        r = run_bin(tool, args, project, nested=sup_run)
+        if not (r.returncode == 2 and "supervisor" in r.stderr.lower()):
+            guard_failures.append(f"{label}: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+    metas = glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta"))
+    check("supervisor-direct-commands-and-workflow-writes-refused",
+          not guard_failures
+          and not glob.glob(os.path.join(project, ".haring", "runs", "*", "workflow-state.json"))
+          and not os.path.exists(os.path.join(child_run, "stopped"))
+          and not os.path.exists(os.path.join(child_run, "said.jsonl"))
+          and len(metas) == 2,
+          "; ".join(guard_failures)
+          or f"workflow={glob.glob(os.path.join(project, '.haring', 'runs', '*', 'workflow-state.json'))!r} "
+             f"metas={metas!r}")
+
+    # 8. A supervisor cannot touch a queue bound to another root, another job or another project.
+    project_a = make_project("binding-a")
+    job_a = fixture_job(project_a, "job-a")
+    sup_a = fixture_supervisor(project_a, job_a, name="2026-01-01-000000-supervisor-a")
+    sup_other = fixture_supervisor(project_a, job_a, name="2026-01-01-000000-supervisor-other")
+    q_other_root = fixture_queue(project_a, job_a, "q-other-root", sup_other,
+                                 [{"id": "item-1", "state": "waiting", "attempts": []}],
+                                 state="running")
+    job_b = fixture_job(project_a, "job-b")
+    sup_b = fixture_supervisor(project_a, job_b, name="2026-01-01-000000-supervisor-b")
+    q_other_job = fixture_queue(project_a, job_b, "q-other-job", sup_b,
+                                [{"id": "item-1", "state": "waiting", "attempts": []}],
+                                state="running")
+    project_b = make_project("binding-b")
+    job_pb = fixture_job(project_b, "job-pb")
+    sup_pb = fixture_supervisor(project_b, job_pb, name="2026-01-01-000000-supervisor-pb")
+    q_other_project = fixture_queue(project_b, job_pb, "q-other-project", sup_pb,
+                                    [{"id": "item-1", "state": "waiting", "attempts": []}],
+                                    state="running")
+    binding_cases = [
+        ("other-root", q_other_root, "not the bound root or an authorized continuation"),
+        ("other-job", q_other_job, "caller job does not match the queue binding"),
+        ("other-project", q_other_project, "caller project does not match the queue binding"),
+    ]
+    binding_failures = []
+    for label, q_dir, expected in binding_cases:
+        before = open(os.path.join(q_dir, "queue.json")).read()
+        r = run_agent(["queue", "pause", q_dir], project_a, nested=sup_a)
+        after = read_queue(q_dir)
+        if not (r.returncode == 2 and expected in r.stderr
+                and after.get("state") == "running"
+                and after.get("events") == [] and before == open(os.path.join(q_dir, "queue.json")).read()):
+            binding_failures.append(f"{label}: rc={r.returncode} err={r.stderr!r} "
+                                    f"state={after.get('state')!r} events={after.get('events')!r}")
+    check("supervisor-refuses-queue-outside-its-binding",
+          not binding_failures, "; ".join(binding_failures))
+
+    # 9. Supervisor launch at project cap 1 is refused, and a supervisor queue with
+    #    --parallel 1 is refused while the headless supervisor holds a slot.
+    project = make_project("cap-one")
+    with open(os.path.join(project, ".haring", "drivers"), "w") as f:
+        f.write("max-parallel 1\n")
+    prompt = task_file("cap-one-prompt.md", "Refused supervisor at cap one.\n")
+    r_cap = run_agent(["supervisor", project, prompt, "--tools", "read,glob,grep",
+                       "--no-pulse"], project)
+    cap_metas = glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta"))
+    project = make_project("parallel-one")
+    job = fixture_job(project, "parallel-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-live")
+    touch(os.path.join(sup_run, "alive"))
+    fresh_pulse(project)
+    task = task_file("parallel-one-task.md", "Stub task.\n")
+    r_parallel = run_agent(["queue", "start", "worker", project, task,
+                            "--tools", "read,glob,grep", "--parallel", "1"],
+                           project, nested=sup_run)
+    parallel_queues = glob.glob(os.path.join(project, ".haring", "runs", "*", "queues", "*", "queue.json"))
+    check("supervisor-cap-one-and-parallel-one-refused",
+          r_cap.returncode == 2
+          and "supervisor launch needs a child slot" in r_cap.stderr
+          and "project cap is 1" in r_cap.stderr
+          and not cap_metas
+          and r_parallel.returncode == 2
+          and "leaves no child slot" in r_parallel.stderr
+          and "1 live headless supervisor" in r_parallel.stderr
+          and not parallel_queues,
+          f"cap=({r_cap.returncode},{r_cap.stderr!r}) cap_metas={cap_metas!r} "
+          f"parallel=({r_parallel.returncode},{r_parallel.stderr!r}) queues={parallel_queues!r}")
+
+    # 10. supervisor-tools widens worker_tools, records the earlier value in history,
+    #     and is refused for a supervisor or a worker caller.
+    project = make_project("tools-widen")
+    job = fixture_job(project, "widen-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-widen",
+                                 worker_tools="read,glob", live=False)
+    worker_run = os.path.join(job, "agents", "2026-01-01-000001-worker-widen")
+    write_meta(worker_run, [("kind", "worker"), ("workdir", f"'{project}'"),
+                            ("model", "stub-model"), ("worker", "stub")])
+    r_widen = run_agent(["supervisor-tools", sup_run, "read,glob,grep"], project)
+    meta_lines = open(os.path.join(sup_run, "meta")).read().splitlines()
+    history_path = os.path.join(sup_run, "worker-tools.jsonl")
+    history = [json.loads(line) for line in open(history_path)] if os.path.isfile(history_path) else []
+    meta_after = open(os.path.join(sup_run, "meta")).read()
+    history_after = open(history_path).read() if os.path.isfile(history_path) else ""
+    r_widen_sup = run_agent(["supervisor-tools", sup_run, "read,glob,grep,edit"],
+                            project, nested=sup_run)
+    r_widen_worker = run_agent(["supervisor-tools", sup_run, "read,glob,grep,edit"],
+                               project, nested=worker_run)
+    check("supervisor-tools-widens-with-history-and-refuses-supervisor-worker",
+          r_widen.returncode == 0
+          and r_widen.stdout.strip() == "worker_tools=read,glob,grep"
+          and "worker_tools=read,glob,grep" in meta_lines
+          and len(history) == 1
+          and history[0].get("previous") == "read,glob"
+          and history[0].get("tools") == "read,glob,grep"
+          and history[0].get("by") == "orchestrator"
+          and r_widen_sup.returncode == 2
+          and "supervisor may act only through its own queue" in r_widen_sup.stderr
+          and r_widen_worker.returncode == 2
+          and "you are inside a worker" in r_widen_worker.stderr
+          and open(os.path.join(sup_run, "meta")).read() == meta_after
+          and (open(history_path).read() if os.path.isfile(history_path) else "") == history_after,
+          f"widen=({r_widen.returncode},{r_widen.stdout!r},{r_widen.stderr!r}) "
+          f"meta={meta_lines!r} history={history!r} "
+          f"sup=({r_widen_sup.returncode},{r_widen_sup.stderr!r}) "
+          f"worker=({r_widen_worker.returncode},{r_widen_worker.stderr!r})")
+
+    # 11. A report-format retry does not consume the correction; the one correction
+    #     inherits the previous attempt's tools and a second correction is refused.
+    project = make_project("correction")
+    job = fixture_job(project, "correction-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-correct",
+                                 live=True)
+    q_dir = fixture_queue(project, job, "q-correction", sup_run,
+                          [{"id": "item-1", "state": "waiting",
+                            "task_content": "STUB_RETRY_REPORT=1\n"}],
+                          state="paused", settings_tools="read,glob", parallel=2, cap=4)
+    fresh_pulse(project)
+    r_resume = run_agent(["queue", "resume", q_dir], project, nested=sup_run)
+    deadline = time.time() + 20
+    rec = {}
+    while time.time() < deadline:
+        touch(os.path.join(sup_run, "alive"))
+        rec = read_queue(q_dir)
+        item = rec.get("items", [{}])[0]
+        if item.get("state") == "done" and rec.get("state") == "drained":
+            break
+        time.sleep(0.1)
+    item = rec.get("items", [{}])[0]
+    first_attempts = item.get("attempts", [])
+    first_run = first_attempts[0].get("run") if first_attempts else None
+    first_events = []
+    if first_run and os.path.isfile(os.path.join(first_run, "events.jsonl")):
+        first_events = [line for line in open(os.path.join(first_run, "events.jsonl"))
+                        if "stub_result" in line]
+    touch(os.path.join(sup_run, "alive"))
+    fresh_pulse(project)
+    task_corr = task_file("correction-task.md", "Corrected stub task.\n")
+    r_correct = run_agent(["queue", "continue", q_dir, "item-1", task_corr],
+                          project, nested=sup_run)
+    deadline = time.time() + 20
+    rec2 = {}
+    while time.time() < deadline:
+        touch(os.path.join(sup_run, "alive"))
+        rec2 = read_queue(q_dir)
+        item2 = rec2.get("items", [{}])[0]
+        if len(item2.get("attempts", [])) == 2 and item2.get("state") == "done" \
+                and rec2.get("state") == "drained":
+            break
+        time.sleep(0.1)
+    item2 = rec2.get("items", [{}])[0]
+    attempts2 = item2.get("attempts", [])
+    second = attempts2[1] if len(attempts2) > 1 else {}
+    second_meta = ""
+    if second.get("run") and os.path.isfile(os.path.join(second["run"], "meta")):
+        second_meta = open(os.path.join(second["run"], "meta")).read()
+    touch(os.path.join(sup_run, "alive"))
+    fresh_pulse(project)
+    r_second = run_agent(["queue", "continue", q_dir, "item-1",
+                          task_file("correction-task-2.md", "Second correction.\n")],
+                         project, nested=sup_run)
+    rec3 = read_queue(q_dir)
+    check("supervisor-correction-inherits-tools-once-and-retry-keeps-it",
+          r_resume.returncode == 0
+          and item.get("state") == "done" and rec.get("state") == "drained"
+          and len(first_attempts) == 1 and first_attempts[0].get("correction") is False
+          and item.get("correction_used") is False
+          and first_attempts[0].get("tools") == "read,glob"
+          and len(first_events) == 2
+          and r_correct.returncode == 0
+          and r_second.returncode == 2
+          and "already used its one during-batch correction" in r_second.stderr
+          and len(attempts2) == 2
+          and item2.get("correction_used") is True
+          and second.get("correction") is True
+          and second.get("tools") == "read,glob"
+          and second.get("continue_from") == first_run
+          and "tools=read,glob" in second_meta
+          and len(rec3.get("items", [{}])[0].get("attempts", [])) == 2,
+          f"resume=({r_resume.returncode},{r_resume.stderr!r}) state={rec.get('state')!r} "
+          f"item={item!r} events={len(first_events)} "
+          f"continue=({r_correct.returncode},{r_correct.stderr!r}) "
+          f"attempts2={attempts2!r} meta={second_meta!r} "
+          f"second=({r_second.returncode},{r_second.stderr!r}) "
+          f"attempts3={len(rec3.get('items', [{}])[0].get('attempts', []))}")
+
+    # 12. Two consecutive failed_check results pause with stopped_early two_failed_checks,
+    #     while a done between them resets the streak.
+    project = make_project("failed-checks")
+    job = fixture_job(project, "failed-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-failed",
+                                 live=False)
+    q_dir = fixture_queue(project, job, "q-failed", sup_run, [
+        {"id": "item-1", "state": "done", "attempts": [{"id": 1, "state": "done", "run": None}]},
+        {"id": "item-2", "state": "done", "attempts": [{"id": 2, "state": "done", "run": None}]},
+        {"id": "item-3", "state": "done", "attempts": [{"id": 3, "state": "done", "run": None}]},
+    ], state="running")
+    r1 = run_agent(["queue", "result", q_dir, "item-1", "failed_check",
+                    "--detail", "first failure"], project, nested=sup_run)
+    rec1 = read_queue(q_dir)
+    r2 = run_agent(["queue", "result", q_dir, "item-2", "done",
+                    "--detail", "accepted between failures"], project, nested=sup_run)
+    rec2 = read_queue(q_dir)
+    r3 = run_agent(["queue", "result", q_dir, "item-2", "failed_check",
+                    "--detail", "second failure"], project, nested=sup_run)
+    rec3 = read_queue(q_dir)
+    r4 = run_agent(["queue", "result", q_dir, "item-3", "failed_check",
+                    "--detail", "third failure"], project, nested=sup_run)
+    rec4 = read_queue(q_dir)
+    early = [event for event in rec4.get("events", [])
+             if event.get("type") == "early_return"
+             and event.get("reason") == "two_failed_checks"]
+    check("supervisor-two-failed-checks-pause-and-done-resets",
+          all(r.returncode == 0 for r in (r1, r2, r3, r4))
+          and rec1.get("state") == "running" and rec1.get("validation_streak") == 1
+          and rec2.get("state") == "running" and rec2.get("validation_streak") == 0
+          and rec3.get("state") == "running" and rec3.get("validation_streak") == 1
+          and rec4.get("state") == "paused"
+          and rec4.get("stopped_early") == "two_failed_checks"
+          and rec4.get("validation_streak") == 2
+          and bool(early)
+          and any(event.get("type") == "paused" for event in rec4.get("events", [])),
+          f"rcs={[r.returncode for r in (r1, r2, r3, r4)]} "
+          f"st1={rec1.get('state')!r}/{rec1.get('validation_streak')!r} "
+          f"st2={rec2.get('state')!r}/{rec2.get('validation_streak')!r} "
+          f"st3={rec3.get('state')!r}/{rec3.get('validation_streak')!r} "
+          f"st4={rec4.get('state')!r}/{rec4.get('stopped_early')!r} "
+          f"errs={[r.stderr for r in (r1, r2, r3, r4)]!r} early={early!r}")
+
+    # 13. Native Claude identity: a verified marker is accepted, a wrong agentType or
+    #     missing run is refused, and a main-session Bash event passes the hook unchanged.
+    project = make_project("native")
+    transcript_dir = os.path.join(home, ".claude", "projects", "supervisor-check",
+                                  "check-native-session", "subagents")
+    os.makedirs(transcript_dir, exist_ok=True)
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def native_transcript(agent_id, agent_type):
+        base = os.path.join(transcript_dir, f"agent-{agent_id}")
+        transcript = base + ".jsonl"
+        with open(transcript, "w") as f:
+            for line in (
+                {"type": "user", "timestamp": now_iso, "cwd": project,
+                 "message": {"role": "user", "content": "Run native supervisor check."}},
+                {"type": "assistant", "timestamp": now_iso, "cwd": project,
+                 "message": {"role": "assistant", "model": "claude-test-model",
+                             "content": [{"type": "text", "text": "done"}]}},
+            ):
+                f.write(json.dumps(line) + "\n")
+        with open(base + ".meta.json", "w") as f:
+            json.dump({"agentType": agent_type, "finished": False, "effort": "high"}, f)
+        return transcript
+
+    good_transcript = native_transcript("supcheck01", "haring-supervisor")
+    hook = os.path.join(tree, "skills", "haring", "hooks", "supervisor-identity.py")
+    event = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+             "tool_input": {"command": "echo hello"},
+             "transcript_path": good_transcript, "session_id": "check-native-session",
+             "agent_id": "supcheck01", "cwd": project}
+    r_hook = subprocess.run([sys.executable, hook], input=json.dumps(event),
+                            text=True, capture_output=True, env=env_for(),
+                            cwd=project, timeout=30)
+    updated_command = ""
+    if r_hook.stdout.strip():
+        try:
+            updated_command = json.loads(r_hook.stdout).get("hookSpecificOutput", {}).get(
+                "updatedInput", {}).get("command", "")
+        except ValueError:
+            updated_command = ""
+    expected_prefix = ("HARING_SUPERVISOR_SESSION=check-native-session "
+                       "HARING_SUPERVISOR_AGENT=supcheck01; "
+                       "export HARING_SUPERVISOR_SESSION HARING_SUPERVISOR_AGENT; ")
+    adopted = []
+    for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta")):
+        fields = dict(line.strip().split("=", 1) for line in open(meta_path) if "=" in line)
+        if fields.get("kind") == "supervisor" and fields.get("worker") == "claude" \
+                and fields.get("agent_id") == "supcheck01":
+            adopted.append(os.path.dirname(meta_path))
+    marker_env = env_for()
+    marker_env["HARING_SUPERVISOR_SESSION"] = "check-native-session"
+    marker_env["HARING_SUPERVISOR_AGENT"] = "supcheck01"
+    r_marker_kind = subprocess.run(
+        [sys.executable, os.path.join(tree, "lib", "haring_identity.py"), "kind"],
+        cwd=project, env=marker_env, capture_output=True, text=True, timeout=30)
+    r_marker_run = subprocess.run(
+        [sys.executable, os.path.join(tree, "lib", "haring_identity.py"), "supervisor-run"],
+        cwd=project, env=marker_env, capture_output=True, text=True, timeout=30)
+    prompt = task_file("native-guard.md", "Native supervisor guard.\n")
+    r_marker_guard = run_agent(["worker", project, prompt], project, extra={
+        "HARING_SUPERVISOR_SESSION": "check-native-session",
+        "HARING_SUPERVISOR_AGENT": "supcheck01"})
+    wrong_transcript = native_transcript("wrongagent", "haring-worker")
+    wrong_event = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                   "tool_input": {"command": "echo wrong"},
+                   "transcript_path": wrong_transcript,
+                   "session_id": "check-native-session", "agent_id": "wrongagent",
+                   "cwd": project}
+    r_wrong_hook = subprocess.run([sys.executable, hook], input=json.dumps(wrong_event),
+                                  text=True, capture_output=True, env=env_for(),
+                                  cwd=project, timeout=30)
+    wrong_runs = []
+    for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta")):
+        fields = dict(line.strip().split("=", 1) for line in open(meta_path) if "=" in line)
+        if fields.get("agent_id") == "wrongagent":
+            wrong_runs.append(os.path.dirname(meta_path))
+    fake_job = os.path.dirname(os.path.dirname(adopted[0])) if adopted else fixture_job(project, "native-job")
+    fake_wrong = os.path.join(fake_job, "agents", "2026-01-01-000001-supervisor-wrongagent")
+    write_meta(fake_wrong, [("kind", "supervisor"), ("workdir", f"'{project}'"),
+                            ("model", "claude-test-model"), ("worker", "claude"),
+                            ("parent_run_id", os.path.basename(fake_job)),
+                            ("agent_id", "wrongagent"), ("agent_type", "haring-supervisor"),
+                            ("transcript", wrong_transcript),
+                            ("started", f"{time.time():.3f}")])
+    wrong_env = env_for()
+    wrong_env["HARING_SUPERVISOR_SESSION"] = "check-native-session"
+    wrong_env["HARING_SUPERVISOR_AGENT"] = "wrongagent"
+    r_wrong_kind = subprocess.run(
+        [sys.executable, os.path.join(tree, "lib", "haring_identity.py"), "kind"],
+        cwd=project, env=wrong_env, capture_output=True, text=True, timeout=30)
+    missing_env = env_for()
+    missing_env["HARING_SUPERVISOR_SESSION"] = "check-native-session"
+    missing_env["HARING_SUPERVISOR_AGENT"] = "missingagent"
+    r_missing_kind = subprocess.run(
+        [sys.executable, os.path.join(tree, "lib", "haring_identity.py"), "kind"],
+        cwd=project, env=missing_env, capture_output=True, text=True, timeout=30)
+    r_missing_agent = run_agent(["queue", "status", "missing"], project, extra={
+        "HARING_SUPERVISOR_SESSION": "check-native-session",
+        "HARING_SUPERVISOR_AGENT": "missingagent"})
+    main_transcript = os.path.join(home, ".claude", "projects", "supervisor-check",
+                                   "check-native-session.jsonl")
+    with open(main_transcript, "w") as f:
+        f.write(json.dumps({"type": "user", "timestamp": now_iso, "cwd": project,
+                            "message": {"role": "user", "content": "main session"}}) + "\n")
+    main_event = {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                  "tool_input": {"command": "echo main"},
+                  "transcript_path": main_transcript, "session_id": "check-native-session",
+                  "cwd": project}
+    r_main_hook = subprocess.run([sys.executable, hook], input=json.dumps(main_event),
+                                 text=True, capture_output=True, env=env_for(),
+                                 cwd=project, timeout=30)
+    check("native-claude-supervisor-marker-and-hook-identity",
+          r_hook.returncode == 0
+          and updated_command == expected_prefix + "echo hello"
+          and len(adopted) == 1
+          and r_marker_kind.returncode == 0
+          and r_marker_kind.stdout.strip() == "supervisor"
+          and r_marker_run.returncode == 0
+          and os.path.realpath(r_marker_run.stdout.strip()) == os.path.realpath(adopted[0])
+          and r_marker_guard.returncode == 2
+          and "supervisor may act only through its own queue" in r_marker_guard.stderr
+          and r_wrong_hook.returncode == 0 and not r_wrong_hook.stdout.strip()
+          and not wrong_runs
+          and r_wrong_kind.returncode == 0
+          and r_wrong_kind.stdout.strip() == "invalid_supervisor"
+          and r_missing_kind.returncode == 0
+          and r_missing_kind.stdout.strip() == "invalid_supervisor"
+          and r_missing_agent.returncode == 2
+          and "native supervisor marker did not verify" in r_missing_agent.stderr
+          and r_main_hook.returncode == 0 and not r_main_hook.stdout.strip(),
+          f"hook=({r_hook.returncode},{r_hook.stdout!r},{r_hook.stderr!r}) "
+          f"command={updated_command!r} adopted={adopted!r} "
+          f"marker_kind=({r_marker_kind.returncode},{r_marker_kind.stdout!r}) "
+          f"marker_run=({r_marker_run.returncode},{r_marker_run.stdout!r}) "
+          f"guard=({r_marker_guard.returncode},{r_marker_guard.stderr!r}) "
+          f"wrong_hook=({r_wrong_hook.returncode},{r_wrong_hook.stdout!r}) "
+          f"wrong_runs={wrong_runs!r} "
+          f"wrong_kind=({r_wrong_kind.returncode},{r_wrong_kind.stdout!r}) "
+          f"missing_kind=({r_missing_kind.returncode},{r_missing_kind.stdout!r}) "
+          f"missing_agent=({r_missing_agent.returncode},{r_missing_agent.stderr!r}) "
+          f"main_hook=({r_main_hook.returncode},{r_main_hook.stdout!r})")
+
+    # 14. A queued qa child completes without claiming or completing validation.qa.
+    project = make_project("qa-workflow")
+    fresh_pulse(project)
+    task = task_file("qa-workflow-task.md", "Stub qa task.\n")
+    r_qa = run_agent(["queue", "start", "qa", project, task, "--parallel", "1"],
+                     project, session="qa-workflow-session")
+    q_dir = r_qa.stdout.strip().splitlines()[-1] if r_qa.returncode == 0 and r_qa.stdout.strip() else ""
+    qa_rec = {}
+    if q_dir:
+        wait_until(lambda: read_queue(q_dir).get("state") == "closed", timeout=15)
+        qa_rec = read_queue(q_dir)
+    qa_item = qa_rec.get("items", [{}])[0] if qa_rec.get("items") else {}
+    qa_attempt = qa_item.get("attempts", [{}])[0] if qa_item.get("attempts") else {}
+    qa_run = qa_attempt.get("run")
+    qa_job = qa_rec.get("job") or ""
+    wf_state_path = os.path.join(qa_job, "workflow-state.json")
+    wf_state = json.load(open(wf_state_path)) if os.path.isfile(wf_state_path) else {}
+    wf_owners = os.path.join(qa_job, "workflow-state.owners")
+    owners_text = open(wf_owners).read() if os.path.isfile(wf_owners) else ""
+    qa_report = {}
+    if qa_run and os.path.isfile(os.path.join(qa_run, "report.json")):
+        try:
+            qa_report = json.load(open(os.path.join(qa_run, "report.json")))
+        except ValueError:
+            qa_report = {}
+    qa_meta = open(os.path.join(qa_run, "meta")).read() if qa_run and os.path.isfile(os.path.join(qa_run, "meta")) else ""
+    all_pending = bool(wf_state) and all(
+        status == "pending"
+        for section in ("planning", "implementation", "validation")
+        for status in wf_state.get(section, {}).values())
+    check("queued-qa-child-writes-no-workflow-steps",
+          r_qa.returncode == 0 and bool(q_dir)
+          and qa_item.get("state") == "done" and qa_rec.get("state") == "closed"
+          and isinstance(qa_report, dict) and qa_report.get("is_error") is False
+          and qa_report.get("structured_output") is not None
+          and "queue=" in qa_meta
+          and bool(wf_state) and all_pending
+          and wf_state.get("validation", {}).get("qa") == "pending"
+          and wf_state.get("updatedAt") is None
+          and "validation.qa" not in owners_text,
+          f"start=({r_qa.returncode},{r_qa.stderr!r}) q_dir={q_dir!r} "
+          f"item={qa_item.get('state')!r} queue={qa_rec.get('state')!r} "
+          f"report={qa_report!r} meta={qa_meta!r} state={wf_state!r} "
+          f"owners={owners_text!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 
