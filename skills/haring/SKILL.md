@@ -306,6 +306,7 @@ Save with `haring-agent-driver --max-parallel <n>`, adding `--project` for one p
 Use a queue for many similar tasks from one proven template, for example after a pilot run.
 Do not use a queue for tasks where each answer should shape the next.
 Let items edit files in parallel only when the items touch different files; otherwise use `--parallel 1`.
+A queue takes the `worker` and `qa` kinds only, on a driver with a start program such as `opencode` or `codex-cli`; a native subagent driver (`claude`, `codex`, `copilot-cli`) is refused.
 
 - `haring-agent queue start <kind> <workdir> <task-file>... [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N]` creates a queue and prints its folder.
 - `haring-agent queue add <queue> <task-file>... [--at <pos>]` adds task files as new waiting items.
