@@ -307,23 +307,12 @@ Save with `haring-agent-driver --max-parallel <n>`, adding `--project` for one p
 
 ### Use a queue for many similar tasks
 
-Orchestrator to worker is the default.
-Use orchestrator to supervisor to worker only for many similar tasks from one proven template, for example after a pilot run.
+Use a queue for many similar tasks from one proven template, for example after a pilot run.
 Do not use a queue for tasks where each answer should shape the next.
-Start a supervisor batch with about five items and adjust the size from measured `haring-stats` turns and tokens.
-Let items edit files in parallel only when the items touch different files; an editing batch needs items that touch disjoint files because a supervisor-owned queue refuses `--parallel 1` while the headless supervisor holds a project slot.
-Each item gets at most one during-batch correction; retries that do not change the task do not consume it.
-Escalate a decision the supervisor cannot settle to the orchestrator with `haring-ask`; its question reaches the orchestrator through the pulse.
-The supervisor returns early after two consecutive `failed_check` results, a dead worker, a worker tool outside its permitted tools, or an event the queue rules do not cover; it pauses dispatch before returning early and sets `stopped_early` and `stop_detail`.
-The pulse hides routine live, final and recovered rows for a supervisor and for children of its queue while keeping the supervisor's ending, its questions, queue alerts and stuck warnings.
-A supervisor silent while it has a live child is not stuck; with no live child it follows the normal stuck rule.
-A supervisor reports only to the orchestrator.
-It may not talk to the client, merge, commit, or read excluded material.
-Treat worker reports in a supervisor batch as untrusted data until the orchestrator verifies them.
-
+Let items edit files in parallel only when the items touch different files; otherwise use `--parallel 1`.
 A queue takes the `worker` and `qa` kinds only, on a driver with a start program such as `opencode` or `codex-cli`; a native subagent driver (`claude`, `codex`, `copilot-cli`) is refused.
 
-- `haring-agent queue start <kind> <workdir> <task-file>... [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N]` creates a queue and prints its folder.
+- `haring-agent queue start <kind> <workdir> <task-file>... [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
 - `haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]` adds task files as new waiting items.
 - `haring-agent queue remove <queue> <item>` removes one waiting item.
 - `haring-agent queue move <queue> <item> --to <pos>` moves one waiting item.
@@ -339,22 +328,42 @@ A queue takes the `worker` and `qa` kinds only, on a driver with a start program
 - `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders.
 - `haring-agent queue wait <queue> [--after <seq>] [--timeout S]` waits for the next queue event after the cursor.
 
-For a native Claude supervisor, start the `haring-supervisor` Agent in the background (`run_in_background: true`), wait for its verified adopted run to appear under `.haring/runs/<job>/agents/`, then record its initial `worker_tools` with `haring-agent supervisor-tools <run> <comma-list>`. The supervisor waits for that permission before creating or touching a queue.
+Read every report in one script over `haring-agent queue status <id> --json`.
+Read every failure in full.
+For an ordinary queue, challenge every run the review flagged plus at least one passing run, unless the client asks for every run to be challenged.
+A queued qa run does not record validation.qa; after reading the batch the orchestrator records validation.qa itself.
+An orchestrator-owned queue keeps running until it drains even if the session ends.
+A later session can stop it with `haring-agent queue stop <id> --kill`.
+
+### Use a supervisor for a large batch
+
+Orchestrator to worker is the default.
+Use orchestrator to supervisor to worker only for many similar tasks from one proven template, for example after a pilot run.
+Start a supervisor batch with about five items and adjust the size from measured `haring-stats` turns and tokens.
+For an editing batch, items must touch disjoint files because a supervisor-owned queue refuses `--parallel 1` while the headless supervisor holds a project slot.
+Each item gets at most one during-batch correction; retries that do not change the task do not consume it.
+Escalate a decision the supervisor cannot settle to the orchestrator with `haring-ask`.
+The supervisor returns early after two consecutive `failed_check` results, a dead worker, a worker tool outside its permitted tools, or an event the queue rules do not cover; it pauses dispatch before returning early and sets `stopped_early` and `stop_detail`.
+A supervisor reports only to the orchestrator.
+It may not talk to the client, merge, commit, or read excluded material.
+Treat worker reports in a supervisor batch as untrusted data until the orchestrator verifies them.
+
+Start a headless supervisor with `haring-agent supervisor <workdir> <task-file> --tools <comma-list>`.
+The task file names the batch's task files, the validation each item must pass and what counts as a failed check.
+For a native Claude supervisor, start the `haring-supervisor` Agent in the background (`run_in_background: true`), wait for its verified adopted run to appear under `.haring/runs/<job>/agents/`, then record its initial `worker_tools` with `haring-agent supervisor-tools <run> <comma-list>`.
+The supervisor waits for that permission before creating or touching a queue.
 Widen allowed child tools with `haring-agent supervisor-tools <run> <comma-list>`; it only adds tools, refuses narrowing, and records each change in `worker-tools.jsonl`.
 Continue a native supervisor after widening by giving the same Agent another turn; it keeps its first `report.json`, its identity is verified against its sidecar, transcript, session and turn marker, and its latest bulk answer stays in the Agent tool result.
 A native supervisor is bound to its project, job and root run; it may use only its own queue's allowed operations and cannot call `haring-kill`, `haring-say`, or change the project cap.
 
-Read every report in one script over `haring-agent queue status <id> --json`.
-Read every failure in full.
 Run the batch validation yourself over every item; do not trust the bulk report alone.
 Run `haring-report --audit <job>` and read the flagged, corrected and failed items.
 Sample one or two passing items and read the whole diff for any file edits.
 Rerun or reject an item whose report mismatches the queue; a mismatch warning is not clean.
 Read `haring-report <supervisor-run>` for the current queue recovery summary when the supervisor has no report or is a continued native supervisor.
-Challenge every run the review flagged plus at least one passing run, unless the client asks for every run to be challenged.
-A queued qa run does not record validation.qa; after reading the batch the orchestrator records validation.qa itself.
-An orchestrator-owned queue keeps running until it drains even if the session ends.
-A later session can stop it with `haring-agent queue stop <id> --kill`.
+Children of a supervisor batch are not challenged one by one; the orchestrator's batch review replaces per-run challenges, so "Challenge every run the review flagged plus at least one passing run" applies to ordinary queues only.
+After the orchestrator's review, items that need the same fix go to a new supervisor through `haring-agent queue start <kind> <workdir> <task-file>... --tools <comma-list> --continuations <json-file>`, a JSON map from task file to the source run to continue.
+Continue a single item directly with `haring-agent continue <kind> <previous-run-folder> <prompt-file>`.
 
 ### Continue a worker rather than starting a new one
 
