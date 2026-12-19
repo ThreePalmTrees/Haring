@@ -230,6 +230,13 @@ case "${1-}" in
     exec python3 "$HARING/lib/haring_workflow.py" set "$step_dir" "$@"
 esac
 
+# Queue commands sit after the nesting guard and workflow writers, before launch parsing.
+# They own their records and launch checks under lib/haring_queue.py.
+if [ "${1-}" = "queue" ]; then
+  shift
+  exec python3 "$HARING/lib/haring_queue.py" "$@"
+fi
+
 bad_max_parallel() {
   echo "haring-agent: MAX_PARALLEL_WORKERS must be a whole number of 1 or more that this launcher can compare; got '$MAX_PARALLEL_WORKERS'." >&2
   echo "  Set it in the environment for this launch, for example:" >&2
@@ -254,6 +261,7 @@ usage() {
   echo "       haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief>=<always|manager-decides|on-demand> [--pass ...] [project]" >&2
+  echo "       haring-agent queue <start|add|remove|move|pause|resume|stop|close|claim|status|wait> ..." >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
 }
@@ -434,6 +442,9 @@ fi
 unusable=$(driver_unusable "$worker")
 if [ -n "$unusable" ]; then
   echo "haring-agent: the $kind role uses $worker, which is $unusable." >&2
+  if [ -n "${HARING_QUEUE_SETTLE-}" ] && [ ! -x "$HARING/workers/$worker/start" ]; then
+    echo "  A queue needs a headless driver with a start program." >&2
+  fi
   echo "  Choose a driver this manager can use, or ask the client." >&2
   exit 2
 fi
@@ -486,7 +497,9 @@ fi
 # subagent writes. Refused before the run folder or anything else is created.
 if [ ! -x "$HARING/workers/$worker/start" ]; then
   echo "haring-agent: the $worker worker has no start program: $HARING/workers/$worker/start" >&2
-  if [ "$worker" = codex ]; then
+  if [ -n "${HARING_QUEUE_SETTLE-}" ]; then
+    echo "  A queue needs a headless driver with a start program." >&2
+  elif [ "$worker" = codex ]; then
     if [ "$kind" = qa ]; then
       echo "  Start it with spawn_agent (agent_type haring-qa)." >&2
     else
@@ -730,6 +743,22 @@ if [ -z "$no_pulse" ]; then
     echo "  Watch it as it goes: haring-pulse $project" >&2
     exit 2
   fi
+fi
+
+# An internal queue start uses the checks above without creating a run or taking a cap
+# slot. It prints the settled settings as JSON and stops before the admission lock.
+if [ -n "${HARING_QUEUE_SETTLE-}" ]; then
+  python3 - "$kind" "$worker" "$model" "$effort" "$effort_policy" "$tools" \
+    "$data" "$untrusted_instructions" "$MAX_PARALLEL_WORKERS" \
+    "$max_parallel_source" "$project" "$workdir" <<'PY'
+import json, sys
+keys = ("kind", "driver", "model", "effort", "effort_policy", "tools",
+        "data", "untrusted_instructions", "max_parallel",
+        "max_parallel_source", "project", "workdir")
+json.dump(dict(zip(keys, sys.argv[1:])), sys.stdout)
+sys.stdout.write("\n")
+PY
+  exit 0
 fi
 
 # At most MAX_PARALLEL_WORKERS runs at once in a project. Managers broke the written limit,

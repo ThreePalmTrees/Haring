@@ -18,12 +18,13 @@ under even when the manager has selected another since.
 The shell commands call this file for a path, and the Python callers import it.
 
     python3 lib/haring_runs.py resolve <run name or path> [cwd]
+    python3 lib/haring_runs.py resolve-queue <queue id or folder> [cwd]
     python3 lib/haring_runs.py parent <project> [when]
     python3 lib/haring_runs.py select <project> <label|manager-run id|none> [when]
 
-resolve prints the run folder, parent the manager-run folder in effect, and select the
-manager-run folder the new selection names. Each exits 2 on a refusal, with the reason on
-standard error.
+resolve prints the run folder, resolve-queue the queue folder, parent the manager-run
+folder in effect, and select the manager-run folder the new selection names. Each exits
+2 on a refusal, with the reason on standard error.
 """
 import glob, os, re, subprocess, sys, time
 
@@ -40,6 +41,7 @@ OTHER_SESSIONS = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
                   "COPILOT_AGENT_SESSION_ID")
 LABEL = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 USAGE = ("usage: haring_runs.py resolve <run name or path> [cwd] | "
+         "resolve-queue <queue id or folder> [cwd] | "
          "parent <project> [when] | select <project> <label|manager-run id|none> [when]")
 
 
@@ -158,6 +160,45 @@ def job_agent_folders(job):
         return []
     return [os.path.join(agents, name) for name in names
             if os.path.isdir(os.path.join(agents, name))]
+
+
+def queues_root(job):
+    """The folder one job's queues live under, beside its agents folder."""
+    return os.path.join(os.path.abspath(job), "queues")
+
+
+def resolve_queue(arg, cwd=None):
+    """A queue folder from a path or a bare id under the project's jobs.
+
+    A path holds its answer when it is a folder with queue.json. A bare id is searched in
+    the current job first, then in every job of the project. More than one queue outside
+    the current job is a refusal naming every folder found.
+    """
+    cwd = os.path.abspath(cwd or os.getcwd())
+    name = arg.rstrip("/") or arg
+    if os.path.isdir(name) and os.path.isfile(os.path.join(name, "queue.json")):
+        return os.path.abspath(name)
+    if "/" in name:
+        raise RunError(f"not a haring queue folder: {name}")
+    project = project_of(cwd)
+    current = current_manager(project)
+    if current:
+        direct = os.path.join(queues_root(current), name)
+        if os.path.isdir(direct) and os.path.isfile(os.path.join(direct, "queue.json")):
+            return direct
+    found = []
+    for job in _manager_folders(project):
+        if current and os.path.abspath(job) == os.path.abspath(current):
+            continue
+        candidate = os.path.join(queues_root(job), name)
+        if os.path.isdir(candidate) and os.path.isfile(os.path.join(candidate, "queue.json")):
+            found.append(candidate)
+    if not found:
+        raise RunError(f"no queue named {name} under {runs_root(project)}")
+    if len(found) > 1:
+        raise RunError("ambiguous queue id: %s is in more than one job:\n  %s"
+                       % (name, "\n  ".join(found)))
+    return found[0]
 
 
 def harness_session():
@@ -394,6 +435,13 @@ def main(argv):
     if command == "resolve" and len(argv) in (3, 4):
         try:
             print(resolve_run(argv[2], argv[3] if len(argv) == 4 else None))
+        except RunError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        return 0
+    if command == "resolve-queue" and len(argv) in (3, 4):
+        try:
+            print(resolve_queue(argv[2], argv[3] if len(argv) == 4 else None))
         except RunError as exc:
             print(exc, file=sys.stderr)
             return 2
