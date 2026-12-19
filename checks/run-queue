@@ -412,6 +412,56 @@ def make_attempt(attempt_id=1, state="starting", run=None, correction=False,
             "ask_pos": 0, "ask_count": 0}
 
 
+def make_run_folder(project, job_name, run_name, alive=False, report=False,
+                    resumed_from=None, queue=False):
+    """Create a fixture run folder with meta, optional alive future, report or resumed_from."""
+    run = os.path.join(project, ".haring", "runs", job_name, "agents", run_name)
+    os.makedirs(run, exist_ok=True)
+    lines = ["kind=worker", "worker=fake", "pid=888888", "model=fake-model",
+             "effort=high", "effort_policy=high", f"workdir='{project}'",
+             f"parent_run_id={job_name}"]
+    if resumed_from:
+        lines.append(f"resumed_from='{resumed_from}'")
+    if queue:
+        lines.append("queue=fixture-queue")
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    if alive:
+        alive_path = os.path.join(run, "alive")
+        open(alive_path, "a").close()
+        os.utime(alive_path, (time.time() + 100, time.time() + 100))
+    if report:
+        with open(os.path.join(run, "report.json"), "w") as f:
+            json.dump({"is_error": False, "structured_output": {"ok": True},
+                       "result": "done", "session_id": "ses_fake"}, f)
+    return run
+
+
+def spawn_dispatcher(queue_dir, project, env_extra=None):
+    """Start one foreground dispatcher subprocess for a fixture queue."""
+    return subprocess.Popen(
+        [sys.executable, os.path.join(tree, "lib", "haring_queue.py"), "dispatcher", queue_dir],
+        cwd=project, env=env_for(extra=env_extra),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def end_dispatcher(proc, queue_dir, project):
+    """Stop a frozen fixture queue and wait for its dispatcher subprocess."""
+    try:
+        run_module(["stop", queue_dir], project)
+    except Exception:
+        pass
+    try:
+        proc.communicate(timeout=6)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            proc.communicate(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+
+
 try:
     # 1. Basic start, copied task, pinned settings, done attempt and manager auto-close.
     project = make_project("basic", cap=2)
@@ -855,8 +905,7 @@ try:
     # 11. Queue continue on a run-owned drained queue keeps the item id, inherits tools and continues the run.
     proj = make_project("continue", cap=2)
     job = os.path.join(proj, ".haring", "runs", "owner-job")
-    owner_run = os.path.join(job, "agents", "owner-run")
-    os.makedirs(owner_run)
+    owner_run = make_run_folder(proj, "owner-job", "owner-run", alive=True)
     with open(os.path.join(job, "manager"), "w") as f:
         f.write("id=owner-job\nlabel=owner-job\nharness=claude\nsession=\ncreated=0\n")
     fresh_pulse(proj)
@@ -870,6 +919,7 @@ try:
     first_run = first_attempt.get("run")
     second_task = make_task("continue-second.md", "report", "continued task\n")
     r_cont_mgr = run_module(["continue", q_cont, "item-1", second_task], proj) if q_cont else None
+    fresh_pulse(proj)
     r_cont = run_module(["continue", q_cont, "item-1", second_task], proj, nested=owner_run) if q_cont else None
     cont_done = bool(q_cont) and wait_until(lambda: queue_record(q_cont).get("state") == "drained", timeout=10)
     rec_cont2 = queue_record(q_cont) if q_cont else {}
@@ -910,6 +960,329 @@ try:
           f"cont={getattr(r_cont, 'returncode', None)}:{getattr(r_cont, 'stderr', '')!r} done={cont_done} "
           f"attempts={cont_attempts!r} meta={second_meta!r} prompt_ok={'continued task' in second_prompt} "
           f"env={second_env!r} close={getattr(r_close, 'returncode', None)}")
+
+    # 11b. Continue on a paused queue adds a waiting attempt and leaves the queue paused.
+    proj = make_project("continue-paused", cap=2)
+    job = os.path.join(proj, ".haring", "runs", "paused-owner-job")
+    paused_owner = make_run_folder(proj, "paused-owner-job", "paused-owner", alive=True)
+    with open(os.path.join(job, "manager"), "w") as f:
+        f.write("id=paused-owner-job\nlabel=paused-owner-job\nharness=claude\nsession=\ncreated=0\n")
+    prev_run = make_run_folder(proj, "paused-owner-job", "prev-run", report=True)
+    q_cont_paused = fixture_queue(
+        proj, "continue-paused", state="paused", owner=paused_owner,
+        items=[{"id": "item-1", "state": "done",
+                "attempts": [make_attempt(1, "done", run=prev_run, result="done")],
+                "task_content": "old task\n"}],
+        job_name="paused-owner-job", parallel=2, project_cap=2)
+    new_paused_task = make_task("continue-paused-new.md", "report", "paused correction\n")
+    pulse_path = os.path.join(proj, ".haring", "pulse")
+    if os.path.exists(pulse_path):
+        os.unlink(pulse_path)
+    r_cont_paused = run_module(["continue", q_cont_paused, "item-1", new_paused_task],
+                               proj, nested=paused_owner)
+    rec_paused_cont = queue_record(q_cont_paused)
+    paused_attempts = rec_paused_cont.get("items", [{}])[0].get("attempts", [])
+    paused_waiting = (r_cont_paused.returncode == 0
+                      and rec_paused_cont.get("state") == "paused"
+                      and rec_paused_cont.get("owner") == paused_owner
+                      and rec_paused_cont["items"][0].get("state") == "waiting"
+                      and len(paused_attempts) == 2
+                      and paused_attempts[1].get("state") == "waiting"
+                      and paused_attempts[1].get("correction") is True
+                      and paused_attempts[1].get("continue_from") == prev_run
+                      and not glob.glob(os.path.join(job, "agents", "*/meta"))[2:])
+    r_resume_no_pulse = run_module(["resume", q_cont_paused], proj, nested=paused_owner)
+    fresh_pulse(proj)
+    r_resume_cont = run_module(["resume", q_cont_paused], proj, nested=paused_owner)
+    paused_done = wait_until(lambda: queue_record(q_cont_paused).get("state") == "drained", timeout=10)
+    rec_paused_done = queue_record(q_cont_paused)
+    paused_done_attempts = rec_paused_done.get("items", [{}])[0].get("attempts", [])
+    check("continue-on-paused-queue-stays-paused-and-resume-checks-pulse",
+          paused_waiting and r_resume_no_pulse.returncode == 2
+          and "pulse" in r_resume_no_pulse.stderr.lower()
+          and r_resume_cont.returncode == 0 and paused_done
+          and len(paused_done_attempts) == 2
+          and paused_done_attempts[1].get("state") == "done"
+          and paused_done_attempts[1].get("continue_from") == prev_run
+          and rec_paused_done.get("state") == "drained",
+          f"continue={r_cont_paused.returncode}:{r_cont_paused.stderr!r} rec={rec_paused_cont!r} "
+          f"resume-no-pulse={r_resume_no_pulse.returncode}:{r_resume_no_pulse.stderr!r} "
+          f"resume={r_resume_cont.returncode}:{r_resume_cont.stderr!r} done={paused_done} "
+          f"attempts={paused_done_attempts!r} rec={rec_paused_done!r}")
+
+    # 11c. Non-zero exit after the runner started attaches the run meta instead of launch_error.
+    proj = make_project("partial-start", cap=1)
+    q_partial = fixture_queue(
+        proj, "partial", state="running",
+        items=[{"id": "item-1", "state": "waiting", "attempts": [],
+                "task_content": "QUEUE_TEST=report\n"}],
+        job_name="partial-job", parallel=1, project_cap=1)
+    agents_config = os.path.join(fake_worker, "agents-config")
+    original_agents_config = open(agents_config).read()
+    partial_proc = None
+    partial_lock_fd = None
+    try:
+        with open(agents_config, "w") as f:
+            f.write("#!/bin/sh\nsleep 1.5\nexit 0\n")
+        os.chmod(agents_config, 0o755)
+        partial_proc = spawn_dispatcher(q_partial, proj)
+        partial_started = wait_until(
+            lambda: any(attempt.get("state") == "starting"
+                        for item in queue_record(q_partial).get("items", [])
+                        for attempt in item.get("attempts", [])), timeout=4)
+        partial_lock_fd = os.open(os.path.join(q_partial, "queue.lock"), os.O_RDWR)
+        fcntl.flock(partial_lock_fd, fcntl.LOCK_EX)
+        partial_meta = wait_until(
+            lambda: glob.glob(os.path.join(proj, ".haring", "runs", "partial-job",
+                                           "agents", "*", "meta")), timeout=5)
+        partial_metas = glob.glob(os.path.join(proj, ".haring", "runs", "partial-job",
+                                               "agents", "*", "meta"))
+        partial_run = os.path.dirname(partial_metas[0]) if partial_metas else ""
+        partial_rec = queue_record(q_partial)
+        partial_rec["items"][0]["attempts"][0]["state"] = "done"
+        partial_rec["items"][0]["state"] = "done"
+        write_record(q_partial, partial_rec)
+        with open(agents_config, "w") as f:
+            f.write(original_agents_config)
+        os.chmod(agents_config, 0o755)
+        fcntl.flock(partial_lock_fd, fcntl.LOCK_UN)
+        os.close(partial_lock_fd)
+        partial_lock_fd = None
+        partial_closed = wait_until(lambda: queue_record(q_partial).get("state") == "closed", timeout=10)
+        partial_exit = wait_until(lambda: partial_proc.poll() is not None, timeout=5)
+        if partial_proc.poll() is not None:
+            partial_proc.communicate(timeout=2)
+        final_partial = queue_record(q_partial)
+        partial_attempts = final_partial["items"][0].get("attempts", [])
+        partial_events = final_partial.get("events", [])
+        partial_attach = [event for event in partial_events
+                          if event.get("state") == "running"
+                          and "after launcher exit" in (event.get("message") or "")]
+        partial_errors = [event for event in partial_events if event.get("state") == "launch_error"]
+        final_partial_metas = glob.glob(os.path.join(proj, ".haring", "runs", "partial-job",
+                                                     "agents", "*", "meta"))
+        check("nonzero-launch-exit-after-runner-start-attaches-run-not-launch-error",
+              partial_started and partial_meta and partial_run
+              and partial_closed and partial_exit and partial_proc.returncode == 0
+              and len(partial_attempts) == 1
+              and partial_attempts[0].get("run") == partial_run
+              and partial_attempts[0].get("state") == "done"
+              and partial_attach and not partial_errors
+              and len(final_partial_metas) == 1,
+              f"started={partial_started} meta={partial_meta} run={partial_run!r} "
+              f"closed={partial_closed} exit={partial_exit} rc={partial_proc.returncode} "
+              f"attempts={partial_attempts!r} attach={partial_attach!r} "
+              f"errors={partial_errors!r} metas={final_partial_metas!r}")
+    finally:
+        if partial_lock_fd is not None:
+            try:
+                fcntl.flock(partial_lock_fd, fcntl.LOCK_UN)
+                os.close(partial_lock_fd)
+            except OSError:
+                pass
+        with open(agents_config, "w") as f:
+            f.write(original_agents_config)
+        os.chmod(agents_config, 0o755)
+        if partial_proc is not None and partial_proc.poll() is None:
+            partial_proc.terminate()
+            try:
+                partial_proc.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                partial_proc.kill()
+
+    # 11d. Owner loss by a dead owner freezes dispatch and appends one event.
+    proj = make_project("owner-dead", cap=1)
+    dead_owner = make_run_folder(proj, "owner-dead-job", "dead-owner", alive=False, report=False)
+    q_dead = fixture_queue(
+        proj, "dead-q", state="running", owner=dead_owner,
+        items=[{"id": "item-1", "state": "waiting", "attempts": [],
+                "task_content": "QUEUE_TEST=report\n"}],
+        job_name="owner-dead-job", parallel=1, project_cap=1)
+    proc_dead = spawn_dispatcher(q_dead, proj)
+    dead_lost = wait_until(lambda: queue_record(q_dead).get("owner_lost_at") is not None, timeout=4)
+    time.sleep(0.4)
+    rec_dead = queue_record(q_dead)
+    dead_events = [event for event in rec_dead.get("events", []) if event.get("type") == "owner_lost"]
+    dead_frozen = (len(rec_dead["items"][0].get("attempts", [])) == 0
+                   and rec_dead["items"][0].get("state") == "waiting"
+                   and proc_dead.poll() is None)
+    end_dispatcher(proc_dead, q_dead, proj)
+    check("owner-loss-dead-owner-freezes-and-records-one-event",
+          dead_lost and rec_dead.get("owner") is None
+          and rec_dead.get("owner_lost_from") == dead_owner
+          and len(dead_events) == 1 and dead_events[0].get("owner") == dead_owner
+          and dead_frozen,
+          f"lost={dead_lost} rec={rec_dead!r} events={dead_events!r} frozen={dead_frozen}")
+
+    # 11e. A landed owner report without a live continuation is owner loss.
+    proj = make_project("owner-report", cap=1)
+    reported_owner = make_run_folder(proj, "owner-report-job", "reported-owner",
+                                     alive=True, report=True)
+    q_reported = fixture_queue(
+        proj, "reported-q", state="running", owner=reported_owner,
+        items=[{"id": "item-1", "state": "waiting", "attempts": [],
+                "task_content": "QUEUE_TEST=report\n"}],
+        job_name="owner-report-job", parallel=1, project_cap=1)
+    proc_reported = spawn_dispatcher(q_reported, proj)
+    reported_lost = wait_until(lambda: queue_record(q_reported).get("owner_lost_at") is not None, timeout=4)
+    rec_reported = queue_record(q_reported)
+    reported_events = [event for event in rec_reported.get("events", [])
+                       if event.get("type") == "owner_lost"]
+    reported_frozen = (len(rec_reported["items"][0].get("attempts", [])) == 0
+                       and rec_reported.get("owner") is None)
+    end_dispatcher(proc_reported, q_reported, proj)
+    check("owner-loss-landed-report-without-continuation-freezes",
+          reported_lost and len(reported_events) == 1
+          and reported_events[0].get("owner") == reported_owner
+          and reported_frozen,
+          f"lost={reported_lost} rec={rec_reported!r} events={reported_events!r}")
+
+    # 11f. A live run whose resumed_from names the owner keeps the queue owned.
+    proj = make_project("owner-continuation", cap=2)
+    original_owner = make_run_folder(proj, "owner-cont-job", "original", alive=False, report=False)
+    continuation = make_run_folder(proj, "owner-cont-job", "continuation",
+                                   alive=True, resumed_from=original_owner)
+    q_owner_cont = fixture_queue(
+        proj, "cont-q", state="running", owner=original_owner,
+        items=[{"id": "item-1", "state": "waiting", "attempts": [],
+                "task_content": "QUEUE_TEST=report\n"}],
+        job_name="owner-cont-job", parallel=2, project_cap=2)
+    proc_owner_cont = spawn_dispatcher(q_owner_cont, proj)
+    cont_drained = wait_until(lambda: queue_record(q_owner_cont).get("state") == "drained", timeout=10)
+    cont_exited = wait_until(lambda: proc_owner_cont.poll() is not None, timeout=5)
+    if proc_owner_cont.poll() is not None:
+        proc_owner_cont.communicate(timeout=2)
+    rec_owner_cont = queue_record(q_owner_cont)
+    owner_cont_events = [event for event in rec_owner_cont.get("events", [])
+                         if event.get("type") == "owner_lost"]
+    check("owner-loss-no-loss-while-live-continuation-exists",
+          cont_drained and cont_exited and rec_owner_cont.get("owner") == original_owner
+          and not owner_cont_events
+          and rec_owner_cont["items"][0]["attempts"][0].get("state") == "done",
+          f"drained={cont_drained} exited={cont_exited} rec={rec_owner_cont!r} "
+          f"events={owner_cont_events!r}")
+
+    # 11g. Grace cleanup requests stops, records requested and confirmed separately, and
+    # claim after cleanup works.
+    proj = make_project("owner-cleanup", cap=2)
+    cleanup_owner = make_run_folder(proj, "owner-cleanup-job", "dead-owner", alive=False, report=False)
+    child_run = make_run_folder(proj, "owner-cleanup-job", "child-run", alive=True, report=False)
+    q_cleanup = fixture_queue(
+        proj, "cleanup-q", state="running", owner=cleanup_owner,
+        items=[{"id": "item-1", "state": "running",
+                "attempts": [make_attempt(1, "running", run=child_run)],
+                "task_content": "QUEUE_TEST=hang\n"},
+               {"id": "item-2", "state": "waiting", "attempts": [],
+                "task_content": "QUEUE_TEST=report\n"}],
+        job_name="owner-cleanup-job", parallel=2, project_cap=2)
+    proc_cleanup = spawn_dispatcher(q_cleanup, proj,
+                                    env_extra={"HARING_QUEUE_OWNER_GRACE_SECONDS": "1.0"})
+    cleanup_lost = wait_until(lambda: queue_record(q_cleanup).get("owner_lost_at") is not None, timeout=4)
+    time.sleep(0.3)
+    before_cleanup = queue_record(q_cleanup)
+    cleanup_deferred = (before_cleanup.get("owner_cleanup_at") is None
+                        and not os.path.exists(os.path.join(child_run, "stopped")))
+    cleanup_ran = wait_until(lambda: queue_record(q_cleanup).get("owner_cleanup_at") is not None, timeout=4)
+    rec_cleanup = queue_record(q_cleanup)
+    cleanup_events = [event for event in rec_cleanup.get("events", [])
+                      if event.get("type") == "owner_cleanup"]
+    stopped_in_cleanup = os.path.exists(os.path.join(child_run, "stopped"))
+    cleanup_killed = wait_until(
+        lambda: queue_record(q_cleanup)["items"][0]["attempts"][0].get("state") == "killed",
+        timeout=4)
+    rec_cleanup_after = queue_record(q_cleanup)
+    attempt_cleanup = rec_cleanup_after["items"][0]["attempts"][0]
+    stop_recorded_separately = (attempt_cleanup.get("stop_requested") is not None
+                                 and attempt_cleanup.get("stop_confirmed") is not None
+                                 and attempt_cleanup.get("state") == "killed")
+    item2_still_waiting = (rec_cleanup_after["items"][1].get("state") == "waiting"
+                           and not rec_cleanup_after["items"][1].get("attempts"))
+    r_claim_after = run_module(["claim", q_cleanup], proj)
+    cleanup_closed = wait_until(lambda: queue_record(q_cleanup).get("state") == "closed", timeout=10)
+    cleanup_exit = wait_until(lambda: proc_cleanup.poll() is not None, timeout=5)
+    if proc_cleanup.poll() is not None:
+        proc_cleanup.communicate(timeout=2)
+    rec_cleanup_final = queue_record(q_cleanup)
+    item2_done = (len(rec_cleanup_final.get("items", [])) == 2
+                  and rec_cleanup_final["items"][1].get("attempts")
+                  and rec_cleanup_final["items"][1]["attempts"][0].get("state") == "done")
+    claimed_event = any(event.get("type") == "claimed"
+                        for event in rec_cleanup_final.get("events", []))
+    q_claim_paused = fixture_queue(proj, "claim-paused", state="paused", owner=None,
+                                   items=[], job_name="claim-paused-job")
+    rec_claim_paused = queue_record(q_claim_paused)
+    rec_claim_paused.update({"owner_lost_from": "/tmp/gone",
+                             "owner_lost_at": time.time() - 100,
+                             "owner_cleanup_at": time.time() - 50})
+    write_record(q_claim_paused, rec_claim_paused)
+    r_claim_paused = run_module(["claim", q_claim_paused], proj)
+    rec_claim_paused_after = queue_record(q_claim_paused)
+    check("owner-loss-grace-cleanup-separates-stop-records-and-claim-after-cleanup",
+          cleanup_lost and cleanup_deferred and cleanup_ran
+          and len(cleanup_events) == 1 and cleanup_events[0].get("count") == 1
+          and stopped_in_cleanup and cleanup_killed and stop_recorded_separately
+          and item2_still_waiting
+          and r_claim_after.returncode == 0 and cleanup_closed and cleanup_exit
+          and rec_cleanup_final.get("owner") == "manager"
+          and claimed_event and item2_done
+          and r_claim_paused.returncode == 0
+          and rec_claim_paused_after.get("state") == "paused"
+          and rec_claim_paused_after.get("owner") == "manager"
+          and "owner_lost_at" not in rec_claim_paused_after
+          and "owner_cleanup_at" not in rec_claim_paused_after,
+          f"lost={cleanup_lost} deferred={cleanup_deferred} ran={cleanup_ran} "
+          f"events={cleanup_events!r} stopped={stopped_in_cleanup} killed={cleanup_killed} "
+          f"attempt={attempt_cleanup!r} waiting2={item2_still_waiting} claim={r_claim_after.returncode}:"
+          f"{r_claim_after.stderr!r} closed={cleanup_closed} exit={cleanup_exit} "
+          f"final={rec_cleanup_final!r} paused-claim={r_claim_paused.returncode}:"
+          f"{r_claim_paused.stderr!r} {rec_claim_paused_after!r}")
+
+    # 11h. Claim during grace ends the freeze and prevents cleanup.
+    proj = make_project("owner-claim-grace", cap=2)
+    grace_owner = make_run_folder(proj, "owner-grace-job", "dead-owner", alive=False, report=False)
+    grace_child = make_run_folder(proj, "owner-grace-job", "child-run", alive=True, report=False)
+    q_grace = fixture_queue(
+        proj, "grace-q", state="running", owner=grace_owner,
+        items=[{"id": "item-1", "state": "running",
+                "attempts": [make_attempt(1, "running", run=grace_child)],
+                "task_content": "QUEUE_TEST=hang\n"},
+               {"id": "item-2", "state": "waiting", "attempts": [],
+                "task_content": "QUEUE_TEST=report\n"}],
+        job_name="owner-grace-job", parallel=2, project_cap=2)
+    proc_grace = spawn_dispatcher(q_grace, proj,
+                                  env_extra={"HARING_QUEUE_OWNER_GRACE_SECONDS": "1.5"})
+    grace_lost = wait_until(lambda: queue_record(q_grace).get("owner_lost_at") is not None, timeout=4)
+    r_claim_grace = run_module(["claim", q_grace], proj)
+    rec_claim_grace = queue_record(q_grace)
+    claim_cleared = (rec_claim_grace.get("owner") == "manager"
+                     and "owner_lost_at" not in rec_claim_grace
+                     and "owner_lost_from" not in rec_claim_grace
+                     and any(event.get("type") == "claimed"
+                             for event in rec_claim_grace.get("events", [])))
+    time.sleep(1.8)
+    rec_grace_after = queue_record(q_grace)
+    grace_cleanup_absent = (rec_grace_after.get("owner_cleanup_at") is None
+                            and not os.path.exists(os.path.join(grace_child, "stopped"))
+                            and not any(event.get("type") == "owner_cleanup"
+                                        for event in rec_grace_after.get("events", [])))
+    grace_item2_done = wait_until(
+        lambda: bool(queue_record(q_grace)["items"][1].get("attempts"))
+        and queue_record(q_grace)["items"][1]["attempts"][0].get("state") == "done",
+        timeout=6)
+    rec_grace_before_stop = queue_record(q_grace)
+    item1_still_running = rec_grace_before_stop["items"][0]["attempts"][0].get("state") == "running"
+    r_grace_stop = run_agent(["stop", q_grace, "--kill"], proj)
+    grace_exit = wait_until(lambda: proc_grace.poll() is not None, timeout=5)
+    if proc_grace.poll() is not None:
+        proc_grace.communicate(timeout=2)
+    check("claim-during-grace-ends-freeze-and-prevents-cleanup",
+          grace_lost and r_claim_grace.returncode == 0 and claim_cleared
+          and grace_cleanup_absent and grace_item2_done and item1_still_running
+          and r_grace_stop.returncode == 0 and grace_exit,
+          f"lost={grace_lost} claim={r_claim_grace.returncode}:{r_claim_grace.stderr!r} "
+          f"rec={rec_claim_grace!r} cleanup_absent={grace_cleanup_absent} "
+          f"item2={grace_item2_done} item1={item1_still_running} "
+          f"stop={r_grace_stop.returncode}:{r_grace_stop.stderr!r} exit={grace_exit}")
 
     # 12. Controls, ownership, status, wait exits and lookup use deterministic fixtures.
     proj = make_project("controls", cap=2)
@@ -987,6 +1360,14 @@ try:
                                  job_name="owner-stop-job")
     r_mgr_stop_item = run_module(["stop-item", q_owner_stop, "item-1"], proj)
     owner_stop_file = os.path.exists(os.path.join(owner_stop_run, "stopped"))
+    owner_kill_run = os.path.join(proj, "fake-owned-kill-run")
+    os.makedirs(owner_kill_run)
+    q_owner_kill = fixture_queue(proj, "owned-kill", state="running", owner="/tmp/owner-run",
+                                 items=[{"id": "item-1", "state": "running",
+                                         "attempts": [make_attempt(1, "running", run=owner_kill_run)]}],
+                                 job_name="owner-kill-job")
+    r_mgr_stop_kill = run_module(["stop", q_owner_kill, "--kill"], proj)
+    owner_kill_file = os.path.exists(os.path.join(owner_kill_run, "stopped"))
     q_owner_claim = fixture_queue(proj, "owned-claim", state="paused", owner=None,
                                   items=[], job_name="owner-claim-job")
     r_claim = run_module(["claim", q_owner_claim], proj)
@@ -1005,6 +1386,8 @@ try:
           and r_mgr_stop.returncode == 0 and owner_final_state == "stopping"
           and queue_record(q_owner_stop).get("state") == "running"
           and r_mgr_stop_item.returncode == 0 and owner_stop_file
+          and r_mgr_stop_kill.returncode == 0 and owner_kill_file
+          and queue_record(q_owner_kill).get("state") == "stopping"
           and r_claim.returncode == 0 and queue_record(q_owner_claim).get("owner") == "manager"
           and r_claim_again.returncode == 2 and "no owner" in r_claim_again.stderr
           and r_close_manager.returncode == 2 and r_close_owner.returncode == 0
@@ -1013,7 +1396,8 @@ try:
           f"other={r_other.returncode}:{r_other.stderr!r} owner-resume={r_owner_resume.returncode}:"
           f"{r_owner_resume.stderr!r} mgr={r_mgr_pause.returncode}/{r_mgr_resume.returncode}/"
           f"{r_mgr_stop.returncode} stop-item={r_mgr_stop_item.returncode}:{r_mgr_stop_item.stderr!r} "
-          f"file={owner_stop_file} claim={r_claim.returncode}/{r_claim_again.returncode} "
+          f"file={owner_stop_file} stop-kill={r_mgr_stop_kill.returncode}:{r_mgr_stop_kill.stderr!r} "
+          f"kill-file={owner_kill_file} claim={r_claim.returncode}/{r_claim_again.returncode} "
           f"close={r_close_manager.returncode}/{r_close_owner.returncode}/{r_close_mgr.returncode}")
 
     # Wait exit codes, progress age from <queue>/progress and full return headers.
@@ -1104,6 +1488,83 @@ try:
           f"{r_current.stdout!r}:{r_current.stderr!r} ambiguous={r_ambiguous.returncode}:"
           f"{r_ambiguous.stderr!r} unique={r_unique.returncode}:{r_unique.stdout!r} "
           f"folder={r_folder.returncode}:{r_folder.stdout!r} readers={r_readers.stdout!r}")
+
+    # Queued qa runs claim and complete no workflow step.
+    proj = make_project("queue-workflow", cap=1)
+    r_wf, q_wf = start_queue(proj, [make_task("wf-qa.md", "report")], kind="qa")
+    wf_closed = bool(q_wf) and wait_until(lambda: queue_record(q_wf).get("state") == "closed", timeout=10)
+    rec_wf = queue_record(q_wf) if q_wf else {}
+    wf_job = rec_wf.get("job", "")
+    wf_run = (rec_wf.get("items", [{}])[0].get("attempts", [{}])[0].get("run")
+              if rec_wf.get("items") else None)
+    wf_probe = subprocess.run(
+        [sys.executable, "-c",
+         "import json, os, sys; sys.path.insert(0, sys.argv[1]); import haring_workflow; "
+         "run, job = sys.argv[2], sys.argv[3]; "
+         "print(haring_workflow.observed_step(run)); "
+         "print(haring_workflow.reported(run, {'is_error': False, 'structured_output': {}})); "
+         "state = json.load(open(os.path.join(job, 'workflow-state.json'))); "
+         "print(state['validation']['qa'])",
+         os.path.join(tree, "lib"), wf_run or "", wf_job],
+        capture_output=True, text=True)
+    wf_state = {}
+    if wf_job and os.path.isfile(os.path.join(wf_job, "workflow-state.json")):
+        wf_state = json.load(open(os.path.join(wf_job, "workflow-state.json")))
+    check("queued-qa-run-claims-and-completes-no-workflow-step",
+          r_wf.returncode == 0 and wf_closed and wf_run
+          and wf_state.get("validation", {}).get("qa") == "pending"
+          and wf_probe.returncode == 0
+          and wf_probe.stdout.splitlines() == ["None", "False", "pending"],
+          f"start={r_wf.returncode}:{r_wf.stderr!r} closed={wf_closed} run={wf_run!r} "
+          f"state={wf_state.get('validation')!r} probe={wf_probe.returncode}:"
+          f"{wf_probe.stdout!r}:{wf_probe.stderr!r}")
+
+    # haring-session counts queued runs under the selected and fallback job folders.
+    proj = make_project("session-queued", cap=1)
+    sid = "queued-session-check"
+    selected_job = os.path.join(proj, ".haring", "runs", "selected-job")
+    fallback_job = os.path.join(proj, ".haring", "runs", "fallback-job")
+    other_job = os.path.join(proj, ".haring", "runs", "other-job")
+    for job, job_id, label, harness, session in (
+            (selected_job, "selected-job", "selected-job", "claude", "other-session"),
+            (fallback_job, "fallback-job", f"session-{sid[:8]}", "claude", sid),
+            (other_job, "other-job", "other-job", "claude", "other-session")):
+        os.makedirs(os.path.join(job, "agents"), exist_ok=True)
+        with open(os.path.join(job, "manager"), "w") as f:
+            f.write(f"id={job_id}\nlabel={label}\nharness={harness}\nsession={session}\ncreated=0\n")
+
+    def write_session_run(job, name, queue_key):
+        run = os.path.join(job, "agents", name)
+        os.makedirs(run, exist_ok=True)
+        with open(os.path.join(run, "meta"), "w") as f:
+            f.write("kind=worker\nworker=fake\nmodel=fake-model\n")
+            if queue_key:
+                f.write(f"queue={queue_key}\n")
+
+    write_session_run(selected_job, "queued-one", "q-one")
+    write_session_run(selected_job, "plain-one", None)
+    write_session_run(fallback_job, "queued-fallback", "q-two")
+    write_session_run(other_job, "queued-other", "q-three")
+    os.makedirs(os.path.join(proj, ".haring", "jobs"), exist_ok=True)
+    with open(os.path.join(proj, ".haring", "jobs", f"claude-{sid}"), "w") as f:
+        f.write("1000000000 selected-job\n")
+    claude_projects = os.path.join(scratch, "claude-projects")
+    transcript = os.path.join(claude_projects, "elsewhere", f"{sid}.jsonl")
+    os.makedirs(os.path.dirname(transcript), exist_ok=True)
+    with open(transcript, "w") as f:
+        f.write(json.dumps({"type": "assistant", "message": {
+            "role": "assistant", "content": [{"type": "text", "text": "ok"}],
+            "usage": {"input_tokens": 1, "output_tokens": 1,
+                      "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}}) + "\n")
+    session_env = env_for(None, session=sid)
+    session_env["HARING_CLAUDE_PROJECTS"] = claude_projects
+    r_session = subprocess.run(
+        [os.path.join(tree, "bin", "haring-session"), proj],
+        cwd=scratch, env=session_env, capture_output=True, text=True, timeout=20)
+    check("haring-session-counts-queued-runs-under-session-jobs",
+          r_session.returncode == 0
+          and "workers      2 launched" in r_session.stdout.splitlines(),
+          f"rc={r_session.returncode} out={r_session.stdout!r} err={r_session.stderr!r}")
 
     # Fixture start checks still refuse bad inputs, require a pulse and a headless driver,
     # lower the cap and pin qa policy.

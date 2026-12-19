@@ -59,6 +59,25 @@ def launches_worker(command):
     return bool(WORKER_LAUNCH.search(str(command)))
 
 
+def queued_launches(project, harness, session):
+    """Runs with a queue key in their meta under the job folders a session selected."""
+    if not session:
+        return 0
+    count = 0
+    for job in haring_runs.session_jobs(project, harness, session):
+        for run in haring_runs.job_runs(job):
+            try:
+                with open(os.path.join(run, "meta"), errors="replace") as meta:
+                    for line in meta:
+                        key, sep, _ = line.rstrip("\n").partition("=")
+                        if sep and key.strip() == "queue":
+                            count += 1
+                            break
+            except OSError:
+                pass
+    return count
+
+
 def die(message, code):
     # A wrongly-called command gets the reason and the usage line; a session that
     # could not be read gets the reason alone.
@@ -188,6 +207,7 @@ def report_codex():
         if isinstance(command, list) and command and launches_worker(command[-1]):
             launches += 1
     counts = codex.summary(own_events)
+    launches += queued_launches(haring_runs.project_of(proj), "codex", sid)
     print_session(sid, path, counts, launches)
 
 
@@ -227,6 +247,7 @@ def report_copilot():
         arguments = data.get("arguments")
         if isinstance(arguments, dict) and launches_worker(arguments.get("command", "")):
             launches += 1
+    launches += queued_launches(haring_runs.project_of(proj), "copilot-cli", sid)
     print_session(sid, log, copilot.summary(managers), launches)
 
 
@@ -358,6 +379,8 @@ for f in files:
     if n["worker"]:
         skipped += 1
     else:
+        sid = session_id if (running == f and session_id) else os.path.basename(f)[:-6]
+        n["launches"] += queued_launches(top, "claude", sid)
         managers.append((f, n))
 
 if listing:

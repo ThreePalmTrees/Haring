@@ -372,17 +372,26 @@ def complete(folder, step, run_id):
 def observed_step(run):
     """The step a run observes, by the kind in its meta, or None.
 
-    read as data: a missing meta, or one with no kind, observes nothing.
+    read as data: a missing meta, or one with no kind, observes nothing. A queued run,
+    whose meta carries a queue key, observes nothing and claims or completes no step.
     """
+    kind = None
+    queued = False
     try:
         with open(os.path.join(run, "meta")) as f:
             for line in f:
                 key, sep, value = line.rstrip("\n").partition("=")
-                if sep and key == "kind":
-                    return OBSERVED.get(value.strip())
+                if not sep:
+                    continue
+                if key == "kind":
+                    kind = value.strip()
+                elif key == "queue":
+                    queued = True
     except OSError:
         return None
-    return None
+    if queued:
+        return None
+    return OBSERVED.get(kind)
 
 
 def resumed_from(run):

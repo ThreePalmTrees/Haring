@@ -20,10 +20,13 @@ bin/haring-agent queue forwards here after its nesting guard. Each queue lives a
 by an atomic rename. A detached dispatcher holds <queue>/dispatcher.lock, touches
 <queue>/progress once per pass and <queue>/alive every second. The heartbeat thread ends
 the dispatcher when <queue>/progress is older than 300 seconds; the environment variable
-HARING_QUEUE_PROGRESS_SECONDS overrides that limit.
+HARING_QUEUE_PROGRESS_SECONDS overrides that limit. When a run-owned queue loses its
+owner, the dispatcher freezes dispatch and requests stops on running children after a
+grace period of 300 seconds; HARING_QUEUE_OWNER_GRACE_SECONDS overrides that grace.
 """
 import contextlib, errno, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
 
+import haring_events
 import haring_ignore
 import haring_live
 import haring_runs
@@ -31,6 +34,8 @@ import haring_runs
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 PROGRESS_LIMIT_ENV = "HARING_QUEUE_PROGRESS_SECONDS"
 PROGRESS_LIMIT_DEFAULT = 300.0
+OWNER_GRACE_ENV = "HARING_QUEUE_OWNER_GRACE_SECONDS"
+OWNER_GRACE_DEFAULT = 300.0
 DISPATCHER_INTERVAL = 0.25
 HEARTBEAT_INTERVAL = 1.0
 WAIT_POLL_INTERVAL = 0.5
@@ -759,12 +764,19 @@ def cmd_continue(args):
             set_attempt_state(record, item, attempt, "waiting",
                               f"{item.get('id')} attempt {number} waiting (continue from {previous})",
                               correction=True, continue_from=previous)
-            if state in ("paused", "drained"):
+            if state == "drained":
+                project = record["project"]
+                pulse_file = os.path.join(project, ".haring", "pulse")
+                if not haring_live.fresh(pulse_file):
+                    raise QueueError("refused: nobody is watching this queue's project; a fresh "
+                                     f"haring-pulse is needed ({pulse_file} is missing or stale). "
+                                     f"Start it again: haring-pulse {project}")
                 record["state"] = "running"
             append_event(record, "continued", f"item {item.get('id')} continues {previous}",
                          item=item.get("id"), attempt=number, continue_from=previous,
                          correction=True)
             save_record_locked(queue_dir, record)
+            final_state = record.get("state")
     except Exception:
         if copied:
             try:
@@ -772,7 +784,8 @@ def cmd_continue(args):
             except OSError:
                 pass
         raise
-    start_dispatcher(queue_dir)
+    if final_state == "running":
+        start_dispatcher(queue_dir)
     return 0
 
 
@@ -806,9 +819,17 @@ def cmd_claim(args):
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
         check_owner(record, "claim", identity)
+        previous = record.get("owner_lost_from")
         record["owner"] = identity
-        append_event(record, "claimed", f"claimed by {identity}", owner=identity)
+        record.pop("owner_lost_from", None)
+        record.pop("owner_lost_at", None)
+        record.pop("owner_cleanup_at", None)
+        append_event(record, "claimed", f"claimed by {identity}", owner=identity,
+                     previous_owner=previous)
         save_record_locked(queue_dir, record)
+        state = record.get("state")
+    if state == "running":
+        start_dispatcher(queue_dir)
     return 0
 
 
@@ -1048,6 +1069,19 @@ def progress_limit_from_env():
     return PROGRESS_LIMIT_DEFAULT
 
 
+def owner_grace_from_env():
+    """The owner-loss grace period in seconds, from its environment override or 300."""
+    value = os.environ.get(OWNER_GRACE_ENV)
+    if value:
+        try:
+            grace = float(value)
+            if grace >= 0:
+                return grace
+        except ValueError:
+            pass
+    return OWNER_GRACE_DEFAULT
+
+
 def clean_child_env():
     """This process's environment without queue and nesting markers."""
     env = dict(os.environ)
@@ -1253,6 +1287,129 @@ def reconcile_run_outcome(run):
     return "failed", "crashed"
 
 
+def report_landed(run):
+    """Whether a run has a non-empty report.json."""
+    report = os.path.join(run, "report.json")
+    try:
+        return os.path.exists(report) and os.path.getsize(report) > 0
+    except OSError:
+        return False
+
+
+def same_run_ref(ref, owner):
+    """Whether a meta resumed_from value names the owner run."""
+    ref = str(ref or "").strip().strip("'\"")
+    if not ref or not owner:
+        return False
+    try:
+        if os.path.realpath(ref) == os.path.realpath(owner):
+            return True
+        if os.path.abspath(ref) == os.path.abspath(owner):
+            return True
+    except OSError:
+        pass
+    if os.sep not in ref:
+        return ref == os.path.basename(owner.rstrip("/"))
+    return False
+
+
+def live_continuation(project, owner):
+    """Whether an alive run under project names owner in its meta resumed_from."""
+    for meta_path in glob.glob(os.path.join(haring_runs.runs_root(project), "*",
+                                            "agents", "*", "meta")):
+        resumed = ""
+        try:
+            with open(meta_path) as f:
+                for line in f:
+                    key, sep, value = line.rstrip("\n").partition("=")
+                    if sep and key == "resumed_from":
+                        resumed = value.strip().strip("'\"")
+                        break
+        except OSError:
+            continue
+        if not same_run_ref(resumed, owner):
+            continue
+        run = os.path.dirname(meta_path)
+        if haring_events.run_alive(run):
+            return True
+    return False
+
+
+def owner_is_lost(project, owner):
+    """An owner is held while alive without a report, or while an alive continuation names it."""
+    if not owner or owner == "manager":
+        return False
+    owner_held = False
+    try:
+        owner_held = haring_events.run_alive(owner) and not report_landed(owner)
+    except Exception:
+        owner_held = False
+    if not owner_held:
+        owner_held = live_continuation(project, owner)
+    return not owner_held
+
+
+def owner_cleanup_locked(record, now, grace):
+    """Request stops on running children after the owner-loss grace period."""
+    lost_at = record.get("owner_lost_at")
+    if lost_at is None:
+        return False
+    if record.get("owner_cleanup_at") is None:
+        if now - float(lost_at) < grace:
+            return False
+        children = []
+        for item in record.get("items", []):
+            for attempt in item.get("attempts", []):
+                if attempt.get("state") == "running" and attempt.get("run"):
+                    children.append(attempt.get("run"))
+                    mark_stop_requested(record, item, attempt, "owner_loss")
+        record["owner_cleanup_at"] = now
+        append_event(record, "owner_cleanup",
+                     f"owner loss cleanup requested stops for {len(children)} running child(s)",
+                     owner=record.get("owner_lost_from"), count=len(children),
+                     children=children)
+        return True
+    changed = False
+    for item in record.get("items", []):
+        for attempt in item.get("attempts", []):
+            if (attempt.get("state") == "running" and attempt.get("run")
+                    and not attempt.get("stop_requested")):
+                if mark_stop_requested(record, item, attempt, "owner_loss"):
+                    changed = True
+    return changed
+
+
+def check_owner_loss_locked(record, queue_dir, grace, now):
+    """Freeze a run-owned queue on owner loss, restore a live continuation or request cleanup."""
+    owner = record.get("owner")
+    if owner == "manager":
+        return False
+    project = record.get("project")
+    lost_from = record.get("owner_lost_from")
+    if lost_from:
+        if not owner_is_lost(project, lost_from):
+            record["owner"] = lost_from
+            record.pop("owner_lost_from", None)
+            record.pop("owner_lost_at", None)
+            record.pop("owner_cleanup_at", None)
+            append_event(record, "owner_restored", f"owner held again: {lost_from}",
+                         owner=lost_from)
+            return True
+        return owner_cleanup_locked(record, now, grace)
+    if not owner:
+        return False
+    if not owner_is_lost(project, owner):
+        return False
+    record["owner_lost_from"] = owner
+    record["owner"] = None
+    record["owner_lost_at"] = now
+    append_event(record, "owner_lost", f"owner lost: {owner}", owner=owner)
+    changed = True
+    if owner_cleanup_locked(record, now, grace):
+        changed = True
+    return changed
+
+
 class Dispatcher:
     """One queue's loop state and active launcher threads."""
 
@@ -1260,6 +1417,7 @@ class Dispatcher:
         self.queue_dir = queue_dir
         self.active = {}
         self.active_lock = threading.Lock()
+        self.owner_grace = owner_grace_from_env()
 
     def active_keys(self):
         with self.active_lock:
@@ -1314,12 +1472,17 @@ class Dispatcher:
                         continue
                     attempt["result"] = result
                     attempt["ended_at"] = time.time()
+                    if new_state == "killed":
+                        attempt["stop_confirmed"] = attempt["ended_at"]
                     message = f"{item.get('id')} attempt {attempt.get('id')} {new_state}"
                     if new_state == "failed" and result:
                         message += f" ({result})"
                     set_attempt_state(record, item, attempt, new_state, message, result=result)
                     item["state"] = new_state
                     item["updated_at"] = time.time()
+                    changed = True
+            if record.get("state") not in ("drained", "closed"):
+                if check_owner_loss_locked(record, self.queue_dir, self.owner_grace, time.time()):
                     changed = True
             state = record.get("state")
             active = self.active_keys()
@@ -1391,7 +1554,7 @@ class Dispatcher:
         info = None
         with queue_lock(self.queue_dir):
             record = load_record(self.queue_dir)
-            if record.get("state") != "running":
+            if record.get("state") != "running" or record.get("owner_lost_at") is not None:
                 return
             item = next((candidate for candidate in record.get("items", [])
                          if candidate.get("state") == "waiting"), None)
@@ -1516,7 +1679,28 @@ class Dispatcher:
                     reason = " ".join(text.split())[:500]
                 if not reason:
                     reason = f"haring-agent exited {rc}"
-                self.mark_launch_error_locked(info, reason)
+                attached = False
+                with queue_lock(self.queue_dir):
+                    record = load_record(self.queue_dir)
+                    item, attempt = find_attempt_in_record(record, info["item_id"], info["attempt_id"])
+                    run = None
+                    if attempt is not None:
+                        run = find_run_meta(record.get("job"), record.get("id"),
+                                            info["item_id"], info["attempt_id"])
+                    if attempt is not None and run and os.path.isdir(run):
+                        attempt["run"] = run
+                        tools = meta_value(run, "tools")
+                        if tools is not None:
+                            attempt["tools"] = tools
+                        if attempt.get("state") != "running":
+                            set_attempt_state(record, item, attempt, "running",
+                                              f"{item.get('id')} attempt {attempt.get('id')} running after launcher exit {rc}")
+                        item["state"] = "running"
+                        item["updated_at"] = time.time()
+                        save_record_locked(self.queue_dir, record)
+                        attached = True
+                if not attached:
+                    self.mark_launch_error_locked(info, reason)
         finally:
             with self.active_lock:
                 self.active.pop(key, None)

@@ -392,6 +392,26 @@ def _selected_manager(project, harness, session, when):
     return None
 
 
+def session_jobs(project, harness, session):
+    """Every manager-run folder a session selected or used as its session fallback."""
+    if not session:
+        return []
+    project = project_of(project)
+    names = []
+    for _, run_id in selections(project, harness, session):
+        if run_id and run_id != "-" and run_id not in names:
+            names.append(run_id)
+    fallback_label = f"session-{session[:8]}"
+    for folder in _manager_folders(project):
+        fields = _manager_fields(folder)
+        if (fields.get("harness") == harness and fields.get("session") == session
+                and fields.get("label") == fallback_label):
+            name = os.path.basename(folder)
+            if name not in names:
+                names.append(name)
+    return [os.path.join(runs_root(project), name) for name in names]
+
+
 def current_manager(project, when=None):
     """The manager-run folder in effect now for this session, or None.
 
