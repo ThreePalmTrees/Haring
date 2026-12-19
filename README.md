@@ -211,6 +211,8 @@ When the orchestrator is a Claude Code, Codex CLI or Copilot CLI session and sta
 Each job's runs sit in its own folder, with a workflow-state.json that records where the job stands: `haring-agent --job <name>` names the job, and a session with no named job gets a folder of its own.
 When the subagent ends, the pulse writes `report.json` and `stats.txt` from its transcript.
 `haring-agent queue` runs many similar tasks from one proven template in one queue, with one dispatcher and one pulse summary line per queue.
+An orchestrator may run such a batch through a `supervisor` run when many similar tasks come from one proven template; the pulse hides routine supervisor and queue-child rows and keeps the supervisor ending, questions, queue alerts and stuck warnings.
+Record or widen a supervisor's allowed child tools with `haring-agent supervisor-tools <run> <comma-list>`, review the batch with `haring-report --audit <job>`, and read `haring-report <supervisor-run>` for the queue recovery summary or a report mismatch warning.
 
 </details>
 
@@ -317,15 +319,16 @@ It removes that worker's agent files and leaves every other link in place.
 | | `qa-pass` | prove the QA setting settles from the project then haring, refuses a bad value, and leaves the qa driver line alone |
 | | `max-parallel` | prove the parallel-worker cap settles from the project then haring, refuses a bad value, and leaves other driver lines alone |
 | | `run-queue` | prove queue records, dispatch, controls, ownership, wait, lookup, session counts and pulse lines |
+| | `supervisor` | prove a headless supervisor runs a worker queue end to end, the pulse filters supervisor and child rows, and the audit and report catch tool and queue mismatches |
 | `bin/` | `haring-agent` | start a worker, continue one, run a queue with `queue`, or set this job's pass choice with `--pass <kind>=<value>` |
 | | `haring-agent-driver` | print each kind's driver or not set and the effective challenge, qa-pass, challenger-pass, chief-pass and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|orchestrator-only\|worker-only\|none` chooses automatic challenge, `--qa-pass`/`--challenger-pass`/`--chief-pass always\|orchestrator-decides\|on-demand` choose when each runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
 | | `haring-meta` | project name, date, OS, git state, drivers and models or not set, a setup block for missing roles, a listing of the project, and the orchestrator's guidance; `--brief` writes a challenger's briefing |
 | | `haring-model` | print each kind's driver and model or not set; `--kind <kind> --model <model>` writes only the model using the kind's saved driver, `--worker <name> --kind <kind> --model <model>` also saves that worker as the kind's driver in `<haring-root>/drivers`, and a new `--model` changes a saved model |
-| | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, each run named by kind, model and effort (`#n` is the n-th such run in the job), fast then at a pace you can retune |
+| | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, each run named by kind, model and effort (`#n` is the n-th such run in the job), fast then at a pace you can retune; routine supervisor and queue-child rows are hidden while endings, questions, queue alerts and stuck warnings remain |
 | | `haring-kill` | stop a running worker on purpose |
 | | `haring-say` | say a word to a running worker, or answer a challenger's question |
 | | `haring-ask` | a worker's question to its orchestrator, asked at once and answered at the worker's next turn; with `--to`, `--in`, `--wait` and `--end`, a challenger's question to a finished worker run or to the orchestrator, which waits for the answer |
-| | `haring-report` | print a report, with the empty parts removed, the run's Read, Glob, Grep and Bash calls listed above it, and a warning when it made no such call; `--audit <job>` prints each run's tool counts, outside-workdir and `.haring` paths and shell or write calls, with a clean line only when every run's evidence is complete |
+| | `haring-report` | print a report, with the empty parts removed, the run's Read, Glob, Grep and Bash calls listed above it, and a warning when it made no such call; for a supervisor it shows the queue recovery summary when there is no report or a continued native supervisor, and warns when a report mismatches its queue; `--audit <job>` prints each run's tool counts, outside-workdir and `.haring` paths, denied tools against meta `tools`, and shell or write warnings, with a clean line only when every run's evidence is complete and matches |
 | | `haring-transcript` | print what a run did, in the order it did it: every tool call, thought and line of speech, read from `events.jsonl` |
 | | `haring-stats` | one line of numbers from a run |
 | | `haring-stats-page` | write one self-contained HTML page of every run, openable from disk with no server |

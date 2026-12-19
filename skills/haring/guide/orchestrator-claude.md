@@ -57,6 +57,8 @@ QA tries to break the reviewed change and reports only defects.
 
 - `haring-report <run-folder>` lists Read, Glob, Grep and Bash calls before the compact report.
   If the call list is empty, check every claim against the project.
+- `haring-report --audit <job>` prints each run's tool counts, denied tools against meta `tools`, and shell, edit or write warnings, and ends `clean:` only when every run's evidence is complete and matches.
+  For a supervisor it also prints the queue recovery summary when there is no report or a continued native supervisor, and warns when a report mismatches its queue.
 - `haring-stats <run-folder>` gives one line of numbers.
 - `haring-stats-page [project] [--out file]` shows all runs in one offline HTML page.
 - `haring-session [dir] [-l|-n N]` gives this orchestrator session's cost so far.
@@ -94,7 +96,9 @@ The pulse checks between passes and exits within a second or two of the last wor
 Pulse lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
 The pulse prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, owner loss and cleanup, a queue ending with its status command, and one challenge line per finished queue.
-Queued runs print only their questions to you; their steps stay in the client's live view.
+Queued runs and a supervisor hide routine live, final and recovered step rows; their questions still print, and a supervisor's ending, queue alerts and stuck warnings still print.
+A supervisor silent while it has a live child is not stuck.
+After a supervisor's adopted run appears, or to widen its child tools, run `haring-agent supervisor-tools <run> <comma-list>`.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
 On nonzero exit read the pulse's stdout for the error and usage.
 Never replace the pulse with a report watcher because the client loses sight of progress.

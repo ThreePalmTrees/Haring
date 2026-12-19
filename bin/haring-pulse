@@ -225,7 +225,10 @@ and the queue ending with counts and `haring-agent queue status <id>`. With the 
 setting worker-only or both a queue ending also gets one queue challenge line naming its
 status command. Runs whose meta has a queue key send no step rows, quiet lines, end lines
 or per-run challenges to stdout, while their steps still show on the stderr live view and
-their questions still print.
+their questions still print. A supervisor run also sends no routine live, final or
+recovered step rows to stdout; its ending, questions, queue alerts and stuck warnings
+still print. A supervisor silent while one of its queue's child runs is live is not
+stuck; silent with no live child it gets the normal quiet line.
 
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no
 worker ever appears at all — how long this waits for a first worker is what keeps a
@@ -243,7 +246,7 @@ HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers, the adoption helpers and each tool's home folder live in
 # lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report, haring_workflow
+import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report, haring_workflow, haring_identity
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 MONITOR_LIMIT = 29 * 60  # seconds before a --monitor pulse hands its place to the next one
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
@@ -677,8 +680,9 @@ def look_continued():
         except OSError:
             pass
         taken.add(run)
-        output.line(f"{head(run, meta)} continued: following its new turn; "
-                    f"haring-report keeps the first turn's answer")
+        if not is_supervisor_meta(meta):
+            output.line(f"{head(run, meta)} continued: following its new turn; "
+                        f"haring-report keeps the first turn's answer")
         reopened.append((run, meta, os.path.join(run, "meta")))
     return reopened
 
@@ -693,7 +697,9 @@ def end_continued(run, meta, meta_path):
     """
     feed = take_feed(run, meta)
     feed.drain()
-    output.rows(*stream_rows(run, meta, feed.take()))
+    lines = feed.take()
+    if not is_supervisor_meta(meta):
+        output.rows(*stream_rows(run, meta, lines))
     surface_gaps([(run, meta, meta_path)])
     surface_asks([(run, meta, meta_path)])
     if ADOPTING and meta.get("worker") == ORCHESTRATOR:
@@ -1115,6 +1121,56 @@ def marker_value(path):
 def is_queued_meta(meta):
     """Whether a run's meta carries a queue key."""
     return "queue" in meta
+
+
+def is_supervisor_meta(meta):
+    """Whether a run is a supervisor."""
+    return meta.get("kind") == "supervisor"
+
+
+def queue_binding(queue_id):
+    """The supervisor binding of one queue record, or an empty dict."""
+    wanted = str(queue_id or "").strip().strip("'\"")
+    for path in queue_paths():
+        record = load_queue_record(path)
+        if record is None:
+            continue
+        name = str(record.get("id") or os.path.basename(os.path.dirname(path)))
+        if name != wanted:
+            continue
+        binding = record.get("supervisor_binding")
+        return binding if isinstance(binding, dict) else {}
+    return {}
+
+
+def binding_matches_supervisor(binding, run):
+    """Whether a queue's immutable supervisor binding names this supervisor run."""
+    if not isinstance(binding, dict):
+        return False
+    run = os.path.realpath(run)
+    for key in ("supervisor_run", "supervisor_root"):
+        value = binding.get(key)
+        if value and os.path.realpath(value) == run:
+            return True
+    root = binding.get("supervisor_root")
+    project_path = binding.get("project")
+    if root and project_path:
+        try:
+            if haring_identity.chain_reaches(run, root, project_path):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def supervisor_has_live_child(run, live_runs):
+    """Whether a live child of this supervisor's queue is among live_runs."""
+    for child_run, child_meta, _ in live_runs:
+        if child_run == run or not is_queued_meta(child_meta):
+            continue
+        if binding_matches_supervisor(queue_binding(child_meta.get("queue")), run):
+            return True
+    return False
 
 
 def queue_paths():
@@ -1578,7 +1634,9 @@ def report_ended(runs):
             continue
         feed = take_feed(run, meta)
         feed.drain()
-        output.rows(*stream_rows(run, meta, feed.take()))
+        lines = feed.take()
+        if not is_supervisor_meta(meta):
+            output.rows(*stream_rows(run, meta, lines))
         surface_gaps([(run, meta, meta_path)])
         surface_asks([(run, meta, meta_path)])
         output.line(f"{head(run, meta)} {end_suffix(run)}")
@@ -1912,12 +1970,20 @@ try:
                     feed.take()
                     continue
                 lines = feed.take()
-                tag, name, rows = stream_rows(run, meta, lines)
-                output.rows(tag, name, rows)
-                if rows:
-                    reported = True
+                if is_supervisor_meta(meta):
+                    # Routine supervisor step rows stay in the client's live view; the
+                    # supervisor's ending, questions and stuck warnings still reach the
+                    # orchestrator.
+                    pass
+                else:
+                    tag, name, rows = stream_rows(run, meta, lines)
+                    output.rows(tag, name, rows)
+                    if rows:
+                        reported = True
                 prefix = head(run, meta)
                 if not lines and time.time() - feed.reader.when >= QUIET_AFTER:
+                    if is_supervisor_meta(meta) and supervisor_has_live_child(run, runs):
+                        continue
                     # Nothing new is not the same as nothing to say: a worker deep in a
                     # long thought looks, from here, like a dead one, and this is what
                     # keeps the two apart. The elapsed times in the line grow, so each

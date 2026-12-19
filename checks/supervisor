@@ -6,12 +6,14 @@
 It copies bin, lib, workers and kinds into a temporary haring root, creates a stub
 start-program driver whose supervisor side calls haring-agent queue and whose worker
 side writes a final report event, and runs against temporary git projects. It covers a
-three-item queue finishing with a valid bulk report and a queue pausing on a dead child.
+three-item queue finishing with a valid bulk report, a queue pausing on a dead child,
+pulse filtering of a supervisor and its queue child, and audit tool comparison with a
+supervisor report mismatch warning.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
 """
-import glob, json, os, shutil, subprocess, sys, tempfile, time
+import glob, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 if len(sys.argv) != 1:
     print("usage: checks/supervisor", file=sys.stderr)
@@ -22,6 +24,12 @@ scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-supervisor."))
 tree = os.path.join(scratch, "haring")
 for name in ("bin", "lib", "workers", "kinds"):
     shutil.copytree(os.path.join(ROOT, name), os.path.join(tree, name))
+pulse_copy = os.path.join(tree, "bin", "haring-pulse")
+pulse_source = open(pulse_copy).read()
+pulse_source = pulse_source.replace("QUIET_AFTER = 60", "QUIET_AFTER = 1", 1)
+pulse_source = pulse_source.replace("FLOOR = 60", "FLOOR = 1", 1)
+with open(pulse_copy, "w") as f:
+    f.write(pulse_source)
 home = os.path.join(scratch, "home")
 os.makedirs(home)
 
@@ -365,6 +373,280 @@ try:
           f"states={[i.get('state') for i in items]!r} "
           f"attempts={[(a.get('state'), a.get('result')) for i in items for a in i.get('attempts', [])]!r} "
           f"report={report!r} schema_problems={schema_problems!r}")
+
+    # 3. A supervisor and its queue child hide routine rows, keep their questions and
+    #    queue alerts, keep the supervisor ending, and suppress the supervisor's stuck
+    #    warning only while a child is live.
+    project = make_project("pulse-filter")
+    orchestrator = os.path.join(project, ".haring", "runs", "check-orchestrator")
+    agents = os.path.join(orchestrator, "agents")
+    os.makedirs(agents, exist_ok=True)
+    with open(os.path.join(orchestrator, "orchestrator"), "w") as f:
+        f.write("id=check-orchestrator\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
+    sup_run = os.path.join(agents, "2026-01-01-000000-supervisor-sup")
+    child_run = os.path.join(agents, "2026-01-01-000001-worker-child")
+    for path in (sup_run, child_run):
+        os.makedirs(path)
+    now = int(time.time())
+    with open(os.path.join(sup_run, "meta"), "w") as f:
+        f.write(f"kind=supervisor\nmodel=stub-model\nworker=opencode\neffort=high\n"
+                f"pid=999997\nstarted={now}\n")
+    with open(os.path.join(child_run, "meta"), "w") as f:
+        f.write(f"kind=worker\nmodel=stub-model\nworker=opencode\neffort=high\n"
+                f"pid=999996\nstarted={now}\nqueue=q-pulse\nqueue_item=item-1\n"
+                f"queue_attempt=1\n")
+
+
+    def text_event(part_id, text):
+        return json.dumps({"type": "text", "timestamp": int(time.time() * 1000),
+                           "sessionID": "ses_check",
+                           "part": {"id": part_id, "text": text, "messageID": part_id}}) + "\n"
+
+    with open(os.path.join(sup_run, "events.jsonl"), "w") as f:
+        f.write(text_event("p1", "SUPERVISOR_ROUTINE_STEP"))
+    with open(os.path.join(child_run, "events.jsonl"), "w") as f:
+        f.write(text_event("p2", "CHILD_ROUTINE_STEP"))
+    for path, text in ((sup_run, "SUPERVISOR_QUESTION_PLEASE"),
+                       (child_run, "CHILD_QUESTION_PLEASE")):
+        with open(os.path.join(path, "ask.jsonl"), "w") as f:
+            f.write(json.dumps({"content": text}) + "\n")
+    queue_dir = os.path.join(orchestrator, "queues", "q-pulse")
+    os.makedirs(queue_dir, exist_ok=True)
+    queue_record = {
+        "id": "q-pulse", "revision": 1, "owner": sup_run, "state": "running",
+        "kind": "worker", "workdir": project, "project": project,
+        "job": orchestrator, "settings": {"driver": "stub", "model": "stub-model",
+                                          "effort": "high", "tools": "read,glob"},
+        "items": [{"id": "item-1", "state": "running", "task": "task-1",
+                   "attempts": [{"id": 1, "state": "running", "run": child_run}]}],
+        "events": [{"seq": 1, "type": "created"}],
+        "supervisor_binding": {"project": project, "job": orchestrator,
+                               "supervisor_run": sup_run, "supervisor_root": sup_run},
+    }
+    with open(os.path.join(queue_dir, "queue.json"), "w") as f:
+        json.dump(queue_record, f)
+    open(os.path.join(queue_dir, "alive"), "w").close()
+    alive_paths = [os.path.join(sup_run, "alive"), os.path.join(child_run, "alive"),
+                   os.path.join(queue_dir, "alive")]
+    stop_alive = threading.Event()
+    touching = [os.path.join(sup_run, "alive"), os.path.join(queue_dir, "alive")]
+    touching_child = True
+
+    def beat_pulse_case():
+        while not stop_alive.is_set():
+            paths = list(touching)
+            if touching_child:
+                paths.append(os.path.join(child_run, "alive"))
+            for path in paths:
+                try:
+                    open(path, "a").close()
+                    os.utime(path, None)
+                except OSError:
+                    pass
+            stop_alive.wait(0.2)
+
+    beater = threading.Thread(target=beat_pulse_case, daemon=True)
+    beater.start()
+    pulse_out = os.path.join(scratch, "pulse-filter.out")
+    pulse_err = os.path.join(scratch, "pulse-filter.err")
+    pulse_env = env_for()
+    pulse_env.update({"CLAUDE_CODE_SESSION_ID": "", "OPENCODE_SESSION_ID": "",
+                      "CODEX_SESSION_ID": "", "COPILOT_AGENT_SESSION_ID": ""})
+    with open(pulse_out, "w") as out_file, open(pulse_err, "w") as err_file:
+        pulse_proc = subprocess.Popen(
+            [os.path.join(tree, "bin", "haring-pulse"), project,
+             "--first", "1", "--every", "1"],
+            cwd=project, env=pulse_env, stdout=out_file, stderr=err_file)
+        try:
+            time.sleep(2.5)
+            while_child_live = open(pulse_out).read()
+            touching_child = False
+            with open(os.path.join(child_run, "stopped"), "w") as f:
+                f.write("at=2026-01-01T00:00:00\nuser=check\n")
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                text = open(pulse_out).read()
+                if "no action for" in text or "silent for" in text:
+                    break
+                time.sleep(0.1)
+            after_child_gone = open(pulse_out).read()
+            with open(os.path.join(sup_run, "report.json"), "w") as f:
+                json.dump({"type": "result", "subtype": "success", "is_error": False,
+                           "structured_output": {"queue": "q-pulse", "items": []}}, f)
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                if "ended, reported" in open(pulse_out).read():
+                    break
+                time.sleep(0.1)
+            final_pulse = open(pulse_out).read()
+        finally:
+            stop_alive.set()
+            pulse_proc.terminate()
+            try:
+                pulse_proc.wait(timeout=5)
+            except Exception:
+                pulse_proc.kill()
+            beater.join(timeout=2)
+    quiet_lines = [line for line in after_child_gone.splitlines()
+                   if "no action for" in line or "silent for" in line]
+    pulse_ok = (
+        "SUPERVISOR_ROUTINE_STEP" not in final_pulse
+        and "CHILD_ROUTINE_STEP" not in final_pulse
+        and "SUPERVISOR_QUESTION_PLEASE" in final_pulse
+        and "CHILD_QUESTION_PLEASE" in final_pulse
+        and "queue q-pulse: 1 running" in final_pulse
+        and not any("no action for" in line or "silent for" in line
+                    for line in while_child_live.splitlines())
+        and bool(quiet_lines)
+        and any("supervisor-stub-model-high" in line for line in quiet_lines)
+        and "ended, reported" in final_pulse
+        and os.path.basename(sup_run) in final_pulse
+    )
+    check("pulse-filters-supervisor-and-queue-children", pulse_ok,
+          f"stdout={final_pulse!r} quiet_while_child={while_child_live!r} "
+          f"quiet_after={quiet_lines!r} stderr={open(pulse_err).read()!r}")
+
+    # 4. The audit normalizes tool names and compares them with meta tools, while the
+    #    supervisor report check warns about every queue mismatch.
+    project = make_project("audit-mismatch")
+    workdir = os.path.join(project, "work")
+    os.makedirs(workdir, exist_ok=True)
+    job = os.path.join(project, ".haring", "runs", "audit-job")
+    audit_agents = os.path.join(job, "agents")
+    os.makedirs(audit_agents, exist_ok=True)
+    with open(os.path.join(job, "orchestrator"), "w") as f:
+        f.write("id=audit-job\nlabel=audit-job\nharness=opencode\nsession=\ncreated=0\n")
+
+    def audit_run(name, tools, tool, call_args):
+        run = os.path.join(audit_agents, name)
+        os.makedirs(run)
+        with open(os.path.join(run, "meta"), "w") as f:
+            f.write(f"kind=worker\nworkdir='{workdir}'\nmodel=stub-model\n"
+                    f"worker=opencode\nparent_run_id=audit-job\ntools={tools}\n")
+        event = {"type": "tool_use", "timestamp": 1797000000000,
+                 "sessionID": "ses_audit",
+                 "part": {"id": "call-1", "tool": tool,
+                          "state": {"status": "completed", "input": call_args}}}
+        with open(os.path.join(run, "events.jsonl"), "w") as f:
+            f.write(json.dumps(event) + "\n")
+        return run
+
+    permitted = audit_run("2026-01-01-000000-worker-permitted", "read,shell,edit",
+                          "shell", {"command": "echo permitted"})
+    denied = audit_run("2026-01-01-000001-worker-denied", "read",
+                       "shell", {"command": "rm -rf forbidden"})
+    write_ok = audit_run("2026-01-01-000002-worker-write", "edit",
+                         "write", {"filePath": os.path.join(workdir, "out.txt")})
+    explained = audit_run("2026-01-01-000003-worker-denied-write", "read",
+                          "write", {"filePath": os.path.join(workdir, "out.txt")})
+    audit_result = subprocess.run(
+        [os.path.join(tree, "bin", "haring-report"), "--audit", job],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    blocks = {}
+    current = None
+    for line in audit_result.stdout.splitlines():
+        if line.startswith("run "):
+            current = line[4:]
+            blocks[current] = []
+        elif current and line.startswith("  "):
+            blocks[current].append(line)
+        else:
+            current = None
+    last = audit_result.stdout.splitlines()[-1] if audit_result.stdout.splitlines() else ""
+
+    def block(run):
+        return blocks.get(os.path.basename(run), [])
+
+    audit_ok = (
+        audit_result.returncode == 0
+        and any("shell: Bash echo permitted" in line for line in block(permitted))
+        and not any("denied:" in line for line in block(permitted))
+        and any("status: warnings" in line for line in block(permitted))
+        and any("denied: Bash rm -rf forbidden" in line for line in block(denied))
+        and any("status: violations" in line for line in block(denied))
+        and any("edit: Write" in line and "out.txt" in line for line in block(write_ok))
+        and not any("denied:" in line for line in block(write_ok))
+        and any("denied: Write" in line and "out.txt" in line for line in block(explained))
+        and any("status: violations" in line for line in block(explained))
+        and last.startswith("not clean:")
+    )
+    queue_job = os.path.join(project, ".haring", "runs", "queue-job")
+    sup_agents = os.path.join(queue_job, "agents")
+    os.makedirs(sup_agents, exist_ok=True)
+    with open(os.path.join(queue_job, "orchestrator"), "w") as f:
+        f.write("id=queue-job\nlabel=queue-job\nharness=opencode\nsession=\ncreated=0\n")
+    sup = os.path.join(sup_agents, "2026-01-01-000000-supervisor-mismatch")
+    os.makedirs(sup)
+    with open(os.path.join(sup, "meta"), "w") as f:
+        f.write(f"kind=supervisor\nworkdir='{project}'\nmodel=stub-model\n"
+                f"worker=opencode\nparent_run_id=queue-job\npid=999995\nstarted={now}\n")
+    c1 = os.path.join(sup_agents, "2026-01-01-000001-worker-one")
+    c2 = os.path.join(sup_agents, "2026-01-01-000002-worker-two")
+    c3 = os.path.join(sup_agents, "2026-01-01-000003-worker-three")
+    for child in (c1, c2, c3):
+        os.makedirs(child)
+        with open(os.path.join(child, "report.json"), "w") as f:
+            json.dump({"is_error": False, "structured_output": {}}, f)
+    q_dir = os.path.join(queue_job, "queues", "q-mismatch")
+    os.makedirs(q_dir)
+    record = {
+        "id": "q-mismatch", "revision": 7, "owner": sup, "state": "closed",
+        "kind": "worker", "workdir": workdir, "project": project, "job": queue_job,
+        "settings": {"driver": "stub", "model": "stub-model", "effort": "high",
+                     "tools": "read"},
+        "items": [
+            {"id": "item-1", "state": "done", "task": "task-1",
+             "validation_result": "done", "correction_used": False,
+             "attempts": [{"id": 1, "state": "done", "run": c1,
+                           "validation_result": "done"}]},
+            {"id": "item-2", "state": "failed", "task": "task-2",
+             "validation_result": "failed_check", "correction_used": True,
+             "attempts": [{"id": 2, "state": "failed", "result": "crashed",
+                           "run": c2, "validation_result": "failed_check"}]},
+            {"id": "item-3", "state": "done", "task": "task-3",
+             "validation_result": "done", "correction_used": False,
+             "attempts": [{"id": 3, "state": "done", "run": c3,
+                           "validation_result": "done"}]},
+        ],
+        "events": [],
+        "supervisor_binding": {"project": project, "job": queue_job,
+                               "supervisor_run": sup, "supervisor_root": sup},
+    }
+    with open(os.path.join(q_dir, "queue.json"), "w") as f:
+        json.dump(record, f)
+    bulk = {"queue": "q-mismatch", "task_as_i_read_it": "Return the bulk results.",
+            "items": [
+                {"queue": "q-mismatch", "item": "item-1", "attempt": 1,
+                 "task": "task-1", "run": "/wrong/run/one", "result": "failed",
+                 "summary": "one", "problems": [], "decisions": [],
+                 "correction_used": True, "untrusted": False},
+                {"queue": "q-mismatch", "item": "item-3", "attempt": 99,
+                 "task": "task-3", "run": c3, "result": "done",
+                 "summary": "three", "problems": [], "decisions": [],
+                 "correction_used": False, "untrusted": False},
+            ],
+            "stopped_early": "none", "stop_detail": "",
+            "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []}}
+    with open(os.path.join(sup, "report.json"), "w") as f:
+        json.dump({"type": "result", "subtype": "success", "is_error": False,
+                   "structured_output": bulk}, f)
+    mismatch = subprocess.run(
+        [os.path.join(tree, "bin", "haring-report"), sup],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    mismatch_ok = (
+        mismatch.returncode == 0
+        and "WARNING: supervisor report mismatches queue q-mismatch revision 7"
+        in mismatch.stderr
+        and "missing item item-2" in mismatch.stderr
+        and "wrong state" in mismatch.stderr
+        and "wrong run folder" in mismatch.stderr
+        and "wrong attempt" in mismatch.stderr
+        and "wrong correction count" in mismatch.stderr
+    )
+    check("audit-tools-and-supervisor-report-mismatch", audit_ok and mismatch_ok,
+          f"audit_rc={audit_result.returncode} audit_out={audit_result.stdout!r} "
+          f"audit_err={audit_result.stderr!r} mismatch_rc={mismatch.returncode} "
+          f"mismatch_out={mismatch.stdout!r} mismatch_err={mismatch.stderr!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

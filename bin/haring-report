@@ -16,13 +16,25 @@ job, and prints one block per run folder in the job, adopted subagent runs inclu
 Each block names the run, kind, driver, absolute recorded workdir, --tools when the run
 was narrowed, and untrusted_instructions=1 when its meta carries that line, then the
 tool-call counts per tool name. It lists every path argument outside the workdir, every
-path under a .haring folder, and every shell, edit or write call, each with the tool
-name; failed calls are marked failed. A run whose evidence is missing, still live,
+path under a .haring folder, every denied tool call against the meta tools line with
+its path or command summary, and every shell, edit or write call separately, each with
+the tool name; tool names are normalized (including OpenCode Bash to shell and write to
+edit), and failed calls are marked failed. A run whose evidence is missing, still live,
 malformed, an adopted run whose events.jsonl is still a link to an outside transcript,
-or from a driver whose events do not record paths is marked unknown with the reason.
-The last line says "clean: no shell, no write, no read outside the workdir in N runs"
-only when every run's evidence is complete and clean, and otherwise names the runs that
-prevent it.
+or from a driver whose events do not record paths is marked unknown with the reason, apart
+from a confirmed tool mismatch. Runs without a tools line keep the broader shell and
+write warnings. The last line says "clean: no shell, no write, no read outside the
+workdir in N runs" only when every run's evidence is complete, permitted and clean, and
+otherwise names the runs that prevent it.
+
+For a supervisor run, haring-report reads its bound queue record. With no report it
+lists every item and attempt with state, validation outcome, run folders, correction
+use, unfinished, killed and never-started flags before the no-report refusal. With a
+report it warns when the bulk report disagrees with the queue's settled revision on
+missing items, states, run folders, attempts or correction counts. A continued native
+supervisor keeps its first report, so haring-report always shows the current queue
+recovery summary and points to the orchestrator's Agent tool result for the latest bulk
+answer. It never rewrites report.json.
 
 Prints the structured output only, dropping nulls, empty lists and empty strings.
 The whole report.json is roughly twice this size and most of the difference is
@@ -50,7 +62,7 @@ import sys, json, os
 USAGE = "usage: haring-report <run-folder> | haring-report --audit <job-folder or job-name>"
 HAIRING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HAIRING_LIB)
-import haring_events, haring_runs
+import glob, haring_events, haring_runs, haring_identity
 
 # The tools whose calls can put a fact in a report. Everything else — Edit, Write,
 # Task — spends work without gathering any.
@@ -137,6 +149,17 @@ PATH_KEYS = ("path", "filepath", "file_path", "file", "directory", "cwd",
 SHELL_TOOLS = {"bash", "shell", "exec", "terminal"}
 WRITE_TOOLS = {"edit", "write", "patch", "multiedit", "notebookedit",
                "create", "str_replace", "str_replace_editor", "apply_patch"}
+NEUTRAL_TOOLS = ("read", "glob", "grep", "shell", "edit")
+
+
+def normalize_tool(name):
+    """A tool call's name as the neutral tool name used in meta tools lines."""
+    lower = str(name or "").strip().lower()
+    if lower in SHELL_TOOLS:
+        return "shell"
+    if lower in WRITE_TOOLS or lower == "write":
+        return "edit"
+    return lower
 
 
 def unquote(value):
@@ -222,6 +245,219 @@ def call_summary(call, workdir):
     return ""
 
 
+TERMINAL_ITEM_STATES = {"done", "failed", "killed", "launch_error",
+                        "never_started", "removed", "abandoned"}
+TERMINAL_ATTEMPT_STATES = {"done", "failed", "killed", "launch_error",
+                           "never_started", "removed", "abandoned"}
+
+
+def canonical_path(path):
+    """A canonical absolute path for comparisons with a supervisor binding."""
+    return os.path.realpath(os.path.abspath(path))
+
+
+def supervisor_queue_records(run, meta):
+    """(queue folder, record) pairs for queues bound to this supervisor run."""
+    run_canon = canonical_path(run)
+    candidates = []
+    job_dir = os.path.dirname(os.path.dirname(os.path.abspath(run)))
+    candidates.extend(sorted(glob.glob(os.path.join(job_dir, "queues", "*", "queue.json"))))
+    workdir = meta.get("workdir")
+    if isinstance(workdir, str) and workdir:
+        project = canonical_path(unquote(workdir))
+        fallback = os.path.join(project, ".haring", "runs", "*", "queues", "*", "queue.json")
+        for path in sorted(glob.glob(fallback)):
+            if path not in candidates:
+                candidates.append(path)
+    found = []
+    seen = set()
+    for path in candidates:
+        key = canonical_path(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            with open(path) as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        binding = record.get("supervisor_binding")
+        if not isinstance(binding, dict):
+            continue
+        matches = any(
+            binding.get(key) and canonical_path(binding[key]) == run_canon
+            for key in ("supervisor_run", "supervisor_root"))
+        root = binding.get("supervisor_root")
+        project = binding.get("project")
+        if not matches and root and project:
+            try:
+                matches = haring_identity.chain_reaches(run, root, project)
+            except Exception:
+                matches = False
+        if matches:
+            found.append((os.path.dirname(path), record))
+    return found
+
+
+def item_recovery_line(queue_id, item):
+    """One queue item's recovery state, as a line naming every field the summary needs."""
+    attempts = item.get("attempts") or []
+    runs = [attempt.get("run") for attempt in attempts if attempt.get("run")]
+    validation = item.get("validation_result") or next(
+        (attempt.get("validation_result") for attempt in reversed(attempts)
+         if attempt.get("validation_result")), None)
+    correction = bool(item.get("correction_used")) or any(
+        bool(attempt.get("correction")) for attempt in attempts)
+    unfinished = (item.get("state") not in TERMINAL_ITEM_STATES
+                  or any(attempt.get("state") not in TERMINAL_ATTEMPT_STATES
+                         for attempt in attempts))
+    killed = (item.get("state") == "killed" or any(
+        attempt.get("state") == "killed" or attempt.get("stop_confirmed") is not None
+        for attempt in attempts))
+    never_started = (item.get("state") == "never_started"
+                     or (item.get("state") in ("waiting", "removed")
+                         and not any(attempt.get("run") for attempt in attempts)))
+    return (f"  queue {queue_id} item {item.get('id')}: state={item.get('state')} "
+            f"validation={validation or 'none'} runs={','.join(runs) or '-'} "
+            f"correction_used={str(correction).lower()} "
+            f"unfinished={'yes' if unfinished else 'no'} "
+            f"killed={'yes' if killed else 'no'} "
+            f"never_started={'yes' if never_started else 'no'}")
+
+
+def attempt_recovery_line(queue_id, item, attempt):
+    """One queue attempt's recovery state, keyed by queue, item and attempt."""
+    validation = attempt.get("validation_result") or "none"
+    unfinished = attempt.get("state") not in TERMINAL_ATTEMPT_STATES
+    killed = (attempt.get("state") == "killed"
+              or attempt.get("stop_confirmed") is not None)
+    never_started = (attempt.get("state") in ("waiting", "never_started")
+                     and not attempt.get("run"))
+    return (f"    queue {queue_id} item {item.get('id')} attempt {attempt.get('id')}: "
+            f"state={attempt.get('state')} validation={validation} "
+            f"run={attempt.get('run') or '-'} "
+            f"correction={str(bool(attempt.get('correction'))).lower()} "
+            f"unfinished={'yes' if unfinished else 'no'} "
+            f"killed={'yes' if killed else 'no'} "
+            f"never_started={'yes' if never_started else 'no'}")
+
+
+def queue_recovery_lines(queue_dir, record):
+    """The current revision and every item and attempt in a queue's recovery summary."""
+    queue_id = str(record.get("id") or os.path.basename(queue_dir))
+    lines = [f"queue {queue_id} revision {record.get('revision')} "
+             f"state {record.get('state')}"]
+    items = record.get("items") or []
+    if not items:
+        lines.append(f"  queue {queue_id} has no items")
+    for item in items:
+        lines.append(item_recovery_line(queue_id, item))
+        attempts = item.get("attempts") or []
+        for attempt in attempts:
+            lines.append(attempt_recovery_line(queue_id, item, attempt))
+        if not attempts:
+            lines.append(attempt_recovery_line(queue_id, item, {
+                "id": "none", "state": item.get("state"), "validation_result": None,
+                "run": None, "correction": False}))
+    return lines
+
+
+def print_queue_recovery(run, meta, queues, heading=None):
+    """Print every bound queue's current recovery summary for a supervisor."""
+    name = os.path.basename(run)
+    if heading is None:
+        heading = f"supervisor {name}: current queue recovery summary"
+    print(heading)
+    if not queues:
+        print(f"supervisor {name} has no bound queue record")
+        return
+    for queue_dir, record in queues:
+        for line in queue_recovery_lines(queue_dir, record):
+            print(line)
+
+
+def expected_report_result(item, attempt):
+    """The bulk report result a settled queue item and its latest attempt imply."""
+    state = item.get("state")
+    validation = item.get("validation_result") or (attempt or {}).get("validation_result")
+    if state == "done":
+        return "failed_check" if validation == "failed_check" else "done"
+    if state == "killed":
+        return "killed"
+    if state in ("failed", "abandoned"):
+        return "died"
+    if state in ("never_started", "removed"):
+        return "not_started"
+    if state in ("waiting", "starting", "running"):
+        return "not_started"
+    return str(state)
+
+
+def report_queue_mismatches(structured, record, queue_dir):
+    """Every way a supervisor bulk report disagrees with one settled queue record."""
+    problems = []
+    queue_id = str(record.get("id") or os.path.basename(queue_dir))
+    if not isinstance(structured, dict):
+        return [f"queue {queue_id}: report has no structured output to compare"]
+    report_queue = structured.get("queue")
+    if isinstance(report_queue, str) and report_queue:
+        ref = os.path.basename(report_queue.rstrip(os.sep))
+        if ref != queue_id and canonical_path(report_queue) != canonical_path(queue_dir):
+            problems.append(f"queue {queue_id}: report names queue {report_queue!r}")
+    entries = structured.get("items")
+    if not isinstance(entries, list):
+        return problems + [f"queue {queue_id}: report items is not a list"]
+    by_item = {}
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("item") is not None:
+            by_item.setdefault(str(entry.get("item")), []).append(entry)
+    known_items = set()
+    for item in record.get("items") or []:
+        item_id = str(item.get("id"))
+        known_items.add(item_id)
+        attempts = item.get("attempts") or []
+        latest = attempts[-1] if attempts else None
+        latest_id = str(latest.get("id")) if latest else "0"
+        matches = by_item.get(item_id) or []
+        if not matches:
+            problems.append(f"queue {queue_id}: missing item {item_id}")
+            continue
+        chosen = next((entry for entry in matches
+                       if str(entry.get("attempt")) == latest_id), None)
+        if chosen is None:
+            got = matches[-1].get("attempt")
+            problems.append(f"queue {queue_id}: item {item_id} has wrong attempt {got}, "
+                            f"queue attempt is {latest_id}")
+            continue
+        expected_run = latest.get("run") if latest else None
+        got_run = chosen.get("run")
+        same_run = False
+        if expected_run in (None, "") and got_run in (None, ""):
+            same_run = True
+        elif isinstance(expected_run, str) and isinstance(got_run, str) and expected_run and got_run:
+            same_run = canonical_path(expected_run) == canonical_path(got_run)
+        if not same_run:
+            problems.append(f"queue {queue_id}: item {item_id} has wrong run folder "
+                            f"{got_run!r}, queue run is {expected_run!r}")
+        expected_result = expected_report_result(item, latest)
+        got_result = chosen.get("result")
+        if got_result != expected_result:
+            problems.append(f"queue {queue_id}: item {item_id} has wrong state "
+                            f"{got_result!r}, queue state implies {expected_result!r}")
+        expected_correction = bool(item.get("correction_used")) or any(
+            bool(attempt.get("correction")) for attempt in attempts)
+        got_correction = bool(chosen.get("correction_used"))
+        if got_correction != expected_correction:
+            problems.append(f"queue {queue_id}: item {item_id} has wrong correction count "
+                            f"{got_correction}, queue correction use is {expected_correction}")
+    extra = sorted(set(by_item) - known_items)
+    for item_id in extra:
+        problems.append(f"queue {queue_id}: report has item {item_id} not in the queue")
+    return problems
+
+
 def audit_block(run):
     """One audit block for a run folder, and whether its evidence is complete and clean."""
     name = os.path.basename(run)
@@ -241,7 +477,7 @@ def audit_block(run):
         lines.append("  untrusted_instructions=1")
 
     def finish(unknown_reason=None, calls=None, outside=None, haring=None,
-               calls_flagged=None):
+               calls_flagged=None, denied=None, permission_checked=False):
         if unknown_reason is not None:
             lines.append("  tool counts: unknown")
             lines.append(f"  status: unknown — {unknown_reason}")
@@ -256,15 +492,22 @@ def audit_block(run):
             lines.append("  outside: " + value)
         for value in haring:
             lines.append("  haring: " + value)
+        for value in denied:
+            lines.append("  denied: " + value)
         for value in calls_flagged:
             lines.append("  " + value)
         trouble = []
         if outside:
             trouble.append("outside path")
+        if denied:
+            trouble.append("denied tool")
         if calls_flagged:
             trouble.append("shell/edit/write")
         if trouble:
-            lines.append("  status: violations")
+            if (outside or denied) or not permission_checked:
+                lines.append("  status: violations")
+            else:
+                lines.append("  status: warnings")
             return {"name": name, "lines": list(lines), "clean": False,
                     "preventing": ", ".join(trouble)}
         lines.append("  status: clean")
@@ -304,6 +547,13 @@ def audit_block(run):
     outside = []
     haring = []
     calls_flagged = []
+    denied = []
+    permission_checked = "tools" in fields
+    allowed = set()
+    if permission_checked:
+        for entry in str(fields.get("tools") or "").split(","):
+            if entry.strip():
+                allowed.add(normalize_tool(entry.strip()))
     for call in calls:
         tool = call["name"]
         note = failed_note(call)
@@ -313,6 +563,9 @@ def audit_block(run):
         elif tool.lower() in WRITE_TOOLS:
             summary = call_summary(call, workdir)
             calls_flagged.append(f"edit: {tool} {summary}{note}".rstrip())
+        if permission_checked and normalize_tool(tool) not in allowed:
+            summary = call_summary(call, workdir)
+            denied.append(f"{tool} {summary}{note}".rstrip())
         for value in path_arguments(call["args"]):
             resolved = resolve_argument(value, workdir)
             if not inside_workdir(resolved, workdir):
@@ -320,7 +573,8 @@ def audit_block(run):
             if ".haring" in resolved.split(os.sep):
                 haring.append(f"{tool} {resolved}{note}")
     return finish(calls=calls, outside=outside, haring=haring,
-                  calls_flagged=calls_flagged)
+                  calls_flagged=calls_flagged, denied=denied,
+                  permission_checked=permission_checked)
 
 
 def audit(job_arg):
@@ -369,13 +623,53 @@ def resolve_run(arg):
 # continue` uses; the argument may also be a bare run name under the current project.
 run = resolve_run(sys.argv[1])
 path = os.path.join(run, "report.json")
+meta = read_meta(run) or {}
+is_supervisor = meta.get("kind") == "supervisor"
+supervisor_queues = supervisor_queue_records(run, meta) if is_supervisor else []
 if not os.path.exists(path) or os.path.getsize(path) == 0:
+    if is_supervisor:
+        print_queue_recovery(run, meta, supervisor_queues,
+                             f"supervisor {os.path.basename(run)} has no report; "
+                             f"current queue recovery summary")
     die(f"no report yet at {path}", 1)
 
 try:
     d = json.load(open(path))
 except Exception as e:
     die(f"unreadable report: {e}", 1)
+
+if is_supervisor:
+    native_supervisor = (meta.get("worker") == "claude"
+                         and bool(meta.get("agent_id"))
+                         and not str(meta.get("pid") or "").strip())
+    if native_supervisor:
+        print(f"supervisor {os.path.basename(run)} is a continued native supervisor: "
+              f"its report keeps the first turn's answer; the latest bulk answer is in "
+              f"the orchestrator's Agent tool result.")
+        print_queue_recovery(run, meta, supervisor_queues)
+    structured = d.get("structured_output")
+    queue_ref = structured.get("queue") if isinstance(structured, dict) else None
+    checked = supervisor_queues
+    if isinstance(queue_ref, str) and queue_ref:
+        ref_name = os.path.basename(queue_ref.rstrip(os.sep))
+        matching = [(queue_dir, record) for queue_dir, record in supervisor_queues
+                    if str(record.get("id") or os.path.basename(queue_dir)) == ref_name
+                    or canonical_path(queue_dir) == canonical_path(queue_ref)]
+        if matching:
+            checked = matching
+        elif supervisor_queues:
+            print(f"!! WARNING: supervisor report mismatches its queue: report names "
+                  f"queue {queue_ref!r}, bound queues are "
+                  f"{', '.join(str(record.get('id') or os.path.basename(queue_dir)) for queue_dir, record in supervisor_queues)}",
+                  file=sys.stderr)
+            checked = []
+    for queue_dir, record in checked:
+        mismatches = report_queue_mismatches(structured, record, queue_dir)
+        if mismatches:
+            queue_id = record.get("id") or os.path.basename(queue_dir)
+            print(f"!! WARNING: supervisor report mismatches queue {queue_id} "
+                  f"revision {record.get('revision')}: " + "; ".join(mismatches),
+                  file=sys.stderr)
 
 # One walk of the stream serves both the list and the warning. The list goes to
 # standard output ahead of the report, so a caller redirecting stdout gets the two
