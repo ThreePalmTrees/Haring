@@ -215,8 +215,9 @@ Without --once or --monitor a plain pulse changes nothing about cadence, output 
 Queues live beside runs as <job>/queues/<id>/queue.json and are read with one cursor per
 queue saved in <queue>/events.pos, in the continuous loop and in a poll. A queue whose
 <queue>/alive is fresh keeps the pulse alive even with no running child. Each outer pass
-prints one line per unended queue with its item-state counts, such as `queue <id>: 31
-done, 2 failed, 4 running, 50 waiting`. From queue events the pulse prints whole lines
+prints one line per unended queue whose item-state counts changed since the last summary
+printed for it, keeping that last summary in <queue>/events.summary, such as
+`queue <id>: 31 done, 2 failed, 4 running, 50 waiting`. From queue events the pulse prints whole lines
 for a failed, killed or launch-error item (with haring-report when it has a run), a pause
 caused by a launch error with its reason and resume command, a stale dispatcher while the
 queue is not ended with the resume command once per stale spell, owner loss and cleanup,
@@ -470,6 +471,8 @@ stopping = False   # set by the signal handler, so a signal's SystemExit is not 
 queue_pos = {}       # queue folder -> last event seq the pulse printed
 queue_stale = set()  # queues whose stale-dispatcher line this pulse already printed
 queue_ended = set()  # queue folders whose ending this pulse already printed
+queue_summary = {}   # queue folder -> last summary counts printed
+queue_summary_dirty = set()  # queue folders whose saved summary needs writing
 live_dispatchers = []  # queue folders whose dispatcher heartbeat is fresh
 
 
@@ -816,6 +819,7 @@ POLL_ASKS = "ask.pos"       # <run>/ask.pos, the poll's ask.jsonl position
 POLL_GAPS = "gaps.pos"      # <run>/gaps.pos, the pulse's gaps position
 GAPS = "gaps"               # <run>/gaps, observation gaps recorded by the watchdog
 QUEUE_POS = "events.pos"    # <queue>/events.pos, the pulse's queue event sequence cursor
+QUEUE_SUMMARY = "events.summary"  # <queue>/events.summary, the last printed summary counts
 QUEUE_ENDED = "pulse.ended" # <queue>/pulse.ended, the printed queue ending marker
 QUEUE_STALE = "pulse.stale" # <queue>/pulse.stale, the printed stale-dispatcher marker
 
@@ -870,6 +874,7 @@ def save_positions():
     by one pulse is not printed by the next.
     """
     save_queue_positions()
+    save_queue_summaries()
     if not checkpointing:
         return
     if once:
@@ -1152,6 +1157,26 @@ def save_queue_positions():
             pass
 
 
+def saved_queue_summary(queue_dir):
+    """The last summary counts an earlier pulse printed for this queue."""
+    try:
+        with open(os.path.join(queue_dir, QUEUE_SUMMARY)) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def save_queue_summaries():
+    """Write changed queue summaries under their folders for continuous and poll restarts."""
+    for queue_dir in list(queue_summary_dirty):
+        try:
+            with open(os.path.join(queue_dir, QUEUE_SUMMARY), "w") as f:
+                f.write(queue_summary.get(queue_dir, "") + "\n")
+        except OSError:
+            continue
+        queue_summary_dirty.discard(queue_dir)
+
+
 def queue_counts(record):
     """The item states of a queue as the comma-separated counts a summary line uses."""
     counts = {}
@@ -1282,6 +1307,8 @@ def look_queues():
             queue_pos[queue_dir] = saved_queue_pos(queue_dir)
             if os.path.exists(os.path.join(queue_dir, QUEUE_ENDED)):
                 queue_ended.add(queue_dir)
+        if queue_dir not in queue_summary:
+            queue_summary[queue_dir] = saved_queue_summary(queue_dir)
         events = sorted(record.get("events", []),
                         key=lambda event: int(event.get("seq", 0) or 0))
         cursor = queue_pos[queue_dir]
@@ -1311,17 +1338,23 @@ def look_queues():
                 except OSError:
                     pass
             elif queue_dir not in queue_stale:
-                queue_id = queue_name(record, queue_dir)
-                if not os.path.exists(stale_marker):
-                    output.line(f"queue {queue_id}: dispatcher is not running while the queue "
-                                f"is not ended; resume with haring-agent queue resume {queue_id}")
-                    said = True
-                    try:
-                        with open(stale_marker, "w") as f:
-                            f.write(f"at={int(time.time())}\n")
-                    except OSError:
-                        pass
-                queue_stale.add(queue_dir)
+                try:
+                    record_age = time.time() - os.path.getmtime(
+                        os.path.join(queue_dir, "queue.json"))
+                except OSError:
+                    record_age = float("inf")
+                if record_age >= haring_live.HEARTBEAT_LIMIT:
+                    queue_id = queue_name(record, queue_dir)
+                    if not os.path.exists(stale_marker):
+                        output.line(f"queue {queue_id}: dispatcher is not running while the queue "
+                                    f"is not ended; resume with haring-agent queue resume {queue_id}")
+                        said = True
+                        try:
+                            with open(stale_marker, "w") as f:
+                                f.write(f"at={int(time.time())}\n")
+                        except OSError:
+                            pass
+                    queue_stale.add(queue_dir)
         else:
             queue_stale.discard(queue_dir)
             try:
@@ -1338,14 +1371,21 @@ def look_queues():
 
 
 def queue_summaries():
-    """Add one summary line per unended queue for this outer pass."""
+    """Add one summary line per unended queue whose item-state counts changed."""
     said = False
     for path in queue_paths():
         queue_dir = os.path.dirname(path)
         record = load_queue_record(path)
         if record is None or queue_is_ended(record):
             continue
-        output.line(f"queue {queue_name(record, queue_dir)}: {queue_counts(record)}")
+        if queue_dir not in queue_summary:
+            queue_summary[queue_dir] = saved_queue_summary(queue_dir)
+        counts = queue_counts(record)
+        if queue_summary.get(queue_dir) == counts:
+            continue
+        output.line(f"queue {queue_name(record, queue_dir)}: {counts}")
+        queue_summary[queue_dir] = counts
+        queue_summary_dirty.add(queue_dir)
         said = True
     return said
 
@@ -1901,6 +1941,7 @@ try:
         take_cadence()
         output.flush()
         save_queue_positions()
+        save_queue_summaries()
         if monitor and not once and time.time() >= monitor_deadline:
             live_now = live_runs(runs, reopened)
             if live_now or live_dispatchers:
@@ -1949,6 +1990,7 @@ try:
                 asked_manager = True
             output.flush()
             save_queue_positions()
+            save_queue_summaries()
             if once and reported and (not pending or asked_manager):
                 end_poll([item for item in now_live + reopened
                           if not is_queued_meta(item[1])], pending)

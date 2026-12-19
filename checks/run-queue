@@ -1662,6 +1662,11 @@ try:
     q_stale = fixture_queue(
         proj, "stale-q", state="running", job_name="pulse-job",
         items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
+    old_stamp = time.time() - 100
+    os.utime(os.path.join(q_stale, "queue.json"), (old_stamp, old_stamp))
+    q_fresh = fixture_queue(
+        proj, "fresh-q", state="running", job_name="pulse-job",
+        items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
     q_ended = fixture_queue(
         proj, "ended-q", state="drained", job_name="pulse-job",
         events=[queue_event(1, "drained", "queue drained")],
@@ -1669,7 +1674,6 @@ try:
                {"id": "item-2", "state": "failed", "attempts": [], "task_content": "x\n"}])
     r_pulse1 = run_pulse(proj, ["--once"])
     lines1 = r_pulse1.stdout.splitlines()
-    alert_events = [line for line in lines1 if line.startswith("queue alert-q: item ")]
     check("pulse-prints-queue-summaries-events-endings-and-challenge-once",
           r_pulse1.returncode == 0
           and "queue counts-q: 1 done, 1 failed, 1 running, 1 waiting" in lines1
@@ -1682,6 +1686,8 @@ try:
           and "queue owner-q: owner loss cleanup requested stops for 1 running child(s)" in lines1
           and "queue stale-q: dispatcher is not running while the queue is not ended; resume with haring-agent queue resume stale-q" in lines1
           and sum(1 for line in lines1 if "queue stale-q: dispatcher is not running" in line) == 1
+          and "queue fresh-q: 1 waiting" in lines1
+          and not any("queue fresh-q: dispatcher is not running" in line for line in lines1)
           and "queue ended-q ended: 1 done, 1 failed — haring-agent queue status ended-q" in lines1
           and any(line.startswith("queue ended-q challenge now:")
                   and "haring-agent queue status ended-q" in line for line in lines1)
@@ -1690,32 +1696,55 @@ try:
           and int(open(os.path.join(q_owner, "events.pos")).read().strip()) == 2
           and int(open(os.path.join(q_ended, "events.pos")).read().strip()) == 1,
           f"rc={r_pulse1.returncode} out={r_pulse1.stdout!r} err={r_pulse1.stderr!r}")
-    r_pulse2 = run_pulse(proj, ["--once"])
-    lines2 = r_pulse2.stdout.splitlines()
-    old_alerts_repeated = [line for line in lines2
+    check("pulse-fresh-queue-record-does-not-print-stale",
+          "queue fresh-q: 1 waiting" in lines1
+          and not any("queue fresh-q: dispatcher is not running" in line for line in lines1),
+          f"fresh lines={[line for line in lines1 if line.startswith('queue fresh-q')]!r}")
+    out_poll2 = os.path.join(scratch, "pulse-poll2.out")
+    err_poll2 = os.path.join(scratch, "pulse-poll2.err")
+    proc_poll2, out_h_p2, err_h_p2 = start_pulse(
+        proj, out_poll2, err_poll2, args=("--once",))
+    wait_until(lambda: os.path.exists(out_poll2) and os.path.getsize(out_poll2) > 0, timeout=3)
+    time.sleep(1.5)
+    poll2_alive = proc_poll2.poll() is None
+    stop_pulse(proc_poll2, out_h_p2, err_h_p2)
+    poll2_text = open(out_poll2).read()
+    poll2_lines = poll2_text.splitlines()
+    old_alerts_repeated = [line for line in poll2_lines
                            if any(mark in line for mark in
                                   ("attempt 1 failed", "attempt 2 killed",
                                    "attempt 3 launch_error", "paused after launch error",
                                    "owner lost:", "owner loss cleanup",
                                    "dispatcher is not running", "ended:", "challenge"))]
+    rec_counts = queue_record(q_counts)
+    rec_counts["items"][3]["state"] = "done"
+    write_record(q_counts, rec_counts)
+    r_pulse3 = run_pulse(proj, ["--once"])
+    lines3 = r_pulse3.stdout.splitlines()
+    check("pulse-poll-waits-unchanged-and-prints-new-summary-on-change",
+          poll2_alive and not old_alerts_repeated
+          and not any(line.startswith("queue ") for line in poll2_lines)
+          and r_pulse3.returncode == 0
+          and "queue counts-q: 2 done, 1 failed, 1 running" in lines3
+          and not any("owner lost:" in line for line in lines3)
+          and int(open(os.path.join(q_counts, "events.pos")).read().strip()) == 0,
+          f"unchanged alive={poll2_alive} out={poll2_text!r} repeated={old_alerts_repeated!r}; "
+          f"changed rc={r_pulse3.returncode} out={r_pulse3.stdout!r} err={r_pulse3.stderr!r}")
     rec_owner = queue_record(q_owner)
     rec_owner["events"].append(queue_event(
         3, "attempt_state", "item-9 failed", item="item-9", attempt=4,
         state="failed", result="stalled", run="/tmp/queue-new-run"))
     write_record(q_owner, rec_owner)
-    r_pulse3 = run_pulse(proj, ["--once"])
-    lines3 = r_pulse3.stdout.splitlines()
+    r_pulse4 = run_pulse(proj, ["--once"])
+    lines4 = r_pulse4.stdout.splitlines()
     check("pulse-poll-cursor-survives-restart-and-reads-only-new-events",
-          r_pulse2.returncode == 0
-          and not old_alerts_repeated
-          and "queue counts-q: 1 done, 1 failed, 1 running, 1 waiting" in lines2
-          and r_pulse3.returncode == 0
-          and "queue owner-q: item item-9 attempt 4 failed: stalled; haring-report queue-new-run" in lines3
-          and not any("owner lost:" in line for line in lines3)
-          and not any("attempt 1 failed" in line for line in lines3)
+          r_pulse4.returncode == 0
+          and "queue owner-q: item item-9 attempt 4 failed: stalled; haring-report queue-new-run" in lines4
+          and not any("owner lost:" in line for line in lines4)
+          and not any("attempt 1 failed" in line for line in lines4)
+          and "queue counts-q: 2 done, 1 failed, 1 running" not in lines4
           and int(open(os.path.join(q_owner, "events.pos")).read().strip()) == 3,
-          f"poll2 rc={r_pulse2.returncode} out={r_pulse2.stdout!r} repeated={old_alerts_repeated!r}; "
-          f"poll3 rc={r_pulse3.returncode} out={r_pulse3.stdout!r} err={r_pulse3.stderr!r}")
+          f"poll4 rc={r_pulse4.returncode} out={r_pulse4.stdout!r} err={r_pulse4.stderr!r}")
 
     # 14. Continuous cursor restart, live dispatcher keeping the pulse alive and one stale line.
     proj = make_project("pulse-continuous", cap=1)
@@ -1728,6 +1757,8 @@ try:
     q_stale2 = fixture_queue(
         proj, "stale-cont", state="running", job_name="pulse-cont-job",
         items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
+    old_stamp = time.time() - 100
+    os.utime(os.path.join(q_stale2, "queue.json"), (old_stamp, old_stamp))
     out_cont1 = os.path.join(scratch, "pulse-cont1.out")
     err_cont1 = os.path.join(scratch, "pulse-cont1.err")
     proc_cont1, out_h1, err_h1 = start_pulse(proj, out_cont1, err_cont1)
@@ -1740,12 +1771,15 @@ try:
     alive_cont1 = proc_cont1.poll() is None
     stop_pulse(proc_cont1, out_h1, err_h1)
     cont_text1 = open(out_cont1).read()
+    rec_live = queue_record(q_live)
+    rec_live["items"][0]["state"] = "done"
+    write_record(q_live, rec_live)
     out_cont2 = os.path.join(scratch, "pulse-cont2.out")
     err_cont2 = os.path.join(scratch, "pulse-cont2.err")
     proc_cont2, out_h2, err_h2 = start_pulse(proj, out_cont2, err_cont2)
     saw_cont2 = wait_until(
         lambda: os.path.exists(out_cont2)
-        and "queue live-q: 1 waiting" in open(out_cont2).read(), timeout=6)
+        and "queue live-q: 1 done" in open(out_cont2).read(), timeout=6)
     time.sleep(1.5)
     alive_cont2 = proc_cont2.poll() is None
     stop_pulse(proc_cont2, out_h2, err_h2)
@@ -1755,7 +1789,7 @@ try:
           and cont_text1.count("owner lost: /tmp/cont-owner") == 1
           and cont_text1.count("queue stale-cont: dispatcher is not running") == 1
           and "queue live-q: 1 waiting" in cont_text1.splitlines()
-          and "queue live-q: 1 waiting" in cont_text2.splitlines()
+          and "queue live-q: 1 done" in cont_text2.splitlines()
           and "owner lost: /tmp/cont-owner" not in cont_text2
           and "queue stale-cont: dispatcher is not running" not in cont_text2
           and int(open(os.path.join(q_live, "events.pos")).read().strip()) >= 1,
