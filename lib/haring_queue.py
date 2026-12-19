@@ -1380,21 +1380,13 @@ def owner_cleanup_locked(record, now, grace):
 
 
 def check_owner_loss_locked(record, queue_dir, grace, now):
-    """Freeze a run-owned queue on owner loss, restore a live continuation or request cleanup."""
+    """Freeze a run-owned queue on owner loss and request cleanup after the grace period; only a claim ends the loss."""
     owner = record.get("owner")
     if owner == "manager":
         return False
     project = record.get("project")
     lost_from = record.get("owner_lost_from")
     if lost_from:
-        if not owner_is_lost(project, lost_from):
-            record["owner"] = lost_from
-            record.pop("owner_lost_from", None)
-            record.pop("owner_lost_at", None)
-            record.pop("owner_cleanup_at", None)
-            append_event(record, "owner_restored", f"owner held again: {lost_from}",
-                         owner=lost_from)
-            return True
         return owner_cleanup_locked(record, now, grace)
     if not owner:
         return False
