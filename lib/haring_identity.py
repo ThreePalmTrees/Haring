@@ -534,11 +534,6 @@ def caller(project=None):
     }
 
 
-def worker_tools_list(run):
-    value = read_meta(run).get("worker_tools") or ""
-    return [name for name in value.split(",") if name]
-
-
 def parse_tools(value):
     """Validate and canonicalize a comma list of neutral tool names."""
     if value is None or value == "":

@@ -2147,7 +2147,7 @@ class Dispatcher:
                     item["updated_at"] = time.time()
                     changed = True
                     if record.get("supervisor_binding") and new_state == "failed" \
-                            and result == "crashed" and attempt.get("stop_requested") is None:
+                            and result in ("crashed", "stalled") and attempt.get("stop_requested") is None:
                         if set_early_stop_locked(
                                 record, "run_died",
                                 f"item {item.get('id')} attempt {attempt.get('id')} died without a report",
