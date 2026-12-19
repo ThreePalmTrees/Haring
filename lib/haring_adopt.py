@@ -12,7 +12,7 @@ from datetime import datetime
 import haring_runs
 import haring_workflow
 
-KINDS = ("worker", "qa", "challenger", "chief")
+KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
 # The workers whose subagent adoption creates a run folder with an agent_id. A run of any
 # other worker is a normal worker run and does not go through the report handover.
 WORKERS = ("claude", "codex", "copilot-cli")
@@ -83,13 +83,19 @@ def make_run(run, fields, prompt, transcript=None):
     fails the adoption.
     """
     os.makedirs(run)
-    with open(os.path.join(run, "meta"), "w") as f:
-        for key, value in fields:
-            f.write(f"{key}={value}\n")
-    with open(os.path.join(run, "prompt.md"), "w") as f:
+    prompt_tmp = os.path.join(run, ".prompt.tmp")
+    with open(prompt_tmp, "w") as f:
         f.write(prompt)
+    os.replace(prompt_tmp, os.path.join(run, "prompt.md"))
     if transcript:
         os.symlink(transcript, os.path.join(run, "events.jsonl"))
+    meta_tmp = os.path.join(run, ".meta.tmp")
+    with open(meta_tmp, "w") as f:
+        for key, value in fields:
+            f.write(f"{key}={value}\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(meta_tmp, os.path.join(run, "meta"))
     if dict(fields).get("kind") in haring_workflow.OBSERVED:
         haring_workflow.launched(run)
 

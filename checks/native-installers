@@ -52,7 +52,12 @@ env.update({
     "PATH": fake_bin + os.pathsep + os.environ.get("PATH", ""),
 })
 failed = []
-KINDS = ("worker", "qa", "challenger", "chief")
+ROLES = ("worker", "qa", "challenger", "chief")
+KINDS = ROLES + ("supervisor",)
+
+
+def roles_for(worker):
+    return KINDS if worker == "claude" else ROLES
 
 
 def check(name, ok, why=""):
@@ -113,8 +118,8 @@ try:
     reset()
     for worker in ("claude", "codex", "copilot-cli"):
         r = run_install(worker)
-        existing = [kind for kind in KINDS if os.path.exists(agent_path(worker, kind))]
-        skipped = [kind for kind in KINDS
+        existing = [kind for kind in roles_for(worker) if os.path.exists(agent_path(worker, kind))]
+        skipped = [kind for kind in roles_for(worker)
                    if f"haring-{kind}" not in r.stdout or "no model saved" not in r.stdout]
         if r.returncode != 0 or existing or skipped:
             fresh_ok = False
@@ -139,9 +144,9 @@ try:
     details = []
     for worker in ("claude", "codex", "copilot-cli"):
         r = run_install(worker)
-        present = {kind: os.path.exists(agent_path(worker, kind)) for kind in KINDS}
-        if r.returncode != 0 or present != {
-                "worker": True, "qa": True, "challenger": False, "chief": False}:
+        present = {kind: os.path.exists(agent_path(worker, kind)) for kind in roles_for(worker)}
+        wanted = {kind: kind in ("worker", "qa") for kind in roles_for(worker)}
+        if r.returncode != 0 or present != wanted:
             partial_ok = False
             details.append(f"{worker}: exit {r.returncode}, present {present}, out {r.stdout!r}, err {r.stderr!r}")
             continue
@@ -158,7 +163,7 @@ try:
                 and "model: auto" not in worker_text and "model: " not in worker_text
             qa_ok = "model: qa-model" in qa_text
         skip_lines = [line for line in r.stdout.splitlines() if "no model saved" in line]
-        if not worker_ok or not qa_ok or len(skip_lines) != 2:
+        if not worker_ok or not qa_ok or len(skip_lines) != len(roles_for(worker)) - 2:
             partial_ok = False
             details.append(f"{worker}: worker_ok {worker_ok}, qa_ok {qa_ok}, skips {skip_lines!r}")
     check("partial saved models including explicit auto install only their roles and keep Copilot effort",
@@ -169,7 +174,7 @@ try:
     all_models = []
     for worker, prefix in (("claude", "claude"), ("codex", "codex"),
                            ("copilot-cli", "copilot-cli")):
-        for kind in KINDS:
+        for kind in roles_for(worker):
             all_models.append(f"{prefix} {kind} {kind}-model")
     write_models(all_models)
     removed_ok = True
@@ -177,7 +182,7 @@ try:
     for worker in ("claude", "codex", "copilot-cli"):
         write_models(all_models)
         r = run_install(worker)
-        installed = all(os.path.exists(agent_path(worker, kind)) for kind in KINDS)
+        installed = all(os.path.exists(agent_path(worker, kind)) for kind in roles_for(worker))
         if r.returncode != 0 or not installed:
             removed_ok = False
             details.append(f"{worker}: initial exit {r.returncode}, installed {installed}")
@@ -212,7 +217,7 @@ try:
             own_gone = not os.path.lexists(agent_path(worker, "worker"))
         skip_count = sum(1 for line in r2.stdout.splitlines() if "no model saved" in line)
         if r2.returncode != 0 or not chief_gone or not qa_kept or not link_kept \
-                or not own_gone or skip_count != 4:
+                or not own_gone or skip_count != len(roles_for(worker)):
             removed_ok = False
             details.append(f"{worker}: exit {r2.returncode}, chief_gone {chief_gone}, qa_kept {qa_kept}, "
                            f"link_kept {link_kept}, own_gone {own_gone}, skips {skip_count}, out {r2.stdout!r}")

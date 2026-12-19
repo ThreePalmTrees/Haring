@@ -48,7 +48,7 @@
 # 1 when haring's own directory could not be found, or a driver could not be written.
 set -e
 
-KINDS="worker qa challenger chief"
+KINDS="worker qa challenger chief supervisor"
 
 usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
@@ -213,9 +213,9 @@ fi
 
 if [ -n "$kind_flag" ]; then
   case "$kind_flag" in
-    worker|qa|challenger|chief) ;;
+    worker|qa|challenger|chief|supervisor) ;;
     *) echo "haring-agent-driver: unknown kind: $kind_flag" >&2
-       echo "  the kinds are: worker qa challenger chief" >&2
+       echo "  the kinds are: worker qa challenger chief supervisor" >&2
        usage ;;
   esac
 fi

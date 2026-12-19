@@ -9,10 +9,11 @@
     python3 lib/haring_queue.py stop <queue> [--kill]
     python3 lib/haring_queue.py stop-item <queue> <item>
     python3 lib/haring_queue.py continue <queue> <item> <task-file>
+    python3 lib/haring_queue.py result <queue> <item> <done|failed_check> --detail <text>
     python3 lib/haring_queue.py close <queue>
     python3 lib/haring_queue.py claim <queue>
     python3 lib/haring_queue.py status <queue> [--json]
-    python3 lib/haring_queue.py wait <queue> [--after <seq>] [--timeout S]
+    python3 lib/haring_queue.py wait <queue> [--after <seq>] [--timeout S] [--compact]
     python3 lib/haring_queue.py dispatcher <queue>
 
 bin/haring-agent queue forwards here after its nesting guard. Each queue lives at
@@ -27,6 +28,7 @@ grace period of 300 seconds; HARING_QUEUE_OWNER_GRACE_SECONDS overrides that gra
 import contextlib, errno, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 import haring_events
+import haring_identity
 import haring_ignore
 import haring_live
 import haring_runs
@@ -39,8 +41,11 @@ OWNER_GRACE_DEFAULT = 300.0
 DISPATCHER_INTERVAL = 0.25
 HEARTBEAT_INTERVAL = 1.0
 WAIT_POLL_INTERVAL = 0.5
-USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N]
-       haring-agent queue add <queue> <task-file>... [--at <pos>]
+KNOWN_TOOLS = ("read", "glob", "grep", "shell", "edit")
+SUPERVISOR_OPERATIONS = ("start", "add", "continue", "result", "stop-item",
+                         "pause", "resume", "stop", "wait", "status", "close", "claim")
+USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]
+       haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]
        haring-agent queue remove <queue> <item>
        haring-agent queue move <queue> <item> --to <pos>
        haring-agent queue pause <queue>
@@ -48,10 +53,11 @@ USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--mo
        haring-agent queue stop <queue> [--kill]
        haring-agent queue stop-item <queue> <item>
        haring-agent queue continue <queue> <item> <task-file>
+       haring-agent queue result <queue> <item> <done|failed_check> --detail <text>
        haring-agent queue close <queue>
        haring-agent queue claim <queue>
        haring-agent queue status <queue> [--json]
-       haring-agent queue wait <queue> [--after <seq>] [--timeout S]"""
+       haring-agent queue wait <queue> [--after <seq>] [--timeout S] [--compact]"""
 
 
 class QueueError(Exception):
@@ -62,8 +68,30 @@ class QueueError(Exception):
         self.code = code
 
 
+def canonical(path):
+    """Canonical absolute path used for bindings and run identities."""
+    return os.path.realpath(os.path.abspath(path))
+
+
+def caller_info():
+    """The current caller's verified identity, or an orchestrator fallback."""
+    try:
+        info = haring_identity.caller()
+    except Exception as exc:
+        if os.environ.get("HARING_SUPERVISOR_SESSION") or os.environ.get("HARING_SUPERVISOR_AGENT"):
+            raise QueueError(f"the native supervisor marker did not verify: {exc}")
+        info = {"kind": "orchestrator", "run": None, "project": None, "job": None}
+    if info.get("kind") == "invalid_supervisor":
+        raise QueueError("the native supervisor marker did not verify: "
+                         f"{info.get('error') or 'invalid marker'}")
+    return info
+
+
 def current_identity():
-    """The owner token for this caller: the marked run, else orchestrator."""
+    """The owner token for this caller: the marked run, native supervisor, else orchestrator."""
+    info = caller_info()
+    if info.get("kind") == "supervisor" and info.get("run"):
+        return info["run"]
     return os.environ.get("HARING_NESTED") or "orchestrator"
 
 
@@ -75,7 +103,179 @@ def owner_matches(owner, identity):
         return True
     if owner == "orchestrator" or identity == "orchestrator":
         return False
-    return os.path.abspath(owner) == os.path.abspath(identity)
+    try:
+        return canonical(owner) == canonical(identity)
+    except OSError:
+        return os.path.abspath(owner) == os.path.abspath(identity)
+
+
+def parse_queue_tools(value, label="--tools"):
+    """Canonical comma list of neutral tools, refusing empty or unknown names."""
+    try:
+        return haring_identity.parse_tools(value)
+    except haring_identity.IdentityError as exc:
+        raise QueueError(f"{label}: {exc}")
+
+
+def supervisor_worker_tools(run):
+    """The permitted child tool names recorded on a supervisor run."""
+    if not run or not os.path.isdir(run):
+        raise QueueError("supervisor run is missing, so its worker_tools cannot be read")
+    meta = haring_identity.read_meta(run)
+    if meta.get("kind") != "supervisor":
+        raise QueueError(f"run is not a supervisor: {run}")
+    value = meta.get("worker_tools")
+    if not value:
+        raise QueueError("supervisor has no worker_tools yet; the orchestrator must run "
+                         "haring-agent supervisor-tools <run> <tools> first")
+    try:
+        return haring_identity.parse_tools(value)
+    except haring_identity.IdentityError as exc:
+        raise QueueError(f"supervisor worker_tools are invalid: {exc}")
+
+
+def check_child_tools(driver, kind, tools, workdir, label="--tools"):
+    """Refuse a missing list, tools outside a driver's support, or a driver without tools."""
+    if not tools:
+        raise QueueError(f"{label} needs an explicit non-empty comma list of tools")
+    tools_file = os.path.join(HARING, "workers", driver, "tools")
+    if not os.path.isfile(tools_file):
+        raise QueueError(f"the {driver} child driver does not support {label}")
+    with open(tools_file) as f:
+        supported = f.read().split()
+    for name in tools.split(","):
+        if name not in supported:
+            raise QueueError(f"the {driver} child driver does not support tool: {name} "
+                             f"(supports: {' '.join(supported)})")
+
+
+def check_tools_against_supervisor(info, tools_text, label="--tools"):
+    """Refuse a child tool list that is missing or outside the supervisor's worker_tools."""
+    allowed = supervisor_worker_tools(info.get("run"))
+    try:
+        requested = haring_identity.parse_tools(tools_text)
+    except haring_identity.IdentityError as exc:
+        raise QueueError(f"{label}: {exc}")
+    outside = [name for name in requested if name not in allowed]
+    if outside:
+        raise QueueError(f"{label} is outside this supervisor's worker_tools: "
+                         f"{', '.join(outside)} (allowed: {', '.join(allowed)})")
+    return ",".join(requested)
+
+
+def check_supervisor_command(command, info):
+    """Apply the supervisor operation allowlist and worker_tools requirement early."""
+    if info.get("kind") != "supervisor":
+        return
+    if command not in SUPERVISOR_OPERATIONS:
+        raise QueueError(f"a supervisor may call only these queue operations: "
+                         f"{', '.join(SUPERVISOR_OPERATIONS)}; refused {command}")
+    supervisor_worker_tools(info.get("run"))
+    if "MAX_PARALLEL_WORKERS" in os.environ:
+        raise QueueError("a supervisor cannot change the project cap with MAX_PARALLEL_WORKERS")
+
+
+def validate_supervisor_binding(record):
+    """Return a queue's immutable supervisor binding after checking its shape and root."""
+    binding = record.get("supervisor_binding")
+    if not isinstance(binding, dict):
+        raise QueueError("queue has no supervisor binding")
+    project = canonical(binding.get("project") or "")
+    job = canonical(binding.get("job") or "")
+    supervisor_run = canonical(binding.get("supervisor_run") or "")
+    supervisor_root = canonical(binding.get("supervisor_root") or "")
+    if not project or project != canonical(record.get("project") or ""):
+        raise QueueError("supervisor binding project does not match the queue record")
+    if not job or job != canonical(record.get("job") or ""):
+        raise QueueError("supervisor binding job does not match the queue record")
+    run_prefix = canonical(job).rstrip(os.sep) + os.sep + "agents" + os.sep
+    if not supervisor_run.startswith(run_prefix) or not supervisor_root.startswith(run_prefix):
+        raise QueueError("supervisor binding run is outside the bound job")
+    if canonical(haring_identity.chain_root(supervisor_run, project)) != supervisor_root:
+        raise QueueError("supervisor binding root is not the original root of its run chain")
+    return {"project": project, "job": job,
+            "supervisor_run": supervisor_run, "supervisor_root": supervisor_root}
+
+
+def check_supervisor_binding(record, info, command):
+    """Refuse a supervisor acting on a queue outside its immutable binding."""
+    if info.get("kind") != "supervisor":
+        return
+    if not isinstance(record.get("supervisor_binding"), dict):
+        raise QueueError(f"queue has no supervisor binding; refusing supervisor {command}")
+    binding = validate_supervisor_binding(record)
+    run = info.get("run")
+    if not run:
+        raise QueueError(f"supervisor {command} needs a verified supervisor run")
+    if info.get("project") and canonical(info["project"]) != binding["project"]:
+        raise QueueError("supervisor caller project does not match the queue binding")
+    if info.get("job") and canonical(info["job"]) != binding["job"]:
+        raise QueueError("supervisor caller job does not match the queue binding")
+    if not haring_identity.chain_reaches(run, binding["supervisor_root"], binding["project"]):
+        raise QueueError("supervisor caller is not the bound root or an authorized continuation")
+
+
+def make_supervisor_binding(info):
+    """The immutable binding a supervisor-owned queue records at creation."""
+    run = info.get("run")
+    if not run:
+        raise QueueError("supervisor identity has no run folder")
+    root = info.get("root") or haring_identity.chain_root(run)
+    project = info.get("project")
+    job = info.get("job")
+    if not project or not job:
+        raise QueueError("supervisor identity has no project or job")
+    return {
+        "project": canonical(project),
+        "job": canonical(job),
+        "supervisor_run": canonical(run),
+        "supervisor_root": canonical(root),
+    }
+
+
+def owner_entitled(record, run):
+    """Whether a run is the bound root or a continuation whose chain reaches it."""
+    binding = record.get("supervisor_binding")
+    if not isinstance(binding, dict):
+        return True
+    if not run or run == "orchestrator":
+        return False
+    root = binding.get("supervisor_root")
+    project = binding.get("project") or record.get("project")
+    if not root or not project:
+        return False
+    run = canonical(run)
+    if not run.startswith(canonical(project).rstrip(os.sep) + os.sep):
+        return False
+    return haring_identity.chain_reaches(run, root, project)
+
+
+def supervisor_bound_owner_live(record):
+    """Whether a supervisor-bound queue has a live entitled owner."""
+    binding = record.get("supervisor_binding")
+    if not isinstance(binding, dict):
+        return True
+    owner = record.get("owner")
+    if not owner_entitled(record, owner):
+        return False
+    if owner_is_lost(record.get("project"), owner):
+        return False
+    return True
+
+
+def queue_supervisor_worker_tools(record):
+    """The worker_tools from the live entitled owner or the bound root."""
+    binding = record.get("supervisor_binding")
+    if not isinstance(binding, dict):
+        return None
+    candidates = [record.get("owner"), binding.get("supervisor_run"),
+                  binding.get("supervisor_root")]
+    for run in candidates:
+        if run and os.path.isdir(run):
+            value = haring_identity.read_meta(run).get("worker_tools")
+            if value:
+                return haring_identity.parse_tools(value)
+    raise QueueError("supervisor binding has no worker_tools permission")
 
 
 def check_owner(record, command, identity):
@@ -241,8 +441,11 @@ def ensure_not_closed(record):
         raise QueueError("queue is closed and cannot be edited")
 
 
-def queue_job(project):
+def queue_job(project, info=None):
     """The orchestrator-run folder this caller's queue belongs to."""
+    info = info or caller_info()
+    if info.get("kind") == "supervisor" and info.get("job"):
+        return canonical(info["job"])
     nested = os.environ.get("HARING_NESTED") or ""
     if nested and "/.haring/runs/" in nested and "/agents/" in nested:
         parent = nested.split("/agents/", 1)[0]
@@ -267,7 +470,8 @@ def settle_launch(kind, workdir, task_file, model, effort, tools, data,
         command.append("--untrusted-instructions")
     env = dict(os.environ)
     for key in ("HARING_NESTED", "HARING_ALLOW_NESTING", "MAX_PARALLEL_WORKERS",
-                "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE"):
+                "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE",
+                "HARING_SUPERVISOR_SESSION", "HARING_SUPERVISOR_AGENT"):
         env.pop(key, None)
     env["HARING_QUEUE_SETTLE"] = "1"
     return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
@@ -282,15 +486,61 @@ def require_fresh_pulse(project):
                          f"Start it again: haring-pulse {project}")
 
 
+def live_headless_supervisor_count(project):
+    """Live headless supervisor runs in a project, which count against the cap."""
+    count = 0
+    for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta")):
+        fields = {}
+        try:
+            with open(meta_path) as f:
+                for line in f:
+                    key, sep, value = line.rstrip("\n").partition("=")
+                    if sep:
+                        fields[key] = value.strip().strip("'")
+        except OSError:
+            continue
+        if fields.get("kind") != "supervisor" or not str(fields.get("pid") or "").isdigit():
+            continue
+        run = os.path.dirname(meta_path)
+        if haring_live.fresh(os.path.join(run, "alive")):
+            count += 1
+    return count
+
+
+def valid_continuation_source(source, kind, project, job):
+    """Validate one post-review continuation source run and return its meta."""
+    meta = haring_identity.read_meta(source)
+    if meta.get("kind") != kind:
+        raise QueueError(f"continuation source {source} is {meta.get('kind') or 'unknown'}, not {kind}")
+    if haring_runs.project_of_run(source) != canonical(project):
+        raise QueueError(f"continuation source {source} is not in the queue project")
+    source_job = haring_identity.job_of_run(source)
+    if not source_job or canonical(source_job) != canonical(job):
+        raise QueueError(f"continuation source {source} is not in the queue job")
+    report_path = os.path.join(source, "report.json")
+    if not os.path.isfile(report_path) or os.path.getsize(report_path) == 0:
+        raise QueueError(f"continuation source {source} has no report")
+    try:
+        with open(report_path) as f:
+            report = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise QueueError(f"continuation source {source} report is unreadable: {exc}")
+    if not isinstance(report, dict) or report.get("is_error") is True \
+            or report.get("structured_output") is None:
+        raise QueueError(f"continuation source {source} has no successful structured report")
+    return meta
+
+
 def parse_start(args):
     """Parse start arguments and its launch options."""
     options = {"model": None, "effort": None, "tools": None, "data": False,
-               "untrusted_instructions": False, "parallel": None}
+               "untrusted_instructions": False, "parallel": None,
+               "continuations": None}
     positional = []
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in ("--model", "--effort", "--tools", "--parallel"):
+        if arg in ("--model", "--effort", "--tools", "--parallel", "--continuations"):
             if index + 1 >= len(args):
                 raise QueueError(f"{arg} needs a value")
             value = args[index + 1]
@@ -302,8 +552,10 @@ def parse_start(args):
                 options["model"] = value
             elif arg == "--effort":
                 options["effort"] = value
-            else:
+            elif arg == "--tools":
                 options["tools"] = value
+            else:
+                options["continuations"] = value
             index += 2
             continue
         if arg == "--data":
@@ -315,7 +567,7 @@ def parse_start(args):
         else:
             positional.append(arg)
         index += 1
-    if len(positional) < 3:
+    if len(positional) < 2 or (len(positional) < 3 and options["continuations"] is None):
         raise QueueError("start needs a kind, a workdir and at least one task file")
     return positional[0], positional[1], positional[2:], options
 
@@ -326,7 +578,48 @@ def cmd_start(args):
     if kind not in ("worker", "qa"):
         raise QueueError(f"queue start supports worker and qa only, not {kind}")
     cwd = os.getcwd()
-    sources = [os.path.abspath(task_file) for task_file in task_files]
+    info = caller_info()
+    supervisor = info.get("kind") == "supervisor"
+    identity = current_identity()
+    if options["continuations"] is not None and info.get("kind") not in ("orchestrator", "supervisor"):
+        raise QueueError("--continuations needs an orchestrator-authorized caller")
+    if options["tools"] is not None:
+        options["tools"] = ",".join(parse_queue_tools(options["tools"]))
+    if supervisor:
+        if options["tools"] is None:
+            raise QueueError("queue start from a supervisor needs an explicit --tools list")
+        options["tools"] = check_tools_against_supervisor(info, options["tools"])
+    continuation_map = {}
+    if options["continuations"] is not None:
+        map_path = os.path.abspath(options["continuations"])
+        try:
+            with open(map_path) as f:
+                raw_map = json.load(f)
+        except (OSError, ValueError) as exc:
+            raise QueueError(f"cannot read continuation map {map_path}: {exc}")
+        if not isinstance(raw_map, dict) or not all(
+                isinstance(key, str) and isinstance(value, str)
+                for key, value in raw_map.items()):
+            raise QueueError("--continuations needs a JSON object mapping task files to source runs")
+        resolved_map = {}
+        for key, value in raw_map.items():
+            resolved_map[canonical(os.path.join(cwd, key) if not os.path.isabs(key) else key)] = value
+        if task_files:
+            for task_file in task_files:
+                key = canonical(task_file)
+                if key not in resolved_map:
+                    raise QueueError(f"continuation map has no source run for task file: {task_file}")
+            if len(resolved_map) != len(task_files):
+                raise QueueError("continuation map has task files not named on the command line")
+        else:
+            task_files = list(raw_map.keys())
+            if not task_files:
+                raise QueueError("continuation map is empty")
+        continuation_map = resolved_map
+    elif len(task_files) < 1:
+        raise QueueError("start needs at least one task file")
+    sources = [os.path.abspath(os.path.join(cwd, task_file) if not os.path.isabs(task_file) else task_file)
+               for task_file in task_files]
     for source in sources:
         if not os.path.isfile(source):
             raise QueueError(f"no such task file: {source}")
@@ -351,8 +644,37 @@ def cmd_start(args):
         parallel = cap
     project = settled["project"]
     workdir = settled["workdir"]
+    job = queue_job(project, info)
+    if supervisor:
+        if canonical(project) != canonical(info.get("project") or ""):
+            raise QueueError("supervisor queue project does not match the supervisor project")
+        if canonical(job) != canonical(info.get("job") or ""):
+            raise QueueError("supervisor queue job does not match the supervisor job")
+        if cap < 2:
+            raise QueueError(f"supervisor queue refused: project cap {cap} is below 2 and leaves no child slot")
+        headless = live_headless_supervisor_count(project)
+        if min(parallel, cap) <= headless:
+            raise QueueError(f"supervisor queue parallel {parallel} leaves no child slot with "
+                             f"{headless} live headless supervisor(s)")
+    continuation_sources = []
+    if options["continuations"] is not None:
+        for source in sources:
+            value = continuation_map[canonical(source)]
+            try:
+                source_run = haring_runs.resolve_run(value, cwd)
+            except haring_runs.RunError as exc:
+                raise QueueError(f"bad continuation source for {source}: {exc}")
+            meta = valid_continuation_source(source_run, kind, project, job)
+            inherited = meta.get("tools") or ""
+            if supervisor:
+                if not inherited:
+                    raise QueueError(f"continuation source {source_run} has no pinned tools")
+                inherited = check_tools_against_supervisor(info, inherited)
+            elif inherited:
+                inherited = ",".join(parse_queue_tools(inherited))
+            check_child_tools(settled["driver"], kind, inherited, settled.get("workdir") or workdir)
+            continuation_sources.append(canonical(source_run))
     require_fresh_pulse(project)
-    job = queue_job(project)
     haring_ignore.ignore_folder(project)
     queues_dir = os.path.join(job, "queues")
     os.makedirs(queues_dir, exist_ok=True)
@@ -369,15 +691,32 @@ def cmd_start(args):
     try:
         now = time.time()
         items = []
+        next_attempt = 1
         for number, source in enumerate(sources, 1):
             item_id = f"item-{number}"
             task = copy_task(queue_dir, item_id, source)
-            items.append({"id": item_id, "state": "waiting", "task": task,
-                          "created_at": now, "updated_at": now, "attempts": []})
+            item = {"id": item_id, "state": "waiting", "task": task,
+                    "created_at": now, "updated_at": now, "attempts": []}
+            if supervisor:
+                item["tools"] = settled["tools"] or ""
+                item["correction_used"] = False
+            if continuation_sources:
+                source_run = continuation_sources[number - 1]
+                inherited = haring_identity.read_meta(source_run).get("tools") or ""
+                attempt = {"id": next_attempt, "state": "waiting", "run": None,
+                           "result": None, "launch_error": None, "correction": False,
+                           "continue_from": source_run, "tools": inherited,
+                           "created_at": now, "updated_at": now,
+                           "ask_pos": 0, "ask_count": 0}
+                next_attempt += 1
+                item["attempts"].append(attempt)
+                item["tools"] = inherited
+                item["continuation_from"] = source_run
+            items.append(item)
         record = {
             "id": queue_id,
             "revision": 0,
-            "owner": current_identity(),
+            "owner": identity,
             "state": "running",
             "kind": kind,
             "workdir": workdir,
@@ -399,6 +738,8 @@ def cmd_start(args):
             "items": items,
             "events": [],
         }
+        if supervisor:
+            record["supervisor_binding"] = make_supervisor_binding(info)
         append_event(record, "created", f"created queue with {len(items)} item(s)",
                      items=[item["id"] for item in items])
         with queue_lock(queue_dir):
@@ -412,19 +753,22 @@ def cmd_start(args):
 
 
 def parse_add(args):
-    """Parse add arguments and the optional --at position."""
-    options = {"at": None}
+    """Parse add arguments and the optional --at position and --tools list."""
+    options = {"at": None, "tools": None}
     positional = []
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg == "--at":
+        if arg in ("--at", "--tools"):
             if index + 1 >= len(args):
-                raise QueueError("--at needs a position")
+                raise QueueError(f"{arg} needs a value")
             value = args[index + 1]
-            if not (value.isascii() and value.isdigit()):
-                raise QueueError("--at must be a whole number of 1 or more")
-            options["at"] = int(value)
+            if arg == "--at":
+                if not (value.isascii() and value.isdigit()):
+                    raise QueueError("--at must be a whole number of 1 or more")
+                options["at"] = int(value)
+            else:
+                options["tools"] = value
             index += 2
             continue
         if arg.startswith("--"):
@@ -444,17 +788,33 @@ def cmd_add(args):
         if not os.path.isfile(source):
             raise QueueError(f"no such task file: {source}")
     queue_dir = resolve_queue_arg(queue_arg)
+    info = caller_info()
+    supervisor = info.get("kind") == "supervisor"
     identity = current_identity()
     copied = []
     reopen = False
     try:
         with queue_lock(queue_dir):
             record = load_record(queue_dir)
+            check_supervisor_binding(record, info, "add")
             check_owner(record, "add", identity)
             ensure_not_closed(record)
             state = record.get("state")
             if state in ("stopping", "closed"):
                 raise QueueError(f"cannot add items to a queue in state {state}")
+            if supervisor:
+                if options["tools"] is None:
+                    raise QueueError("queue add from a supervisor needs an explicit --tools list")
+                tools_value = check_tools_against_supervisor(info, options["tools"])
+                check_child_tools(record.get("settings", {}).get("driver", ""),
+                                  record.get("kind"), tools_value, record.get("workdir", ""))
+            else:
+                if options["tools"] is not None:
+                    tools_value = ",".join(parse_queue_tools(options["tools"]))
+                    check_child_tools(record.get("settings", {}).get("driver", ""),
+                                      record.get("kind"), tools_value, record.get("workdir", ""))
+                else:
+                    tools_value = record.get("settings", {}).get("tools", "") or ""
             reopen = state == "drained"
             if reopen:
                 require_fresh_pulse(record["project"])
@@ -475,6 +835,10 @@ def cmd_add(args):
                 copied.append(os.path.join(queue_dir, task))
                 item = {"id": item_id, "state": "waiting", "task": task,
                         "created_at": now, "updated_at": now, "attempts": []}
+                if supervisor or options["tools"] is not None:
+                    item["tools"] = tools_value or ""
+                if supervisor:
+                    item["correction_used"] = False
                 new_items.append(item)
             index = position - 1
             record["items"] = items[:index] + new_items + items[index:]
@@ -571,9 +935,11 @@ def cmd_pause(args):
     if len(args) != 1:
         raise QueueError("pause needs a queue")
     queue_dir = resolve_queue_arg(args[0])
+    info = caller_info()
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
+        check_supervisor_binding(record, info, "pause")
         check_owner(record, "pause", identity)
         state = record.get("state")
         if state == "paused":
@@ -591,9 +957,11 @@ def cmd_resume(args):
     if len(args) != 1:
         raise QueueError("resume needs a queue")
     queue_dir = resolve_queue_arg(args[0])
+    info = caller_info()
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
+        check_supervisor_binding(record, info, "resume")
         check_owner(record, "resume", identity)
         state = record.get("state")
         if state not in ("paused", "running"):
@@ -652,9 +1020,11 @@ def cmd_stop(args):
     """Stop launching new items, mark waiting items never_started and optionally stop running children."""
     queue_arg, kill = parse_stop(args)
     queue_dir = resolve_queue_arg(queue_arg)
+    info = caller_info()
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
+        check_supervisor_binding(record, info, "stop")
         check_owner(record, "stop", identity)
         state = record.get("state")
         if state in ("drained", "closed"):
@@ -695,9 +1065,11 @@ def cmd_stop_item(args):
     if len(args) != 2:
         raise QueueError("stop-item needs a queue and one item")
     queue_dir = resolve_queue_arg(args[0])
+    info = caller_info()
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
+        check_supervisor_binding(record, info, "stop-item")
         check_owner(record, "stop-item", identity)
         item = find_item(record, args[1])
         stopped = []
@@ -747,11 +1119,14 @@ def cmd_continue(args):
     if not os.path.isfile(source):
         raise QueueError(f"no such task file: {source}")
     queue_dir = resolve_queue_arg(args[0])
+    info = caller_info()
+    supervisor = info.get("kind") == "supervisor"
     identity = current_identity()
     copied = None
     try:
         with queue_lock(queue_dir):
             record = load_record(queue_dir)
+            check_supervisor_binding(record, info, "continue")
             check_owner(record, "continue", identity)
             state = record.get("state")
             if state == "closed":
@@ -777,6 +1152,8 @@ def cmd_continue(args):
             report_path = os.path.join(previous, "report.json")
             if not os.path.isfile(report_path) or os.path.getsize(report_path) == 0:
                 raise QueueError(f"item {item.get('id')} last run {previous} has no report to continue from")
+            if supervisor and item.get("correction_used"):
+                raise QueueError(f"item {item.get('id')} has already used its one during-batch correction")
             number = next_queue_attempt_id(record)
             task = copy_task(queue_dir, f"{item.get('id')}-continue-{number}", source)
             copied = os.path.join(queue_dir, task)
@@ -784,9 +1161,20 @@ def cmd_continue(args):
             item["task"] = task
             item["state"] = "waiting"
             item["updated_at"] = now
-            inherited_tools = meta_value(previous, "tools")
-            if inherited_tools is None:
-                inherited_tools = attempts[-1].get("tools") if attempts else record.get("settings", {}).get("tools", "")
+            if supervisor:
+                inherited_tools = attempts[-1].get("tools") if attempts else None
+                if inherited_tools is None:
+                    inherited_tools = meta_value(previous, "tools")
+                if inherited_tools is None:
+                    inherited_tools = record.get("settings", {}).get("tools", "")
+                inherited_tools = check_tools_against_supervisor(info, inherited_tools or "")
+                check_child_tools(record.get("settings", {}).get("driver", ""),
+                                  record.get("kind"), inherited_tools, record.get("workdir", ""))
+                item["correction_used"] = True
+            else:
+                inherited_tools = meta_value(previous, "tools")
+                if inherited_tools is None:
+                    inherited_tools = attempts[-1].get("tools") if attempts else record.get("settings", {}).get("tools", "")
             attempt = {"id": number, "state": None, "run": None, "result": None,
                        "launch_error": None, "correction": True,
                        "continue_from": previous, "tools": inherited_tools or "",
@@ -814,14 +1202,91 @@ def cmd_continue(args):
     return 0
 
 
+def parse_result(args):
+    outcome = None
+    detail = None
+    positional = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--detail":
+            if index + 1 >= len(args):
+                raise QueueError("--detail needs text")
+            detail = args[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--"):
+            raise QueueError(f"unknown argument: {arg}")
+        positional.append(arg)
+        index += 1
+    if len(positional) != 3:
+        raise QueueError("result needs a queue, one item, done or failed_check, and --detail <text>")
+    if detail is None or not detail.strip():
+        raise QueueError("result needs --detail <text>")
+    outcome = positional[2]
+    if outcome not in ("done", "failed_check"):
+        raise QueueError("result must be done or failed_check")
+    return positional[0], positional[1], outcome, detail
+
+
+def cmd_result(args):
+    """Record a supervisor's validation outcome for an item's latest attempt."""
+    queue_arg, item_ref, outcome, detail = parse_result(args)
+    queue_dir = resolve_queue_arg(queue_arg)
+    info = caller_info()
+    if info.get("kind") != "supervisor":
+        raise QueueError("queue result is supervisor-only")
+    identity = current_identity()
+    with queue_lock(queue_dir):
+        record = load_record(queue_dir)
+        check_supervisor_binding(record, info, "result")
+        check_owner(record, "result", identity)
+        if record.get("state") == "closed":
+            raise QueueError("queue is closed; cannot record a result")
+        item = find_item(record, item_ref)
+        attempts = item.get("attempts") or []
+        if not attempts:
+            raise QueueError(f"item {item.get('id')} has no attempt to record a result for")
+        attempt = attempts[-1]
+        now = time.time()
+        attempt["validation_result"] = outcome
+        attempt["validation_detail"] = detail
+        attempt["validation_at"] = now
+        attempt["validation_by"] = identity
+        attempt["validation"] = {"result": outcome, "detail": detail,
+                                 "at": now, "by": identity}
+        item["validation_result"] = outcome
+        item["validation_detail"] = detail
+        item["updated_at"] = now
+        append_event(record, "result",
+                     f"{item.get('id')} attempt {attempt.get('id')} validation {outcome}: {detail}",
+                     item=item.get("id"), attempt=attempt.get("id"),
+                     result=outcome, detail=detail, validation_result=outcome)
+        streak = int(record.get("validation_streak") or 0)
+        if outcome == "failed_check":
+            streak += 1
+        else:
+            streak = 0
+        record["validation_streak"] = streak
+        if streak >= 2:
+            set_early_stop_locked(
+                record, "two_failed_checks",
+                f"two consecutive failed_check results; last item {item.get('id')}: {detail}",
+                item.get("id"), attempt.get("id"))
+        save_record_locked(queue_dir, record)
+    return 0
+
+
 def cmd_close(args):
     """Close a drained queue owned by a run."""
     if len(args) != 1:
         raise QueueError("close needs a queue")
     queue_dir = resolve_queue_arg(args[0])
+    info = caller_info()
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
+        check_supervisor_binding(record, info, "close")
         check_owner(record, "close", identity)
         state = record.get("state")
         if state != "drained":
@@ -840,9 +1305,17 @@ def cmd_claim(args):
     if len(args) != 1:
         raise QueueError("claim needs a queue")
     queue_dir = resolve_queue_arg(args[0])
+    info = caller_info()
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
+        if isinstance(record.get("supervisor_binding"), dict):
+            if info.get("kind") != "supervisor":
+                raise QueueError("this queue is bound to a supervisor root; only the bound root "
+                                 "or an authorized continuation can claim it")
+            check_supervisor_binding(record, info, "claim")
+        elif info.get("kind") == "supervisor":
+            check_supervisor_binding(record, info, "claim")
         check_owner(record, "claim", identity)
         if record.get("state") == "running":
             require_fresh_pulse(record["project"])
@@ -884,11 +1357,18 @@ def item_lines(record):
             f"attempts={len(attempts)} runs={','.join(runs) if runs else '-'}")
         for attempt in attempts:
             run = attempt.get("run") or "-"
+            extra = ""
+            if attempt.get("validation_result"):
+                extra += f" validation={attempt.get('validation_result')}"
+            if attempt.get("stop_requested") is not None and attempt.get("stop_confirmed") is None:
+                extra += " stop=requested"
+            elif attempt.get("stop_confirmed") is not None:
+                extra += " stop=confirmed"
             lines.append(
                 f"    attempt {attempt.get('id')}: {attempt.get('state')} run={run} "
                 f"tools={attempt.get('tools', '') or '-'} "
                 f"result={attempt.get('result') or '-'} "
-                f"launch_error={attempt.get('launch_error') or '-'}")
+                f"launch_error={attempt.get('launch_error') or '-'}{extra}")
     return lines
 
 
@@ -907,6 +1387,7 @@ def cmd_status(args):
         raise QueueError("status needs one queue")
     queue_dir = resolve_queue_arg(positional[0])
     record = load_record(queue_dir)
+    check_supervisor_binding(record, caller_info(), "status")
     if as_json:
         output = json.loads(json.dumps(record))
         output["folder"] = queue_dir
@@ -932,6 +1413,11 @@ def cmd_status(args):
         f"untrusted_instructions={int(bool(settings.get('untrusted_instructions')))}",
     ]))
     print(f"parallel: {record.get('parallel')} (project cap {record.get('project_cap')})")
+    if record.get("supervisor_binding"):
+        binding = record["supervisor_binding"]
+        print(f"supervisor binding: run={binding.get('supervisor_run')} root={binding.get('supervisor_root')}")
+    if record.get("stopped_early") and record.get("stopped_early") != "none":
+        print(f"stopped early: {record.get('stopped_early')} - {record.get('stop_detail') or ''}")
     print(f"events: {len(record.get('events', []))}")
     print("items:")
     print("\n".join(item_lines(record)))
@@ -946,8 +1432,43 @@ def progress_age(queue_dir, now):
         return None
 
 
-def wait_header(queue_dir, record, cursor, new_events):
-    """The full header and item snapshot printed by every wait return."""
+def changed_item_ids(new_events):
+    """Item ids touched by new events, in first-seen order."""
+    ids = []
+    for event in new_events:
+        candidates = []
+        if isinstance(event.get("item"), str):
+            candidates.append(event["item"])
+        if isinstance(event.get("items"), list):
+            candidates.extend(str(value) for value in event["items"])
+        for value in candidates:
+            if value not in ids:
+                ids.append(value)
+    return ids
+
+
+def wait_header(queue_dir, record, cursor, new_events, compact=False):
+    """The full header and item snapshot, or only new events and changed items."""
+    if compact:
+        lines = [f"state: {record.get('state')}", f"cursor: {cursor}"]
+        if new_events:
+            lines.append(f"events: {len(new_events)}")
+            for event in new_events:
+                line = f"  {event.get('seq')} {event.get('type', 'event')}"
+                if event.get("message"):
+                    line += f" - {event['message']}"
+                lines.append(line)
+        else:
+            lines.append("events: none")
+        changed = set(changed_item_ids(new_events))
+        selected = [item for item in record.get("items", [])
+                    if str(item.get("id")) in changed]
+        if selected:
+            lines.append("items:")
+            lines.extend(item_lines({"items": selected}))
+        else:
+            lines.append("items: none")
+        return "\n".join(lines)
     now = time.time()
     alive_path = os.path.join(queue_dir, "alive")
     if os.path.exists(alive_path):
@@ -998,13 +1519,18 @@ def queue_ended(record):
 
 
 def parse_wait(args):
-    """Parse wait arguments: queue, optional cursor and timeout."""
+    """Parse wait arguments: queue, optional cursor, timeout and compact flag."""
     queue_arg = None
     after = None
     timeout = 180.0
+    compact = False
     index = 0
     while index < len(args):
         arg = args[index]
+        if arg == "--compact":
+            compact = True
+            index += 1
+            continue
         if arg == "--after":
             if index + 1 >= len(args):
                 raise QueueError("--after needs a sequence number")
@@ -1036,16 +1562,18 @@ def parse_wait(args):
         index += 1
     if queue_arg is None:
         raise QueueError("wait needs a queue")
-    return queue_arg, after, timeout
+    return queue_arg, after, timeout, compact
 
 
 def cmd_wait(args):
     """Wait for events after the cursor, timeout, queue end or a stopped dispatcher."""
-    queue_arg, after, timeout = parse_wait(args)
+    queue_arg, after, timeout, compact = parse_wait(args)
     queue_dir = resolve_queue_arg(queue_arg)
+    info = caller_info()
     deadline = time.monotonic() + timeout
     while True:
         record = load_record(queue_dir)
+        check_supervisor_binding(record, info, "wait")
         events = record.get("events", [])
         if after is None:
             after = max([int(event.get("seq", 0)) for event in events] or [0])
@@ -1054,20 +1582,20 @@ def cmd_wait(args):
             key=lambda event: int(event.get("seq", 0)))
         if new_events:
             cursor = int(new_events[-1].get("seq", after))
-            print(wait_header(queue_dir, record, cursor, new_events))
+            print(wait_header(queue_dir, record, cursor, new_events, compact))
             return 0
         if queue_ended(record):
-            print(wait_header(queue_dir, record, after, []))
+            print(wait_header(queue_dir, record, after, [], compact))
             return 5
         if not haring_live.fresh(os.path.join(queue_dir, "alive")):
-            header = wait_header(queue_dir, record, after, [])
+            header = wait_header(queue_dir, record, after, [], compact)
             queue_id = record.get("id") or os.path.basename(queue_dir)
             print(header)
             print(f"resume: haring-agent queue resume {queue_id}")
             return 6
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            print(wait_header(queue_dir, record, after, []))
+            print(wait_header(queue_dir, record, after, [], compact))
             return 4
         time.sleep(min(WAIT_POLL_INTERVAL, remaining))
 
@@ -1114,7 +1642,8 @@ def clean_child_env():
     env = dict(os.environ)
     for key in ("HARING_NESTED", "HARING_ALLOW_NESTING", "HARING_QUEUE_ITEM",
                 "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER",
-                "HARING_QUEUE_EFFORT_POLICY"):
+                "HARING_QUEUE_EFFORT_POLICY",
+                "HARING_SUPERVISOR_SESSION", "HARING_SUPERVISOR_AGENT"):
         env.pop(key, None)
     return env
 
@@ -1364,17 +1893,110 @@ def live_continuation(project, owner):
 
 
 def owner_is_lost(project, owner):
-    """An owner is held while alive without a report, or while an alive continuation names it."""
+    """An owner is held while alive, or while an alive continuation names it.
+
+    A native Claude supervisor keeps one run and transcript across continued turns, so
+    its sidecar liveness holds the queue even when report.json retains an earlier turn's
+    report. Headless owners keep the earlier rule that a landed report ends the owner.
+    """
     if not owner or owner == "orchestrator":
         return False
+    meta = haring_identity.read_meta(owner)
+    native = (meta.get("worker") == "claude" and bool(meta.get("agent_id"))
+              and not str(meta.get("pid") or "").strip())
     owner_held = False
     try:
-        owner_held = haring_events.run_alive(owner) and not report_landed(owner)
+        if native:
+            owner_held = haring_identity.native_sidecar_live(owner, meta)
+        else:
+            owner_held = haring_events.run_alive(owner) and not report_landed(owner)
     except Exception:
         owner_held = False
     if not owner_held:
         owner_held = live_continuation(project, owner)
     return not owner_held
+
+
+def set_early_stop_locked(record, reason, detail, item_id=None, attempt_id=None):
+    """Record a supervisor early return and pause dispatch, once."""
+    if record.get("stopped_early") not in (None, "", "none"):
+        return False
+    now = time.time()
+    record["stopped_early"] = reason
+    record["stop_detail"] = detail
+    event = append_event(record, "early_return", detail, reason=reason,
+                         stop_detail=detail)
+    if item_id is not None:
+        event["item"] = item_id
+    if attempt_id is not None:
+        event["attempt"] = attempt_id
+    if record.get("state") == "running":
+        record["state"] = "paused"
+        append_event(record, "paused", f"queue paused on early return: {reason}",
+                     reason=reason)
+    return True
+
+
+NEUTRAL_TOOL_LABELS = {
+    "Read": "read", "read": "read",
+    "Glob": "glob", "glob": "glob",
+    "Grep": "grep", "grep": "grep",
+    "Bash": "shell", "shell": "shell",
+    "Edit": "edit", "Write": "edit", "Patch": "edit", "edit": "edit",
+    "write": "edit", "patch": "edit",
+}
+
+
+def tool_outside_attempt(attempt):
+    """The first tool call outside an attempt's pinned tools, or None when unreadable."""
+    run = attempt.get("run")
+    pinned = [name for name in str(attempt.get("tools") or "").split(",") if name]
+    if not run or not pinned:
+        return None
+    events_path = os.path.join(run, "events.jsonl")
+    if not os.path.isfile(events_path):
+        return None
+    labels = []
+    try:
+        calls = haring_events.structured_tools(events_path)
+        labels.extend(str(call.get("name")) for call in calls)
+    except Exception:
+        pass
+    if not labels:
+        # Fallback for fixtures and streams whose worker module does not expose
+        # structured tool entries: read the common tool-call shapes directly.
+        opencode_labels = {"read": "Read", "glob": "Glob", "grep": "Grep",
+                           "shell": "Bash", "edit": "Edit", "write": "Write",
+                           "patch": "Patch"}
+        try:
+            with open(events_path) as f:
+                for line in f:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    part = event.get("part")
+                    if isinstance(part, dict) and event.get("type") == "tool_use":
+                        tool = part.get("tool")
+                        if isinstance(tool, str) and tool:
+                            labels.append(opencode_labels.get(tool, tool))
+                    message = event.get("message")
+                    if isinstance(message, dict):
+                        content = message.get("content")
+                        if isinstance(content, list):
+                            for block in content:
+                                if isinstance(block, dict) and block.get("type") == "tool_use" \
+                                        and isinstance(block.get("name"), str):
+                                    labels.append(block["name"])
+        except OSError:
+            return None
+    for label in labels:
+        neutral = NEUTRAL_TOOL_LABELS.get(label)
+        if neutral is None or neutral not in pinned:
+            return label
+    return None
 
 
 def owner_cleanup_locked(record, now, grace):
@@ -1450,6 +2072,16 @@ class Dispatcher:
             changed = False
             if scan_questions_locked(self.queue_dir, record):
                 changed = True
+            if record.get("supervisor_binding"):
+                question = next((event for event in reversed(record.get("events", []))
+                                 if event.get("type") == "question"), None)
+                if question is not None:
+                    if set_early_stop_locked(
+                            record, "not_covered",
+                            f"item {question.get('item')} asked a question the queue protocol "
+                            f"does not cover: {question.get('message') or ''}",
+                            question.get("item"), question.get("attempt")):
+                        changed = True
             active = self.active_keys()
             for item in record.get("items", []):
                 for attempt in item.get("attempts", []):
@@ -1487,13 +2119,26 @@ class Dispatcher:
                 for attempt in item.get("attempts", []):
                     if attempt.get("state") != "running":
                         continue
+                    if record.get("supervisor_binding"):
+                        bad_tool = tool_outside_attempt(attempt)
+                        if bad_tool:
+                            if set_early_stop_locked(
+                                    record, "tool_outside_list",
+                                    f"item {item.get('id')} attempt {attempt.get('id')} used tool "
+                                    f"{bad_tool} outside {attempt.get('tools') or 'no tools'}",
+                                    item.get("id"), attempt.get("id")):
+                                changed = True
                     new_state, result = reconcile_run_outcome(attempt.get("run"))
                     if new_state == "running":
                         continue
                     attempt["result"] = result
                     attempt["ended_at"] = time.time()
-                    if new_state == "killed":
+                    if new_state == "killed" and attempt.get("stop_requested") is not None:
                         attempt["stop_confirmed"] = attempt["ended_at"]
+                        append_event(record, "stop_confirmed",
+                                     f"{item.get('id')} attempt {attempt.get('id')} stop confirmed",
+                                     item=item.get("id"), attempt=attempt.get("id"),
+                                     run=attempt.get("run"))
                     message = f"{item.get('id')} attempt {attempt.get('id')} {new_state}"
                     if new_state == "failed" and result:
                         message += f" ({result})"
@@ -1501,6 +2146,13 @@ class Dispatcher:
                     item["state"] = new_state
                     item["updated_at"] = time.time()
                     changed = True
+                    if record.get("supervisor_binding") and new_state == "failed" \
+                            and result == "crashed" and attempt.get("stop_requested") is None:
+                        if set_early_stop_locked(
+                                record, "run_died",
+                                f"item {item.get('id')} attempt {attempt.get('id')} died without a report",
+                                item.get("id"), attempt.get("id")):
+                            changed = True
             if record.get("state") not in ("drained", "closed"):
                 if check_owner_loss_locked(record, self.queue_dir, self.owner_grace, time.time()):
                     changed = True
@@ -1558,6 +2210,7 @@ class Dispatcher:
                         "project": record.get("project"),
                         "parallel": int(record.get("parallel") or 0),
                         "project_cap": int(record.get("project_cap") or 0),
+                        "supervisor_bound": isinstance(record.get("supervisor_binding"), dict),
                         "starting": starting, "waiting": waiting}
             return keep_running, snapshot
 
@@ -1568,6 +2221,19 @@ class Dispatcher:
         limit = min(snapshot.get("parallel") or 0, snapshot.get("project_cap") or 0)
         if limit < 1:
             return
+        if snapshot.get("supervisor_bound"):
+            headless = live_headless_supervisor_count(snapshot.get("project"))
+            if limit <= headless:
+                with queue_lock(self.queue_dir):
+                    record = load_record(self.queue_dir)
+                    if record.get("state") == "running" and record.get("supervisor_binding"):
+                        record["state"] = "paused"
+                        append_event(record, "paused",
+                                     f"supervisor queue parallel {limit} leaves no child slot with "
+                                     f"{headless} live headless supervisor(s)",
+                                     reason="no child slot")
+                        save_record_locked(self.queue_dir, record)
+                return
         live = live_run_count(snapshot.get("project"))
         if live + snapshot.get("starting", 0) >= limit:
             return
@@ -1583,30 +2249,64 @@ class Dispatcher:
             attempts = item.setdefault("attempts", [])
             last = attempts[-1] if attempts else None
             now = time.time()
+            new_attempt = False
             if last is not None and last.get("state") == "waiting":
                 attempt = last
                 attempt["run"] = None
                 attempt["result"] = None
                 attempt["launch_error"] = None
-                set_attempt_state(record, item, attempt, "starting",
-                                  f"{item.get('id')} attempt {attempt.get('id')} starting")
             else:
                 attempt_id = next_queue_attempt_id(record)
                 settings = record.get("settings", {})
-                correction = bool(last is not None and last.get("state") == "launch_error"
-                                  and last.get("correction") and last.get("continue_from"))
-                continue_from = last.get("continue_from") if correction else None
-                tools = (last.get("tools", "") if correction
-                         else settings.get("tools", "") or "")
+                retry_from = last if last is not None and last.get("state") == "launch_error" else None
+                if retry_from is not None:
+                    correction = bool(last.get("correction"))
+                    continue_from = last.get("continue_from")
+                    tools = last.get("tools", "") or ""
+                else:
+                    correction = False
+                    continue_from = item.get("continuation_from")
+                    tools = (item.get("tools") if "tools" in item
+                             else settings.get("tools", "") or "")
                 attempt = {"id": attempt_id, "state": None, "run": None, "result": None,
                            "launch_error": None, "correction": correction,
                            "continue_from": continue_from,
                            "tools": tools or "",
                            "created_at": now, "updated_at": now,
                            "ask_pos": 0, "ask_count": 0}
+                new_attempt = True
+            problem = None
+            if record.get("supervisor_binding"):
+                try:
+                    validate_supervisor_binding(record)
+                    if not supervisor_bound_owner_live(record):
+                        problem = "bound supervisor owner is not live and entitled"
+                    else:
+                        allowed = queue_supervisor_worker_tools(record)
+                        requested = haring_identity.parse_tools(attempt.get("tools") or "")
+                        outside = [name for name in requested if name not in allowed]
+                        if outside:
+                            problem = ("attempt tools outside supervisor worker_tools: "
+                                       + ", ".join(outside))
+                        else:
+                            check_child_tools(record.get("settings", {}).get("driver", ""),
+                                              record.get("kind"), ",".join(requested),
+                                              record.get("workdir", ""))
+                except QueueError as exc:
+                    problem = str(exc)
+            if problem:
+                record["state"] = "paused"
+                append_event(record, "dispatch_refused",
+                             f"dispatch refused for {item.get('id')}: {problem}",
+                             item=item.get("id"), reason=problem)
+                append_event(record, "paused", f"queue paused before dispatch: {problem}",
+                             reason=problem)
+                save_record_locked(self.queue_dir, record)
+                return
+            if new_attempt:
                 attempts.append(attempt)
-                set_attempt_state(record, item, attempt, "starting",
-                                  f"{item.get('id')} attempt {attempt_id} starting")
+            set_attempt_state(record, item, attempt, "starting",
+                              f"{item.get('id')} attempt {attempt.get('id')} starting")
             item["state"] = "starting"
             item["updated_at"] = now
             save_record_locked(self.queue_dir, record)
@@ -1615,16 +2315,23 @@ class Dispatcher:
                 "attempt_id": str(attempt.get("id")),
                 "correction": bool(attempt.get("correction")),
                 "continue_from": attempt.get("continue_from"),
+                "tools": attempt.get("tools") or "",
                 "task": os.path.join(self.queue_dir, item.get("task", "")),
                 "settings": dict(record.get("settings", {})),
                 "kind": record.get("kind"),
                 "workdir": record.get("workdir"),
+                "supervisor_markers": [run for run in (
+                    (record.get("supervisor_binding") or {}).get("supervisor_run"),
+                    (record.get("supervisor_binding") or {}).get("supervisor_root"),
+                    record.get("owner")) if run],
             }
         if info:
             self.start_launcher(info)
 
     def start_launcher(self, info):
         """Start one launcher thread for an attempt already recorded as starting."""
+        for run in info.get("supervisor_markers") or []:
+            haring_identity.clear_markers(run)
         key = (info["item_id"], info["attempt_id"])
         thread = threading.Thread(target=self.launch_thread, args=(key, info), daemon=True)
         with self.active_lock:
@@ -1643,7 +2350,7 @@ class Dispatcher:
             env["HARING_QUEUE_DRIVER"] = settings.get("driver", "") or ""
             env["HARING_QUEUE_EFFORT_POLICY"] = settings.get("effort_policy", "") or ""
             command = [os.path.join(HARING, "bin", "haring-agent")]
-            if info["correction"] and info["continue_from"]:
+            if info.get("continue_from"):
                 command += ["continue", info["kind"], info["continue_from"], info["task"]]
             else:
                 command += [info["kind"], info["workdir"], info["task"]]
@@ -1651,8 +2358,8 @@ class Dispatcher:
                 command += ["--model", settings.get("model")]
             if settings.get("effort"):
                 command += ["--effort", settings.get("effort")]
-            if not info["correction"] and settings.get("tools"):
-                command += ["--tools", settings.get("tools")]
+            if not info.get("continue_from") and info.get("tools"):
+                command += ["--tools", info.get("tools")]
             if settings.get("data"):
                 command.append("--data")
             if settings.get("untrusted_instructions"):
@@ -1915,6 +2622,8 @@ def cmd_queued_verify(args):
         raise QueueError(f"queued launch attempt does not exist: {attempt_id}")
     if attempt.get("state") != "starting":
         raise QueueError(f"queued launch attempt {attempt_id} is {attempt.get('state')}, not starting")
+    if item.get("state") not in ("starting", "waiting", "running"):
+        raise QueueError(f"queued launch item {item_id} is {item.get('state')}, not dispatchable")
     state = record.get("state")
     if state in ("stopping", "paused"):
         raise QueueError(f"queue state {state} does not allow dispatch", 76)
@@ -1922,13 +2631,33 @@ def cmd_queued_verify(args):
         raise QueueError("queue owner loss has frozen dispatch", 75)
     if state != "running":
         raise QueueError(f"queue state {state} does not allow dispatch")
+    if isinstance(record.get("supervisor_binding"), dict):
+        binding = validate_supervisor_binding(record)
+        if binding["project"] != real_project:
+            raise QueueError("queued launch supervisor binding project does not match the record")
+        if not supervisor_bound_owner_live(record):
+            raise QueueError("queue owner is not a live entitled supervisor", 75)
+        try:
+            allowed = queue_supervisor_worker_tools(record)
+            requested = haring_identity.parse_tools(attempt.get("tools") or "")
+        except (QueueError, haring_identity.IdentityError) as exc:
+            raise QueueError(f"queued launch supervisor tools refused: {exc}")
+        outside = [name for name in requested if name not in allowed]
+        if outside:
+            raise QueueError("queued launch attempt tools are outside supervisor worker_tools: "
+                             + ", ".join(outside))
+        check_child_tools(record.get("settings", {}).get("driver", ""), kind,
+                          ",".join(requested), record.get("workdir", ""))
     pinned = record.get("settings", {})
+    attempt_tools = attempt.get("tools")
+    if attempt_tools is None:
+        attempt_tools = pinned.get("tools") or ""
     comparisons = (
         ("driver", pinned.get("driver"), driver),
         ("model", pinned.get("model"), model),
         ("effort", pinned.get("effort") or "", effort or ""),
         ("effort_policy", pinned.get("effort_policy"), effort_policy),
-        ("tools", pinned.get("tools") or "", tools or ""),
+        ("tools", attempt_tools or "", tools or ""),
     )
     for name, pinned_value, settled in comparisons:
         if (pinned_value or "") != (settled or ""):
@@ -1988,6 +2717,7 @@ def main(argv):
         "stop": cmd_stop,
         "stop-item": cmd_stop_item,
         "continue": cmd_continue,
+        "result": cmd_result,
         "close": cmd_close,
         "claim": cmd_claim,
         "status": cmd_status,
@@ -2003,6 +2733,7 @@ def main(argv):
         print(USAGE, file=sys.stderr)
         return 2
     try:
+        check_supervisor_command(command, caller_info())
         return handler(args[1:])
     except QueueError as exc:
         print(f"haring-agent: {exc}", file=sys.stderr)

@@ -60,13 +60,27 @@ def die(message, code):
 # Which forms a caller may use is checked where the caller is known: a run haring-agent
 # started names itself in HARING_NESTED, and its meta says its kind. A subagent carries no
 # such marker, so for it the split stays a rule of its kind.
+def identity_caller():
+    lib = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import haring_identity
+    info = haring_identity.caller()
+    if info.get("kind") == "invalid_supervisor":
+        die("the native supervisor marker did not verify.", 2)
+    return info
+
+
 def nested_kind():
     run = os.environ.get("HARING_NESTED")
-    try:
-        with open(os.path.join(run, "meta")) as f:
-            return dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l).get("kind")
-    except (TypeError, OSError):
-        return None
+    if run:
+        try:
+            with open(os.path.join(run, "meta")) as f:
+                return dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l).get("kind")
+        except (TypeError, OSError):
+            return None
+    info = identity_caller()
+    return info.get("kind") if info.get("kind") == "supervisor" else None
 
 
 if len(sys.argv) > 1 and sys.argv[1] in ("--to", "--in", "--wait", "--end"):
@@ -94,6 +108,10 @@ if len(question) > LIMIT:
 # worker asks from inside its own run, and that run is the only place the question
 # can go.
 run = os.environ.get("HARING_NESTED")
+if not run:
+    info = identity_caller()
+    if info.get("kind") == "supervisor":
+        run = info.get("run")
 if not run or not os.path.isdir(run) or not os.path.isfile(os.path.join(run, "meta")):
     die("there is no run to ask from. This command is for a worker, and the orchestrator "
         "has no one to ask.", 1)

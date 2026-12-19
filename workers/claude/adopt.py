@@ -16,6 +16,7 @@ import glob, json, os, shutil
 
 import haring_adopt
 import haring_driver
+import haring_identity
 
 HARING = os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.realpath(__file__))))
@@ -111,30 +112,45 @@ def adopt(project, known):
         if facts is None:
             continue
         kind = haring_adopt.agent_kind(state.get("agentType"))
-        run = haring_adopt.run_path(project, facts["started"], kind, agent_id)
-        if os.path.exists(run):
+        if kind == "supervisor":
+            try:
+                event = {"session_id": SESSION, "transcript_path": transcript,
+                         "agent_id": agent_id}
+                run, _ = haring_identity.ensure_native_run(event)
+            except haring_identity.IdentityError:
+                continue
+            created.append(run)
+            known.add(agent_id)
             continue
-        effort = state.get("effort")
-        saved_effort = haring_driver.saved_model(HARING, "claude", kind)[1] or "none"
-        fields = [
-            ("kind", kind),
-            ("workdir", f"'{facts['cwd']}'"),
-            ("model", facts["model"]),
-            ("worker", "claude"),
-            ("parent_run_id", haring_adopt.parent_id(run)),
-            ("agent_id", agent_id),
-            ("agent_type", state.get("agentType") or ""),
-            ("transcript", transcript),
-            ("started", f"{facts['started']:.3f}"),
-        ]
-        if isinstance(effort, str) and effort:
-            fields.append(("effort", effort))
-        fields.append(("effort_policy", saved_effort))
-        try:
-            haring_adopt.make_run(run, fields, facts["prompt"], transcript)
-        except OSError:
-            shutil.rmtree(run, ignore_errors=True)
-            continue
+        with haring_identity.adoption_lock(project):
+            run = haring_adopt.run_path(project, facts["started"], kind, agent_id)
+            if os.path.exists(run):
+                continue
+            effort = state.get("effort")
+            saved_effort = haring_driver.saved_model(HARING, "claude", kind)[1] or "none"
+            fields = [
+                ("kind", kind),
+                ("workdir", f"'{facts['cwd']}'"),
+                ("model", facts["model"]),
+                ("worker", "claude"),
+                ("parent_run_id", haring_adopt.parent_id(run)),
+                ("agent_id", agent_id),
+                ("agent_type", state.get("agentType") or ""),
+                ("transcript", transcript),
+                ("started", f"{facts['started']:.3f}"),
+            ]
+            if isinstance(effort, str) and effort:
+                fields.append(("effort", effort))
+            fields.append(("effort_policy", saved_effort))
+            created_here = not os.path.exists(run)
+            try:
+                haring_adopt.make_run(run, fields, facts["prompt"], transcript)
+            except FileExistsError:
+                continue
+            except OSError:
+                if created_here:
+                    shutil.rmtree(run, ignore_errors=True)
+                continue
         created.append(run)
         known.add(agent_id)
     return created

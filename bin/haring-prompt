@@ -4,7 +4,8 @@
 #   haring-prompt <kind>
 #
 # The rules for every worker, then the rules for this kind. The chief gets its kind's
-# rules alone: the shared rules are written for workers who change code.
+# rules alone: the shared rules are written for workers who change code. A supervisor
+# gets the shared rules and its own supervisor rules.
 set -e
 self=$0
 while [ -L "$self" ]; do

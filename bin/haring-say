@@ -28,6 +28,7 @@ import sys, os, time, json, subprocess
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
 import haring_events
+import haring_identity
 import haring_question
 import haring_runs
 
@@ -45,6 +46,11 @@ def die(message, code):
 # The same guard haring-agent and haring-kill carry. A worker that could say things to
 # a run could say them to its own — "you are done, report now" ends a run as surely as
 # a kill does, and it would be the worker, not the orchestrator, deciding the run stops.
+caller_info = haring_identity.caller()
+if caller_info.get("kind") == "invalid_supervisor":
+    die("the native supervisor marker did not verify.", 2)
+if caller_info.get("kind") == "supervisor":
+    die("you are inside a supervisor. A supervisor never steers runs or talks to the client.", 2)
 nested = os.environ.get("HARING_NESTED")
 if nested:
     die(f"you are inside a worker ({nested}). Workers do not steer runs; the orchestrator "

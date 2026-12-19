@@ -30,7 +30,7 @@ import sys, os, time, subprocess
 
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
-import haring_events, haring_live, haring_runs
+import haring_events, haring_identity, haring_live, haring_runs
 
 USAGE = "usage: haring-kill <run-folder>"
 STOP_WAIT = 15   # seconds a requested stop is given for the run to read as not alive
@@ -48,6 +48,12 @@ def die(message, code):
 # shell command that worker runs, so there is no route to this code that does not carry
 # it. Only the orchestrator decides a run stops: the work is on disk and the account of it is
 # not, and that trade is not a worker's to make.
+caller_info = haring_identity.caller()
+if caller_info.get("kind") == "invalid_supervisor":
+    die("the native supervisor marker did not verify.", 2)
+if caller_info.get("kind") == "supervisor":
+    die("you are inside a supervisor. A supervisor stops only its own queue items; "
+        "never stop another run.", 2)
 nested = os.environ.get("HARING_NESTED")
 if nested:
     die(f"you are inside a worker ({nested}). Workers do not stop runs; the orchestrator does. "

@@ -37,7 +37,8 @@ DRIVER = os.path.join(haring, "bin", "haring-agent-driver")
 META = os.path.join(haring, "bin", "haring-meta")
 MODEL = os.path.join(haring, "bin", "haring-model")
 AGENT = os.path.join(haring, "bin", "haring-agent")
-KINDS = ("worker", "qa", "challenger", "chief")
+KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
+SETUP_KINDS = KINDS[:-1]
 failed = []
 
 home = os.path.join(scratch, "home")
@@ -157,7 +158,8 @@ try:
     fresh_ok = (r.returncode == 0
                 and all(f"{kind} not set" in drivers_line for kind in KINDS)
                 and any(l.startswith("Setup:") for l in setup_lines)
-                and all(f"  {kind}: driver not set, model not set" in setup_lines for kind in KINDS)
+                and all(f"  {kind}: driver not set, model not set" in setup_lines for kind in SETUP_KINDS)
+                and not any(l.startswith("  supervisor:") for l in setup_lines)
                 and orchestrator_head in r.stdout
                 and all(head not in r.stdout for head in driver_heads))
     no_guide = run([META, "--no-guide", meta_project], cwd=meta_project, env=env)
@@ -179,7 +181,8 @@ try:
                   and all(f"{kind} not set" in partial_drivers for kind in KINDS[1:])
                   and "Setup:" in partial.stdout
                   and "  worker:" not in partial.stdout
-                  and "  qa: driver not set, model not set" in partial.stdout)
+                  and "  qa: driver not set, model not set" in partial.stdout
+                  and "  supervisor:" not in partial.stdout)
     clear_prefs()
     write_lines(os.path.join(haring, "drivers"), [f"{kind} opencode" for kind in KINDS])
     write_lines(os.path.join(haring, "models"), [f"opencode {kind} test-model" for kind in KINDS])

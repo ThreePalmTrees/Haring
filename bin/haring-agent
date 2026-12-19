@@ -26,7 +26,7 @@
 # An orchestrator write makes the orchestrator the owner of each step it sets.
 # --pass records a choice for this job only: kind qa, challenger or chief, and value always, orchestrator-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
 #
-# kind is one of: worker qa challenger chief
+# kind is one of: worker qa challenger chief supervisor
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn.
 # A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers; a role with no saved driver is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
@@ -94,35 +94,43 @@ driver_unusable() {  # driver_unusable <driver>
 # what the others were told. It settles from the drivers files, 4 by default, and the
 # launching environment may raise or lower it for one launch.
 
-# The most workers one worker may start. It is 0, and 0 means a worker starts none: the
-# guard below refuses a caller marked as a worker. Raising it is how the idea of a worker
-# starting its own helpers gets tested — one edit here, and nothing else.
-MAX_NESTED_WORKERS=0
-
 # A worker holds a shell, and every haring command is on PATH, so this script is one a
-# worker can call exactly as the orchestrator does. The guard below holds while
-# MAX_NESTED_WORKERS is 0. Only the orchestrator decides to spend money on another run:
-# spending on a nested run never appears in the parent run's own numbers, every worker
-# competes for the same request limit, and a worker is the same kind of thing as the one
-# that started it, so at 0 there is nothing to stop a worker starting workers starting
-# workers.
+# worker can call exactly as the orchestrator does. Only the orchestrator decides to spend
+# money on another run: spending on a nested run never appears in the parent run's own
+# numbers, every worker competes for the same request limit, and a worker is the same kind
+# of thing as the one that started it.
 #
-# The check is the marker HARING_NESTED, which the haring-agent that started this worker
-# put in its environment, below. It travels from there through run.sh into opencode, which
-# hands its environment to the session in the OpenCode server, and so into
-# every shell command the worker runs, so there is no route round it: calling the script
-# through sh, or by its full path, ends here all the same.
-#
-# Above 0 the guard lets a marked caller through, and what it does not have yet is the
-# count the number then needs: the live runs whose meta records this run under started_by,
-# refused when they reach MAX_NESTED_WORKERS. None of that is built while the number is 0.
-if [ -n "$HARING_NESTED" ] && [ "$MAX_NESTED_WORKERS" -eq 0 ]; then
+# A marked run is identified by HARING_NESTED, which travels through run.sh into the
+# harness and every shell command it runs. A native Claude supervisor has no HARING_NESTED:
+# its PreToolUse Bash hook prefixes the command with HARING_SUPERVISOR_SESSION and
+# HARING_SUPERVISOR_AGENT, and lib/haring_identity.py verifies that command-scoped marker
+# against the adopted run before it is trusted. A supervisor may call only its queue
+# commands; every other marked kind keeps the refusal to start or stop runs.
+caller_kind=$(python3 "$HARING/lib/haring_identity.py" kind 2>/dev/null || echo orchestrator)
+if [ "$caller_kind" = "supervisor" ]; then
+  if [ "${1-}" = "queue" ]; then
+    shift
+    exec python3 "$HARING/lib/haring_queue.py" "$@"
+  fi
+  echo "haring-agent: refused — a supervisor may act only through its own queue (haring-agent queue)." >&2
+  exit 2
+fi
+if [ "$caller_kind" = "invalid_supervisor" ]; then
+  echo "haring-agent: refused — the native supervisor marker did not verify." >&2
+  exit 2
+fi
+if [ -n "$HARING_NESTED" ]; then
   echo "haring-agent: refused — you are inside a worker ($HARING_NESTED), and workers do" >&2
   echo "  not start workers. Only the orchestrator decides to spend on another run." >&2
   echo "  Instead: say in your report that verification needs one, name the exact command" >&2
   echo "  you would have run, and put every claim that depends on it in the did_not_check" >&2
   echo "  doubt list rather than reporting it as verified." >&2
   exit 2
+fi
+
+if [ "${1-}" = "supervisor-tools" ]; then
+  shift
+  exec python3 "$HARING/lib/haring_identity.py" supervisor-tools "$@"
 fi
 
 # --job alone selects the orchestrator run; with --step, --phase or --pass it validates the
@@ -291,7 +299,8 @@ usage() {
   echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
-  echo "       haring-agent queue <start|add|remove|move|pause|resume|stop|stop-item|continue|close|claim|status|wait> ..." >&2
+  echo "       haring-agent supervisor-tools <run> <comma-list>" >&2
+  echo "       haring-agent queue <start|add|result|remove|move|pause|resume|stop|stop-item|continue|close|claim|status|wait> ..." >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
 }
@@ -324,6 +333,8 @@ data=""
 untrusted_instructions=""
 prev_kind=""
 prev_data=""
+prev_worker_tools=""
+worker_tools=""
 if [ "$1" = "continue" ]; then
   kind=$2; prev=$3; promptfile=$4
   [ -n "$kind" ] && [ -n "$prev" ] && [ -n "$promptfile" ] || usage
@@ -355,10 +366,11 @@ if [ "$1" = "continue" ]; then
     IFS= read -r prev_tools
     IFS= read -r prev_kind
     IFS= read -r prev_data
+    IFS= read -r prev_worker_tools
   } <<EOF
 $(python3 -c '
 import sys
-wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data")
+wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data", "worker_tools")
 values = {key: "" for key in wanted}
 with open(sys.argv[1]) as meta:
     for line in meta:
@@ -376,6 +388,9 @@ EOF
   shift 4
   if [ -n "$prev_tools" ]; then
     tools=$prev_tools
+  fi
+  if [ "$kind" = "supervisor" ] && [ -n "$prev_worker_tools" ]; then
+    worker_tools=$prev_worker_tools
   fi
   [ -n "$effort_policy" ] || effort_policy=none
 else
@@ -577,9 +592,16 @@ fi
 # Blank lines and lines whose first word starts with # are ignored, and the last line for a worker and kind wins.
 # A fresh role with no saved model was refused above, --model is a one-run override passed through unchecked, and a continue already carries the model from its run's meta.
 case "$kind" in
-  worker|qa|challenger|chief) ;;
+  worker|qa|challenger|chief|supervisor) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
 esac
+
+if [ "$kind" = "supervisor" ] && [ -z "$resume_id" ]; then
+  if ! [ "$MAX_PARALLEL_WORKERS" -ge 2 ] 2>/dev/null; then
+    echo "haring-agent: refused — a supervisor launch needs a child slot, but the project cap is $MAX_PARALLEL_WORKERS." >&2
+    exit 2
+  fi
+fi
 
 # --tools takes a comma list of neutral names. Every kept name must be one this driver
 # declares in workers/<driver>/tools; OpenCode's helper then refuses a kept tool whose
@@ -609,29 +631,36 @@ if [ -n "$tools_set" ] || [ -n "$tools" ]; then
     [ -n "$more" ] || break
   done
   tools=$tools_kept
-  tools_file="$HARING/workers/$worker/tools"
-  if [ ! -f "$tools_file" ]; then
-    echo "haring-agent: the $worker driver does not support --tools." >&2
-    exit 2
-  fi
-  supported_tools=$(tr '\n' ' ' < "$tools_file")
-  remaining=$tools
-  while :; do
-    case "$remaining" in
-      *,*) tool_name=${remaining%%,*}; remaining=${remaining#*,}; more=1 ;;
-      *) tool_name=$remaining; remaining=""; more="" ;;
-    esac
-    case " $supported_tools " in
-      *" $tool_name "*) ;;
-      *) echo "haring-agent: the $worker driver does not support tool: $tool_name (supports: $supported_tools)" >&2; exit 2 ;;
-    esac
-    [ -n "$more" ] || break
-  done
-  if [ -f "$HARING/workers/$worker/tools.py" ]; then
-    python3 "$HARING/workers/$worker/tools.py" check "$kind" "$tools" "$workdir" || {
-      tools_rc=$?
-      exit "$tools_rc"
-    }
+  if [ "$kind" = "supervisor" ]; then
+    # For a supervisor, --tools names what its children may receive; the supervisor
+    # itself keeps its shell and read tools to control and inspect the queue.
+    worker_tools=$tools
+    tools=""
+  else
+    tools_file="$HARING/workers/$worker/tools"
+    if [ ! -f "$tools_file" ]; then
+      echo "haring-agent: the $worker driver does not support --tools." >&2
+      exit 2
+    fi
+    supported_tools=$(tr '\n' ' ' < "$tools_file")
+    remaining=$tools
+    while :; do
+      case "$remaining" in
+        *,*) tool_name=${remaining%%,*}; remaining=${remaining#*,}; more=1 ;;
+        *) tool_name=$remaining; remaining=""; more="" ;;
+      esac
+      case " $supported_tools " in
+        *" $tool_name "*) ;;
+        *) echo "haring-agent: the $worker driver does not support tool: $tool_name (supports: $supported_tools)" >&2; exit 2 ;;
+      esac
+      [ -n "$more" ] || break
+    done
+    if [ -f "$HARING/workers/$worker/tools.py" ]; then
+      python3 "$HARING/workers/$worker/tools.py" check "$kind" "$tools" "$workdir" || {
+        tools_rc=$?
+        exit "$tools_rc"
+      }
+    fi
   fi
 fi
 
@@ -997,6 +1026,7 @@ fi
   echo "worker=$worker"
   echo "parent_run_id=$parent_id"
   [ -z "$tools" ] || echo "tools=$tools"
+  [ -z "$worker_tools" ] || echo "worker_tools=$worker_tools"
   [ -z "$effort" ] || echo "effort=$effort"
   echo "effort_policy=$effort_policy"
   [ -z "$data" ] || echo "data=1"
@@ -1073,6 +1103,9 @@ fi
   if [ -n "$tools" ]; then
     printf 'Tools kept for this run: %s. Rules needing a removed tool (commits, tests, progress, haring-ask) do not apply and must be reported as not done.\n' "$tools"
   fi
+  if [ "$kind" = "supervisor" ] && [ -n "$worker_tools" ]; then
+    printf 'Worker tools allowed for this supervisor: %s.\n' "$worker_tools"
+  fi
   # "Quick: " opens every prompt, fresh or continued; the orchestrator never writes it.
   printf 'Quick: '
   cat "$promptfile"
@@ -1097,21 +1130,15 @@ fi
 queued_item_pointer=""
 if [ -n "$queue_id" ]; then
   queued_item_pointer=$HARING_QUEUE_ITEM
-  unset HARING_QUEUE_ITEM HARING_ALLOW_NESTING HARING_QUEUE_DRIVER \
-    HARING_QUEUE_EFFORT_POLICY HARING_QUEUE_SETTLE
 fi
+unset HARING_QUEUE_ITEM HARING_ALLOW_NESTING HARING_QUEUE_DRIVER \
+  HARING_QUEUE_EFFORT_POLICY HARING_QUEUE_SETTLE \
+  HARING_SUPERVISOR_SESSION HARING_SUPERVISOR_AGENT
 
-# Every worker this script starts is marked, so that haring-agent and haring-kill refuse
-# if it tries to start or stop a run of its own. HARING_ALLOW_NESTING lifts that for one
-# launch: the orchestrator sets it on the way in, and this worker alone is left unmarked and so
-# may start workers. The lift is consumed rather than passed on — it is taken off the
-# environment this worker inherits — so the workers it starts are marked like any other,
-# and the recursion stops at the one level the orchestrator asked for.
-if [ -n "$HARING_ALLOW_NESTING" ]; then
-  unset HARING_ALLOW_NESTING
-else
-  export HARING_NESTED="$run"
-fi
+# Every run this script starts is marked, so that haring-agent and haring-kill refuse if
+# it tries to start or stop a run of its own. A marked supervisor may call only its own
+# queue commands. Supervisor markers are cleared above and are never passed to children.
+export HARING_NESTED="$run"
 
 # The worker's first message: the rules, the report it owes and the schema that report
 # must match, then the task. OpenCode takes no system prompt from the command line, and

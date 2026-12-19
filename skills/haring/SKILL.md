@@ -7,6 +7,10 @@ hooks:
       hooks:
         - type: command
           command: 'python3 "$(haring-root)/skills/haring/hooks/pulse-guard.py"'
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: 'python3 "$(haring-root)/skills/haring/hooks/supervisor-identity.py"'
     - matcher: "Agent"
       hooks:
         - type: command
@@ -322,6 +326,8 @@ A queue takes the `worker` and `qa` kinds only, on a driver with a start program
 - `haring-agent queue claim <queue>` claims a queue with no owner.
 - `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders.
 - `haring-agent queue wait <queue> [--after <seq>] [--timeout S]` waits for the next queue event after the cursor.
+
+For a native Claude supervisor, start the `haring-supervisor` Agent in the background (`run_in_background: true`), wait for its verified adopted run to appear under `.haring/runs/<job>/agents/`, then record its initial `worker_tools` with `haring-agent supervisor-tools <run> <comma-list>`. The supervisor waits for that permission before creating or touching a queue.
 
 Read every report in one script over `haring-agent queue status <id> --json`.
 Read every failure in full.

@@ -2,7 +2,7 @@
 """Refuse a Claude Code Agent call whose effort is missing or not a claude level.
 
 Claude Code sends this hook one PreToolUse event on stdin. For an Agent call whose
-subagent_type is haring-<kind> (worker, qa, challenger, chief), a saved models line for
+subagent_type is haring-<kind> (worker, qa, challenger, chief, supervisor), a saved models line for
 claude <kind> naming orchestrator-decides requires a concrete effort, and every haring call
 with an effort must name one in workers/claude/efforts. Every other call is left alone,
 and an unreadable event, models file or efforts file allows the call because a hook fault
@@ -15,7 +15,7 @@ import sys
 
 HARING = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.dirname(os.path.realpath(__file__)))))
-KINDS = ("worker", "qa", "challenger", "chief")
+KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
 
 
 def read_event():

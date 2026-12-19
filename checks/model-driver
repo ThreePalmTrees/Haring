@@ -98,8 +98,9 @@ if [ "$plain_rc" -eq 0 ] && [ "$copilot_rc" -eq 0 ] && [ "$other_rc" -eq 0 ] \
    && grep -Fqx "$worker_line" "$scratch/plain.out" \
    && grep -Fqx "$worker_line" "$scratch/copilot.out" \
    && grep -Fqx "$worker_line" "$scratch/other.out" \
-   && grep -Fqx 'qa: claude, model not set' "$scratch/plain.out"; then
-  echo "ok list: worker shows copilot-cli test-model in every session case and qa shows driver with model not set"
+   && grep -Fqx 'qa: claude, model not set' "$scratch/plain.out" \
+   && grep -Fqx 'supervisor: not set' "$scratch/plain.out"; then
+  echo "ok list: worker shows copilot-cli test-model in every session case, qa shows driver with model not set, and supervisor is listed"
 else
   echo "FAIL list: plain rc=$plain_rc out=$(show "$scratch/plain.out") copilot rc=$copilot_rc out=$(show "$scratch/copilot.out") other rc=$other_rc out=$(show "$scratch/other.out")"
   failed=1

@@ -1,0 +1,136 @@
+{
+ "type": "object",
+ "additionalProperties": false,
+ "properties": {
+  "queue": {
+   "type": "string",
+   "description": "the queue id or folder this bulk report covers"
+  },
+  "task_as_i_read_it": {
+   "type": "string",
+   "description": "the task as you read it, in your own words, one or two sentences, written before the work"
+  },
+  "items": {
+   "type": "array",
+   "description": "one entry for every item in queue order, keyed by queue, item and attempt",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "queue": {
+      "type": "string"
+     },
+     "item": {
+      "type": "string"
+     },
+     "attempt": {
+      "type": "integer"
+     },
+     "task": {
+      "type": "string"
+     },
+     "run": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "result": {
+      "type": "string",
+      "enum": [
+       "done",
+       "failed_check",
+       "died",
+       "killed",
+       "not_started"
+      ]
+     },
+     "summary": {
+      "type": "string"
+     },
+     "problems": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "decisions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "correction_used": {
+      "type": "boolean"
+     },
+     "untrusted": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "queue",
+     "item",
+     "attempt",
+     "task",
+     "run",
+     "result",
+     "summary",
+     "problems",
+     "decisions",
+     "correction_used",
+     "untrusted"
+    ]
+   }
+  },
+  "stopped_early": {
+   "type": "string",
+   "enum": [
+    "two_failed_checks",
+    "run_died",
+    "tool_outside_list",
+    "not_covered",
+    "none"
+   ]
+  },
+  "stop_detail": {
+   "type": "string"
+  },
+  "doubts": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "needs_the_client": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "did_not_check": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "weak_evidence": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "needs_the_client",
+    "did_not_check",
+    "weak_evidence"
+   ]
+  }
+ },
+ "required": [
+  "queue",
+  "task_as_i_read_it",
+  "items",
+  "stopped_early",
+  "stop_detail",
+  "doubts"
+ ]
+}

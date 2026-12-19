@@ -141,7 +141,8 @@ def ignored(root, path, git):
 
 
 # The kinds in the order the drivers and models line names them.
-KINDS = ("worker", "qa", "challenger", "chief")
+KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
+OPTIONAL_KINDS = ("supervisor",)
 
 
 def settle_driver(root, haring, kind):
@@ -244,21 +245,25 @@ def build(root, with_job=False):
     overrides = job_passes(root)
     entries, setup = [], []
     for kind in KINDS:
+        optional = kind in OPTIONAL_KINDS
         driver, _ = settle_driver(root, haring, kind)
         if not driver or driver == haring_driver.NOT_SET:
-            entries.append(f"{kind} not set")
-            setup.append(f"  {kind}: driver not set, model not set")
+            entries.append(f"{kind} not set" + (" (optional)" if optional else ""))
+            if not optional:
+                setup.append(f"  {kind}: driver not set, model not set")
             continue
         unusable = haring_driver.driver_unusable_reason(driver)
         model, effort, _ = haring_driver.settle_model(haring, driver, kind)
         model_set = bool(model) and model != haring_driver.NOT_SET
         if unusable:
-            entries.append(f"{kind} {driver} {unusable}")
-            setup.append(f"  {kind}: driver {driver} is {unusable}")
+            entries.append(f"{kind} {driver} {unusable}" + (" (optional)" if optional else ""))
+            if not optional:
+                setup.append(f"  {kind}: driver {driver} is {unusable}")
             continue
         if not model_set:
-            entries.append(f"{kind} not set")
-            setup.append(f"  {kind}: model not set (driver {driver})")
+            entries.append(f"{kind} not set" + (" (optional)" if optional else ""))
+            if not optional:
+                setup.append(f"  {kind}: model not set (driver {driver})")
             continue
         if effort:
             entries.append(f"{kind} {driver} {model} effort {effort}")
