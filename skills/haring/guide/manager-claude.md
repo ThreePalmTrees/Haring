@@ -91,6 +91,10 @@ Native subagents have no watchdog and may still be working after `ended by silen
 
 The pulse checks between passes and exits within a second or two of the last worker or after about two minutes if none starts.
 `ended, reported: haring-report <run>` names the report.
+Pulse lines for queues name the queue.
+A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
+The pulse prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, owner loss and cleanup, a queue ending with its status command, and one challenge line per finished queue.
+Queued runs print only their questions to you; their steps stay in the client's live view.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
 On nonzero exit read the pulse's stdout for the error and usage.
 Never replace the pulse with a report watcher because the client loses sight of progress.

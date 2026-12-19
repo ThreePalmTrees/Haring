@@ -210,6 +210,7 @@ Open that file in a browser; the page needs no server and no network.
 When the manager is a Claude Code, Codex CLI or Copilot CLI session and starts a subagent while `haring-pulse` is running, the pulse records the subagent as a run under `.haring/runs/`.
 Each job's runs sit in its own folder, with a workflow-state.json that records where the job stands: `haring-agent --job <name>` names the job, and a session with no named job gets a folder of its own.
 When the subagent ends, the pulse writes `report.json` and `stats.txt` from its transcript.
+`haring-agent queue` runs many similar tasks from one proven template in one queue, with one dispatcher and one pulse summary line per queue.
 
 </details>
 
@@ -315,7 +316,8 @@ It removes that worker's agent files and leaves every other link in place.
 | | `respondent-replay` | prove Claude and Codex runs replay their recorded events in fresh respondents and clean up their own sessions and folders |
 | | `qa-pass` | prove the QA setting settles from the project then haring, refuses a bad value, and leaves the qa driver line alone |
 | | `max-parallel` | prove the parallel-worker cap settles from the project then haring, refuses a bad value, and leaves other driver lines alone |
-| `bin/` | `haring-agent` | start a worker, continue one, or set this job's pass choice with `--pass <kind>=<value>` |
+| | `run-queue` | prove queue records, dispatch, controls, ownership, wait, lookup, session counts and pulse lines |
+| `bin/` | `haring-agent` | start a worker, continue one, run a queue with `queue`, or set this job's pass choice with `--pass <kind>=<value>` |
 | | `haring-agent-driver` | print each kind's driver or not set and the effective challenge, qa-pass, challenger-pass, chief-pass and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|manager-only\|worker-only\|none` chooses automatic challenge, `--qa-pass`/`--challenger-pass`/`--chief-pass always\|manager-decides\|on-demand` choose when each runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
 | | `haring-meta` | project name, date, OS, git state, drivers and models or not set, a setup block for missing roles, a listing of the project, and the manager's guidance; `--brief` writes a challenger's briefing |
 | | `haring-model` | print each kind's driver and model or not set; `--kind <kind> --model <model>` writes only the model using the kind's saved driver, `--worker <name> --kind <kind> --model <model>` also saves that worker as the kind's driver in `<haring-root>/drivers`, and a new `--model` changes a saved model |

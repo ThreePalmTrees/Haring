@@ -150,7 +150,7 @@ Use one script for more than two or three lookups.
 Tell workers when a task needs several facts so they can gather them together.
 Each command costs a turn even when it runs instantly.
 Run each `haring-agent` command alone to see the run folder and result.
-Never launch workers from scripts.
+Never launch workers from scripts except through Haring's own `haring-agent queue`.
 
 ---
 
@@ -300,6 +300,34 @@ Apply the first matching limit.
 4. The default of four per project.
 
 Save with `haring-agent-driver --max-parallel <n>`, adding `--project` for one project.
+
+### Use a queue for many similar tasks
+
+Use a queue for many similar tasks from one proven template, for example after a pilot run.
+Do not use a queue for tasks where each answer should shape the next.
+Let items edit files in parallel only when the items touch different files; otherwise use `--parallel 1`.
+
+- `haring-agent queue start <kind> <workdir> <task-file>... [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N]` creates a queue and prints its folder.
+- `haring-agent queue add <queue> <task-file>... [--at <pos>]` adds task files as new waiting items.
+- `haring-agent queue remove <queue> <item>` removes one waiting item.
+- `haring-agent queue move <queue> <item> --to <pos>` moves one waiting item.
+- `haring-agent queue pause <queue>` pauses new launches.
+- `haring-agent queue resume <queue>` resumes a paused queue after a fresh pulse.
+- `haring-agent queue stop <queue>` stops new launches and marks waiting items never started.
+- `haring-agent queue stop <queue> --kill` also requests stops on running children.
+- `haring-agent queue stop-item <queue> <item>` requests a stop on one item's running child.
+- `haring-agent queue continue <queue> <item> <task-file>` adds an attempt that continues the item's last run with a new task file.
+- `haring-agent queue close <queue>` closes a drained queue owned by a run.
+- `haring-agent queue claim <queue>` claims a queue with no owner.
+- `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders.
+- `haring-agent queue wait <queue> [--after <seq>] [--timeout S]` waits for the next queue event after the cursor.
+
+Read every report in one script over `haring-agent queue status <id> --json`.
+Read every failure in full.
+Challenge every run the review flagged plus at least one passing run, unless the client asks for every run to be challenged.
+A queued qa run does not record validation.qa; after reading the batch the manager records validation.qa itself.
+A manager-owned queue keeps running until it drains even if the session ends.
+A later session can stop it with `haring-agent queue stop <id> --kill`.
 
 ### Continue a worker rather than starting a new one
 
