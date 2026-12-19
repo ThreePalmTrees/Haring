@@ -1,6 +1,6 @@
 ---
 name: haring-worker
-description: Haring's worker — answers questions, checks claims or changes code on a branch of its own. Started by the haring manager as a Copilot CLI subagent.
+description: Haring's worker — answers questions, checks claims or changes code on a branch of its own. Started by the haring orchestrator as a Copilot CLI subagent.
 model: auto
 tools: ["read", "search", "shell", "edit"]
 strict-tools-list: true

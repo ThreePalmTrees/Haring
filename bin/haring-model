@@ -8,7 +8,7 @@
 # With no argument, prints one line per kind, worker, qa, challenger and chief.
 # A kind with no saved driver prints <kind>: not set.
 # A kind with a saved driver but no saved model prints <kind>: <driver>, model not set.
-# A saved native driver not usable under the running manager prints <kind>: <driver>, not usable under this manager (<manager>).
+# A saved native driver not usable under the running orchestrator prints <kind>: <driver>, not usable under this orchestrator (<orchestrator>).
 # Otherwise the line is <kind>: <driver> <model> [effort <level>] (<file the model came from>).
 # A kind's driver settles from <project>/.haring/drivers, then <haring-root>/drivers, and is not set when neither names it.
 # A kind's model is its line in <haring-root>/models, <worker> <kind> <model> [<effort>], one setting per line; an agent file supplies no default.
@@ -27,14 +27,14 @@
 #
 # A level must be one the worker takes for that model: the levels printed by an executable workers/<name>/variants, or workers/<name>/efforts when that program is absent or fails.
 # A worker with no such levels takes no effort, and --effort for it is refused.
-# --effort manager-decides saves that policy for claude and for a driver with an executable workers/<name>/start (opencode, codex-cli), and is refused for codex and copilot-cli, whose spawn tools take no level per launch.
+# --effort orchestrator-decides saves that policy for claude and for a driver with an executable workers/<name>/start (opencode, codex-cli), and is refused for codex and copilot-cli, whose spawn tools take no level per launch.
 # A worker name with no folder under workers/ is refused.
 # A model write needs one of the kinds, --model <model>, and an effort only beside a model.
 # A --worker flag needs a worker name.
 #
 # project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
-# Exits 2 when called wrongly: an unknown option or kind, a bare word, --worker without a name, --effort without --model, a level the worker's model does not take, manager-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a name with no worker folder, or a kind whose Haring driver is not set.
+# Exits 2 when called wrongly: an unknown option or kind, a bare word, --worker without a name, --effort without --model, a level the worker's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a name with no worker folder, or a kind whose Haring driver is not set.
 # Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, or the worker's agents could not be reinstalled.
 set -e
 
@@ -80,7 +80,7 @@ $saved_driver_settled
 EOF
 }
 
-# Why a saved driver cannot run under a named running manager, or nothing when it can.
+# Why a saved driver cannot run under a named running orchestrator, or nothing when it can.
 driver_unusable() {  # driver_unusable <driver>
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.driver_unusable_reason(sys.argv[2]) or "")' "$HARING/lib" "$1"
 }
@@ -157,14 +157,14 @@ EOF
   [ -z "$effort_levels_warning" ] || printf '%s\n' "$effort_levels_warning" >&2
 }
 
-# An effort level must be one the worker takes for its model, or the manager-decides
+# An effort level must be one the worker takes for its model, or the orchestrator-decides
 # policy for a driver that takes an effort level per launch. A worker with no such levels
 # takes no effort.
 require_effort() {  # require_effort <worker> <model> <level>
-  if [ "$3" = "manager-decides" ]; then
+  if [ "$3" = "orchestrator-decides" ]; then
     effort_policy_ok=$(python3 "$HARING/lib/haring_driver.py" effort-policy "$1")
     if [ "$effort_policy_ok" != yes ]; then
-      echo "haring-model: manager-decides is refused for $1: its spawn tool takes no effort level per launch." >&2
+      echo "haring-model: orchestrator-decides is refused for $1: its spawn tool takes no effort level per launch." >&2
       exit 2
     fi
     return 0

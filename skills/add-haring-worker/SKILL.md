@@ -89,11 +89,11 @@ Follow `workers/README.md` and the core.
 - No steering.
   Never return 0 without delivery.
   Omit `steer` or have it explain the limitation and exit 1.
-  Without `steer`, `haring-say` exits 1 saying this worker has no steer program and the manager steers it with its own tools.
+  Without `steer`, `haring-say` exits 1 saying this worker has no steer program and the orchestrator steers it with its own tools.
   Runs still work without `haring-say`.
 - No stop.
   Without `stop`, `haring-kill` cannot interrupt the session.
-  It exits 1, directs the manager to its own tools and writes no stop request.
+  It exits 1, directs the orchestrator to its own tools and writes no stop request.
   Never return 0 without interrupting.
   Omit `stop` or have it explain why and exit 1.
   With `stop` and a session id, both `haring-kill` and the runner call `stop`.

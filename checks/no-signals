@@ -11,7 +11,7 @@
 #
 # When codex is on PATH, it also proves a file crosses the sandbox: a stand-in heartbeat
 # is touched outside the sandbox and codex sandbox reads the run as live through
-# haring-stats and through haring_live.py fresh. workspace-write is how a Codex manager
+# haring-stats and through haring_live.py fresh. workspace-write is how a Codex orchestrator
 # runs; bare codex sandbox is read-only and refuses every write.
 set -u
 
@@ -53,11 +53,11 @@ fi
 
 if command -v codex >/dev/null 2>&1; then
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-no-signals.XXXXXX") || exit 2
-  manager="$scratch/project/.haring/runs/stand-in-manager"
-  run="$manager/agents/stand-in"
+  orchestrator="$scratch/project/.haring/runs/stand-in-orchestrator"
+  run="$orchestrator/agents/stand-in"
   mkdir -p "$run" || exit 2
-  printf 'id=stand-in-manager\nlabel=stand-in\nharness=opencode\nsession=\ncreated=0\n' \
-    > "$manager/manager"
+  printf 'id=stand-in-orchestrator\nlabel=stand-in\nharness=opencode\nsession=\ncreated=0\n' \
+    > "$orchestrator/orchestrator"
   printf 'kind=worker\nworker=opencode\npid=1\n' > "$run/meta"
   : > "$run/report.json"
   ( while :; do touch "$run/alive"; sleep 1; done ) &

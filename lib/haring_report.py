@@ -16,7 +16,7 @@ Exits 0 with report.json written when the report parsed and matched. Exits 1 wit
 problem on standard output, and nothing written, when it did not and --final is not
 given — the launcher sends the problem back to the same session and asks again. With
 --final a report that never matched is written anyway, without structured_output and
-with is_error set, so the manager reads the raw text rather than nothing. Exits 2,
+with is_error set, so the orchestrator reads the raw text rather than nothing. Exits 2,
 writing nothing, when the stream holds no answer at all — a run that never started, or
 one stopped before it said anything — which leaves report.json empty, the signal
 haring-kill and haring-pulse already read as "no report". --no-answer writes that report
@@ -68,7 +68,7 @@ def problems(value, schema, where="report"):
 
 def parse_result(text):
     """The JSON object a final message holds and the last decode error on failure.
-    A clean object is the contract; a fenced one or one with words around it is taken too, since the fields are what the manager needs and refusing them over a fence costs a whole extra turn.
+    A clean object is the contract; a fenced one or one with words around it is taken too, since the fields are what the orchestrator needs and refusing them over a fence costs a whole extra turn.
     The error is the decoder error from the last failed attempt when no candidate parsed as JSON, and None when a candidate was valid JSON but not an object."""
     text = text.strip()
     candidates = [text]

@@ -46,11 +46,11 @@ def die(message, code):
 # The same guard haring-agent puts on starting a run is on stopping one. The marker came
 # from the haring-agent that started this worker and it is in the environment of every
 # shell command that worker runs, so there is no route to this code that does not carry
-# it. Only the manager decides a run stops: the work is on disk and the account of it is
+# it. Only the orchestrator decides a run stops: the work is on disk and the account of it is
 # not, and that trade is not a worker's to make.
 nested = os.environ.get("HARING_NESTED")
 if nested:
-    die(f"you are inside a worker ({nested}). Workers do not stop runs; the manager does. "
+    die(f"you are inside a worker ({nested}). Workers do not stop runs; the orchestrator does. "
         f"Say in your report that the run needs stopping, and leave it running.", 2)
 
 
@@ -62,7 +62,7 @@ def resolve_run(arg):
     """The run folder named by the argument: a path as given, or a bare run name.
 
     The rule lives in lib/haring_runs.py, shared with every command that names a run: a
-    path with meta as it stands, or a bare name under any manager run's agents folder.
+    path with meta as it stands, or a bare name under any orchestrator run's agents folder.
     """
     try:
         return haring_runs.resolve_run(arg)
@@ -84,7 +84,7 @@ def already_stopped():
     sys.exit(0)
 
 
-# A worker with no stop program is a subagent the manager started, and haring cannot
+# A worker with no stop program is a subagent the orchestrator started, and haring cannot
 # interrupt its session. It keeps the answer it has always had: there is no runner of
 # haring's to act on a stop request.
 worker_dir = haring_events.worker_dir(run)
@@ -93,7 +93,7 @@ if not (os.path.isfile(stop) and os.access(stop, os.X_OK)):
     if os.path.exists(marker):
         already_stopped()
     agent = meta.get("agent_id") or ""
-    die("this worker has no stop program; the manager stops it with its own tools"
+    die("this worker has no stop program; the orchestrator stops it with its own tools"
         + (f" (agent {agent})" if agent else ""), 1)
 
 # Liveness is the run's alive file, the same test haring-pulse uses: a run whose runner

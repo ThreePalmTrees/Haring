@@ -63,8 +63,8 @@ class QueueError(Exception):
 
 
 def current_identity():
-    """The owner token for this caller: the marked run, else manager."""
-    return os.environ.get("HARING_NESTED") or "manager"
+    """The owner token for this caller: the marked run, else orchestrator."""
+    return os.environ.get("HARING_NESTED") or "orchestrator"
 
 
 def owner_matches(owner, identity):
@@ -73,23 +73,23 @@ def owner_matches(owner, identity):
         return False
     if owner == identity:
         return True
-    if owner == "manager" or identity == "manager":
+    if owner == "orchestrator" or identity == "orchestrator":
         return False
     return os.path.abspath(owner) == os.path.abspath(identity)
 
 
 def check_owner(record, command, identity):
-    """Refuse a control the caller does not own; pause, resume, stop and claim keep manager power."""
+    """Refuse a control the caller does not own; pause, resume, stop and claim keep orchestrator power."""
     owner = record.get("owner")
     ownerless = owner is None or owner == ""
     if command == "claim":
         if not ownerless:
             raise QueueError(f"queue already has an owner ({owner}); claim works only on a queue with no owner.")
         return
-    if identity == "manager":
+    if identity == "orchestrator":
         if command in ("pause", "resume", "stop", "stop-item"):
             return
-        if owner != "manager":
+        if owner != "orchestrator":
             raise QueueError(f"only the queue owner can run {command}; this queue is owned by {owner or 'nobody'}.")
         return
     if ownerless or not owner_matches(owner, identity):
@@ -242,7 +242,7 @@ def ensure_not_closed(record):
 
 
 def queue_job(project):
-    """The manager-run folder this caller's queue belongs to."""
+    """The orchestrator-run folder this caller's queue belongs to."""
     nested = os.environ.get("HARING_NESTED") or ""
     if nested and "/.haring/runs/" in nested and "/agents/" in nested:
         parent = nested.split("/agents/", 1)[0]
@@ -827,8 +827,8 @@ def cmd_close(args):
         if state != "drained":
             raise QueueError(f"close applies only to a drained queue; queue is {state}")
         owner = record.get("owner")
-        if not owner or owner == "manager":
-            raise QueueError("close applies only to a run-owned drained queue; a manager-owned queue closes itself when drained")
+        if not owner or owner == "orchestrator":
+            raise QueueError("close applies only to a run-owned drained queue; an orchestrator-owned queue closes itself when drained")
         record["state"] = "closed"
         append_event(record, "closed", "queue closed")
         save_record_locked(queue_dir, record)
@@ -1365,7 +1365,7 @@ def live_continuation(project, owner):
 
 def owner_is_lost(project, owner):
     """An owner is held while alive without a report, or while an alive continuation names it."""
-    if not owner or owner == "manager":
+    if not owner or owner == "orchestrator":
         return False
     owner_held = False
     try:
@@ -1410,7 +1410,7 @@ def owner_cleanup_locked(record, now, grace):
 def check_owner_loss_locked(record, queue_dir, grace, now):
     """Freeze a run-owned queue on owner loss and request cleanup after the grace period; only a claim ends the loss."""
     owner = record.get("owner")
-    if owner == "manager":
+    if owner == "orchestrator":
         return False
     project = record.get("project")
     lost_from = record.get("owner_lost_from")
@@ -1537,7 +1537,7 @@ class Dispatcher:
                     keep_running = True
                 else:
                     owner = record.get("owner")
-                    if owner == "manager":
+                    if owner == "orchestrator":
                         record["state"] = "closed"
                         append_event(record, "closed", "queue drained and closed")
                     else:

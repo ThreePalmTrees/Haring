@@ -6,40 +6,40 @@
 #   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L]
 #                [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]
-#   haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
+#   haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
 #   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]
-#   haring-agent --pass <kind>=<always|manager-decides|on-demand> [--pass ...] [--step ...] [--phase <phase>] [project]
+#   haring-agent --pass <kind>=<always|orchestrator-decides|on-demand> [--pass ...] [--step ...] [--phase <phase>] [project]
 #
-# --job selects the manager run this session's new agent runs go under, and prints the
+# --job selects the orchestrator run this session's new agent runs go under, and prints the
 # folder. It starts nothing, takes no launch lock, counts against no limit and needs no
-# pulse. A new label creates a manager run, a label this session selected before comes
-# back, an existing manager-run id is selected as it stands, and none clears the
+# pulse. A new label creates an orchestrator run, a label this session selected before comes
+# back, an existing orchestrator-run id is selected as it stands, and none clears the
 # selection so new runs go under the session fallback.
 # With --step, --phase or --pass, --job validates the whole write before selecting the job, then prints the selection line followed by the workflow summary.
 # --job none cannot be combined with --step, --phase or --pass.
 #
 # --step, --phase and --pass write the job's workflow record, and print the state after the write.
 # They start nothing and need no pulse.
-# The job is this session's current manager run; with no session in the environment the write is refused, since it would land in a throwaway run.
+# The job is this session's current orchestrator run; with no session in the environment the write is refused, since it would land in a throwaway run.
 # A bare <section.step>=<status> with no / before its = is a step too, as if --step preceded it; any other bare argument is the project.
 # Statuses are pending, in_progress, completed and skipped; phases are planning, implementation, validation and completed.
-# A manager write makes the manager the owner of each step it sets.
-# --pass records a choice for this job only: kind qa, challenger or chief, and value always, manager-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
+# An orchestrator write makes the orchestrator the owner of each step it sets.
+# --pass records a choice for this job only: kind qa, challenger or chief, and value always, orchestrator-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
 #
 # kind is one of: worker qa challenger chief
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn.
-# A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers; a role with no saved driver is refused as not set before any further check or file write, and the manager asks the client for its driver and model.
-# A saved native driver (claude, codex or copilot-cli) is refused when its manager is not the running one.
+# A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers; a role with no saved driver is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
+# A saved native driver (claude, codex or copilot-cli) is refused when its orchestrator is not the running one.
 # A continue keeps the worker, model and effort recorded in the run it continues, whatever is saved now; a legacy run whose meta has no worker line is read as opencode.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models, <worker> <kind> <model> [<effort>]; an agent file supplies no default.
-# A fresh role with no saved model is refused with exit 2 before any further check or file write, and the manager asks the client for its driver and model.
+# A fresh role with no saved model is refused with exit 2 before any further check or file write, and the orchestrator asks the client for its driver and model.
 # --model is a one-run override and is passed through unchecked; it exists only when the person who asked for the work asks for it.
 # A continue keeps the model of the run it continues, recorded in that run's meta.
 # A fresh run's effort is --effort when given, else the effort saved on the models line that gave the model; with neither it is none, and the model runs at its own default.
-# A models line may save the policy manager-decides instead of a level; a fresh launch
+# A models line may save the policy orchestrator-decides instead of a level; a fresh launch
 # then needs a concrete --effort, and is refused before anything is created when it has
-# none. Sending manager-decides as --effort is refused on every launch, since it is a
+# none. Sending orchestrator-decides as --effort is refused on every launch, since it is a
 # policy and not a level. A worker and model's levels come from the worker's variants
 # program when it exists and succeeds, else workers/<worker>/efforts; those levels list
 # the choices, and a worker with no such levels takes no effort. --effort is a one-run
@@ -68,7 +68,7 @@
 #
 # MAX_PARALLEL_WORKERS=N in the launching environment overrides the project's live-run
 # limit for this launch. N is a whole number of 1 or more, and 1 makes workers run one at
-# a time. It is not saved: a manager that wants a temporary limit passes it on every
+# a time. It is not saved: an orchestrator that wants a temporary limit passes it on every
 # fresh launch and every continue while the request applies.
 set -e
 
@@ -84,7 +84,7 @@ while [ -L "$self" ]; do
 done
 HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
 
-# Why a saved driver cannot run under the running manager, or nothing when it can.
+# Why a saved driver cannot run under the running orchestrator, or nothing when it can.
 driver_unusable() {  # driver_unusable <driver>
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.driver_unusable_reason(sys.argv[2]) or "")' "$HARING/lib" "$1"
 }
@@ -100,8 +100,8 @@ driver_unusable() {  # driver_unusable <driver>
 MAX_NESTED_WORKERS=0
 
 # A worker holds a shell, and every haring command is on PATH, so this script is one a
-# worker can call exactly as the manager does. The guard below holds while
-# MAX_NESTED_WORKERS is 0. Only the manager decides to spend money on another run:
+# worker can call exactly as the orchestrator does. The guard below holds while
+# MAX_NESTED_WORKERS is 0. Only the orchestrator decides to spend money on another run:
 # spending on a nested run never appears in the parent run's own numbers, every worker
 # competes for the same request limit, and a worker is the same kind of thing as the one
 # that started it, so at 0 there is nothing to stop a worker starting workers starting
@@ -118,19 +118,19 @@ MAX_NESTED_WORKERS=0
 # refused when they reach MAX_NESTED_WORKERS. None of that is built while the number is 0.
 if [ -n "$HARING_NESTED" ] && [ "$MAX_NESTED_WORKERS" -eq 0 ]; then
   echo "haring-agent: refused — you are inside a worker ($HARING_NESTED), and workers do" >&2
-  echo "  not start workers. Only the manager decides to spend on another run." >&2
+  echo "  not start workers. Only the orchestrator decides to spend on another run." >&2
   echo "  Instead: say in your report that verification needs one, name the exact command" >&2
   echo "  you would have run, and put every claim that depends on it in the did_not_check" >&2
   echo "  doubt list rather than reporting it as verified." >&2
   exit 2
 fi
 
-# --job alone selects the manager run; with --step, --phase or --pass it validates the
+# --job alone selects the orchestrator run; with --step, --phase or --pass it validates the
 # whole workflow write before selecting the job and then applies the writes to that job's
 # folder. Both must reach no launch step below, so they sit here after the nesting guard
 # and before the launch arguments are parsed: no lock, no limit, no pulse, nothing started.
 job_usage() {
-  echo "usage: haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
+  echo "usage: haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   exit 2
 }
 if [ "${1-}" = "--job" ]; then
@@ -193,11 +193,11 @@ fi
 
 # --step and --phase only write the job's workflow record; they must reach no launch step
 # below either. They sit here for the same reason as --job: no lock, no limit, no pulse
-# and nothing started. lib/haring_workflow.py resolves this session's current manager run
+# and nothing started. lib/haring_workflow.py resolves this session's current orchestrator run
 # and refuses when the environment names no session.
 step_usage() {
   echo "usage: haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
-  echo "       haring-agent --pass <qa|challenger|chief>=<always|manager-decides|on-demand> [--pass ...] [project]" >&2
+  echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
   exit 2
 }
 case "${1-}" in
@@ -288,9 +288,9 @@ fi
 usage() {
   echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]" >&2
   echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]" >&2
-  echo "       haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
+  echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
-  echo "       haring-agent --pass <qa|challenger|chief>=<always|manager-decides|on-demand> [--pass ...] [project]" >&2
+  echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
   echo "       haring-agent queue <start|add|remove|move|pause|resume|stop|stop-item|continue|close|claim|status|wait> ..." >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
@@ -328,7 +328,7 @@ if [ "$1" = "continue" ]; then
   kind=$2; prev=$3; promptfile=$4
   [ -n "$kind" ] && [ -n "$prev" ] && [ -n "$promptfile" ] || usage
   # A run may be named as a folder, relative or absolute, or by a bare name under any
-  # manager run's agents folder: lib/haring_runs.py resolve_run holds the rule, shared
+  # orchestrator run's agents folder: lib/haring_runs.py resolve_run holds the rule, shared
   # with the readers.
   if ! prev=$(python3 "$HARING/lib/haring_runs.py" resolve "$prev" "$(pwd)"); then
     usage
@@ -394,7 +394,7 @@ while [ $# -gt 0 ]; do
     --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; model_override=1; shift 2
              if [ -z "${HARING_QUEUE_ITEM-}" ]; then
                echo "haring-agent: WARNING — model overridden to '$model'." >&2
-               echo "  The manager must not do this on its own. Only do it when the person" >&2
+               echo "  The orchestrator must not do this on its own. Only do it when the person" >&2
                echo "  who asked for the work asked for it." >&2
              fi ;;
     --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; effort_override=1; shift 2 ;;
@@ -449,7 +449,7 @@ EOF
     worker_source="queue pinned"
   elif [ -z "$worker" ] || [ "$worker" = "not set" ]; then
     echo "haring-agent: the $kind role is not set: no driver is saved for it." >&2
-    echo "  The manager asks the client for its driver and model." >&2
+    echo "  The orchestrator asks the client for its driver and model." >&2
     exit 2
   fi
 else
@@ -477,14 +477,14 @@ if [ -n "$untrusted_instructions" ]; then
   python3 "$HARING/workers/$worker/tools.py" instructions "$workdir" || exit $?
 fi
 
-# A saved native driver whose manager is not the running one cannot run here.
+# A saved native driver whose orchestrator is not the running one cannot run here.
 unusable=$(driver_unusable "$worker")
 if [ -n "$unusable" ]; then
   echo "haring-agent: the $kind role uses $worker, which is $unusable." >&2
   if [ -n "${HARING_QUEUE_SETTLE-}" ] && [ ! -x "$HARING/workers/$worker/start" ]; then
     echo "  A queue needs a headless driver with a start program." >&2
   fi
-  echo "  Choose a driver this manager can use, or ask the client." >&2
+  echo "  Choose a driver this orchestrator can use, or ask the client." >&2
   exit 2
 fi
 
@@ -502,7 +502,7 @@ $model_output
 EOF
     if [ -z "$model" ] || [ "$model" = "not set" ]; then
       echo "haring-agent: the $kind role is not set: no model is saved for $worker." >&2
-      echo "  The manager asks the client for its driver and model." >&2
+      echo "  The orchestrator asks the client for its driver and model." >&2
       exit 2
     fi
   fi
@@ -515,7 +515,7 @@ fi
 # Refused before the run folder or anything else is created.
 if [ -z "$worker" ] || [ "$worker" = "not set" ]; then
   echo "haring-agent: the $kind role is not set: no driver is saved for it." >&2
-  echo "  The manager asks the client for its driver and model." >&2
+  echo "  The orchestrator asks the client for its driver and model." >&2
   exit 2
 elif [ ! -d "$HARING/workers/$worker" ]; then
   worker_names=""
@@ -531,7 +531,7 @@ elif [ ! -d "$HARING/workers/$worker" ]; then
 fi
 
 # A worker folder with no start program cannot be launched from here. Claude Code,
-# Codex CLI and Copilot CLI subagents are such workers: the manager starts them with the
+# Codex CLI and Copilot CLI subagents are such workers: the orchestrator starts them with the
 # Agent tool, spawn_agent or the task tool, and haring only reads the transcript the
 # subagent writes. Refused before the run folder or anything else is created.
 if [ ! -x "$HARING/workers/$worker/start" ]; then
@@ -542,14 +542,14 @@ if [ ! -x "$HARING/workers/$worker/start" ]; then
     if [ "$kind" = qa ]; then
       echo "  Start it with spawn_agent (agent_type haring-qa)." >&2
     else
-      echo "  This worker is started by the manager with spawn_agent." >&2
+      echo "  This worker is started by the orchestrator with spawn_agent." >&2
     fi
   elif [ "$worker" = copilot-cli ]; then
     echo "  Start it with the task tool (agent_type haring-$kind)." >&2
   elif [ "$kind" = qa ]; then
     echo "  Start it with the Agent tool (subagent_type haring-qa)." >&2
   else
-    echo "  This worker is started by the manager with the Agent tool." >&2
+    echo "  This worker is started by the orchestrator with the Agent tool." >&2
   fi
   exit 2
 fi
@@ -559,8 +559,8 @@ fi
 # cannot take a test file is the sign the profile is off. Refused here, before the run
 # folder or anything else is created.
 if [ "$worker" = opencode ]; then
-  manager=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.manager())' "$HARING/lib" 2>/dev/null)
-  if [ "$manager" = codex ]; then
+  orchestrator=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.orchestrator())' "$HARING/lib" 2>/dev/null)
+  if [ "$orchestrator" = codex ]; then
     opencode_data=${XDG_DATA_HOME:-$HOME/.local/share}/opencode
     mkdir -p "$opencode_data" 2>/dev/null || :
     opencode_probe=$(mktemp "$opencode_data/.haring-write.XXXXXX" 2>/dev/null || :)
@@ -635,10 +635,10 @@ if [ -n "$tools_set" ] || [ -n "$tools" ]; then
   fi
 fi
 
-# manager-decides is a saved policy, not a level: --effort refuses it on every launch,
+# orchestrator-decides is a saved policy, not a level: --effort refuses it on every launch,
 # fresh or continue, whatever the models line or the previous run saved.
-if [ -n "$effort_override" ] && [ "$effort" = "manager-decides" ]; then
-  echo "haring-agent: --effort manager-decides is a saved policy, not a level." >&2
+if [ -n "$effort_override" ] && [ "$effort" = "orchestrator-decides" ]; then
+  echo "haring-agent: --effort orchestrator-decides is a saved policy, not a level." >&2
   if [ -f "$HARING/workers/$worker/efforts" ]; then
     echo "  The $worker worker takes: $(cat "$HARING/workers/$worker/efforts")." >&2
   fi
@@ -662,7 +662,7 @@ EOF
 
 # A fresh run's fourth word on the models line that gave its model is its saved effort
 # or policy, used only when --model did not: that override names no saved line. A saved
-# level is used unless --effort overrides it, while manager-decides keeps that policy and
+# level is used unless --effort overrides it, while orchestrator-decides keeps that policy and
 # requires a concrete --effort on the launch. A continue keeps the effort and effort_policy
 # in its run's meta unless --effort is given above, and a previous meta without the policy
 # gives none.
@@ -678,10 +678,10 @@ else
     saved_effort=$model_effort
   fi
   if [ -n "$saved_effort" ]; then
-    if [ "$saved_effort" = "manager-decides" ]; then
+    if [ "$saved_effort" = "orchestrator-decides" ]; then
       if [ -z "$effort_override" ]; then
         levels_of "$worker" "$model"
-        echo "haring-agent: the $kind kind saves policy manager-decides, so this launch needs --effort <level>." >&2
+        echo "haring-agent: the $kind kind saves policy orchestrator-decides, so this launch needs --effort <level>." >&2
         if [ -n "$effort_levels" ]; then
           echo "  The $worker worker takes for $model: $effort_levels." >&2
         else
@@ -747,7 +747,7 @@ fi
 # done nothing — and a real lookup at low returned an empty result with no tool call at
 # all. Half the time is not worth any chance of no answer, so an effort is saved only
 # when the client asks for one, and --effort above overrides it for one run. With neither,
-# every kind runs at the model's own default. A manager-decides policy can be saved for a
+# every kind runs at the model's own default. An orchestrator-decides policy can be saved for a
 # driver that takes a level per launch, and every launch under it needs a concrete
 # --effort chosen for that run.
 #
@@ -760,8 +760,8 @@ tools_arg=""
 [ -n "$tools" ] && tools_arg="--tools $tools"
 "$HARING/workers/$worker/agents-config" check "$kind" || exit 1
 
-# A run nobody is watching is a run the manager hears nothing about: haring-pulse prints
-# one line per live worker, and starting it is the rule the manager was told to follow
+# A run nobody is watching is a run the orchestrator hears nothing about: haring-pulse prints
+# one line per live worker, and starting it is the rule the orchestrator was told to follow
 # and forgot, six runs running, one of them over half an hour in silence. So the pulse is
 # required here rather than remembered, before anything is created. The pulse writes its
 # own pid into <project>/.haring/pulse and touches it every second while it lives, so the
@@ -803,12 +803,12 @@ PY
   exit 0
 fi
 
-# At most MAX_PARALLEL_WORKERS runs at once in a project. Managers broke the written limit,
+# At most MAX_PARALLEL_WORKERS runs at once in a project. Orchestrators broke the written limit,
 # so it lives here, next to the nesting guard above, where a rule becomes something that
 # answers back. Live is decided exactly as haring-pulse decides it: a run whose alive
 # file is fresh and whose report.json is still empty. The pid in meta is information about
 # the process and is not a test, because a signal to a process another shell call started
-# is refused under a manager's sandbox; a run that never wrote an alive file reads as not
+# is refused under an orchestrator's sandbox; a run that never wrote an alive file reads as not
 # alive.
 #
 # The check and the slot it hands out are one step. Two launches reading the same live
@@ -946,10 +946,10 @@ fi
 # run the refusals above stopped leaves no run record behind.
 python3 "$HARING/lib/haring_ignore.py" "$project"
 
-# The manager run this agent run belongs under. A launch from inside a worker (the
+# The orchestrator run this agent run belongs under. A launch from inside a worker (the
 # nesting guard above allows it only above 0) goes under the nesting run's own parent,
-# so the nesting stays on the manager run it was started under. Every other launch uses
-# the session's manager run in effect now.
+# so the nesting stays on the orchestrator run it was started under. Every other launch uses
+# the session's orchestrator run in effect now.
 if [ -n "$queue_job" ]; then
   parent=$queue_job
 elif [ -n "$HARING_NESTED" ]; then
@@ -959,7 +959,7 @@ elif [ -n "$HARING_NESTED" ]; then
   esac
 else
   parent=$(python3 "$HARING/lib/haring_runs.py" parent "$project") || {
-    echo "haring-agent: cannot settle the manager run for $project" >&2
+    echo "haring-agent: cannot settle the orchestrator run for $project" >&2
     exit 2; }
 fi
 parent_id=${parent##*/}
@@ -1004,7 +1004,7 @@ fi
 } > "$run/meta"
 [ -n "$resume_id" ] && { echo "resumed_from='$prev'" >> "$run/meta"; echo "resumed_session='$resume_id'" >> "$run/meta"; }
 # A queued run names its queue and owner token, while a nested run names the worker that
-# started it; a run the manager started records neither.
+# started it; a run the orchestrator started records neither.
 if [ -n "$queue_id" ]; then
   echo "queue=$queue_id" >> "$run/meta"
   echo "queue_item=$queue_item_id" >> "$run/meta"
@@ -1015,7 +1015,7 @@ elif [ -n "$HARING_NESTED" ]; then
 fi
 
 # The job's workflow record takes the chief and qa steps as Haring's own: a launch of
-# either takes its step for this run, unless the manager completed it, or another run
+# either takes its step for this run, unless the orchestrator completed it, or another run
 # holds it. A continue takes the step its run continues under the same rule.
 # Every workflow fault is written to standard error by the module and never stops the
 # launch or the report.
@@ -1028,7 +1028,7 @@ fork_arg=""
 [ -n "$resume_id" ] && fork_arg=--fork
 
 # The prompt the worker actually receives: the task, and where to write progress and
-# what the first line of it must be. The method line is what the manager reads inside
+# what the first line of it must be. The method line is what the orchestrator reads inside
 # the first minute, so a worker that means to spend eleven minutes driving a browser
 # over a two-file question is visible while stopping is cheap. This is the only copy of
 # the question, so it is the one file in the run folder that cannot be regenerated.
@@ -1038,17 +1038,17 @@ fork_arg=""
 # spending its first turns gathering the same facts itself. A continued worker does not
 # get it — it already has one from the run it continues. A project the block cannot
 # describe is not a reason to refuse work, so a failure here leaves the prompt without
-# it and the run goes ahead. --no-guide keeps the manager's guidance out of it.
+# it and the run goes ahead. --no-guide keeps the orchestrator's guidance out of it.
 meta_block=""
 if [ -z "$resume_id" ]; then
   meta_block=$("$HARING/bin/haring-meta" --no-guide "$project" 2>/dev/null) || :
 fi
 
-# A manager-decides policy says the level was chosen for this run by the manager; every
+# An orchestrator-decides policy says the level was chosen for this run by the orchestrator; every
 # other policy keeps the plain concrete effort wording.
 if [ -n "$effort" ]; then
-  if [ "$effort_policy" = "manager-decides" ]; then
-    effort_phrase="effort $effort, chosen for this run (saved policy manager-decides)"
+  if [ "$effort_policy" = "orchestrator-decides" ]; then
+    effort_phrase="effort $effort, chosen for this run (saved policy orchestrator-decides)"
   else
     effort_phrase="effort $effort"
   fi
@@ -1073,7 +1073,7 @@ fi
   if [ -n "$tools" ]; then
     printf 'Tools kept for this run: %s. Rules needing a removed tool (commits, tests, progress, haring-ask) do not apply and must be reported as not done.\n' "$tools"
   fi
-  # "Quick: " opens every prompt, fresh or continued; the manager never writes it.
+  # "Quick: " opens every prompt, fresh or continued; the orchestrator never writes it.
   printf 'Quick: '
   cat "$promptfile"
   # A chief is read-only and answers once, and a QA run on codex-cli sits in a read-only
@@ -1086,7 +1086,7 @@ fi
         : > "$run/PROGRESS.md"
         printf '\n\n---\nWrite your progress to this exact path, one line at a time: %s\n' "$run/PROGRESS.md"
         printf 'Your first line is the method — how you intend to answer this, in one\n'
-        printf 'sentence — written before you do anything else, so the manager can stop\n'
+        printf 'sentence — written before you do anything else, so the orchestrator can stop\n'
         printf 'you while stopping is still cheap.\n'
       fi ;;
   esac
@@ -1103,10 +1103,10 @@ fi
 
 # Every worker this script starts is marked, so that haring-agent and haring-kill refuse
 # if it tries to start or stop a run of its own. HARING_ALLOW_NESTING lifts that for one
-# launch: the manager sets it on the way in, and this worker alone is left unmarked and so
+# launch: the orchestrator sets it on the way in, and this worker alone is left unmarked and so
 # may start workers. The lift is consumed rather than passed on — it is taken off the
 # environment this worker inherits — so the workers it starts are marked like any other,
-# and the recursion stops at the one level the manager asked for.
+# and the recursion stops at the one level the orchestrator asked for.
 if [ -n "$HARING_ALLOW_NESTING" ]; then
   unset HARING_ALLOW_NESTING
 else
@@ -1166,7 +1166,7 @@ fi
 #
 # A final message that is not a report matching the schema is sent back to the same
 # session with what is wrong, at most REPORT_RETRIES times, and the last answer is kept
-# either way — written without structured_output, so the manager reads the raw text.
+# either way — written without structured_output, so the orchestrator reads the raw text.
 #
 # The watchdog stops a run that has gone silent.
 # The longest silence any run has recorded is 7.0 minutes and every run near it finished with a report, so fifteen minutes of observed silence is a run that is not working.
@@ -1328,7 +1328,7 @@ if [ -n "$queue_id" ]; then
 fi
 
 # Nothing else names the pulse, and three runs in a row went unwatched for it. The
-# moment a manager would start one is this one: it is reading this launch's output, and
+# moment an orchestrator would start one is this one: it is reading this launch's output, and
 # the pulse it starts here covers the run it is about to read.
 # A launch that passed the pulse check above already has one watching, so only one
 # started under --no-pulse is told to start it.

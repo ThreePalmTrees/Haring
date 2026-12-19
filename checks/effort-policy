@@ -7,23 +7,23 @@
 # folder, adds a stub driver whose start records its arguments and exits, and runs the
 # copy's haring-agent from a temporary git project with every kind settled on stub. Nine
 # cases, one line each — ok, or FAIL and why:
-#   1. mixed: qa saved manager-decides and worker saved high; qa without --effort exits 2
+#   1. mixed: qa saved orchestrator-decides and worker saved high; qa without --effort exits 2
 #      and creates no run folder, while worker launches with start receiving --effort high
 #      and meta effort=high and effort_policy=high.
 #   2. chosen: qa with --effort low launches with meta effort=low and
-#      effort_policy=manager-decides and the chosen-for-this-run prompt line.
-#   3. policy-as-level: --effort manager-decides on a fresh run exits 2.
+#      effort_policy=orchestrator-decides and the chosen-for-this-run prompt line.
+#   3. policy-as-level: --effort orchestrator-decides on a fresh run exits 2.
 #   4. model-level: stub/picky with --effort low exits 2 naming its high max levels, while
 #      --effort high launches.
 #   5. fallback: stub/broken with --effort low launches and prints one warning that the
 #      efforts file was used.
 #   6. none: a saved model with no saved effort and no --effort launches without
 #      --effort, an effort line or a policy other than none.
-#   7. override: --model with saved manager-decides launches at policy none, and with
+#   7. override: --model with saved orchestrator-decides launches at policy none, and with
 #      --effort high at policy launch.
-#   8. continue: continuing case 2 keeps effort=low and effort_policy=manager-decides, and
+#   8. continue: continuing case 2 keeps effort=low and effort_policy=orchestrator-decides, and
 #      adding --effort high gives effort_policy=launch.
-#   9. haring-model: copilot-cli with --effort manager-decides exits 2.
+#   9. haring-model: copilot-cli with --effort orchestrator-decides exits 2.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly. Nothing outside
 # the temporary folder is read or written, and no real session is used.
 set -u
@@ -126,7 +126,7 @@ launch() {  # launch <name> <haring-agent arguments...>
 failed=0
 
 # 1. mixed
-set_models 'stub qa stub/basic manager-decides' 'stub worker stub/basic high'
+set_models 'stub qa stub/basic orchestrator-decides' 'stub worker stub/basic high'
 before=$(count_runs)
 launch mixed-qa qa "$project" "$scratch/task.md"
 mixed_qa_rc=$launch_rc
@@ -150,7 +150,7 @@ else
 fi
 
 # 2. chosen
-set_models 'stub qa stub/basic manager-decides'
+set_models 'stub qa stub/basic orchestrator-decides'
 launch chosen qa "$project" "$scratch/task.md" --effort low
 chosen_rc=$launch_rc
 chosen_run=$launch_run
@@ -158,10 +158,10 @@ chosen_log=$launch_log
 if [ "$chosen_rc" -eq 0 ] && [ -n "$chosen_run" ] \
    && grep -q -- '--effort low' "$chosen_log" \
    && has_meta "$chosen_run" 'effort=low' \
-   && has_meta "$chosen_run" 'effort_policy=manager-decides' \
-   && grep -Fq 'effort low, chosen for this run (saved policy manager-decides)' \
+   && has_meta "$chosen_run" 'effort_policy=orchestrator-decides' \
+   && grep -Fq 'effort low, chosen for this run (saved policy orchestrator-decides)' \
       "$chosen_run/prompt.md"; then
-  echo "ok chosen: low effort chosen for this run under manager-decides"
+  echo "ok chosen: low effort chosen for this run under orchestrator-decides"
 else
   echo "FAIL chosen: rc=$chosen_rc run=$chosen_run start=$(cat "$chosen_log" 2>/dev/null || :)"
   failed=1
@@ -173,11 +173,11 @@ fi
 # 3. policy-as-level
 set_models 'stub worker stub/basic high'
 before=$(count_runs)
-launch policy-as-level worker "$project" "$scratch/task.md" --effort manager-decides
+launch policy-as-level worker "$project" "$scratch/task.md" --effort orchestrator-decides
 after=$(count_runs)
 if [ "$launch_rc" -eq 2 ] && [ "$before" = "$after" ] \
-   && grep -q 'manager-decides' "$launch_err"; then
-  echo "ok policy-as-level: --effort manager-decides exits 2 on a fresh run"
+   && grep -q 'orchestrator-decides' "$launch_err"; then
+  echo "ok policy-as-level: --effort orchestrator-decides exits 2 on a fresh run"
 else
   echo "FAIL policy-as-level: rc=$launch_rc runs $before->$after stderr=$(tr '\n' ';' < "$launch_err")"
   failed=1
@@ -237,7 +237,7 @@ else
 fi
 
 # 7. override
-set_models 'stub worker stub/basic manager-decides'
+set_models 'stub worker stub/basic orchestrator-decides'
 launch override-none worker "$project" "$scratch/task.md" --model stub/other
 over_none_rc=$launch_rc
 over_none_run=$launch_run
@@ -261,7 +261,7 @@ fi
 
 # 8. continue
 if [ -n "$chosen_run" ] && [ -d "$chosen_run" ]; then
-  set_models 'stub qa stub/basic manager-decides'
+  set_models 'stub qa stub/basic orchestrator-decides'
   launch continue-keep continue qa "$chosen_run" "$scratch/task.md"
   keep_rc=$launch_rc
   keep_run=$launch_run
@@ -273,7 +273,7 @@ if [ -n "$chosen_run" ] && [ -d "$chosen_run" ]; then
   if [ "$keep_rc" -eq 0 ] && [ -n "$keep_run" ] \
      && has_meta "$keep_run" 'effort=low' \
      && grep -q -- '--effort low' "$keep_log" \
-     && has_meta "$keep_run" 'effort_policy=manager-decides' \
+     && has_meta "$keep_run" 'effort_policy=orchestrator-decides' \
      && [ "$cont_high_rc" -eq 0 ] && [ -n "$cont_high_run" ] \
      && has_meta "$cont_high_run" 'effort=high' \
      && grep -q -- '--effort high' "$cont_high_log" \
@@ -290,12 +290,12 @@ fi
 
 # 9. haring-model
 (cd "$project" && env HOME="$home" "$copy/bin/haring-model" \
-    --worker copilot-cli --kind worker --model auto --effort manager-decides) \
+    --worker copilot-cli --kind worker --model auto --effort orchestrator-decides) \
     >"$scratch/haring-model.out" 2>"$scratch/haring-model.err"
 model_rc=$?
 if [ "$model_rc" -eq 2 ] \
-   && grep -q 'manager-decides is refused for copilot-cli' "$scratch/haring-model.err"; then
-  echo "ok haring-model: copilot-cli refuses manager-decides with exit 2"
+   && grep -q 'orchestrator-decides is refused for copilot-cli' "$scratch/haring-model.err"; then
+  echo "ok haring-model: copilot-cli refuses orchestrator-decides with exit 2"
 else
   echo "FAIL haring-model: rc=$model_rc stderr=$(tr '\n' ';' < "$scratch/haring-model.err")"
   failed=1

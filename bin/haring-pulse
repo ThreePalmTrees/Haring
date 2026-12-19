@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """haring-pulse — each live worker's stream since the last pass, then how each run it
-took on ended, opening fast and then at a pace the manager can retune while it runs.
+took on ended, opening fast and then at a pace the orchestrator can retune while it runs.
 
     haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once] [--monitor]
 
@@ -8,7 +8,7 @@ project-dir defaults to the current directory, resolved to its git top level the
 way haring-agent resolves a workdir. --every is the gap between passes once something
 has been reported, and defaults to 300. --first is the gap before that first report,
 counted from the pass that first saw the worker, and defaults to 180: a worker that is
-implementing a spec the manager has already written needs longer than that before what
+implementing a spec the orchestrator has already written needs longer than that before what
 it has to show is worth waking anyone for. Both take a positive integer and are held
 between 60 and 300 seconds: a smaller number is used as 60, a larger as 300, and the
 pulse says on a line starting `cadence` when it limited either one.
@@ -24,7 +24,7 @@ interval again. Each adoption, limit, clearing and refusal is printed on stdout 
 line starting `cadence`, once each when it happens, so a reader of this stream never
 has to guess why the pace moved or failed to.
 
-Everything that wakes the manager is on stdout: an end line, a question, an observation gap line, a cadence
+Everything that wakes the orchestrator is on stdout: an end line, a question, an observation gap line, a cadence
 change, a quiet line, and at a pass the newest steps that fit one notification. Stderr
 carries the client's live view, which the monitor shows and never notifies: each step
 within about a second of it landing, a run of the same tool folded the way haring-wait
@@ -32,15 +32,15 @@ folded it, a thinking or speech block cut to its last few lines, and a "waiting"
 once a minute while a live run has not moved. The live view is on only when stderr is
 not the same file as stdout, the pulse is not a --once poll, and it does not belong to a
 Codex or Copilot session. A --once poll is read through one command's output, so a live
-view would wake the manager on every step; an OpenCode background shell also completes
-before the manager reads its output, a Codex manager reads one exec_command session
-carrying both streams, and a Copilot manager has no panel beside that output, so none of
+view would wake the orchestrator on every step; an OpenCode background shell also completes
+before the orchestrator reads its output, a Codex orchestrator reads one exec_command session
+carrying both streams, and a Copilot orchestrator has no panel beside that output, so none of
 them has anywhere to show it. Started as `cd <project> && haring-pulse` by a Claude Code
-manager, the client sees the live lines; under 2>&1 the two are one stream, every live
-line would wake the manager, and the pulse says so once and shows none. When the live view
+orchestrator, the client sees the live lines; under 2>&1 the two are one stream, every live
+line would wake the orchestrator, and the pulse says so once and shows none. When the live view
 is on, a pass that prints step rows carries one header line before them, "── update sent
-to the manager (newest steps) ──", counted inside the notification, so the client can tell
-the steps it has already watched from the update that woke the manager. stdout still
+to the orchestrator (newest steps) ──", counted inside the notification, so the client can tell
+the steps it has already watched from the update that woke the orchestrator. stdout still
 prints exactly the moments it printed before.
 
 While it lives, this process's own pid is written to <project>/.haring/pulse and the file
@@ -56,12 +56,12 @@ HEARTBEAT_LIMIT seconds. A pulse killed with SIGKILL leaves the file behind, but
 nothing has touched for longer than HEARTBEAT_LIMIT seconds is no pulse, so the reader
 tests the file's age and not the process: freshness is what a pulse watching means, and
 haring-agent refuses to start a run into a project without it, which is what turns
-starting a pulse from a rule the manager has to remember into something that answers
+starting a pulse from a rule the orchestrator has to remember into something that answers
 back.
 
 Meant to run under a tool that turns each stdout line into an event, where lines
 printed within 200 milliseconds of each other arrive as one notification — so a whole
-pass costs the manager one wake-up, however many lines it holds. Each pass prints, in
+pass costs the orchestrator one wake-up, however many lines it holds. Each pass prints, in
 one burst, what each live worker's event stream has added since the pass before: the
 worker's thinking, its speech and its tool calls with their arguments, in the order they
 happened, oldest first. The output of a call is never printed. The first pass on a run
@@ -86,7 +86,7 @@ folder name in the header is what haring-report, haring-say and haring-kill take
 a run's older steps were left out, the line after its header says how many characters
 and names haring-transcript. elapsed is how long before this line was printed the event
 happened, counted from the run's start. label is the tool's own name for a call,
-thinking or says for the worker's blocks, ask when the worker has asked its manager a
+thinking or says for the worker's blocks, ask when the worker has asked its orchestrator a
 question, or api_retry when the endpoint is refusing it, which is therefore announced
 without anything extra.
 
@@ -95,15 +95,15 @@ challenge line — opens with "<tag> (<run folder name>) <elapsed>", so it names
 without a header.
 The client's live view on stderr opens every row with "<tag> ", so any few lines of it name their run.
 Its waiting lines open with "<tag> <elapsed>".
-The update to the manager reaches the same panel with untagged rows, so the live view ends it with a line naming its runs.
-A challenger's question to the manager is an ask line tagged with its conversation, which is what haring-say answers:
+The update to the orchestrator reaches the same panel with untagged rows, so the live view ends it with a line naming its runs.
+A challenger's question to the orchestrator is an ask line tagged with its conversation, which is what haring-say answers:
 
     <conversation> ask Q<n>: <question>
 
-A run's ended line may be followed by one more for the manager, as the challenge setting and challenger-pass ask (see haring-agent-driver).
-worker-only and both ask for the run when the challenge target includes worker runs; manager-only adds nothing after a worker run, and none adds no automatic line.
-Under challenger-pass always the line says `challenge now`, for one challenger questioning the run, when it can be questioned, and `challenge skipped` when it cannot, without substituting the manager.
-Under manager-decides it says `challenge optional` with the same haring-ask target.
+A run's ended line may be followed by one more for the orchestrator, as the challenge setting and challenger-pass ask (see haring-agent-driver).
+worker-only and both ask for the run when the challenge target includes worker runs; orchestrator-only adds nothing after a worker run, and none adds no automatic line.
+Under challenger-pass always the line says `challenge now`, for one challenger questioning the run, when it can be questioned, and `challenge skipped` when it cannot, without substituting the orchestrator.
+Under orchestrator-decides it says `challenge optional` with the same haring-ask target.
 Under on-demand it prints nothing.
 challenger-pass settles for the job the run belongs to, from its parent job, not the session's current job.
 A copilot-cli, Claude or Codex run is questioned from a replay of its recorded events.
@@ -130,7 +130,7 @@ than three minutes, the line changes its words instead: the stream has been
 silent that long. It does not say the worker died: a thought is written only when it
 ends, so a worker in one long thought writes nothing until then. The watchdog in
 haring-agent stops a run after fifteen minutes of real silence. A run with nothing new for less than QUIET_AFTER is silent on that pass, which is
-correct output here, not a fault. A subagent the manager started has no such watchdog and
+correct output here, not a fault. A subagent the orchestrator started has no such watchdog and
 no tool stops it, so its silent line says instead that it may be thinking or stuck and
 that the client is to be told now.
 
@@ -140,7 +140,7 @@ two minutes, whatever --first, --every or .haring/cadence say.
 A moment carries at most NOTIFY_CHARS characters, shared between the runs, so a pass
 that finds a whole file still shows the newest steps rather than the oldest. The end
 line, a question, a cadence change and the quiet line print whole and first, because
-they are what the manager acts on; a run whose older steps did not fit says how many
+they are what the orchestrator acts on; a run whose older steps did not fit says how many
 characters were left out and that haring-transcript has them. Both limits live in
 lib/haring_view.py.
 
@@ -166,37 +166,37 @@ when it arrives, or a run that really has none gets its no-answer report after t
 The ending is printed once, after the report is written. A no-answer report that later
 gets its first hand-back is repaired the same way, with one line saying so.
 
-A subagent of this manager's session that the manager continues after its report is
+A subagent of this orchestrator's session that the orchestrator continues after its report is
 taken back: when its transcript grows past the run's events.jsonl and its module reads it
 as alive, the pulse prints that it was continued, follows the new turn from where the
 first one stopped, and prints one line when it is idle again, saying where its answer is.
 A Copilot turn's end is inferred, so that line says "for now". report.json is never
 rewritten, and a turn that ended before the pulse looked is only copied into the run.
 
-Adoption belongs to the manager that is running, chosen once by lib/haring_driver.py and
+Adoption belongs to the orchestrator that is running, chosen once by lib/haring_driver.py and
 the same choice haring-meta and the default driver make. Environment variables pass to
 child processes, so a Codex session started from Claude Code carries both
 CLAUDE_CODE_SESSION_ID and CODEX_SESSION_ID; the pulse adopts, reads the Copilot log and
-mirrors runs for the chosen manager alone and ignores the other managers' variables. Each
-manager's adoption lives in its own worker folder — workers/claude/adopt.py,
+mirrors runs for the chosen orchestrator alone and ignores the other orchestrators' variables. Each
+orchestrator's adoption lives in its own worker folder — workers/claude/adopt.py,
 workers/codex/adopt.py and workers/copilot-cli/adopt.py — and the code they share lives in
-lib/haring_adopt.py. The module for a manager carries the folders it reads, the run it
+lib/haring_adopt.py. The module for an orchestrator carries the folders it reads, the run it
 makes and the text describing both.
 
-The pulse loads only the module for the running manager and asks it whether a session id
-names one. Without a session id for that manager it adopts nothing and says so once. An
+The pulse loads only the module for the running orchestrator and asks it whether a session id
+names one. Without a session id for that orchestrator it adopts nothing and says so once. An
 adopted subagent still going is reported like any run; one that has ended is finished
 with a report from lib/haring_report.py and stats.txt, and its module makes the run's
 events.jsonl whole first.
 
 With --once the pulse is a poll. It exits 0 after the first pass that printed anything,
 and as a plain pulse does when no worker it would take on is live. A pulse started from
-an OpenCode manager shell, named by OPENCODE_SESSION_ID, is a poll without the flag: an
+an OpenCode orchestrator shell, named by OPENCODE_SESSION_ID, is a poll without the flag: an
 OpenCode background shell notifies only when its command exits, so the pulse must exit
-on the question or step that should wake the manager, and the manager starts the next
+on the question or step that should wake the orchestrator, and the orchestrator starts the next
 poll. Claude Code, Codex and Copilot sessions keep their ordinary pulse and live view.
 An explicit --once is a poll whatever the environment names, including when another
-manager's session variable is inherited beside OPENCODE_SESSION_ID. It writes to
+orchestrator's session variable is inherited beside OPENCODE_SESSION_ID. It writes to
 <run>/pulse.pos the byte position of the steps that poll printed to stdout, and a later
 --once starts its reader there, so a restarted poll prints only what is new; entries a
 poll drained but did not print are read again by the next poll. A run folder holding a
@@ -252,17 +252,17 @@ QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says
 # adopted run is held this long for that call before a report is written without it.
 CLAUDE_SETTLE = 15
 HEARTBEAT_GRACE = 15  # a live command-line run may miss its heartbeat this long
-FLOOR = 60           # one minute is the shortest gap the manager may ever choose
+FLOOR = 60           # one minute is the shortest gap the orchestrator may ever choose
 CHALLENGER_PACE = 120  # the longest gap between passes while a challenger is live
-CEILING = 300        # five minutes is the longest gap the manager may ever choose
+CEILING = 300        # five minutes is the longest gap the orchestrator may ever choose
 FIRST_CEILING = 300  # an opening look is held to the same floor and ceiling
 CADENCE_FILE = "cadence"   # <project>/.haring/cadence, one number of seconds
 PULSE_FILE = "pulse"       # <project>/.haring/pulse, the watching pulse's pid
 def load_adopter(name):
-    """The adoption module for manager <name>, from workers/<name>/adopt.py.
+    """The adoption module for orchestrator <name>, from workers/<name>/adopt.py.
 
     Loaded by path the same way lib/haring_events.py loads a run's events.py, so each
-    manager's adoption lives beside its worker's events and nothing of another manager's
+    orchestrator's adoption lives beside its worker's events and nothing of another orchestrator's
     is imported.
     """
     path = os.path.join(HARING, "workers", name, "adopt.py")
@@ -272,24 +272,24 @@ def load_adopter(name):
     return module
 
 
-# The manager running this pulse, chosen once by lib/haring_driver.py, and that manager's
+# The orchestrator running this pulse, chosen once by lib/haring_driver.py, and that orchestrator's
 # adoption module. A session's variables pass to the processes it starts, so an outer
-# manager's session id can sit beside the running one's; loading one module is what keeps
-# adoption, the session log and mirroring for the manager that is running. The module
-# answers whether this manager names a session at all.
-MANAGER = haring_driver.manager()
-ADOPT = load_adopter(MANAGER)
+# orchestrator's session id can sit beside the running one's; loading one module is what keeps
+# adoption, the session log and mirroring for the orchestrator that is running. The module
+# answers whether this orchestrator names a session at all.
+ORCHESTRATOR = haring_driver.orchestrator()
+ADOPT = load_adopter(ORCHESTRATOR)
 ADOPTING = bool(ADOPT.session())
 
 # The live view is stderr, which the Monitor shows in the task's output but never
 # notifies. When stderr is the same file as stdout — a pulse started with 2>&1, or read
 # through one pty — every live line would become a wake-up, so the view is off and the
-# client is told once. A --once poll and a manager whose output is read through one
-# command are off as well, without a line: the manager reads that command's output, and
+# client is told once. A --once poll and an orchestrator whose output is read through one
+# command are off as well, without a line: the orchestrator reads that command's output, and
 # has no panel beside it to show.
 STREAMS_MERGED = os.path.sameopenfile(1, 2)
 live_view = False   # set after the flags are read, because --once turns the view off
-UPDATE_HEADER = "── update sent to the manager (newest steps) ──"
+UPDATE_HEADER = "── update sent to the orchestrator (newest steps) ──"
 
 
 def live_line(text):
@@ -339,7 +339,7 @@ output = Output()
 def die(message, code):
     """Say why this pulse cannot go on, on stdout, and exit.
 
-    stdout is what wakes the manager, so an error and the usage are printed here; stderr
+    stdout is what wakes the orchestrator, so an error and the usage are printed here; stderr
     carries the client's live view, which the monitor shows and never notifies.
     """
     print(message, flush=True)
@@ -394,10 +394,10 @@ while i < len(argv):
         die("haring-pulse takes at most one project directory", 2)
     i += 1
 
-# An OpenCode background shell notifies the manager only when the command exits. A pulse
+# An OpenCode background shell notifies the orchestrator only when the command exits. A pulse
 # started there is therefore a poll, so the question or step it prints is followed by the
-# shell's completion notification and the manager can start the next poll. The other
-# managers name their sessions too and keep the ordinary pulse they start themselves.
+# shell's completion notification and the orchestrator can start the next poll. The other
+# orchestrators name their sessions too and keep the ordinary pulse they start themselves.
 OPENCODE_SHELL = bool(os.environ.get("OPENCODE_SESSION_ID"))
 if OPENCODE_SHELL and not any(os.environ.get(name) for name in
                               ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
@@ -419,8 +419,8 @@ project = top or os.path.abspath(project_arg)
 # inside .haring/, so the project's own .gitignore is never read or written.
 haring_ignore.ignore_folder(project)
 cadence_file = os.path.join(project, ".haring", CADENCE_FILE)
-live_view = not STREAMS_MERGED and not once and MANAGER == "claude"
-if STREAMS_MERGED and not once and MANAGER == "claude":
+live_view = not STREAMS_MERGED and not once and ORCHESTRATOR == "claude"
+if STREAMS_MERGED and not once and ORCHESTRATOR == "claude":
     output.line("live view off: stderr is the same file as stdout; start the pulse "
                 "without 2>&1 to see each step in the task's output")
 if not ADOPTING:
@@ -438,7 +438,7 @@ def elapsed(since):
 # second. A missing, unreadable, empty or stale file is no pulse, and the caller takes the
 # file over. Age is the test rather than the pid or its command because a file's age can be
 # read from any sandbox, while a signal or ps against another shell's process is refused
-# under a manager's sandbox; a pid a dead pulse once held may also be given to another
+# under an orchestrator's sandbox; a pid a dead pulse once held may also be given to another
 # process. A file left behind by a pulse killed with SIGKILL goes stale within
 # HEARTBEAT_LIMIT seconds and is taken over.
 def live_pulse_pid(path):
@@ -462,7 +462,7 @@ settled = set()
 taken = set()          # runs this pulse has taken on: seen live, or adopted
 reported_ended = set() # runs whose ending this pulse has already printed
 unfinished = set()     # subagents read as ended by silence, watched for their real end
-resumable = {}         # reported subagent runs of this manager's session -> their meta
+resumable = {}         # reported subagent runs of this orchestrator's session -> their meta
 pending = {}           # Claude runs held for a hand-back that may still be flushing -> monotonic since
 heartbeat_gaps = {}    # command-line runs held through a stale heartbeat -> monotonic first seen stale
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
@@ -539,7 +539,7 @@ def scan_runs():
             pending.pop(run, None)
             heartbeat_gaps.pop(run, None)
             settled.add(run)
-            if ADOPTING and subagent(meta) and meta.get("worker") == MANAGER \
+            if ADOPTING and subagent(meta) and meta.get("worker") == ORCHESTRATOR \
                     and hasattr(ADOPT, "grown"):
                 resumable[run] = meta
             if run in taken:
@@ -590,9 +590,9 @@ def scan_runs():
 
 
 def look_adopter():
-    """Let the running manager's module read and mirror before the scan.
+    """Let the running orchestrator's module read and mirror before the scan.
 
-    Only the Copilot module has work here: it reads the new lines of the manager's
+    Only the Copilot module has work here: it reads the new lines of the orchestrator's
     session log, then mirrors each live run's lines. The other two have nothing to do
     before the scan and say so.
     """
@@ -601,7 +601,7 @@ def look_adopter():
 
 
 def adopt_subagents():
-    """Adopt the running manager's new subagents as runs.
+    """Adopt the running orchestrator's new subagents as runs.
 
     The module returns the run folders it created. A subagent that had already finished
     when it was adopted is a record, not a worker this pulse follows: it gets its report,
@@ -616,9 +616,9 @@ def adopt_subagents():
 
 
 def look_continued():
-    """Take back every reported subagent run its manager has continued since.
+    """Take back every reported subagent run its orchestrator has continued since.
 
-    Copilot, Claude Code and Codex let a manager give a finished subagent another turn,
+    Copilot, Claude Code and Codex let an orchestrator give a finished subagent another turn,
     and SKILL.md asks for that over a fresh worker. A reported run is otherwise settled,
     so the turn would run with no steps, no quiet line and no stuck warning. The test is
     the adopter's grown(): the subagent's transcript holds more than the run's
@@ -696,7 +696,7 @@ def end_continued(run, meta, meta_path):
     output.rows(*stream_rows(run, meta, feed.take()))
     surface_gaps([(run, meta, meta_path)])
     surface_asks([(run, meta, meta_path)])
-    if ADOPTING and meta.get("worker") == MANAGER:
+    if ADOPTING and meta.get("worker") == ORCHESTRATOR:
         ADOPT.finish(run, meta)
     else:
         haring_adopt.whole_events(run, meta)
@@ -732,10 +732,10 @@ def end_continued(run, meta, meta_path):
 def finish_subagents(ended):
     """Finish every ended adopted run that scan_runs handed over and has no report yet.
 
-    The running manager's module makes the run's events.jsonl whole first: a run whose
+    The running orchestrator's module makes the run's events.jsonl whole first: a run whose
     transcript is a separate file gets a copy of it, so it keeps its own evidence after
     the harness has moved on, and a run that owns its events.jsonl gets its last log
-    lines appended. A run left by another manager's session gets the shared treatment in
+    lines appended. A run left by another orchestrator's session gets the shared treatment in
     lib/haring_adopt.py. A known kind is written with its schema and a mismatch keeps the
     raw text with --final; an agent has no schema, so its report is a success carrying the
     final text and no structured_output. A run with no answer at all gets one report
@@ -756,7 +756,7 @@ def finish_subagents(ended):
         worker = meta.get("worker")
         if not meta.get("agent_id") or worker not in haring_adopt.WORKERS:
             continue
-        if ADOPTING and worker == MANAGER:
+        if ADOPTING and worker == ORCHESTRATOR:
             ready = ADOPT.finish(run, meta)
         else:
             ready = haring_adopt.whole_events(run, meta)
@@ -804,7 +804,7 @@ def finish_subagents(ended):
 
 
 # One feed per run, kept for the life of this pulse: it remembers where the reader
-# stopped in the run's stream, holds the entries not yet sent to the manager, and writes
+# stopped in the run's stream, holds the entries not yet sent to the orchestrator, and writes
 # each new step to the client's live view before the pass that carries it. The first look
 # reads the stream from where the run began: the start its meta records, or the meta
 # file's own time when it records none.
@@ -826,7 +826,7 @@ QUEUE_STALE = "pulse.stale" # <queue>/pulse.stale, the printed stale-dispatcher 
 
 def new_reader(run):
     """A reader for one run, starting at its saved checkpoint under --once or
-    --monitor, and never before the bytes it held when its manager continued it."""
+    --monitor, and never before the bytes it held when its orchestrator continued it."""
     reader = haring_events.RunReader()
     if checkpointing:
         try:
@@ -927,7 +927,7 @@ def seed_polls():
 
 
 class Feed:
-    """One live run's reader and the entries it has not yet sent to the manager.
+    """One live run's reader and the entries it has not yet sent to the orchestrator.
 
     The one-second look drains the stream so the client's live view keeps up, and the
     entries wait here until the pass takes them; a step therefore reaches stdout only
@@ -983,7 +983,7 @@ class Feed:
 def challenging(runs):
     """Whether a challenger is among these live runs, which holds every gap to two minutes.
 
-    A challenge is short, and a stuck one is what a manager waited on in silence until
+    A challenge is short, and a stuck one is what an orchestrator waited on in silence until
     the client asked; a pass every two minutes is the client's own measure for hearing of
     it in time.
     """
@@ -993,8 +993,8 @@ def challenging(runs):
 def end_poll(live, awaiting=()):
     """Leave a --once poll, first naming the runs still going and how to keep hearing them.
 
-    A poll exits after each pass that printed, and nothing reaches the manager about a live
-    run until it starts the next one: a manager that did not was told nothing more about
+    A poll exits after each pass that printed, and nothing reaches the orchestrator about a live
+    run until it starts the next one: an orchestrator that did not was told nothing more about
     a stuck subagent until the client asked. A held Claude hand-back is not live, but it
     still needs the next poll to write its report, so its ending names that poll too.
     """
@@ -1013,7 +1013,7 @@ def end_poll(live, awaiting=()):
 
 
 def subagent(meta):
-    """Whether a run is a subagent the manager started: an agent id and no process of ours."""
+    """Whether a run is a subagent the orchestrator started: an agent id and no process of ours."""
     return bool(meta.get("agent_id")) and not str(meta.get("pid") or "").strip()
 
 
@@ -1230,7 +1230,7 @@ def queue_challenge_line(queue_id, record):
     choice = haring_driver.settle_pass(project, HARING, "challenger", job_passes)[0]
     if choice == "on-demand":
         return None
-    word = "optional" if choice == "manager-decides" else "now"
+    word = "optional" if choice == "orchestrator-decides" else "now"
     status = f"haring-agent queue status {queue_id}"
     return (f"queue {queue_id} challenge {word}: review the finished queue with {status} "
             f"and challenge its runs with haring-ask --to <run>; brief with "
@@ -1485,12 +1485,12 @@ def end_suffix(run):
 
 
 def follow_up(run, meta):
-    """What an ended run asks of the manager next, said on the line after its ending.
+    """What an ended run asks of the orchestrator next, said on the line after its ending.
 
     A worker run's automatic challenge follows the challenge target and challenger-pass.
-    worker-only and both start one challenger questioning the run when it can be questioned, and say the target was skipped when it cannot, without substituting the manager.
-    manager-only and none add nothing after a worker run: manager-only's challenge is the manager's plan, during planning.
-    challenger-pass is settled for the job the run belongs to, from its parent job, not the session's current job: always keeps challenge now and challenge skipped, manager-decides says challenge optional with the same haring-ask target, and on-demand prints nothing.
+    worker-only and both start one challenger questioning the run when it can be questioned, and say the target was skipped when it cannot, without substituting the orchestrator.
+    orchestrator-only and none add nothing after a worker run: orchestrator-only's challenge is the orchestrator's plan, during planning.
+    challenger-pass is settled for the job the run belongs to, from its parent job, not the session's current job: always keeps challenge now and challenge skipped, orchestrator-decides says challenge optional with the same haring-ask target, and on-demand prints nothing.
     A copilot-cli, Claude or Codex run is questioned from a replay of its recorded events.
     The setting does not limit a challenge the client asks for.
     """
@@ -1498,7 +1498,7 @@ def follow_up(run, meta):
             or os.path.exists(os.path.join(run, UNFINISHED)):
         return
     when = haring_driver.settle_challenge(project, HARING)[0]
-    if when in ("none", "manager-only"):
+    if when in ("none", "orchestrator-only"):
         return
     try:
         job_passes = haring_workflow.pass_overrides(haring_workflow.parent_of(run))
@@ -1508,21 +1508,21 @@ def follow_up(run, meta):
     if choice == "on-demand":
         return
     brief = f"brief with haring-meta --brief --target {os.path.basename(run)}"
-    # Their questions to the manager come only through a pulse, and this one ends with
+    # Their questions to the orchestrator come only through a pulse, and this one ends with
     # the last live run, which may be this one.
     watch = "start haring-pulse again first if this one has ended, since their questions reach you through it"
     ok, why = haring_question.questionable(run, meta)
     if not ok:
-        if choice == "manager-decides":
+        if choice == "orchestrator-decides":
             output.line(f"{head(run, meta)} challenge skipped: a challenger cannot question "
                         f"this run since {why}; no challenger is started, and it does not "
-                        f"fall back to the manager")
+                        f"fall back to the orchestrator")
         else:
             output.line(f"{head(run, meta)} challenge skipped: the setting asks only for "
                         f"this run, and it cannot be questioned since {why}; no challenger "
-                        f"is started, and it does not fall back to the manager")
+                        f"is started, and it does not fall back to the orchestrator")
         return
-    word = "optional" if choice == "manager-decides" else "now"
+    word = "optional" if choice == "orchestrator-decides" else "now"
     output.line(f"{head(run, meta)} challenge {word}: one challenger questioning this "
                 f"run (haring-ask --to {os.path.basename(run)}); {brief}; {watch}")
 
@@ -1679,7 +1679,7 @@ def surface_gaps(runs):
 
 
 def surface_questions():
-    """Add each question a challenger has put to the manager and the pulse has not
+    """Add each question a challenger has put to the orchestrator and the pulse has not
     printed yet, at once, like a worker's ask.
 
     The challenger waits inside haring-ask for the answer, so a question is never
@@ -1715,7 +1715,7 @@ def take_cadence():
     Called between passes. A number in the file becomes the pace from the next pass on,
     held to the 60 to 300 second range; nothing in the file means the --every interval
     again; anything else leaves the pace in force standing. The file lives where the
-    manager writes and this reads, so the reader of the run lines cannot see it — which
+    orchestrator writes and this reads, so the reader of the run lines cannot see it — which
     is why an adoption, a limit, a clearing and a refusal are all printed rather than
     left to be inferred from the timing of later lines.
     """
@@ -1725,7 +1725,7 @@ def take_cadence():
     except OSError:
         text = ""
     if not text:
-        # No file, or an empty one: the manager has taken the flag's interval back.
+        # No file, or an empty one: the orchestrator has taken the flag's interval back.
         refused = None
         if pace != every:
             pace = every
@@ -1872,7 +1872,7 @@ try:
     # makes the first words arrive after the route they name has already been paid for.
     # The file may shorten the opening look but never lengthen it.
     reported = False
-    asked_manager = False
+    asked_orchestrator = False
     ever_live = False
     seed_polls()
     while True:
@@ -1892,12 +1892,12 @@ try:
         if live_dispatchers:
             ever_live = True
         runs = live
-        # A manager-target question is not attached to a run folder: it is surfaced even
+        # An orchestrator-target question is not attached to a run folder: it is surfaced even
         # on a look that sees no worker, so a waiting challenger is not left silent
         # until some run happens to appear.
         if surface_questions():
             reported = True
-            asked_manager = True
+            asked_orchestrator = True
         if runs:
             ever_live = True
             taken.update(run for run, _, _ in runs)
@@ -1942,7 +1942,7 @@ try:
                 reported = True
         if queue_summaries():
             reported = True
-        if once and reported and (not pending or asked_manager):
+        if once and reported and (not pending or asked_orchestrator):
             end_poll([item for item in runs + reopened if not is_queued_meta(item[1])],
                      pending)
         if ever_live:
@@ -2000,11 +2000,11 @@ try:
                 reported = True
             if surface_questions():
                 reported = True
-                asked_manager = True
+                asked_orchestrator = True
             output.flush()
             save_queue_positions()
             save_queue_summaries()
-            if once and reported and (not pending or asked_manager):
+            if once and reported and (not pending or asked_orchestrator):
                 end_poll([item for item in now_live + reopened
                           if not is_queued_meta(item[1])], pending)
             if not now_live and not reopened and not pending and not live_dispatchers:

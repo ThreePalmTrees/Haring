@@ -2,9 +2,9 @@
 
 A kind's driver and model are not set unless a saved line names them.
 NOT_SET is the one explicit result settle_driver and settle_model return when no line names the setting; shell callers read the same words from the command-line entry.
-Haring runs under a Claude Code manager, a Codex CLI manager or a Copilot CLI manager, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code.
-When more than one session variable is set, CODEX wins over COPILOT, and both win over Claude; the environment is not expected to name two managers at once.
-A native driver (claude, codex or copilot-cli) is usable only under its own manager; opencode and codex-cli start programs work under any manager.
+Haring runs under a Claude Code orchestrator, a Codex CLI orchestrator or a Copilot CLI orchestrator, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code.
+When more than one session variable is set, CODEX wins over COPILOT, and both win over Claude; the environment is not expected to name two orchestrators at once.
+A native driver (claude, codex or copilot-cli) is usable only under its own orchestrator; opencode and codex-cli start programs work under any orchestrator.
 
 The shell commands run this file, and haring-meta imports it, so the choice is made in one place.
 """
@@ -14,8 +14,8 @@ NOT_SET = "not set"
 NATIVE_DRIVERS = ("claude", "codex", "copilot-cli")
 
 
-def named_manager():
-    # The manager a session variable names, or None in a plain terminal.
+def named_orchestrator():
+    # The orchestrator a session variable names, or None in a plain terminal.
     # When more than one variable is set, CODEX wins over COPILOT, and both win over Claude.
     if os.environ.get("CODEX_SESSION_ID"):
         return "codex"
@@ -26,17 +26,17 @@ def named_manager():
     return None
 
 
-def manager():
-    # Which manager session is running, or Claude Code when the environment names none.
-    # Adoption, session reporting and the manager guide use this default; driver_unusable_reason uses named_manager.
-    return named_manager() or "claude"
+def orchestrator():
+    # Which orchestrator session is running, or Claude Code when the environment names none.
+    # Adoption, session reporting and the orchestrator guide use this default; driver_unusable_reason uses named_orchestrator.
+    return named_orchestrator() or "claude"
 
 
 def driver_unusable_reason(driver):
-    """Why a saved driver cannot run under a named running manager, or None when it can."""
-    named = named_manager()
+    """Why a saved driver cannot run under a named running orchestrator, or None when it can."""
+    named = named_orchestrator()
     if driver in NATIVE_DRIVERS and named is not None and driver != named:
-        return f"not usable under this manager ({named})"
+        return f"not usable under this orchestrator ({named})"
     return None
 
 
@@ -119,7 +119,7 @@ def settle_model(haring, worker, kind):
 
 
 def supports_effort_policy(haring, worker):
-    """Whether a driver can save the manager-decides effort policy.
+    """Whether a driver can save the orchestrator-decides effort policy.
 
     A driver takes an effort level per launch when it has an executable
     workers/<worker>/start program, or when it is claude, whose Agent tool takes
@@ -162,15 +162,15 @@ def effort_levels(haring, worker, model):
     return levels, efforts, warning
 
 
-# Which automatic challenge the setting asks for. manager-only: the
-# manager's plan, during planning, and nothing after a worker run. worker-only: each
-# finished worker run, when it can be questioned. both: the manager's plan during
+# Which automatic challenge the setting asks for. orchestrator-only: the
+# orchestrator's plan, during planning, and nothing after a worker run. worker-only: each
+# finished worker run, when it can be questioned. both: the orchestrator's plan during
 # planning, and each finished worker run when it can be questioned. none: no automatic
 # challenge; the client may still ask for one. It lives in the drivers files as one
 # line, `challenge <choice>`, settled like a kind's driver: the project's file, then
 # haring's, then the default.
-CHALLENGE = ("both", "manager-only", "worker-only", "none")
-CHALLENGE_DEFAULT = "manager-only"
+CHALLENGE = ("both", "orchestrator-only", "worker-only", "none")
+CHALLENGE_DEFAULT = "orchestrator-only"
 
 
 def canonical_challenge(choice):
@@ -199,31 +199,31 @@ def settle_challenge(root, haring):
 
 # Whether QA, the challenger and the chief run.
 # always: the role runs at its own place in the job flow, unless the client says to skip it.
-# manager-decides: the manager decides at that place whether the role runs.
+# orchestrator-decides: the orchestrator decides at that place whether the role runs.
 # on-demand: the role runs only when the client asks.
 # Each setting lives in the drivers files as one line, `<kind>-pass <choice>`, settled like a kind's driver: the job's own choice, then the project's file, then haring's file, then the default.
 # The keys are qa-pass, challenger-pass and chief-pass, never qa, because `qa <driver>` already names the qa kind's driver.
 PASS_KINDS = ("qa", "challenger", "chief")
-PASS = ("always", "manager-decides", "on-demand")
+PASS = ("always", "orchestrator-decides", "on-demand")
 PASS_DEFAULT = {
-    "qa": "manager-decides",
+    "qa": "orchestrator-decides",
     "challenger": "always",
-    "chief": "manager-decides",
+    "chief": "orchestrator-decides",
 }
 PASS_WORDS = {
     "qa": {
         "always": "a QA pass in every job that produced commits, unless the client says to skip it",
-        "manager-decides": "the manager decides after its review whether a QA pass runs",
+        "orchestrator-decides": "the orchestrator decides after its review whether a QA pass runs",
         "on-demand": "a QA pass only when the client asks",
     },
     "challenger": {
         "always": "a challenger at each place the challenge setting names, unless the client says to skip it",
-        "manager-decides": "the manager decides at each place the challenge setting names whether a challenger runs",
+        "orchestrator-decides": "the orchestrator decides at each place the challenge setting names whether a challenger runs",
         "on-demand": "a challenger only when the client asks",
     },
     "chief": {
         "always": "the chief reviews each plan in every job, unless the client says to skip it",
-        "manager-decides": "the manager decides at planning whether the chief reviews the plan",
+        "orchestrator-decides": "the orchestrator decides at planning whether the chief reviews the plan",
         "on-demand": "the chief only when the client asks",
     },
 }

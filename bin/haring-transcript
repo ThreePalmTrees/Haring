@@ -7,7 +7,7 @@ Prints the run's event stream as lines: one per tool call with its arguments
 rendered, one per line of the worker's thinking and its speech, labelled in the
 column the tool name sits in — the layout haring-pulse prints live, so a
 transcript line and a pulse line for the same moment read alike. A message the
-manager said to the worker prints where it landed, labelled manager. There is
+orchestrator said to the worker prints where it landed, labelled orchestrator. There is
 no transcript file in the run folder: everything here is read from the run's
 own records at the moment you ask — events.jsonl, the one record haring owns,
 and said.jsonl, haring-say's note of each message it delivered — so nothing
@@ -46,7 +46,7 @@ def resolve_run(arg):
     """The run folder named by the argument: a path as given, or a bare run name.
 
     The rule lives in lib/haring_runs.py, shared with every command that names a run: a
-    path with meta as it stands, or a bare name under any manager run's agents folder.
+    path with meta as it stands, or a bare name under any orchestrator run's agents folder.
     """
     try:
         return haring_runs.resolve_run(arg)
@@ -71,26 +71,26 @@ try:
 except OSError as e:
     die(f"unreadable events stream at {events}: {e}", 1)
 
-# A message the manager said reaches the worker over its standard input, and whether
+# A message the orchestrator said reaches the worker over its standard input, and whether
 # the worker echoes it into its own stream is the worker's choice, so the record the
 # stream holds can be half the conversation. haring-say wrote each message it delivered
 # into said.jsonl with the moment it landed, so those join the entries here and
-# the transcript shows what was said as well as what was done. A run whose manager
+# the transcript shows what was said as well as what was done. A run whose orchestrator
 # said nothing has no such file and prints as it always printed.
 said = os.path.join(run, "said.jsonl")
 if os.path.exists(said):
-    manager = []
+    orchestrator = []
     with open(said) as f:
         for line in f:
             try:
                 d = json.loads(line)
             except ValueError:
                 continue
-            manager.append(("manager", d.get("content") or "", d.get("at")))
+            orchestrator.append(("orchestrator", d.get("content") or "", d.get("at")))
     # sorted() is stable, so entries tied at the same moment keep the stream's own
-    # order among themselves and the manager's lines cut in only where their moments
+    # order among themselves and the orchestrator's lines cut in only where their moments
     # fall.
-    entries = sorted(entries + manager, key=lambda e: haring_events.ts_value(e[2]))
+    entries = sorted(entries + orchestrator, key=lambda e: haring_events.ts_value(e[2]))
 
 # Every line carries the run's identity, so the kept lines are self-labelling wherever
 # they are read: 2026-09-06-150947-worker-10407 becomes worker-10407.

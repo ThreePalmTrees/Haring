@@ -20,16 +20,16 @@ hooks:
 
 Run `haring-root --check` first.
 If it prints anything, show it verbatim and stop.
-A message means Haring cannot identify the manager or lacks its installation record.
+A message means Haring cannot identify the orchestrator or lacks its installation record.
 
 Run `haring-meta` once and read all output.
-Then read `$(haring-root)/skills/haring/SKILL.md` and act as its manager.
+Then read `$(haring-root)/skills/haring/SKILL.md` and act as its orchestrator.
 
 ## Planning only
 
 Follow `Planning` and its linked sections in `skills/haring/SKILL.md` up to but excluding task writing.
 Name the job with `haring-agent --job <ticket identifier>` or use a short name without a ticket.
-Follow the `Chief:` setting: `always` consults, `manager-decides` lets you decide, and `on-demand` skips consultation unless the user asks.
+Follow the `Chief:` setting: `always` consults, `orchestrator-decides` lets you decide, and `on-demand` skips consultation unless the user asks.
 If the chief role is not set, say so from the Setup block and skip consultation.
 Record steps with `haring-agent --step` through `planning.finalization` as the skill directs.
 Leave `planning.taskCreation` pending and the phase at `planning`.

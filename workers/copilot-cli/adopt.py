@@ -13,7 +13,7 @@ events.jsonl is a real file holding only that agent's lines, appended in log ord
 log grows. An ended Copilot run is finished with a report from lib/haring_report.py and
 stats.txt, with no copy of the transcript.
 
-bin/haring-pulse loads this module for a Copilot manager alone and calls session() once,
+bin/haring-pulse loads this module for a Copilot orchestrator alone and calls session() once,
 before_scan() every one-second look, adopt() after every scan, and finish() for an ended
 run whose events.jsonl must be made whole before its report is written.
 """
@@ -33,7 +33,7 @@ def session():
 
 
 class Log:
-    """What this pulse has learned from the manager's Copilot session log.
+    """What this pulse has learned from the orchestrator's Copilot session log.
 
     The log grows for the whole session, so it is read by byte offset: each look reads
     only the complete lines added since the one before, and a line still being written
@@ -144,7 +144,7 @@ def before_scan(project, settled):
     """Read the log's new lines and mirror every live Copilot run.
 
     The mirror runs before the scan decides what is alive, and skips a run this pulse has
-    already settled and one whose report has landed, unless the manager has continued it:
+    already settled and one whose report has landed, unless the orchestrator has continued it:
     a reported run holding a `continued` marker is mirrored like a live one.
     """
     if not SESSION:
@@ -167,7 +167,7 @@ def before_scan(project, settled):
 def adopt(project, known):
     """Create a run for every Copilot subagent of this session that has none.
 
-    The log is the manager's own, and a subagent becomes a run only once its
+    The log is the orchestrator's own, and a subagent becomes a run only once its
     subagent.started and user.message lines are both there. The run starts at the
     started event's time, and events.jsonl is a real file holding only that agent's
     lines, so the pulse can append to it and the run keeps its own evidence. What the
@@ -230,7 +230,7 @@ def finish(run, meta):
 
 def grown(run, meta):
     """Whether this session's log has more lines for a reported run's agent than its
-    events.jsonl holds: the manager has continued the subagent since. Only a run of this
+    events.jsonl holds: the orchestrator has continued the subagent since. Only a run of this
     session's log can be continued from here; its line count is read once and kept."""
     agent_id = str(meta.get("agent_id") or "").strip().strip("'")
     transcript = str(meta.get("transcript") or "").strip().strip("'")

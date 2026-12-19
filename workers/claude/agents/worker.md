@@ -1,6 +1,6 @@
 ---
 name: haring-worker
-description: Haring's worker — changes code on a branch of its own, answers numbered questions, or checks a claim. Started by the haring manager as a Claude Code subagent.
+description: Haring's worker — changes code on a branch of its own, answers numbered questions, or checks a claim. Started by the haring orchestrator as a Claude Code subagent.
 tools: Read, Glob, Grep, Bash, Edit, Write
 model: claude-sonnet-5-5
 ---

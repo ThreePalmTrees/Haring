@@ -1,6 +1,6 @@
 """The Claude Code subagent worker's transcript, as the haring core reads it.
 
-A subagent the manager starts with Claude Code's Agent tool writes one transcript,
+A subagent the orchestrator starts with Claude Code's Agent tool writes one transcript,
 agent-<id>.jsonl: one JSON object per line, and the lines that carry anything are its
 user turns and its assistant turns. The core keeps what every worker shares —
 render_args, the step clock, retry counting and the report checks — and asks the run's
@@ -17,9 +17,9 @@ from datetime import datetime
 # minutes without a write is far past any single step a subagent takes.
 STALE_AFTER = 15 * 60  # seconds
 
-# Claude Code prefixes a message the manager sent to a running subagent with this, and
+# Claude Code prefixes a message the orchestrator sent to a running subagent with this, and
 # follows it with an instruction about the current task. A harness entry carries the
-# manager's own words, so both the opening and that closing line are removed. A user
+# orchestrator's own words, so both the opening and that closing line are removed. A user
 # turn holding anything else — a tool result, a system reminder — carries no entry.
 COORDINATOR = "The coordinator sent a message while you were working:"
 COORDINATOR_CLOSES = "Address this before completing your current task."
@@ -64,14 +64,14 @@ def entries(event, seen):
     content = message.get("content")
     if kind == "user":
         if isinstance(content, str) and content.startswith(COORDINATOR):
-            key = f"{base}:manager"
+            key = f"{base}:orchestrator"
             if key in seen:
                 return []
             seen.add(key)
             text = content[len(COORDINATOR):].lstrip("\n").rstrip()
             if text.endswith(COORDINATOR_CLOSES):
                 text = text[:-len(COORDINATOR_CLOSES)].rstrip()
-            return [{"kind": "manager", "text": text, "ts": ts}]
+            return [{"kind": "orchestrator", "text": text, "ts": ts}]
         return []
     if not isinstance(content, list):
         return []

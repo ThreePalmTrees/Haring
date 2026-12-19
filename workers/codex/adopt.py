@@ -4,11 +4,11 @@ When the environment names a Codex CLI session in CODEX_SESSION_ID, every subage
 session that wrote a rollout file in today's or yesterday's date folder under the Codex
 sessions root is adopted as a run of its own: the run folder takes its name and start from
 the file's first line, its meta names the rollout, thread id, role and model, and
-prompt.md says Codex keeps the manager's task encrypted in its session log. The sessions
+prompt.md says Codex keeps the orchestrator's task encrypted in its session log. The sessions
 root is ~/.codex/sessions unless HARING_CODEX_SESSIONS names another folder.
 CODEX_HOME/sessions takes the place of ~/.codex/sessions when CODEX_HOME is set.
 
-bin/haring-pulse loads this module for a Codex manager alone and calls session() once,
+bin/haring-pulse loads this module for a Codex orchestrator alone and calls session() once,
 before_scan() every one-second look, adopt() after every scan, and finish() for an ended
 run whose events.jsonl must be made whole before its report is written.
 """
@@ -20,7 +20,7 @@ import haring_adopt, haring_homes
 SESSIONS = (os.environ.get("HARING_CODEX_SESSIONS")
             or os.path.join(haring_homes.codex(), "sessions"))
 SESSION = os.environ.get("CODEX_SESSION_ID") or ""
-PROMPT = ("Codex keeps the manager's message encrypted in its session log, so this "
+PROMPT = ("Codex keeps the orchestrator's message encrypted in its session log, so this "
           "file cannot hold it. The task is the file under .haring/tasks/ that the "
           "message points to; the worker's own reading is the report's "
           "task_as_i_read_it.\n")

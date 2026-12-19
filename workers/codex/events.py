@@ -1,6 +1,6 @@
 """The Codex CLI subagent worker's transcript, as the haring core reads it.
 
-A subagent the manager starts through Codex CLI writes one rollout file,
+A subagent the orchestrator starts through Codex CLI writes one rollout file,
 rollout-<local time>-<thread id>.jsonl: one JSON object per line, with a top-level
 timestamp, type and payload. The core keeps what every worker shares — render_args, the
 step clock, retry counting and the report checks — and asks the run's worker module
@@ -81,7 +81,7 @@ def entries(event, seen):
     block's place in it for an AgentMessage and the path for a FileChange, because one
     item can carry several of those. Reasoning often has an empty summary_text, because
     Codex encrypts the thought itself; an empty summary adds no line. A SubAgentActivity
-    item of kind "interacted" is the message a subagent sent the manager, whose text
+    item of kind "interacted" is the message a subagent sent the orchestrator, whose text
     Codex encrypts, so the step names its recipient rather than its words.
     """
     if event.get("type") != "event_msg":

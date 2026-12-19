@@ -1,9 +1,9 @@
 """How one moment of the pulse's output fits in one notification.
 
-Under Claude Code's Monitor every stdout line wakes the manager, and lines printed within
+Under Claude Code's Monitor every stdout line wakes the orchestrator, and lines printed within
 200 milliseconds arrive as one notification that is cut at 3,000 characters with the
 start kept. So a pass cannot simply print what it found: what one moment prints has to be
-chosen before it is printed, with the lines the manager acts on first and the newest steps
+chosen before it is printed, with the lines the orchestrator acts on first and the newest steps
 next. This module holds that choice — the row one step becomes, the tag a run is named by,
 and the share of the notification each run gets. It reads no file and no clock: the caller
 passes the moment the rows are stamped with.
@@ -22,7 +22,7 @@ LIVE_BLOCK_LINES = 3
 # rather than thinking — a worker generating a thought writes to the file as it goes —
 # though a worker running a long command also generates nothing while it waits, and one
 # verification command alone ran 120 seconds. The run's own stall guard in bin/haring-agent
-# stops it after 900 seconds of silence, so this line exists to give the manager about
+# stops it after 900 seconds of silence, so this line exists to give the orchestrator about
 # twelve minutes of warning before the run stops itself.
 SILENT_AFTER = 180
 
@@ -88,14 +88,14 @@ def live_rows(start, entries, now):
     A run of the same tool folds onto one row at its second call and at each doubling:
     "x{n} {text}" when every argument in the run was the same, and
     "x{n} {k} different, last: {text}" when they were not. A different tool resets the
-    fold; a thinking, speech or manager block leaves it, as haring-wait's shown did. A
+    fold; a thinking, speech or orchestrator block leaves it, as haring-wait's shown did. A
     block keeps its last LIVE_BLOCK_LINES lines, behind one row counting the lines left
     out.
     """
     rows = []
     tool, n, doubling, args = None, 0, 2, set()
     for label, text, ts in entries:
-        if label in ("thinking", "says", "manager"):
+        if label in ("thinking", "says", "orchestrator"):
             lines = text.splitlines()
             if len(lines) > LIVE_BLOCK_LINES:
                 rows.append(_row(start, label,
@@ -129,7 +129,7 @@ def quiet_text(no_step, unwritten, has_thought, thinking_tokens, subagent=False)
 
     A silent subagent is worded apart. haring-agent stops its own runs after fifteen
     minutes of silence, so "may still be thinking" is safe to read there; a subagent has
-    no such watchdog and no tool stops it, and a manager told it may be thinking waited
+    no such watchdog and no tool stops it, and an orchestrator told it may be thinking waited
     on a stuck one until the client asked. Its line says it may be thinking or stuck,
     since from here the two look the same, and that the client is to be told.
     """
@@ -167,7 +167,7 @@ def fit(lines, runs, budget=NOTIFY_CHARS, header=""):
     """The lines to print in one moment, in the order to print them.
 
     lines are printed whole and first: an end line, a question, a cadence change or a
-    quiet line is what the manager acts on, and it must be read even when the steps
+    quiet line is what the orchestrator acts on, and it must be read even when the steps
     overflow. When header is given and there are step rows, it comes after lines and
     before them, counted inside budget. What is left is shared among the runs, a run
     needing less than its share leaving the rest to the others. Each run's block opens
@@ -175,7 +175,7 @@ def fit(lines, runs, budget=NOTIFY_CHARS, header=""):
     Each run keeps its newest rows; when it drops older ones, a line naming haring-transcript
     and the run comes before the rows kept and counts inside the run's share. A share too
     small for a whole row and that line keeps the newest row cut to fit, because the
-    newest step is what the manager acts on.
+    newest step is what the orchestrator acts on.
     """
     out = list(lines)
     if header and runs:
@@ -212,7 +212,7 @@ def fit(lines, runs, budget=NOTIFY_CHARS, header=""):
             if not kept:
                 if space < 2:
                     # Too little room for the header, drop line and a row: the newest step
-                    # is what the manager acts on, so it is kept cut to the share.
+                    # is what the orchestrator acts on, so it is kept cut to the share.
                     blocks[i] = [cut(rows[-1], share - 1)] if share > 1 else []
                     continue
                 # No whole row fits beside the header and the notice: keep the newest row

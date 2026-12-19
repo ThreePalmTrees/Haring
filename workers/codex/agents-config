@@ -8,14 +8,14 @@
 # The source agent files live in agents/<kind>.md beside this script.
 # Codex loads a personal subagent from <codex home>/agents/haring-<kind>.toml.
 # install writes a generated copy, not a link, because the copy must inline bin/haring-prompt <kind> and the kind's schema in place of @RULES@, and Codex reads TOML rather than markdown.
-# The source's `model: auto` line is not copied so the subagent inherits the manager's model, unless <haring-root>/models has a line for `codex <kind>` (an explicit `auto` counts), which becomes the model instead; when that line saves an effort as its fourth word, `model_reasoning_effort` follows the model.
+# The source's `model: auto` line is not copied so the subagent inherits the orchestrator's model, unless <haring-root>/models has a line for `codex <kind>` (an explicit `auto` counts), which becomes the model instead; when that line saves an effort as its fourth word, `model_reasoning_effort` follows the model.
 # A link would keep the placeholders and the auto model, and a Codex agent carries its instructions inside the file, in developer_instructions.
 # Blank lines and lines whose first word starts with # in the models file are ignored, and the last line for the worker and kind wins.
 # The copy goes stale whenever kinds/rules.md or kinds/<kind>/rules.md changes, so run ./install.sh after editing kinds/.
 # Every role is installed only when <haring-root>/models has a codex <kind> line; without one install prints a skip line and removes only a copy a previous install left, never a foreign file or link.
 #
 # install also writes haring.config.toml in $CODEX_HOME when it is set and ~/.codex
-# otherwise. The manager starts Codex with `codex -p haring` to read it, which keeps the
+# otherwise. The orchestrator starts Codex with `codex -p haring` to read it, which keeps the
 # sandbox on while turning on network access and making OpenCode's own folders writable.
 # Both generated files carry a marker naming their source, and remove deletes only
 # regular files that carry it: the agent copies whose marker points into this
@@ -225,7 +225,7 @@ do_install() {
   done
   do_install_profile || failed=1
   if ! command -v codex >/dev/null 2>&1; then
-    echo "warning: codex is not on your PATH. The manager starts these agents from" >&2
+    echo "warning: codex is not on your PATH. The orchestrator starts these agents from" >&2
     echo "  Codex CLI; install it, then sign in." >&2
   fi
   [ "$failed" = 0 ] || exit 1

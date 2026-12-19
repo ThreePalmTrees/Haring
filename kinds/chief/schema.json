@@ -14,11 +14,11 @@
     "replace",
     "no-plan"
    ],
-   "description": "one of keep, change, replace or no-plan, with nothing else. keep: the proposal should stand. change: keep its direction but change something named in challenges or alternatives. replace: a different approach should be taken. no-plan: the manager gave no proposal."
+   "description": "one of keep, change, replace or no-plan, with nothing else. keep: the proposal should stand. change: keep its direction but change something named in challenges or alternatives. replace: a different approach should be taken. no-plan: the orchestrator gave no proposal."
   },
   "recommendation": {
    "type": "string",
-   "description": "the decision you recommend, the reasoning behind it, the answers to the manager's questions, and what it means for the plan. The decisive trade-off and the strongest reason it might be wrong belong here."
+   "description": "the decision you recommend, the reasoning behind it, the answers to the orchestrator's questions, and what it means for the plan. The decisive trade-off and the strongest reason it might be wrong belong here."
   },
   "challenges": {
    "type": "array",
@@ -91,7 +91,7 @@
        "read",
        "trusted"
       ],
-      "description": "read when you opened the code or history yourself; trusted when you took the fact from the manager or the brief."
+      "description": "read when you opened the code or history yourself; trusted when you took the fact from the orchestrator or the brief."
      },
      "where": {
       "type": "string",

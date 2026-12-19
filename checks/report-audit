@@ -47,7 +47,7 @@ project, workdir, scratch = sys.argv[1:]
 job = os.path.join(project, ".haring", "runs", "check-job")
 agents = os.path.join(job, "agents")
 os.makedirs(agents, exist_ok=True)
-with open(os.path.join(job, "manager"), "w") as f:
+with open(os.path.join(job, "orchestrator"), "w") as f:
     f.write("id=check-job\nlabel=check-job\nharness=opencode\nsession=\ncreated=0\n")
 
 
@@ -173,7 +173,7 @@ write_lines(os.path.join(relative, "events.jsonl"), [
 clean_job = os.path.join(project, ".haring", "runs", "clean-job")
 clean_agents = os.path.join(clean_job, "agents")
 os.makedirs(clean_agents, exist_ok=True)
-with open(os.path.join(clean_job, "manager"), "w") as f:
+with open(os.path.join(clean_job, "orchestrator"), "w") as f:
     f.write("id=clean-job\nlabel=clean-job\nharness=opencode\nsession=\ncreated=0\n")
 only = os.path.join(clean_agents, "2026-01-01-000000-worker-only")
 os.makedirs(only)

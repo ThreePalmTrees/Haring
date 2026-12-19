@@ -6,14 +6,14 @@
 It copies the haring tree into a temporary folder and uses temporary HOME, Codex home, Copilot home and session roots, so no real preferences or agent homes are read or written.
 It proves:
 
-- fresh haring-meta prints not set for every role, prints the setup block only in the manager form, and keeps only the manager guide section;
+- fresh haring-meta prints not set for every role, prints the setup block only in the orchestrator form, and keeps only the orchestrator guide section;
 - partial and complete saved settings update the Drivers and models line, the setup block and the guide sections;
-- haring-model with no argument prints <kind>: not set with no driver, <kind>: <driver>, model not set with a driver but no model, and the not-usable note for a saved native driver under a named manager;
+- haring-model with no argument prints <kind>: not set with no driver, <kind>: <driver>, model not set with a driver but no model, and the not-usable note for a saved native driver under a named orchestrator;
 - haring-agent-driver with no argument prints each unset kind as not set;
 - haring-agent --job, --step, --phase and --pass succeed with no saved roles;
-- a refused fresh launch of an unset role exits 2, says the manager asks the client for its driver and model, and writes no file;
-- a saved native driver under another named manager is shown not usable under this manager, listed in the manager's setup block, and its launch is refused with that reason;
-- a plain terminal names no manager, so a saved native driver shows the saved setup without the not-usable note;
+- a refused fresh launch of an unset role exits 2, says the orchestrator asks the client for its driver and model, and writes no file;
+- a saved native driver under another named orchestrator is shown not usable under this orchestrator, listed in the orchestrator's setup block, and its launch is refused with that reason;
+- a plain terminal names no orchestrator, so a saved native driver shows the saved setup without the not-usable note;
 - a continue uses its recorded worker, model and effort although saved settings changed;
 - a legacy run whose meta has no worker line continues as opencode with its recorded model and effort.
 
@@ -73,11 +73,11 @@ def check(name, ok, why=""):
         failed.append(name)
 
 
-def env_for(session=None, manager="claude"):
+def env_for(session=None, orchestrator="claude"):
     env = dict(base_env)
-    if manager == "codex":
+    if orchestrator == "codex":
         env["CODEX_SESSION_ID"] = "check-unset-codex"
-    elif manager == "copilot-cli":
+    elif orchestrator == "copilot-cli":
         env["COPILOT_AGENT_SESSION_ID"] = "check-unset-copilot"
     else:
         env["CLAUDE_CODE_SESSION_ID"] = session or "check-unset-claude"
@@ -151,21 +151,21 @@ try:
     r = run([META, meta_project], cwd=meta_project, env=env)
     drivers_line = line_with(r.stdout, "Drivers and models:")
     setup_lines = [l for l in r.stdout.splitlines() if l.startswith("Setup:") or l.startswith("  ")]
-    manager_head = first_line(os.path.join(haring, "skills", "haring", "guide", "manager-claude.md"))
+    orchestrator_head = first_line(os.path.join(haring, "skills", "haring", "guide", "orchestrator-claude.md"))
     driver_heads = [first_line(os.path.join(haring, "skills", "haring", "guide", "driver-" + name + ".md"))
                     for name in ("claude", "codex-cli", "codex", "copilot-cli", "opencode")]
     fresh_ok = (r.returncode == 0
                 and all(f"{kind} not set" in drivers_line for kind in KINDS)
                 and any(l.startswith("Setup:") for l in setup_lines)
                 and all(f"  {kind}: driver not set, model not set" in setup_lines for kind in KINDS)
-                and manager_head in r.stdout
+                and orchestrator_head in r.stdout
                 and all(head not in r.stdout for head in driver_heads))
     no_guide = run([META, "--no-guide", meta_project], cwd=meta_project, env=env)
     no_guide_ok = (no_guide.returncode == 0
                    and "not set" in line_with(no_guide.stdout, "Drivers and models:")
                    and "Setup:" not in no_guide.stdout
                    and "<guide>" not in no_guide.stdout)
-    check("fresh haring-meta prints not set, the manager setup block and only the manager guide",
+    check("fresh haring-meta prints not set, the orchestrator setup block and only the orchestrator guide",
           fresh_ok and no_guide_ok,
           f"exit {r.returncode}, drivers {drivers_line!r}, setup {setup_lines!r}, "
           f"no-guide exit {no_guide.returncode}")
@@ -214,15 +214,15 @@ try:
                     == f"worker: opencode test-model ({os.path.join(haring, 'models')})")
     write_lines(os.path.join(haring, "drivers"), ["worker codex"])
     write_lines(os.path.join(haring, "models"), ["codex worker codex-test"])
-    r_unusable = run([MODEL], cwd=meta_project, env=env_for(manager="claude"))
+    r_unusable = run([MODEL], cwd=meta_project, env=env_for(orchestrator="claude"))
     r_terminal = run([MODEL], cwd=meta_project, env=base_env)
     unusable_ok = (r_unusable.returncode == 0
                    and line_with(r_unusable.stdout, "worker:")
-                       == "worker: codex, not usable under this manager (claude)"
+                       == "worker: codex, not usable under this orchestrator (claude)"
                    and r_terminal.returncode == 0
                    and line_with(r_terminal.stdout, "worker:")
                        == f"worker: codex codex-test ({os.path.join(haring, 'models')})")
-    check("haring-model prints not set, model-not-set, the named manager's unusable note and plain saved setup",
+    check("haring-model prints not set, model-not-set, the named orchestrator's unusable note and plain saved setup",
           model_fresh_ok and model_ok and unusable_ok,
           f"fresh {r.stdout!r}, driver-only {r_driver.stdout!r}, model {r_model.stdout!r}, "
           f"unusable {r_unusable.stdout!r}, terminal {r_terminal.stdout!r}")
@@ -255,7 +255,7 @@ try:
                 cwd=cmd_project, env=env)
     pass_cmd = run([AGENT, "--pass", "qa=on-demand", cmd_project],
                    cwd=cmd_project, env=env)
-    commands_ok = (job.returncode == 0 and os.path.isfile(os.path.join(job.stdout.strip(), "manager"))
+    commands_ok = (job.returncode == 0 and os.path.isfile(os.path.join(job.stdout.strip(), "orchestrator"))
                    and step.returncode == 0 and "planning.research completed" in step.stdout
                    and phase.returncode == 0 and "phase implementation" in phase.stdout
                    and pass_cmd.returncode == 0)
@@ -308,34 +308,34 @@ try:
           f"no-driver {no_driver_ok} {r.stderr!r}, override {model_override_ok} {r_model.stderr!r}, "
           f"empty {empty_driver_ok} {r_empty.stderr!r}, no-model {no_model_ok} {r_no_model.stderr!r}")
 
-    # Case 6: a native driver under another manager is not usable and is refused.
+    # Case 6: a native driver under another orchestrator is not usable and is refused.
     clear_prefs()
     native_project = project_at("native-project")
     write_lines(os.path.join(haring, "models"),
                 [f"{driver} worker {driver}-test" for driver in ("claude", "codex", "copilot-cli")])
     native_meta_ok = True
     details = []
-    for driver, manager in (("claude", "codex"), ("codex", "claude"),
+    for driver, orchestrator in (("claude", "codex"), ("codex", "claude"),
                             ("copilot-cli", "claude")):
         write_lines(os.path.join(native_project, ".haring", "drivers"), [f"worker {driver}"])
         meta = run([META, "--no-guide", native_project], cwd=native_project,
-                   env=env_for(manager=manager))
+                   env=env_for(orchestrator=orchestrator))
         line = line_with(meta.stdout, "Drivers and models:")
-        wanted = f"worker {driver} not usable under this manager ({manager})"
+        wanted = f"worker {driver} not usable under this orchestrator ({orchestrator})"
         if meta.returncode != 0 or wanted not in line or f"worker {driver} not set" in line:
             native_meta_ok = False
-            details.append(f"{driver}/{manager}: exit {meta.returncode}, line {line!r}")
+            details.append(f"{driver}/{orchestrator}: exit {meta.returncode}, line {line!r}")
         matching = run([META, "--no-guide", native_project], cwd=native_project,
-                       env=env_for(manager=driver))
+                       env=env_for(orchestrator=driver))
         match_line = line_with(matching.stdout, "Drivers and models:")
         if matching.returncode != 0 or f"worker {driver} {driver}-test" not in match_line \
                 or "not usable" in match_line:
             native_meta_ok = False
             details.append(f"matching {driver}: exit {matching.returncode}, line {match_line!r}")
-        full = run([META, native_project], cwd=native_project, env=env_for(manager=manager))
-        if f"  worker: driver {driver} is not usable under this manager ({manager})" not in full.stdout:
+        full = run([META, native_project], cwd=native_project, env=env_for(orchestrator=orchestrator))
+        if f"  worker: driver {driver} is not usable under this orchestrator ({orchestrator})" not in full.stdout:
             native_meta_ok = False
-            details.append(f"setup {driver}/{manager}: no setup line in {full.stdout[-400:]!r}")
+            details.append(f"setup {driver}/{orchestrator}: no setup line in {full.stdout[-400:]!r}")
         terminal = run([META, "--no-guide", native_project], cwd=native_project,
                        env=base_env)
         terminal_line = line_with(terminal.stdout, "Drivers and models:")
@@ -346,13 +346,13 @@ try:
     write_lines(os.path.join(native_project, ".haring", "drivers"), ["worker claude"])
     before = snapshot(native_project)
     r_native = run([AGENT, "worker", native_project, prompt, "--no-pulse"],
-                   cwd=native_project, env=env_for(session="check-native-launch", manager="codex"))
+                   cwd=native_project, env=env_for(session="check-native-launch", orchestrator="codex"))
     native_launch_ok = (r_native.returncode == 2
-                        and "not usable under this manager" in r_native.stderr
+                        and "not usable under this orchestrator" in r_native.stderr
                         and "codex" in r_native.stderr
                         and snapshot(native_project) == before
                         and not os.path.exists(os.path.join(native_project, ".haring", "runs")))
-    check("a saved native driver under another named manager is shown not usable, a plain terminal shows it, and its launch is refused",
+    check("a saved native driver under another named orchestrator is shown not usable, a plain terminal shows it, and its launch is refused",
           native_meta_ok and native_launch_ok,
           f"meta {details!r}, launch {r_native.returncode} {r_native.stderr!r}")
 
@@ -431,11 +431,11 @@ try:
     os.chmod(os.path.join(opencode, "agents-config"), 0o755)
     os.chmod(os.path.join(opencode, "variants"), 0o755)
     legacy_project = project_at("legacy-project")
-    legacy_manager = os.path.join(legacy_project, ".haring", "runs", "legacy-manager")
-    legacy_run = os.path.join(legacy_manager, "agents", "2026-01-01-000000-worker-legacy")
+    legacy_orchestrator = os.path.join(legacy_project, ".haring", "runs", "legacy-orchestrator")
+    legacy_run = os.path.join(legacy_orchestrator, "agents", "2026-01-01-000000-worker-legacy")
     os.makedirs(legacy_run, exist_ok=True)
-    write_lines(os.path.join(legacy_manager, "manager"),
-                ["id=legacy-manager", "label=legacy", "harness=claude", "session=", "created=0"])
+    write_lines(os.path.join(legacy_orchestrator, "orchestrator"),
+                ["id=legacy-orchestrator", "label=legacy", "harness=claude", "session=", "created=0"])
     write_lines(os.path.join(legacy_run, "meta"),
                 ["kind=worker", "model=legacy-model", "effort=medium",
                  f"workdir='{legacy_project}'", "started=0"])

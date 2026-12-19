@@ -4,7 +4,7 @@
     checks/claude-effort
 
 The haring skill's Agent PreToolUse hook must deny a haring-qa Agent call without effort
-under a saved manager-decides policy, allow one with low, deny manager-decides and an
+under a saved orchestrator-decides policy, allow one with low, deny orchestrator-decides and an
 unknown level, leave a non-haring subagent alone, and allow an unreadable event. Adoption
 must write the sidecar's effort and the saved effort policy into the run's meta. The check
 also reads the skill's frontmatter to prove the Agent hook is registered. It prints one
@@ -64,7 +64,7 @@ def make_haring(scratch):
         os.makedirs(os.path.dirname(destination), exist_ok=True)
         shutil.copy2(source, destination)
     with open(os.path.join(haring, "models"), "w") as f:
-        f.write("claude qa check-model manager-decides\n")
+        f.write("claude qa check-model orchestrator-decides\n")
     return haring
 
 
@@ -170,13 +170,13 @@ def adopt_case(haring, scratch):
     except OSError as error:
         print("FAIL adopt: cannot read meta: %s" % error)
         return False
-    missing = [line for line in ("effort=low", "effort_policy=manager-decides")
+    missing = [line for line in ("effort=low", "effort_policy=orchestrator-decides")
                if line not in lines]
     if missing:
         print("FAIL adopt: meta lacks %s; it says: %s" % (
             ", ".join(missing), ";".join(lines)))
         return False
-    print("ok adopt: meta records effort=low and effort_policy=manager-decides")
+    print("ok adopt: meta records effort=low and effort_policy=orchestrator-decides")
     return True
 
 
@@ -200,17 +200,17 @@ def main():
         print("ok frontmatter: the Agent effort hook is registered")
         levels = "low medium high xhigh max"
         cases = [
-            ("missing effort under manager-decides", {
+            ("missing effort under orchestrator-decides", {
                 "hook_event_name": "PreToolUse", "tool_name": "Agent",
                 "tool_input": {"subagent_type": "haring-qa"},
             }, "deny", ("qa", levels)),
-            ("low effort under manager-decides", {
+            ("low effort under orchestrator-decides", {
                 "hook_event_name": "PreToolUse", "tool_name": "Agent",
                 "tool_input": {"subagent_type": "haring-qa", "effort": "low"},
             }, "allow", ()),
-            ("manager-decides effort", {
+            ("orchestrator-decides effort", {
                 "hook_event_name": "PreToolUse", "tool_name": "Agent",
-                "tool_input": {"subagent_type": "haring-qa", "effort": "manager-decides"},
+                "tool_input": {"subagent_type": "haring-qa", "effort": "orchestrator-decides"},
             }, "deny", ("qa", levels)),
             ("unknown effort", {
                 "hook_event_name": "PreToolUse", "tool_name": "Agent",

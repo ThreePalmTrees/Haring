@@ -17,7 +17,7 @@ Leave `commit` empty and explain why in a doubt.
 ## Flag a contradiction before you start
 
 If the task contradicts the code and would produce the wrong result, stop before changes.
-Give the code's behaviour and location in the blocked fields so the manager can investigate, revise the task or authorise it as written.
+Give the code's behaviour and location in the blocked fields so the orchestrator can investigate, revise the task or authorise it as written.
 A different preference is no contradiction.
 
 ## If the task asks questions
@@ -50,7 +50,7 @@ Delete commented-out code, dead branches, scratch files and debug prints so read
 
 ## If the task is a review of your own last change
 
-The manager quotes the point under review.
+The orchestrator quotes the point under review.
 "You were right to flag it and wrong to leave it" means keep your judgment and change your decision.
 "Accepted with a note" means do not touch it.
 Make only requested changes.

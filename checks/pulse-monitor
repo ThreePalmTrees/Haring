@@ -70,11 +70,11 @@ def project_at(name):
     path = os.path.join(scratch, name)
     os.makedirs(path)
     subprocess.run(["git", "init", "-q", path], check=True)
-    manager = os.path.join(path, ".haring", "runs", "check-manager")
-    os.makedirs(os.path.join(manager, "agents"), exist_ok=True)
-    with open(os.path.join(manager, "manager"), "w") as f:
-        f.write("id=check-manager\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
-    return path, manager
+    orchestrator = os.path.join(path, ".haring", "runs", "check-orchestrator")
+    os.makedirs(os.path.join(orchestrator, "agents"), exist_ok=True)
+    with open(os.path.join(orchestrator, "orchestrator"), "w") as f:
+        f.write("id=check-orchestrator\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
+    return path, orchestrator
 
 
 def touch_loop():
@@ -88,8 +88,8 @@ def touch_loop():
         beat.wait(0.4)
 
 
-def live_run(manager, name, kind="worker"):
-    run = os.path.join(manager, "agents", name)
+def live_run(orchestrator, name, kind="worker"):
+    run = os.path.join(orchestrator, "agents", name)
     os.makedirs(run)
     with open(os.path.join(run, "meta"), "w") as f:
         f.write(f"kind={kind}\nworker=opencode\npid=999999\nstarted={time.time()}\n")
@@ -192,9 +192,9 @@ thread.start()
 
 try:
     # Case 1: stop at the shortened deadline and hand over steps, a question and an ending.
-    project, manager = project_at("handover space")
-    keeper = live_run(manager, "2026-01-01-000000-worker-keeper")
-    ending = live_run(manager, "2026-01-01-000001-worker-ending")
+    project, orchestrator = project_at("handover space")
+    keeper = live_run(orchestrator, "2026-01-01-000000-worker-keeper")
+    ending = live_run(orchestrator, "2026-01-01-000001-worker-ending")
     append_step(keeper, "initial", "INITIAL-STEP")
     append_step(ending, "ending-initial", "ENDING-INITIAL")
     env = clean_env()
@@ -238,8 +238,8 @@ try:
           f"stdout2 {text2!r}; stderr {read(err)!r}")
 
     # Case 2: with no run live at the deadline, a monitor pulse ends as a plain pulse does.
-    plain_project, plain_manager = project_at("no-live")
-    run = live_run(plain_manager, "2026-01-01-000000-worker-done")
+    plain_project, plain_orchestrator = project_at("no-live")
+    run = live_run(plain_orchestrator, "2026-01-01-000000-worker-done")
     proc, out, err = start_monitor("nolive", plain_project, 4, env)
     time.sleep(1.5)
     write_report(run)
@@ -255,8 +255,8 @@ try:
           f"exit {rc}; stdout {text!r}; stderr {read(err)!r}")
 
     # Case 3: a plain pulse ignores the monitor deadline.
-    plain_project, plain_manager = project_at("plain")
-    live_run(plain_manager, "2026-01-01-000000-worker-plain")
+    plain_project, plain_orchestrator = project_at("plain")
+    live_run(plain_orchestrator, "2026-01-01-000000-worker-plain")
     pid_file = os.path.join(plain_project, ".haring", "pulse")
     out = os.path.join(scratch, "plain.out")
     err = os.path.join(scratch, "plain.err")
@@ -278,8 +278,8 @@ try:
           f"stderr {read(err)!r}")
 
     # Case 4: a held Claude hand-back stays taken across the handover and gets its report.
-    hb_project, hb_manager = project_at("handback")
-    live_run(hb_manager, "2026-01-01-000000-worker-keeper")
+    hb_project, hb_orchestrator = project_at("handback")
+    live_run(hb_orchestrator, "2026-01-01-000000-worker-keeper")
     agents = os.path.join(scratch, "claude-projects", "p", "cl-session", "subagents")
     os.makedirs(agents)
     now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
@@ -367,7 +367,7 @@ try:
           f"stderr2 {read(err2)!r}")
 
     # Case 5: a continued run that goes idle between pulses says so once, not again.
-    cont_project, cont_manager = project_at("continued")
+    cont_project, cont_orchestrator = project_at("continued")
     agents = os.path.join(scratch, "claude-projects", "p", "cl-session", "subagents")
     os.makedirs(agents, exist_ok=True)
     base = os.path.join(agents, "agent-follow")
@@ -383,7 +383,7 @@ try:
             f.write(json.dumps(line) + "\n")
     with open(base + ".meta.json", "w") as f:
         json.dump({"agentType": "haring-worker", "finished": True}, f)
-    follow = os.path.join(cont_manager, "agents", "2026-01-01-000000-worker-follow")
+    follow = os.path.join(cont_orchestrator, "agents", "2026-01-01-000000-worker-follow")
     os.makedirs(follow)
     with open(os.path.join(follow, "meta"), "w") as f:
         f.write(f"kind=worker\nworker=claude\nagent_id=follow\ntranscript={base}.jsonl\n"
@@ -391,7 +391,7 @@ try:
     shutil.copyfile(base + ".jsonl", os.path.join(follow, "events.jsonl"))
     with open(os.path.join(follow, "report.json"), "w") as f:
         json.dump({"structured_output": {"summary": "FIRST"}}, f)
-    live_run(cont_manager, "2026-01-01-000001-worker-keeper")
+    live_run(cont_orchestrator, "2026-01-01-000001-worker-keeper")
     proc, out1, err1 = start_monitor("continued1", cont_project, 5, env_claude)
     time.sleep(2)
     with open(base + ".meta.json", "w") as f:
@@ -433,8 +433,8 @@ try:
           f"stderr3 {read(err3)!r}")
 
     # Case 6: an observation gap on a live run prints once on a plain pulse.
-    gap_project, gap_manager = project_at("plain-gaps")
-    gaps_run = live_run(gap_manager, "2026-01-01-000000-worker-gaps")
+    gap_project, gap_orchestrator = project_at("plain-gaps")
+    gaps_run = live_run(gap_orchestrator, "2026-01-01-000000-worker-gaps")
     gap_from, gap_to = "2026-01-01T10:00:00", "2026-01-01T10:05:00"
     append_gap(gaps_run, gap_from, gap_to)
     proc, out, err = start_plain("plain-gaps", gap_project, env)
@@ -448,8 +448,8 @@ try:
           f"gap count {gap_count}; stdout {text!r}; stderr {read(err)!r}")
 
     # Case 7: under --monitor, a gap written between pulses prints once by the next pulse.
-    mg_project, mg_manager = project_at("monitor-gaps")
-    mg_run = live_run(mg_manager, "2026-01-01-000000-worker-gapmon")
+    mg_project, mg_orchestrator = project_at("monitor-gaps")
+    mg_run = live_run(mg_orchestrator, "2026-01-01-000000-worker-gapmon")
     proc, out, err = start_monitor("monitor-gaps1", mg_project, 3, env)
     try:
         rc1 = proc.wait(timeout=20)
@@ -486,8 +486,8 @@ try:
           f"stdout2 {text2!r}; stdout3 {text3!r}; stderr {read(err)!r}")
 
     # Case 8: a stalled haring-agent run with gaps names the last observation gap.
-    sg_project, sg_manager = project_at("silence-gaps")
-    sg_run = live_run(sg_manager, "2026-01-01-000000-worker-stalled")
+    sg_project, sg_orchestrator = project_at("silence-gaps")
+    sg_run = live_run(sg_orchestrator, "2026-01-01-000000-worker-stalled")
     silence_from, silence_to = "2026-01-01T02:00:00", "2026-01-01T03:00:00"
     proc, out, err = start_plain("silence-gaps", sg_project, env)
     time.sleep(1.5)

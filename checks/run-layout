@@ -1,22 +1,22 @@
 #!/bin/sh
-# checks/run-layout — prove manager runs hold their agent runs, and a session's job holds.
+# checks/run-layout — prove orchestrator runs hold their agent runs, and a session's job holds.
 #
 #     checks/run-layout [--module-only]
 #
 # Builds only temporary projects under a scratch folder. The module cases check
 # lib/haring_runs.py directly: select and parent_for around a selection change, the
 # session fallback found by full session id when two sessions share the first eight
-# characters, an ambiguous bare run name refused, project_of_run, and a manager folder
+# characters, an ambiguous bare run name refused, project_of_run, and an orchestrator folder
 # never listed by agent_runs. The command cases run this checkout's bin/haring-agent
 # --job: a new label and the same label again, none, a label reselected after none, an
-# existing manager-run id, and a bad label refused; and --step/--phase: the initial
+# existing orchestrator-run id, and a bad label refused; and --step/--phase: the initial
 # record, a write, a write with bare step pairs, an unknown step and status refused, and
 # a write with no session refused.
 # Combined --job calls with workflow writes are checked for selecting and writing the named job, keeping the selection on a bad step or missing session, and refusing --job none with steps.
 # The workflow record is also checked from the three places that write it: a
 # qa launch under the current selection takes validation.qa, a matching report completes
-# a step and a failed one does not, and no late report replaces a later manager decision
-# or a newer run's take. haring-meta's manager form shows the job's lines after QA,
+# a step and a failed one does not, and no late report replaces a later orchestrator decision
+# or a newer run's take. haring-meta's orchestrator form shows the job's lines after QA,
 # --no-guide shows none, and asking with no job makes no folder. Further cases cover
 # delayed adoption under the selection at its start, a real fresh and continued
 # haring-agent launch under the current selection, the stats page listing only agent runs
@@ -52,7 +52,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-# The check's own environment is the manager's: haring-agent refuses inside a worker,
+# The check's own environment is the orchestrator's: haring-agent refuses inside a worker,
 # so the command cases are only meaningful with the marker unset.
 unset HARING_NESTED OPENCODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID
 
@@ -99,11 +99,11 @@ shared_two=abcdefgh-2222
 fallback_one=$(module_run "$shared_one" parent "$fallback_project" 1000000100)
 fallback_two=$(module_run "$shared_two" parent "$fallback_project" 1000000100)
 fallback_again=$(module_run "$shared_one" parent "$fallback_project" 1000000200)
-if [ -f "$fallback_one/manager" ] && [ -f "$fallback_two/manager" ] \
+if [ -f "$fallback_one/orchestrator" ] && [ -f "$fallback_two/orchestrator" ] \
         && [ "$fallback_one" != "$fallback_two" ] \
         && [ "$fallback_again" = "$fallback_one" ] \
-        && grep -qx "session=$shared_one" "$fallback_one/manager" \
-        && grep -qx "session=$shared_two" "$fallback_two/manager"; then
+        && grep -qx "session=$shared_one" "$fallback_one/orchestrator" \
+        && grep -qx "session=$shared_two" "$fallback_two/orchestrator"; then
   ok "fallback-found-by-full-session-id"
 else
   no "fallback-found-by-full-session-id" \
@@ -112,23 +112,23 @@ fi
 
 ambiguous_project=$scratch/ambiguous-project
 ambiguous_run=2020-01-01-000000-worker-1
-mkdir -p "$ambiguous_project/.haring/runs/manager-one/agents/$ambiguous_run" \
-         "$ambiguous_project/.haring/runs/manager-two/agents/$ambiguous_run"
-: > "$ambiguous_project/.haring/runs/manager-one/agents/$ambiguous_run/meta"
-: > "$ambiguous_project/.haring/runs/manager-two/agents/$ambiguous_run/meta"
+mkdir -p "$ambiguous_project/.haring/runs/orchestrator-one/agents/$ambiguous_run" \
+         "$ambiguous_project/.haring/runs/orchestrator-two/agents/$ambiguous_run"
+: > "$ambiguous_project/.haring/runs/orchestrator-one/agents/$ambiguous_run/meta"
+: > "$ambiguous_project/.haring/runs/orchestrator-two/agents/$ambiguous_run/meta"
 ambiguous_out=$(module_run session-ambiguous resolve "$ambiguous_run" \
                 "$ambiguous_project" 2>&1)
 ambiguous_rc=$?
 if [ "$ambiguous_rc" -eq 2 ] \
         && printf '%s\n' "$ambiguous_out" | grep -q "ambiguous" \
-        && printf '%s\n' "$ambiguous_out" | grep -q "manager-one" \
-        && printf '%s\n' "$ambiguous_out" | grep -q "manager-two"; then
+        && printf '%s\n' "$ambiguous_out" | grep -q "orchestrator-one" \
+        && printf '%s\n' "$ambiguous_out" | grep -q "orchestrator-two"; then
   ok "ambiguous-bare-name-refused"
 else
   no "ambiguous-bare-name-refused" "exit $ambiguous_rc: $ambiguous_out"
 fi
 
-project_run=$scratch/project-run/.haring/runs/manager/agents/2020-01-01-000000-worker-1
+project_run=$scratch/project-run/.haring/runs/orchestrator/agents/2020-01-01-000000-worker-1
 mkdir -p "$project_run"
 : > "$project_run/meta"
 project_found=$(python3 -c '
@@ -145,9 +145,9 @@ fi
 
 listing_project=$scratch/listing-project
 mkdir -p "$listing_project"
-manager=$(module_run session-listing select "$listing_project" listed 1000000000)
-mkdir -p "$manager/agents/2020-01-01-000000-worker-1"
-: > "$manager/agents/2020-01-01-000000-worker-1/meta"
+orchestrator=$(module_run session-listing select "$listing_project" listed 1000000000)
+mkdir -p "$orchestrator/agents/2020-01-01-000000-worker-1"
+: > "$orchestrator/agents/2020-01-01-000000-worker-1/meta"
 listing=$(python3 -c '
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -158,11 +158,11 @@ for run in haring_runs.agent_runs(sys.argv[2]):
 agents_count=$(printf '%s\n' "$listing" | grep -c . || true)
 if [ "$agents_count" = "1" ] \
         && printf '%s\n' "$listing" | grep -qx \
-           "$manager/agents/2020-01-01-000000-worker-1" \
-        && ! printf '%s\n' "$listing" | grep -qx "$manager"; then
-  ok "manager-folder-not-an-agent-run"
+           "$orchestrator/agents/2020-01-01-000000-worker-1" \
+        && ! printf '%s\n' "$listing" | grep -qx "$orchestrator"; then
+  ok "orchestrator-folder-not-an-agent-run"
 else
-  no "manager-folder-not-an-agent-run" "listed '$listing'"
+  no "orchestrator-folder-not-an-agent-run" "listed '$listing'"
 fi
 
 delayed_project=$scratch/delayed-project
@@ -193,14 +193,14 @@ else
 fi
 
 question_project=$scratch/question-project
-question_asker=$question_project/.haring/runs/manager/agents/2026-01-01-000000-challenger-q
+question_asker=$question_project/.haring/runs/orchestrator/agents/2026-01-01-000000-challenger-q
 mkdir -p "$question_asker"
 : > "$question_asker/meta"
 question_conv=$(HARING_NESTED="$question_asker" python3 - "$root/lib" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import haring_question
-print(haring_question.start({"target": "manager", "max": 5}))
+print(haring_question.start({"target": "orchestrator", "max": 5}))
 PY
 )
 if [ -n "$question_conv" ] \
@@ -214,24 +214,24 @@ fi
 # --------------------------------------------------------------- command cases
 [ -n "$module_only" ] || {
   page_project=$scratch/page-project
-  page_manager_one=$page_project/.haring/runs/2026-01-01-000000-page-one
-  page_manager_two=$page_project/.haring/runs/2026-01-01-000001-page-two
-  for page_manager in "$page_manager_one" "$page_manager_two"; do
-    mkdir -p "$page_manager/agents"
+  page_orchestrator_one=$page_project/.haring/runs/2026-01-01-000000-page-one
+  page_orchestrator_two=$page_project/.haring/runs/2026-01-01-000001-page-two
+  for page_orchestrator in "$page_orchestrator_one" "$page_orchestrator_two"; do
+    mkdir -p "$page_orchestrator/agents"
     printf 'id=%s\nlabel=page\nharness=claude\nsession=\ncreated=0\n' \
-      "$(basename "$page_manager")" > "$page_manager/manager"
+      "$(basename "$page_orchestrator")" > "$page_orchestrator/orchestrator"
   done
-  for page_agent in "$page_manager_one/agents/2026-01-01-000000-worker-one" \
-                    "$page_manager_one/agents/2026-01-01-000001-worker-two" \
-                    "$page_manager_two/agents/2026-01-01-000000-worker-three"; do
+  for page_agent in "$page_orchestrator_one/agents/2026-01-01-000000-worker-one" \
+                    "$page_orchestrator_one/agents/2026-01-01-000001-worker-two" \
+                    "$page_orchestrator_two/agents/2026-01-01-000000-worker-three"; do
     mkdir -p "$page_agent"
     printf 'kind=worker\nworker=opencode\nparent_run_id=%s\nstarted=0\n' \
       "$(basename "$(dirname "$(dirname "$page_agent")")")" > "$page_agent/meta"
   done
   "$stats_page" "$page_project" >/dev/null 2>&1
-  page_out=$(python3 - "$page_project/.haring/stats.html" "$page_manager_one" "$page_manager_two" <<'PY'
+  page_out=$(python3 - "$page_project/.haring/stats.html" "$page_orchestrator_one" "$page_orchestrator_two" <<'PY'
 import json, sys
-page, manager_one, manager_two = sys.argv[1:]
+page, orchestrator_one, orchestrator_two = sys.argv[1:]
 text = open(page).read()
 start = text.index('<script id="run-data" type="application/json">')
 start = text.index(">", start) + 1
@@ -239,13 +239,13 @@ end = text.index("</script>", start)
 rows = json.loads(text[start:end])["runs"]
 names = sorted(row["run"] for row in rows)
 jobs = sorted(row["job"] for row in rows)
-manager_one = manager_one.rsplit("/", 1)[-1]
-manager_two = manager_two.rsplit("/", 1)[-1]
+orchestrator_one = orchestrator_one.rsplit("/", 1)[-1]
+orchestrator_two = orchestrator_two.rsplit("/", 1)[-1]
 ok = (len(rows) == 3
       and names == ["2026-01-01-000000-worker-one", "2026-01-01-000000-worker-three",
                     "2026-01-01-000001-worker-two"]
-      and manager_one not in names and manager_two not in names
-      and jobs == [manager_one, manager_one, manager_two])
+      and orchestrator_one not in names and orchestrator_two not in names
+      and jobs == [orchestrator_one, orchestrator_one, orchestrator_two])
 print("ok" if ok else f"rows={rows!r} names={names!r} jobs={jobs!r}")
 PY
 )
@@ -262,9 +262,9 @@ PY
 
   alpha=$(agent_run "$agent_session" --job alpha "$agent_project" 2>&1)
   alpha_rc=$?
-  if [ "$alpha_rc" -eq 0 ] && [ -f "$alpha/manager" ] \
+  if [ "$alpha_rc" -eq 0 ] && [ -f "$alpha/orchestrator" ] \
           && [ ! -e "$alpha/meta" ] \
-          && grep -qx 'label=alpha' "$alpha/manager"; then
+          && grep -qx 'label=alpha' "$alpha/orchestrator"; then
     ok "job-new-label"
   else
     no "job-new-label" "exit $alpha_rc: $alpha"
@@ -276,7 +276,7 @@ folder = sys.argv[1]
 steps = {"planning": ["research", "draft", "challenge", "challengeEvaluation", "chief",
                       "chiefEvaluation", "revisedPlanChallenge", "revisedPlanEvaluation",
                       "finalization", "taskCreation"],
-         "implementation": ["execution", "managerReview"],
+         "implementation": ["execution", "orchestratorReview"],
          "validation": ["qa", "findingsEvaluation", "corrections", "finalReview"]}
 try:
     state = json.load(open(os.path.join(folder, "workflow-state.json")))
@@ -310,9 +310,9 @@ PY
 
   no_job=$(agent_run "$agent_session" --job none "$agent_project" 2>&1)
   no_job_rc=$?
-  if [ "$no_job_rc" -eq 0 ] && [ -f "$no_job/manager" ] \
+  if [ "$no_job_rc" -eq 0 ] && [ -f "$no_job/orchestrator" ] \
           && [ "$no_job" != "$alpha" ] \
-          && grep -qx "session=$agent_session" "$no_job/manager" \
+          && grep -qx "session=$agent_session" "$no_job/orchestrator" \
           && case $(basename "$no_job") in *-session-check-ru*) true ;; *) false ;; esac; then
     ok "job-none-session-fallback"
   else
@@ -327,7 +327,7 @@ PY
     no "job-label-reselected-after-none" "exit $reselected_rc: $reselected"
   fi
 
-  wf_read_state() {  # wf_read_state <manager folder> <section> <step>
+  wf_read_state() {  # wf_read_state <orchestrator folder> <section> <step>
     python3 - "$1" "$2" "$3" <<'PY'
 import json, os, sys
 folder, section, step = sys.argv[1:]
@@ -354,8 +354,8 @@ PY
   if [ "$wf_write_rc" -eq 0 ] \
           && printf '%s\n' "$wf_write" | grep -q 'phase implementation' \
           && printf '%s\n' "$wf_write" | grep -q 'planning.draft in_progress' \
-          && [ "$wf_research" = "completed manager implementation set" ] \
-          && [ "$wf_draft" = "in_progress manager implementation set" ]; then
+          && [ "$wf_research" = "completed orchestrator implementation set" ] \
+          && [ "$wf_draft" = "in_progress orchestrator implementation set" ]; then
     ok "step-write-phase-and-step"
   else
     no "step-write-phase-and-step" \
@@ -366,20 +366,20 @@ PY
   mkdir -p "$bare_project"
   git -C "$bare_project" init -q
   bare_session=check-run-layout-bare-step
-  bare_manager=$(agent_run "$bare_session" --job bare "$bare_project" 2>&1)
-  bare_manager_rc=$?
+  bare_orchestrator=$(agent_run "$bare_session" --job bare "$bare_project" 2>&1)
+  bare_orchestrator_rc=$?
   wf_bare=$(agent_run "$bare_session" --step planning.research=completed \
             planning.draft=in_progress --phase implementation "$bare_project" 2>&1)
   wf_bare_rc=$?
-  wf_bare_research=$(wf_read_state "$bare_manager" planning research)
-  wf_bare_draft=$(wf_read_state "$bare_manager" planning draft)
-  if [ "$bare_manager_rc" -eq 0 ] && [ "$wf_bare_rc" -eq 0 ] \
-          && [ "$wf_bare_research" = "completed manager implementation set" ] \
-          && [ "$wf_bare_draft" = "in_progress manager implementation set" ]; then
+  wf_bare_research=$(wf_read_state "$bare_orchestrator" planning research)
+  wf_bare_draft=$(wf_read_state "$bare_orchestrator" planning draft)
+  if [ "$bare_orchestrator_rc" -eq 0 ] && [ "$wf_bare_rc" -eq 0 ] \
+          && [ "$wf_bare_research" = "completed orchestrator implementation set" ] \
+          && [ "$wf_bare_draft" = "in_progress orchestrator implementation set" ]; then
     ok "step-bare-pairs"
   else
     no "step-bare-pairs" \
-       "job exit $bare_manager_rc: $bare_manager / step exit $wf_bare_rc: $wf_bare / research=$wf_bare_research draft=$wf_bare_draft"
+       "job exit $bare_orchestrator_rc: $bare_orchestrator / step exit $wf_bare_rc: $wf_bare / research=$wf_bare_research draft=$wf_bare_draft"
   fi
 
   wf_bad_step=$(agent_run "$agent_session" --step planning.nope=completed \
@@ -392,7 +392,7 @@ PY
   if [ "$wf_bad_step_rc" -eq 2 ] && [ "$wf_bad_status_rc" -eq 2 ] \
           && printf '%s\n' "$wf_bad_step" | grep -q 'unknown step' \
           && printf '%s\n' "$wf_bad_status" | grep -q 'bad status' \
-          && [ "$wf_after_bad" = "in_progress manager implementation set" ]; then
+          && [ "$wf_after_bad" = "in_progress orchestrator implementation set" ]; then
     ok "step-unknown-name-and-status-refused"
   else
     no "step-unknown-name-and-status-refused" \
@@ -408,7 +408,7 @@ PY
   wf_runs_after=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 \
                   -type d | wc -l | tr -d ' ')
   if [ "$wf_no_session_rc" -eq 2 ] \
-          && printf '%s\n' "$wf_no_session" | grep -q 'no manager session' \
+          && printf '%s\n' "$wf_no_session" | grep -q 'no orchestrator session' \
           && [ "$wf_runs_before" = "$wf_runs_after" ]; then
     ok "step-refused-without-a-session"
   else
@@ -429,11 +429,11 @@ PY
                         --phase implementation "$agent_project" 2>&1)
   combo_plain_job=$(agent_run "$agent_session" --job combo "$agent_project" 2>&1)
   if [ "$combo_rc" -eq 0 ] && [ -n "$combo_folder" ] \
-          && [ -f "$combo_folder/manager" ] && grep -qx 'label=combo' "$combo_folder/manager" \
+          && [ -f "$combo_folder/orchestrator" ] && grep -qx 'label=combo' "$combo_folder/orchestrator" \
           && [ "$combo_selection" = "$combo_plain_job" ] \
           && [ "$combo_summary" = "$combo_plain_summary" ] \
           && printf '%s\n' "$combo_summary" | grep -q 'phase implementation' \
-          && [ "$combo_state" = "completed manager implementation set" ] \
+          && [ "$combo_state" = "completed orchestrator implementation set" ] \
           && [ "$combo_meta" = "Job: $(basename "$combo_folder") — phase implementation" ]; then
     ok "job-combined-step-writes-selected-job"
   else
@@ -483,7 +483,7 @@ PY
   combo_no_session_after=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 \
                           -type d | wc -l | tr -d ' ')
   if [ "$combo_no_session_rc" -eq 2 ] \
-          && printf '%s\n' "$combo_no_session" | grep -q 'no manager session' \
+          && printf '%s\n' "$combo_no_session" | grep -q 'no orchestrator session' \
           && [ "$combo_no_session_before" = "$combo_no_session_after" ]; then
     ok "job-combined-missing-session-refused"
   else
@@ -491,7 +491,7 @@ PY
        "exit $combo_no_session_rc: $combo_no_session / runs $combo_no_session_before -> $combo_no_session_after"
   fi
 
-  # The manager's own haring-meta form shows the job's lines right after QA. The agent
+  # The orchestrator's own haring-meta form shows the job's lines right after QA. The agent
   # form (--no-guide) must not, and asking with no job must not make one.
   meta_project=$scratch/meta-project
   mkdir -p "$meta_project"
@@ -505,9 +505,9 @@ PY
   meta_job_line=$(printf '%s\n' "$meta_out" | grep -A 1 '^QA:' | sed -n 2p)
   if [ "$meta_job_line" = "Job: $(basename "$meta_job") — phase implementation" ] \
           && printf '%s\n' "$meta_out" | grep -qx '  planning.research completed'; then
-    ok "meta-job-lines-in-manager-form"
+    ok "meta-job-lines-in-orchestrator-form"
   else
-    no "meta-job-lines-in-manager-form" \
+    no "meta-job-lines-in-orchestrator-form" \
        "job line '$meta_job_line' / expected 'Job: $(basename "$meta_job") — phase implementation'"
   fi
 
@@ -536,21 +536,21 @@ PY
        "exit $nojob_rc / runs exists: $([ -e "$nojob_project/.haring/runs" ] && echo yes || echo no) / $(printf '%s\n' "$nojob_out" | grep '^Job:' | head -2)"
   fi
 
-  manual=$agent_project/.haring/runs/manual-manager
+  manual=$agent_project/.haring/runs/manual-orchestrator
   mkdir -p "$manual/agents"
   {
-    echo "id=manual-manager"
+    echo "id=manual-orchestrator"
     echo "label=manual"
     echo "harness=claude"
     echo "session="
     echo "created=1000000000.000"
-  } > "$manual/manager"
-  by_id=$(agent_run "$agent_session" --job manual-manager "$agent_project" 2>&1)
+  } > "$manual/orchestrator"
+  by_id=$(agent_run "$agent_session" --job manual-orchestrator "$agent_project" 2>&1)
   by_id_rc=$?
   if [ "$by_id_rc" -eq 0 ] && [ "$(cd "$by_id" 2>/dev/null && pwd -P)" = "$(cd "$manual" && pwd -P)" ]; then
-    ok "job-existing-manager-run-id"
+    ok "job-existing-orchestrator-run-id"
   else
-    no "job-existing-manager-run-id" "exit $by_id_rc: $by_id"
+    no "job-existing-orchestrator-run-id" "exit $by_id_rc: $by_id"
   fi
 
   before_bad=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 -type d | wc -l)
@@ -667,7 +667,7 @@ PY
   fi
 
   # The report side of the rule: a matching report completes the step, a failed or
-  # unstructured one does not, and no late report replaces a later manager decision, a
+  # unstructured one does not, and no late report replaces a later orchestrator decision, a
   # newer run's take, or the step of the run a continued run continues.
   wf_rules=$(python3 - "$root/lib" "$scratch" <<'PY'
 import json, os, sys
@@ -679,7 +679,7 @@ root = os.path.join(scratch, "workflow-rules")
 good = {"is_error": False, "structured_output": {"pass": True}}
 
 
-def manager(name):
+def orchestrator(name):
     folder = os.path.join(root, name)
     os.makedirs(os.path.join(folder, "agents"))
     return folder
@@ -708,33 +708,33 @@ def fact(folder, section, step):
 
 facts = {}
 
-m = manager("matched")
+m = orchestrator("matched")
 r = run(m, "r-qa", "qa")
 haring_workflow.launched(r)
 facts["taken"] = fact(m, "validation", "qa")
 haring_report.write_report(r, good)
 facts["completed"] = fact(m, "validation", "qa")
 
-m = manager("failed-report")
+m = orchestrator("failed-report")
 r = run(m, "r-qa", "qa")
 haring_workflow.launched(r)
 haring_report.write_report(r, {"is_error": True})
 facts["failed"] = fact(m, "validation", "qa")
 
-m = manager("unstructured-report")
+m = orchestrator("unstructured-report")
 r = run(m, "r-qa", "qa")
 haring_workflow.launched(r)
 haring_report.write_report(r, {"is_error": False})
 facts["unstructured"] = fact(m, "validation", "qa")
 
-m = manager("manager-skip")
+m = orchestrator("orchestrator-skip")
 r = run(m, "r-qa", "qa")
 haring_workflow.launched(r)
 haring_workflow.update(m, {"validation.qa": "skipped"})
 haring_report.write_report(r, good)
 facts["skip"] = fact(m, "validation", "qa")
 
-m = manager("newer-take")
+m = orchestrator("newer-take")
 old = run(m, "r-old", "qa")
 haring_workflow.launched(old)
 haring_workflow.update(m, {"validation.qa": "pending"})
@@ -745,13 +745,13 @@ facts["late-old"] = fact(m, "validation", "qa")
 haring_report.write_report(new, good)
 facts["newer"] = fact(m, "validation", "qa")
 
-m = manager("manager-completed")
+m = orchestrator("orchestrator-completed")
 haring_workflow.update(m, {"planning.chief": "completed"})
 r = run(m, "r-chief", "chief")
 haring_workflow.launched(r)
-facts["manager-completed"] = fact(m, "planning", "chief")
+facts["orchestrator-completed"] = fact(m, "planning", "chief")
 
-m = manager("continued")
+m = orchestrator("continued")
 old = run(m, "r-old", "chief")
 haring_workflow.launched(old)
 cont = run(m, "r-new", "chief", f"resumed_from='{old}'\n")
@@ -763,10 +763,10 @@ wanted = {
     "completed": ("completed", "haring r-qa"),
     "failed": ("in_progress", "haring r-qa"),
     "unstructured": ("in_progress", "haring r-qa"),
-    "skip": ("skipped", "manager"),
+    "skip": ("skipped", "orchestrator"),
     "late-old": ("in_progress", "haring r-new"),
     "newer": ("completed", "haring r-new"),
-    "manager-completed": ("completed", "manager"),
+    "orchestrator-completed": ("completed", "orchestrator"),
     "continued": ("in_progress", "haring r-new"),
 }
 trouble = [f"{name}={facts.get(name)!r} wanted {want!r}"
@@ -783,7 +783,7 @@ PY
 
 # A second run of an observed kind takes a step an earlier Haring run completed, the
 # earlier run's late report completes nothing, a launch after a skip takes the step, and
-# the manager's completed is never taken.
+# the orchestrator's completed is never taken.
 wf_second=$(python3 -c '
 import json, os, sys, tempfile
 sys.path.insert(0, sys.argv[1])

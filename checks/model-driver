@@ -68,7 +68,7 @@ model_copilot() {  # model_copilot <dir> <stdout> <stderr> <haring-model argumen
       "$copy/bin/haring-model" "$@") >"$out" 2>"$err"
 }
 
-printf 'worker opencode\nqa claude\nchallenge manager-only\n' > "$copy/drivers"
+printf 'worker opencode\nqa claude\nchallenge orchestrator-only\n' > "$copy/drivers"
 
 # 1. write with --worker
 model "$project" "$scratch/write.out" "$scratch/write.err" \
@@ -78,7 +78,7 @@ if [ "$write_rc" -eq 0 ] && [ -f "$copy/drivers" ] \
    && [ "$(grep -c '^worker copilot-cli$' "$copy/drivers")" = 1 ] \
    && ! grep -q '^worker opencode$' "$copy/drivers" \
    && grep -qx 'qa claude' "$copy/drivers" \
-   && grep -qx 'challenge manager-only' "$copy/drivers" \
+   && grep -qx 'challenge orchestrator-only' "$copy/drivers" \
    && grep -qx 'copilot-cli worker test-model' "$copy/models"; then
   echo "ok write: drivers has worker copilot-cli, kept qa and challenge lines, and wrote the model"
 else

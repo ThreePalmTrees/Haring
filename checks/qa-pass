@@ -6,18 +6,18 @@
 It copies bin/haring-agent-driver and the lib modules it needs into a temporary haring
 root, so the real <haring-root>/drivers is never read or written. In that root it proves:
 
-- with no setting, qa-pass is manager-decides and the source is the default;
-- a write without --project sets the global value to manager-decides;
+- with no setting, qa-pass is orchestrator-decides and the source is the default;
+- a write without --project sets the global value to orchestrator-decides;
 - a write with --project sets on-demand and wins over the global value, while another
   project keeps the global one;
 - an unknown value is refused with exit 2 and changes no file;
 - the old values every-job and on-request are each refused with exit 2 and change no
   file;
 - writing qa-pass leaves a `qa claude` driver line untouched;
-- a stored `qa-pass every-job` line settles as the default manager-decides;
+- a stored `qa-pass every-job` line settles as the default orchestrator-decides;
 - haring-meta prints the right QA line for each of the three values;
 - haring-agent --phase validation prints the right QA line for each of the three values;
-- haring-agent --phase completed prints the QA reminder only under manager-decides;
+- haring-agent --phase completed prints the QA reminder only under orchestrator-decides;
 - haring-agent with another phase, or --step alone, prints no extra QA line.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
@@ -77,15 +77,15 @@ def printed(result):
 try:
     # Case 1: no file, the default.
     r = run()
-    check("with no setting, qa-pass is manager-decides from the default",
-          r.returncode == 0 and printed(r) == "qa-pass: manager-decides (default)",
+    check("with no setting, qa-pass is orchestrator-decides from the default",
+          r.returncode == 0 and printed(r) == "qa-pass: orchestrator-decides (default)",
           f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 
     # Case 2: the global file.
-    r = run("--qa-pass", "manager-decides")
+    r = run("--qa-pass", "orchestrator-decides")
     check("a write without --project sets the global value",
-          r.returncode == 0 and "qa-pass manager-decides\n" in open(global_file).read()
-          and printed(run()) == f"qa-pass: manager-decides ({global_file})",
+          r.returncode == 0 and "qa-pass orchestrator-decides\n" in open(global_file).read()
+          and printed(run()) == f"qa-pass: orchestrator-decides ({global_file})",
           f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 
     # Case 3: the project wins, and another project keeps the global value.
@@ -94,7 +94,7 @@ try:
     check("a project value wins over the global one",
           r.returncode == 0 and "qa-pass on-demand\n" in open(project_file).read()
           and printed(run()) == f"qa-pass: on-demand ({project_source})"
-          and printed(run(cwd=other)) == f"qa-pass: manager-decides ({global_file})",
+          and printed(run(cwd=other)) == f"qa-pass: orchestrator-decides ({global_file})",
           f"project {printed(run())!r}, other {printed(run(cwd=other))!r}, "
           f"stdout {r.stdout!r}, stderr {r.stderr!r}")
 
@@ -103,7 +103,7 @@ try:
     r = run("--qa-pass", "sometimes", "--project")
     check("a bad value is refused with exit 2 and changes no file",
           r.returncode == 2 and open(project_file).read() == before
-          and "always, manager-decides or on-demand" in r.stderr,
+          and "always, orchestrator-decides or on-demand" in r.stderr,
           f"exit {r.returncode}, stderr {r.stderr!r}")
 
     # Case 5: the old values are refused and change no file.
@@ -122,11 +122,11 @@ try:
     # Case 6: a qa-pass write leaves the qa driver line alone.
     with open(project_file, "a") as f:
         f.write("qa claude\n")
-    r = run("--qa-pass", "manager-decides", "--project")
+    r = run("--qa-pass", "orchestrator-decides", "--project")
     text = open(project_file).read()
     check("a qa-pass write leaves the qa driver line untouched",
           r.returncode == 0 and "qa claude\n" in text
-          and "qa-pass manager-decides\n" in text,
+          and "qa-pass orchestrator-decides\n" in text,
           f"exit {r.returncode}, file {text!r}")
 
     # Case 7: a stored old value settles as the default when no valid setting exists.
@@ -134,14 +134,14 @@ try:
     with open(project_file, "w") as f:
         f.write("qa-pass every-job\n")
     r = run()
-    check("a stored qa-pass every-job line settles as the default manager-decides",
-          r.returncode == 0 and printed(r) == "qa-pass: manager-decides (default)",
+    check("a stored qa-pass every-job line settles as the default orchestrator-decides",
+          r.returncode == 0 and printed(r) == "qa-pass: orchestrator-decides (default)",
           f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 
     # Case 8: haring-meta prints the right QA line for each value.
     qa_lines = {
         "always": "QA: always (a QA pass in every job that produced commits, unless the client says to skip it)",
-        "manager-decides": "QA: manager-decides (the manager decides after its review whether a QA pass runs)",
+        "orchestrator-decides": "QA: orchestrator-decides (the orchestrator decides after its review whether a QA pass runs)",
         "on-demand": "QA: on-demand (a QA pass only when the client asks)",
     }
     for value, expected in qa_lines.items():
@@ -164,21 +164,21 @@ try:
               r.returncode == 0 and lines and lines[-1] == expected,
               f"got {line!r}, exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 
-    # Case 10: --phase completed reminds only under manager-decides.
-    reminder = "QA: manager-decides — the summary says in one line whether QA ran and why."
-    for value in ("manager-decides", "always", "on-demand"):
+    # Case 10: --phase completed reminds only under orchestrator-decides.
+    reminder = "QA: orchestrator-decides — the summary says in one line whether QA ran and why."
+    for value in ("orchestrator-decides", "always", "on-demand"):
         with open(project_file, "w") as f:
             f.write(f"qa-pass {value}\n")
         r = phase("--phase", "completed")
         got = [l for l in r.stdout.splitlines() if l.startswith("QA:")]
-        wanted = [reminder] if value == "manager-decides" else []
+        wanted = [reminder] if value == "orchestrator-decides" else []
         check(f"haring-agent --phase completed reminder under {value}",
               r.returncode == 0 and got == wanted,
               f"got {got!r}, exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 
     # Case 11: other phases and --step alone print no extra QA line.
     with open(project_file, "w") as f:
-        f.write("qa-pass manager-decides\n")
+        f.write("qa-pass orchestrator-decides\n")
     for label, args in (("planning phase", ("--phase", "planning")),
                         ("implementation phase", ("--phase", "implementation")),
                         ("step alone", ("--step", "planning.research=completed"))):

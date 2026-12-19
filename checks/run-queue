@@ -351,14 +351,14 @@ def clean_hanging_queue(q, project, timeout=8.0):
         pass
 
 
-def fixture_queue(project, queue_id, state="running", owner="manager", items=None,
+def fixture_queue(project, queue_id, state="running", owner="orchestrator", items=None,
                   job_name="fixture-job", settings=None, parallel=1, project_cap=None,
                   events=None, tasks=None):
     job = os.path.join(project, ".haring", "runs", job_name)
     os.makedirs(os.path.join(job, "agents"), exist_ok=True)
-    manager_file = os.path.join(job, "manager")
-    if not os.path.exists(manager_file):
-        with open(manager_file, "w") as f:
+    orchestrator_file = os.path.join(job, "orchestrator")
+    if not os.path.exists(orchestrator_file):
+        with open(orchestrator_file, "w") as f:
             f.write(f"id={job_name}\nlabel={job_name}\nharness=claude\nsession=\ncreated=0\n")
     queue_dir = os.path.join(job, "queues", queue_id)
     tasks_dir = os.path.join(queue_dir, "tasks")
@@ -520,7 +520,7 @@ def end_dispatcher(proc, queue_dir, project):
 
 
 try:
-    # 1. Basic start, copied task, pinned settings, done attempt and manager auto-close.
+    # 1. Basic start, copied task, pinned settings, done attempt and orchestrator auto-close.
     project = make_project("basic", cap=2)
     source_task = make_task("basic-a.md", "report", "first task\n")
     r, q_basic = start_queue(project, [source_task])
@@ -537,7 +537,7 @@ try:
           r.returncode == 0 and q_basic
           and os.path.basename(q_basic) == rec.get("id")
           and os.path.basename(os.path.dirname(q_basic)) == "queues"
-          and rec.get("owner") == "manager" and rec.get("kind") == "worker"
+          and rec.get("owner") == "orchestrator" and rec.get("kind") == "worker"
           and rec.get("settings", {}).get("driver") == "fake"
           and rec.get("settings", {}).get("model") == "fake-model"
           and rec.get("settings", {}).get("effort") == "high"
@@ -966,7 +966,7 @@ try:
     proj = make_project("continue", cap=2)
     job = os.path.join(proj, ".haring", "runs", "owner-job")
     owner_run = make_run_folder(proj, "owner-job", "owner-run", alive=True)
-    with open(os.path.join(job, "manager"), "w") as f:
+    with open(os.path.join(job, "orchestrator"), "w") as f:
         f.write("id=owner-job\nlabel=owner-job\nharness=claude\nsession=\ncreated=0\n")
     fresh_pulse(proj)
     first_task = make_task("continue-first.md", "report", "first\n")
@@ -1025,7 +1025,7 @@ try:
     proj = make_project("continue-paused", cap=2)
     job = os.path.join(proj, ".haring", "runs", "paused-owner-job")
     paused_owner = make_run_folder(proj, "paused-owner-job", "paused-owner", alive=True)
-    with open(os.path.join(job, "manager"), "w") as f:
+    with open(os.path.join(job, "orchestrator"), "w") as f:
         f.write("id=paused-owner-job\nlabel=paused-owner-job\nharness=claude\nsession=\ncreated=0\n")
     prev_run = make_run_folder(proj, "paused-owner-job", "prev-run", report=True)
     q_cont_paused = fixture_queue(
@@ -1284,11 +1284,11 @@ try:
           and stopped_in_cleanup and cleanup_killed and stop_recorded_separately
           and item2_still_waiting
           and r_claim_after.returncode == 0 and cleanup_closed and cleanup_exit
-          and rec_cleanup_final.get("owner") == "manager"
+          and rec_cleanup_final.get("owner") == "orchestrator"
           and claimed_event and item2_done
           and r_claim_paused.returncode == 0
           and rec_claim_paused_after.get("state") == "paused"
-          and rec_claim_paused_after.get("owner") == "manager"
+          and rec_claim_paused_after.get("owner") == "orchestrator"
           and "owner_lost_at" not in rec_claim_paused_after
           and "owner_cleanup_at" not in rec_claim_paused_after,
           f"lost={cleanup_lost} deferred={cleanup_deferred} ran={cleanup_ran} "
@@ -1316,7 +1316,7 @@ try:
     fresh_pulse(proj)
     r_claim_grace = run_module(["claim", q_grace], proj)
     rec_claim_grace = queue_record(q_grace)
-    claim_cleared = (rec_claim_grace.get("owner") == "manager"
+    claim_cleared = (rec_claim_grace.get("owner") == "orchestrator"
                      and "owner_lost_at" not in rec_claim_grace
                      and "owner_lost_from" not in rec_claim_grace
                      and any(event.get("type") == "claimed"
@@ -1436,12 +1436,12 @@ try:
     r_claim_again = run_module(["claim", q_owner_claim], proj)
     q_close = fixture_queue(proj, "close-queue", state="drained", owner="/tmp/owner-run",
                             items=[], job_name="owner-close-job")
-    r_close_manager = run_module(["close", q_close], proj)
+    r_close_orchestrator = run_module(["close", q_close], proj)
     r_close_owner = run_module(["close", q_close], proj, nested="/tmp/owner-run")
-    q_mgr_close = fixture_queue(proj, "mgr-close", state="drained", owner="manager",
+    q_mgr_close = fixture_queue(proj, "mgr-close", state="drained", owner="orchestrator",
                                 items=[], job_name="mgr-close-job")
     r_close_mgr = run_module(["close", q_mgr_close], proj)
-    check("owner-rules-claim-close-and-manager-overrides",
+    check("owner-rules-claim-close-and-orchestrator-overrides",
           r_other.returncode == 2 and "owner" in r_other.stderr
           and r_owner_resume.returncode == 0 and owner_resumed_state == "running"
           and r_mgr_pause.returncode == 0 and r_mgr_resume.returncode == 0
@@ -1450,9 +1450,9 @@ try:
           and r_mgr_stop_item.returncode == 0 and owner_stop_file
           and r_mgr_stop_kill.returncode == 0 and owner_kill_file
           and queue_record(q_owner_kill).get("state") == "stopping"
-          and r_claim.returncode == 0 and queue_record(q_owner_claim).get("owner") == "manager"
+          and r_claim.returncode == 0 and queue_record(q_owner_claim).get("owner") == "orchestrator"
           and r_claim_again.returncode == 2 and "no owner" in r_claim_again.stderr
-          and r_close_manager.returncode == 2 and r_close_owner.returncode == 0
+          and r_close_orchestrator.returncode == 2 and r_close_owner.returncode == 0
           and queue_record(q_close).get("state") == "closed"
           and r_close_mgr.returncode == 2,
           f"other={r_other.returncode}:{r_other.stderr!r} owner-resume={r_owner_resume.returncode}:"
@@ -1460,7 +1460,7 @@ try:
           f"{r_mgr_stop.returncode} stop-item={r_mgr_stop_item.returncode}:{r_mgr_stop_item.stderr!r} "
           f"file={owner_stop_file} stop-kill={r_mgr_stop_kill.returncode}:{r_mgr_stop_kill.stderr!r} "
           f"kill-file={owner_kill_file} claim={r_claim.returncode}/{r_claim_again.returncode} "
-          f"close={r_close_manager.returncode}/{r_close_owner.returncode}/{r_close_mgr.returncode}")
+          f"close={r_close_orchestrator.returncode}/{r_close_owner.returncode}/{r_close_mgr.returncode}")
 
     # Wait exit codes, progress age from <queue>/progress and full return headers.
     proj_wait = make_project("wait-project", cap=1)
@@ -1516,7 +1516,7 @@ try:
             os.makedirs(os.path.join(job, "queues", queue_name), exist_ok=True)
             with open(os.path.join(job, "queues", queue_name, "queue.json"), "w") as f:
                 f.write("{}\n")
-        with open(os.path.join(job, "manager"), "w") as f:
+        with open(os.path.join(job, "orchestrator"), "w") as f:
             f.write(f"id={job}\nlabel={name}\nharness=claude\nsession=\ncreated=0\n".replace(
                 f"id={job}", f"id={os.path.basename(job)}"))
     agent_run = os.path.join(job_a, "agents", "real-run")
@@ -1592,7 +1592,7 @@ try:
             (fallback_job, "fallback-job", f"session-{sid[:8]}", "claude", sid),
             (other_job, "other-job", "other-job", "claude", "other-session")):
         os.makedirs(os.path.join(job, "agents"), exist_ok=True)
-        with open(os.path.join(job, "manager"), "w") as f:
+        with open(os.path.join(job, "orchestrator"), "w") as f:
             f.write(f"id={job_id}\nlabel={label}\nharness={harness}\nsession={session}\ncreated=0\n")
 
     def write_session_run(job, name, queue_key):
@@ -1807,7 +1807,7 @@ try:
     proj = make_project("pulse-queued-run", cap=1)
     job = os.path.join(proj, ".haring", "runs", "queued-pulse-job")
     os.makedirs(os.path.join(job, "agents"), exist_ok=True)
-    with open(os.path.join(job, "manager"), "w") as f:
+    with open(os.path.join(job, "orchestrator"), "w") as f:
         f.write("id=queued-pulse-job\nlabel=queued-pulse-job\nharness=claude\nsession=\ncreated=0\n")
     qrun = os.path.join(job, "agents", "2026-01-01-000000-worker-qrun")
     os.makedirs(qrun)
@@ -2020,7 +2020,7 @@ try:
                                  job_name="qa-add-job")
     r_add_closed = run_module(["add", q_add_closed, t_add], proj)
     q_add_drain = fixture_queue(
-        proj, "add-drained", state="drained", owner="manager", job_name="qa-add-job",
+        proj, "add-drained", state="drained", owner="orchestrator", job_name="qa-add-job",
         items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"}])
     fresh_pulse(proj)
     r_add_drain = run_module(["add", q_add_drain, t_add], proj)
@@ -2206,7 +2206,7 @@ try:
     r_headless = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
     with open(project_drivers, "w") as f:
         f.write("max-parallel 2\n")
-    fixture_models("fake worker fake-model high\nfake qa fake-model manager-decides\n")
+    fixture_models("fake worker fake-model high\nfake qa fake-model orchestrator-decides\n")
     fresh_pulse(proj_check)
     r_qa_missing = run_agent(["start", "qa", proj_check, str(make_task("checks-qa.md", "report"))], proj_check)
     dummy_qa = dummy_live_run(proj_check, "hold-qa")
@@ -2226,10 +2226,10 @@ try:
           and r_model.returncode == 2 and "model" in r_model.stderr.lower()
           and r_headless.returncode == 2 and "headless driver" in r_headless.stderr
           and count_queues(proj_check) == before + 1
-          and r_qa_missing.returncode == 2 and "manager-decides" in r_qa_missing.stderr
+          and r_qa_missing.returncode == 2 and "orchestrator-decides" in r_qa_missing.stderr
           and r_qa.returncode == 0 and qa_rec.get("kind") == "qa"
           and qa_rec.get("settings", {}).get("effort") == "low"
-          and qa_rec.get("settings", {}).get("effort_policy") == "manager-decides"
+          and qa_rec.get("settings", {}).get("effort_policy") == "orchestrator-decides"
           and qa_closed,
           f"pulse={r_pulse.returncode}:{r_pulse.stderr!r} kind={r_kind.returncode}:{r_kind.stderr!r} "
           f"effort={r_effort.returncode}:{r_effort.stderr!r} over={r_over.returncode}:{r_over.stderr!r} "

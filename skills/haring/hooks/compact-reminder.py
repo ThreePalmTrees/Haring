@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print the Haring watcher recipe when Claude Code reports a compaction.
 
-SessionStart adds this plain text to the manager's context. The skill's frontmatter runs
+SessionStart adds this plain text to the orchestrator's context. The skill's frontmatter runs
 it only for the compact source, and the script checks that again so another source can
 never print it.
 """

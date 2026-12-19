@@ -1,37 +1,14 @@
 No driver or model is set until the client chooses one.
-A driver this manager can use is `opencode` or `codex-cli` under any manager, and `claude` only under Claude Code.
-For `claude` use the Agent tool as in "Run a Claude Code agent".
-Start `opencode` and `codex-cli` only through `haring-agent`.
-
-## Watching a run under Monitor
-
-Before the first worker, make one Monitor call with exactly `cd <project> && haring-pulse --monitor` and `timeout_ms` 1800000.
-When the pulse prints its stopping line before Monitor's 30-minute limit, start the same Monitor command again.
-Use Monitor only for this.
-Use exactly "haring pulse" as the description because the client sees it in the task list.
-Never run the pulse through Bash with `run_in_background: true` or start another Monitor on `tail -f` or a file.
-Keep stdout and stderr separate.
-Never use `2>&1` because stdout wakes you and stderr shows the client live progress.
-`haring-agent` refuses launches without a pulse.
-After the last run check the background list and confirm the pulse exited.
-Monitor's "x" stops only the pulse.
-
-The skill's PreToolUse hook blocks direct `haring-pulse` in background Bash and Monitor calls without `--monitor` or `timeout_ms` 1800000, and gives the Monitor command.
-It allows other Bash calls and Monitor commands.
-Claude Code documents that skill hooks stay active through compaction.
-The SessionStart `compact` hook repeats the Monitor command and cleanup rule.
-If the reminder is missing, reread this section before starting a watcher.
-
-A project that wants to stop the manager from reading a folder of untrusted material can add Claude Code `permissions.deny` Read rules for that folder in its own settings.
-Those rules cover the Read, Grep and Glob tools but not shell commands such as cat or grep, so they catch mistakes and are not a wall.
-Haring adds no hook for this.
+A driver this orchestrator can use is `copilot-cli`, `opencode` or `codex-cli`; `claude` and `codex` are not usable under Copilot CLI.
+Launch `copilot-cli` with `task`.
+Start `opencode` and `codex-cli` only with `haring-agent`.
 
 Each driver has a folder under `workers/`.
 For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a kind with no driver named there is not set.
 `haring-agent-driver` lists drivers.
 Use `haring-agent-driver --kind <kind> --driver <driver>` for one kind or `haring-agent-driver --driver <driver>` for all.
 Add `--project` for this project only.
-`haring-agent-driver --qa-pass`, `--challenger-pass` and `--chief-pass` set `always`, `manager-decides` or `on-demand` for QA (default `manager-decides`), the challenger (default `always`) and the chief (default `manager-decides`).
+`haring-agent-driver --qa-pass`, `--challenger-pass` and `--chief-pass` set `always`, `orchestrator-decides` or `on-demand` for QA (default `orchestrator-decides`), the challenger (default `always`) and the chief (default `orchestrator-decides`).
 `haring-agent --pass <kind>=<value>` sets the same choice for this job only.
 
 `haring-meta [dir]` and `haring-model` show each kind's driver, model and saved effort, or that it is not set.
@@ -42,30 +19,62 @@ Change a model by writing a new `--model`; an agent file's `model:` line supplie
 Each driver defines effort levels.
 Effort defaults to the saved level or the model's own.
 `--effort` applies to one `haring-agent` launch.
-Saving `haring-model --worker <name> --kind <kind> --model <model> --effort manager-decides` sets the policy for that kind, which a one-launch `--model` skips; `claude`, `opencode` and `codex-cli` take it, and `codex` and `copilot-cli` refuse it.
+Saving `haring-model --worker <name> --kind <kind> --model <model> --effort orchestrator-decides` sets the policy for that kind, which a one-launch `--model` skips; `claude`, `opencode` and `codex-cli` take it, and `codex` and `copilot-cli` refuse it.
 Saving the model again without `--effort` removes the policy.
 
 Only the client chooses models.
 Pass no model unless asked.
 Pass temporary choices at launch without saving them, once for a single run or at every launch for a session.
-Use the Agent tool's `model` for `claude` or `--model` on `haring-agent`.
+Use `task`'s `model` for `copilot-cli` and `--model` on `haring-agent` otherwise.
+
+`haring-model` reinstalls the generated Copilot agents with their saved model and effort; the installer installs a role only when its model is saved, counting an explicit `auto`.
+With no saved model, `agents-config install` skips that role and prints the skip line.
+`agents-config install` keeps saved named models for plans that allow them.
+Copilot treats an explicit `auto` as a named model, which auto-only plans refuse.
+Save effort with `--model auto` to keep inheritance even on auto-only plans.
+The installed copy records `reasoning-effort:`.
+`task` uses only saved effort or the model default.
+Supported saved levels are low, medium, high, xhigh and max.
+On the free plan's inherited model, none, minimal and other unsupported values ran at medium.
 
 A `worker` has a shell and edit tools on every driver.
 Record the starting branch before creating yours so you know where to return the work.
 When QA is due, check its driver and model with `haring-model` or `haring-meta` and use that driver.
 QA tries to break the reviewed change and reports only defects.
+For Copilot QA follow "Run a Copilot subagent" with `agent_type: "haring-qa"`.
+
+### Run a Copilot subagent
+
+1. Before the first worker, start `haring-pulse --once` with `bash` in `mode: "async"`.
+   Always use this mode, never the foreground, so Copilot frees your turn and wakes you on exit.
+   Use exactly "haring pulse" as the description because the client sees it in the command list.
+   `bash` returns a shellId immediately for `read_bash`.
+   `list_bash` lists your commands and `stop_bash` stops one.
+   Its notice `Shell command "..." (shellId: 1) has completed successfully.` is a system message: never repeat it to the client.
+   `haring-agent` refuses launches without a pulse.
+2. Start `task` with `agent_type: "haring-<kind>"`, `mode: "background"` and only the task pointer from "Every task is a file".
+   The agent file supplies rules and schema.
+3. The pulse uses the returned agent id to record `<stamp>-<kind>-<agent id>` under the job in `.haring/runs`.
+   Find it with `ls -d .haring/runs/*/agents/*<agent id>`.
+4. For subagents and command-line runs, use `read_bash` at each poll's exit to read all new output.
+   Restart `haring-pulse --once` promptly while runs are live, as the last line directs.
+   `pulse.pos` lets each poll resume with only new output and each ending once.
+   Never write "I will come back when this finishes" because it makes ongoing work look finished.
+5. Steer only with `write_agent` using the agent id and message.
+   `haring-kill` and `haring-say` exit 1 naming the agent id.
+   No Copilot tool stops a running subagent, so let it finish.
+   Correct a wrong task with a new subagent afterwards.
+6. Copilot's agent-completed notification wakes you and the pulse writes `report.json`.
+   Read `haring-report <run>` from the `ended` line.
+   `read_agent` shows the same final message.
 
 - `haring-report <run-folder>` lists Read, Glob, Grep and Bash calls before the compact report.
   If the call list is empty, check every claim against the project.
 - `haring-stats <run-folder>` gives one line of numbers.
 - `haring-stats-page [project] [--out file]` shows all runs in one offline HTML page.
-- `haring-session [dir] [-l|-n N]` gives this manager session's cost so far.
+- `haring-session [dir] [-l|-n N]` gives this orchestrator session's cost so far.
 
-`haring-pulse [dir] [--first S] [--every S]` controls reporting.
-The client's `[stderr]` panel shows steps within about a second and prints `waiting` each idle minute.
-It groups repeated tools and shows only the last lines of long blocks.
-Passes with step rows mark them `── update sent to the manager (newest steps) ──`.
-Each stdout line wakes you, with lines within 200 milliseconds grouped into one notification.
+`haring-pulse [dir] [--first S] [--every S] [--once]` controls reporting.
 Each pass covers all live workers, including new ones, and excludes your own shell commands.
 Endings, questions, cadence changes and quiet lines print first in full.
 Next come the newest steps that fit since launch or the last pass.
@@ -100,6 +109,7 @@ On nonzero exit read the pulse's stdout for the error and usage.
 Never replace the pulse with a report watcher because the client loses sight of progress.
 Once the pulse watches a run, never check it by hand.
 Repeated checks show only elapsed time and a second pulse refuses to start.
+If a line says a subagent may be stuck, tell the client immediately.
 
 Stop `haring-agent` runs with `haring-kill <run-folder>`.
 Ending the pulse only hides progress and signalling the launcher leaves the session running.
@@ -108,8 +118,23 @@ The file works even where sandboxes block signals.
 It distinguishes a deliberate stop from a crash when both leave empty reports.
 The runner checks every second and on request calls the driver's stop program, then ends the process group.
 
-A worker may treat `haring-say` as the entire task, so follow "A steering message names what is still unfinished".
+Workers may treat a correction as the entire task.
+Follow "A steering message names what is still unfinished" for `write_agent`, `haring-say` and a new subagent's corrective prompt.
 When correcting one item after a report, say nothing remains in progress.
 Name the item and one command proving the fix and say nothing else reopens.
 A precise correction saves repeating the whole check and commit.
-The pulse shows worker questions on an `ask` line immediately, before the next pass.
+For a single wrong item, send the item and proof to the same subagent with `write_agent` during or after the run.
+
+For slow runs, read `PROGRESS.md` if present, then the live `events.jsonl` stream the pulse reads.
+
+- Unrelated reads suggest an unclear or oversized task.
+- Let a large task making steady progress finish and split it next time.
+- If a live run shows few calls and no new events, check its latest events and last progress line if present.
+  They can reveal a long thought, command or unresponsive endpoint.
+  Wait and supply the design next time.
+- When the process ends, read the report.
+- For repeated identical calls on a Copilot subagent, let it finish and start a new subagent, naming the loop.
+
+When the pulse shows `ask`, answer a running Copilot subagent promptly with `write_agent`.
+The worker reports blocked when independent work runs out.
+If the subagent has ended, send it both question and answer with `write_agent`.

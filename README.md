@@ -9,36 +9,36 @@
 
 ### Orchestration framework for long horizon sub-agents
 
-The idea is: one subscription runs the manager, and one runs the worker.<br/>
+The idea is: one subscription runs the orchestrator, and one runs the worker.<br/>
 (They can be the same subscription too).
 
 My personal setup is:
-**Manager:** Opus 5.5 via `Claude Code` - High.<br/>
+**Orchestrator:** Opus 5.5 via `Claude Code` - High.<br/>
 **Worker:** DeepSeek v4.1 Flash via `OpenCode` - High.<br/>
 **Challenger:** GLM 5.3 via `OpenCode` - High.<br/>
 **Chief:** GPT 6.3 Astra via `Codex` - High.<br/>
 **QA:** DeepSeek v4.1 Flash via `OpenCode` - High.
 
-## Supported managers
+## Supported orchestrators
 
 Haring runs under Claude Code, Codex CLI or GitHub Copilot CLI.
 This one branch installs all three.
-Haring reads the running manager from the session and uses the driver saved for each kind; a fresh install has no driver or model set until the client chooses one (see [Choose a different worker](#choose-a-different-worker)).
+Haring reads the running orchestrator from the session and uses the driver saved for each kind; a fresh install has no driver or model set until the client chooses one (see [Choose a different worker](#choose-a-different-worker)).
 
 A worker's name is its folder under `workers/`.
 `opencode` and `codex-cli` run their harness on the command line.
-`claude`, `codex` and `copilot-cli` are subagents the manager starts with its own tool.
+`claude`, `codex` and `copilot-cli` are subagents the orchestrator starts with its own tool.
 
-| Manager | Native driver | Other drivers |
+| Orchestrator | Native driver | Other drivers |
 |---|---|---|
 | Claude Code | `claude` | `opencode`, `codex-cli` |
 | Codex CLI | `codex` | `opencode`, `codex-cli` |
 | GitHub Copilot CLI | `copilot-cli` | `opencode`, `codex-cli` |
 
-A subagent worker runs only under its own manager: `claude` under Claude Code, `codex` under Codex CLI, `copilot-cli` under Copilot CLI.
+A subagent worker runs only under its own orchestrator: `claude` under Claude Code, `codex` under Codex CLI, `copilot-cli` under Copilot CLI.
 
 The supported workers are in this repository.
-Another worker harness can be added with the `add-haring-worker` skill and `workers/README.md`; another manager harness with the `add-haring-manager` skill.
+Another worker harness can be added with the `add-haring-worker` skill and `workers/README.md`; another orchestrator harness with the `add-haring-orchestrator` skill.
 Other harnesses are not maintained here.
 
 ## Why Haring
@@ -47,14 +47,14 @@ Other harnesses are not maintained here.
 2. Not having to repeat instructions
 3. Using one subscription for everything consumes limits quickly
 
-Manager: Plans, architects, orchestrates, and reviews.<br/>
+Orchestrator: Plans, architects, orchestrates, and reviews.<br/>
 Worker: Implements.<br/>
 QA: Finds anything missed.
 
 ## Prerequisites
 
-* A subscription for the manager you use: [Claude Code](https://claude.com/pricing), Codex CLI, or GitHub Copilot CLI
-* A subscription for the worker's harness, when it is not the manager's own: an [OpenCode](https://opencode.ai/console/go) one if you choose OpenCode as a driver
+* A subscription for the orchestrator you use: [Claude Code](https://claude.com/pricing), Codex CLI, or GitHub Copilot CLI
+* A subscription for the worker's harness, when it is not the orchestrator's own: an [OpenCode](https://opencode.ai/console/go) one if you choose OpenCode as a driver
 
 ## Install Haring
 
@@ -64,7 +64,7 @@ QA: Finds anything missed.
 ```
 cd Haring && ./install.sh
 ```
-> It links the skills into each manager's skills folder: `~/.claude/skills` for Claude
+> It links the skills into each orchestrator's skills folder: `~/.claude/skills` for Claude
 > Code, `~/.agents/skills` for Codex CLI, and `<copilot home>/skills` (by default
 > `~/.copilot/skills`) for Copilot CLI<br/>
 > It links the subagent files into `~/.claude/agents`, `<codex home>/agents` (by default
@@ -72,12 +72,12 @@ cd Haring && ./install.sh
 > Haring scripts into `~/.local/bin`, and OpenCode agents into `~/.config/opencode/agents`<br/>
 > install keeps a record that uninstall reads
 
-To install only some managers, name them:
+To install only some orchestrators, name them:
 ```
 ./install.sh --flavor codex,copilot
 ```
 The flavors are `claude`, `codex` and `copilot`.
-Running `/haring` under a manager that is not installed prints the command that installs it.
+Running `/haring` under an orchestrator that is not installed prints the command that installs it.
 
 That's it.
 
@@ -97,15 +97,15 @@ flowchart TD
     U[User request]
 
     subgraph P["01 — PLANNING"]
-        M1["Manager<br/>Research and draft plan"]
+        M1["Orchestrator<br/>Research and draft plan"]
         I1["Challenger<br/>Challenge draft plan"]
-        M2["Manager<br/>Evaluate findings and revise"]
+        M2["Orchestrator<br/>Evaluate findings and revise"]
         D1{Consultation needed?}
         C["Chief<br/>Read-only"]
-        M3["Manager<br/>Evaluate advice"]
+        M3["Orchestrator<br/>Evaluate advice"]
         D2{Plan updated?}
         I2["Challenger<br/>Challenge updated plan"]
-        M4["Manager<br/>Finalize plan and create tasks"]
+        M4["Orchestrator<br/>Finalize plan and create tasks"]
 
         M1 --> I1 --> M2 --> D1
         D1 -->|Yes| C
@@ -118,10 +118,10 @@ flowchart TD
 
     subgraph E["02 — IMPLEMENTATION"]
         W1["Worker<br/>Implement task"]
-        M5["Manager<br/>Review implementation"]
+        M5["Orchestrator<br/>Review implementation"]
         D3{Changes needed?}
         D4{Cheaper to fix directly?}
-        F1["Manager applies corrections"]
+        F1["Orchestrator applies corrections"]
 
         W1 --> M5 --> D3
         D3 -->|Yes| D4
@@ -131,12 +131,12 @@ flowchart TD
 
     subgraph V["03 — VALIDATION"]
         Q[QA]
-        M6["Manager<br/>Evaluate QA findings"]
+        M6["Orchestrator<br/>Evaluate QA findings"]
         D5{Changes needed?}
         D6{Cheaper to fix directly?}
         W2["Worker<br/>Implement corrections"]
-        M7["Manager<br/>Review worker corrections"]
-        F2["Manager applies corrections"]
+        M7["Orchestrator<br/>Review worker corrections"]
+        F2["Orchestrator applies corrections"]
         D7{Further changes needed?}
 
         Q --> M6 --> D5
@@ -155,12 +155,12 @@ flowchart TD
     D7 -->|No| END
     F2 --> END
 
-    classDef manager fill:#e66a1618,stroke:#e66a16,color:#e66a16
+    classDef orchestrator fill:#e66a1618,stroke:#e66a16,color:#e66a16
     classDef challenger fill:#a855f718,stroke:#a855f7,color:#a855f7
     classDef worker fill:#3b82f618,stroke:#3b82f6,color:#3b82f6
     classDef consultant fill:#05966918,stroke:#059669,color:#059669
     classDef decision fill:#88888810,stroke:#888888,stroke-dasharray:5 4
-    class M1,M2,M3,M4,M5,M6,M7,F1,F2 manager
+    class M1,M2,M3,M4,M5,M6,M7,F1,F2 orchestrator
     class I1,I2,Q challenger
     class W1,W2 worker
     class C consultant
@@ -171,7 +171,7 @@ flowchart TD
     linkStyle 4,8,13,19,25,27,28 stroke:#dc2626,color:#dc2626
 ```
 
-The challenger, chief and QA steps run where the chart shows them, as their run settings say (challenger always, chief and QA manager-decides by default); the challenge setting says whom the challenger questions.
+The challenger, chief and QA steps run where the chart shows them, as their run settings say (challenger always, chief and QA orchestrator-decides by default); the challenge setting says whom the challenger questions.
 
 </details>
 
@@ -207,7 +207,7 @@ It writes `stats.html` in the project's `.haring` folder and prints the path.
 Open that file in a browser; the page needs no server and no network.
 `--out <file>` writes it somewhere else, and naming a project writes the page for that project.
 
-When the manager is a Claude Code, Codex CLI or Copilot CLI session and starts a subagent while `haring-pulse` is running, the pulse records the subagent as a run under `.haring/runs/`.
+When the orchestrator is a Claude Code, Codex CLI or Copilot CLI session and starts a subagent while `haring-pulse` is running, the pulse records the subagent as a run under `.haring/runs/`.
 Each job's runs sit in its own folder, with a workflow-state.json that records where the job stands: `haring-agent --job <name>` names the job, and a session with no named job gets a folder of its own.
 When the subagent ends, the pulse writes `report.json` and `stats.txt` from its transcript.
 `haring-agent queue` runs many similar tasks from one proven template in one queue, with one dispatcher and one pulse summary line per queue.
@@ -221,27 +221,27 @@ When the subagent ends, the pulse writes `report.json` and `stats.txt` from its 
 
 - `haring-agent-driver` prints each kind's driver or `not set` and the effective challenge, qa-pass, challenger-pass, chief-pass and parallel worker choices.
   `--kind <kind> --driver <driver>` sets one; `--driver <driver>` sets all.
-  `--challenge both|manager-only|worker-only|none` chooses whom automatic challenges target (default: `manager-only`).
-  `manager-only` questions the manager's plan during planning and nothing after worker runs; `worker-only` questions each finished worker run when it can be questioned; `both` does both; `none` does neither.
-  `--qa-pass`, `--challenger-pass` and `--chief-pass` take `always`, `manager-decides` or `on-demand` for QA (default: `manager-decides`), the challenger (default: `always`) and the chief (default: `manager-decides`).
-  `always` runs the role at its place in the flow, `manager-decides` lets the manager decide there, and `on-demand` skips it there unless you ask.
+  `--challenge both|orchestrator-only|worker-only|none` chooses whom automatic challenges target (default: `orchestrator-only`).
+  `orchestrator-only` questions the orchestrator's plan during planning and nothing after worker runs; `worker-only` questions each finished worker run when it can be questioned; `both` does both; `none` does neither.
+  `--qa-pass`, `--challenger-pass` and `--chief-pass` take `always`, `orchestrator-decides` or `on-demand` for QA (default: `orchestrator-decides`), the challenger (default: `always`) and the chief (default: `orchestrator-decides`).
+  `always` runs the role at its place in the flow, `orchestrator-decides` lets the orchestrator decide there, and `on-demand` skips it there unless you ask.
   `--project` writes for this project only, and never changes haring's own file or another project.
   A challenge asked for by hand can still target either side under every choice.
-- `haring-agent --pass <kind>=<always|manager-decides|on-demand>` sets QA, challenger or chief for this job only.
+- `haring-agent --pass <kind>=<always|orchestrator-decides|on-demand>` sets QA, challenger or chief for this job only.
 - `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default: 4); `MAX_PARALLEL_WORKERS=<n>` overrides it for one launch, and `--project` writes for this project only.
 - `haring-meta` prints a setup block when any role has no driver or model; `haring-model` prints each kind's driver and model, `not set`, or `model not set`, and where the model comes from.
   `--kind <kind> --model <model>` writes only the kind's model line in `<haring-root>/models` using the kind's driver from `<haring-root>/drivers`, and reinstalls that worker's agents.
   `--worker <name> --kind <kind> --model <model>` also saves that worker as the kind's driver in `<haring-root>/drivers`.
-  `--effort <level>` saves a level, or `manager-decides` for a level chosen at every launch; writing the model again without `--effort` removes the effort.
+  `--effort <level>` saves a level, or `orchestrator-decides` for a level chosen at every launch; writing the model again without `--effort` removes the effort.
   A saved model is changed by writing a new `--model`.
 
 A worker runs one of two ways.
-The manager starts its own subagents with its own tool: Claude Code, Codex CLI and Copilot CLI all do this.
-Or the manager runs another harness's command-line workers through `haring-agent`: today OpenCode, or Codex CLI with the `codex-cli` worker.
+The orchestrator starts its own subagents with its own tool: Claude Code, Codex CLI and Copilot CLI all do this.
+Or the orchestrator runs another harness's command-line workers through `haring-agent`: today OpenCode, or Codex CLI with the `codex-cli` worker.
 
 Each kind's driver is the folder under `workers/` that runs it: `opencode`, `claude`, `codex`, `codex-cli` or `copilot-cli`.
 It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, and is not set when neither names it.
-A driver this manager can use is `opencode` or `codex-cli` under any manager, and a native driver only under its own manager.
+A driver this orchestrator can use is `opencode` or `codex-cli` under any orchestrator, and a native driver only under its own orchestrator.
 When `haring-meta` prints its Setup block, ask the client for each role's driver, model, effort when the model takes levels, and run setting.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with `haring-model --kind <kind> --model <model>`; an agent file's `model:` line is not a default.
 There is no built-in default model.
@@ -254,7 +254,7 @@ A continue keeps the driver, model and effort recorded in the run's `meta`, and 
 A QA pass follows the qa-pass setting (`--qa-pass` above).
 
 Another worker harness is added with the `add-haring-worker` skill and `workers/README.md`.
-Another manager harness is added with the `add-haring-manager` skill.
+Another orchestrator harness is added with the `add-haring-orchestrator` skill.
 </details>
 
 ## Uninstall Haring
@@ -298,13 +298,13 @@ It removes that worker's agent files and leaves every other link in place.
 | Folder | File | What it does |
 |---|---|---|
 | `installed-links` | | the record of links `install.sh` made, which `uninstall.sh` reads |
-| `installed-flavor` | | the manager flavors `install.sh` recorded, which `haring-root --check` reads |
+| `installed-flavor` | | the orchestrator flavors `install.sh` recorded, which `haring-root --check` reads |
 | `uninstall.sh` | | remove the links and saved preferences; `--preserve-preferences` keeps the preferences |
 | `checks/` | `no-signals` | fail when haring signals or runs `ps` against another shell's process instead of reading the run folder's heartbeat and stop request |
-| | `pulse-adopt` | prove `haring-pulse` adopts a subagent only for the manager that is running |
+| | `pulse-adopt` | prove `haring-pulse` adopts a subagent only for the orchestrator that is running |
 | | `pulse-asks` | prove `haring-pulse` prints a worker's question once, even when it lands in the run's last second |
 | | `pulse-tags` | prove `haring-pulse` names each run by kind, model and effort, prints every live row with its tag, and counts repeat tags in the job folder |
-| | `session-managers` | prove `haring-session` reports the running manager's session |
+| | `session-orchestrators` | prove `haring-session` reports the running orchestrator's session |
 | | `front-matter` | prove every skill and agent header parses as YAML |
 | | `subagent-silence` | prove a stuck subagent or challenger is reported within minutes |
 | | `copilot-effort` | prove a saved effort reaches the installed Copilot agent file |
@@ -312,47 +312,47 @@ It removes that worker's agent files and leaves every other link in place.
 | | `claude-effort` | prove the Claude Agent effort hook refuses missing or invalid levels and adoption records the chosen effort and saved policy |
 | | `subagent-continued` | prove the pulse follows a subagent continued after its report |
 | | `report-shape` | prove a report that does not fit its schema is named as such |
-| | `challenger-questions` | prove a challenger's question reaches the manager through the pulse and `haring-say`'s answer comes back, and the challenge choices request the right targets |
+| | `challenger-questions` | prove a challenger's question reaches the orchestrator through the pulse and `haring-say`'s answer comes back, and the challenge choices request the right targets |
 | | `respondent-replay` | prove Claude and Codex runs replay their recorded events in fresh respondents and clean up their own sessions and folders |
 | | `qa-pass` | prove the QA setting settles from the project then haring, refuses a bad value, and leaves the qa driver line alone |
 | | `max-parallel` | prove the parallel-worker cap settles from the project then haring, refuses a bad value, and leaves other driver lines alone |
 | | `run-queue` | prove queue records, dispatch, controls, ownership, wait, lookup, session counts and pulse lines |
 | `bin/` | `haring-agent` | start a worker, continue one, run a queue with `queue`, or set this job's pass choice with `--pass <kind>=<value>` |
-| | `haring-agent-driver` | print each kind's driver or not set and the effective challenge, qa-pass, challenger-pass, chief-pass and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|manager-only\|worker-only\|none` chooses automatic challenge, `--qa-pass`/`--challenger-pass`/`--chief-pass always\|manager-decides\|on-demand` choose when each runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
-| | `haring-meta` | project name, date, OS, git state, drivers and models or not set, a setup block for missing roles, a listing of the project, and the manager's guidance; `--brief` writes a challenger's briefing |
+| | `haring-agent-driver` | print each kind's driver or not set and the effective challenge, qa-pass, challenger-pass, chief-pass and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|orchestrator-only\|worker-only\|none` chooses automatic challenge, `--qa-pass`/`--challenger-pass`/`--chief-pass always\|orchestrator-decides\|on-demand` choose when each runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
+| | `haring-meta` | project name, date, OS, git state, drivers and models or not set, a setup block for missing roles, a listing of the project, and the orchestrator's guidance; `--brief` writes a challenger's briefing |
 | | `haring-model` | print each kind's driver and model or not set; `--kind <kind> --model <model>` writes only the model using the kind's saved driver, `--worker <name> --kind <kind> --model <model>` also saves that worker as the kind's driver in `<haring-root>/drivers`, and a new `--model` changes a saved model |
 | | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, each run named by kind, model and effort (`#n` is the n-th such run in the job), fast then at a pace you can retune |
 | | `haring-kill` | stop a running worker on purpose |
 | | `haring-say` | say a word to a running worker, or answer a challenger's question |
-| | `haring-ask` | a worker's question to its manager, asked at once and answered at the worker's next turn; with `--to`, `--in`, `--wait` and `--end`, a challenger's question to a finished worker run or to the manager, which waits for the answer |
+| | `haring-ask` | a worker's question to its orchestrator, asked at once and answered at the worker's next turn; with `--to`, `--in`, `--wait` and `--end`, a challenger's question to a finished worker run or to the orchestrator, which waits for the answer |
 | | `haring-report` | print a report, with the empty parts removed, the run's Read, Glob, Grep and Bash calls listed above it, and a warning when it made no such call; `--audit <job>` prints each run's tool counts, outside-workdir and `.haring` paths and shell or write calls, with a clean line only when every run's evidence is complete |
 | | `haring-transcript` | print what a run did, in the order it did it: every tool call, thought and line of speech, read from `events.jsonl` |
 | | `haring-stats` | one line of numbers from a run |
 | | `haring-stats-page` | write one self-contained HTML page of every run, openable from disk with no server |
-| | `haring-session` | what this manager session has cost |
+| | `haring-session` | what this orchestrator session has cost |
 | | `haring-prompt` | build a worker's system prompt |
 | | `haring-root` | print where haring is installed |
-| `skills/haring/` | `SKILL.md` | everything the manager needs, in one file |
-| | `guide/` | one file for the running manager and one for each driver in use, printed by `haring-meta` |
+| `skills/haring/` | `SKILL.md` | everything the orchestrator needs, in one file |
+| | `guide/` | one file for the running orchestrator and one for each driver in use, printed by `haring-meta` |
 | `skills/haring-refine/` | `SKILL.md` | run only the planning phase on a ticket or request |
 | `skills/haring-create-task/` | `SKILL.md` | write down a new task with basic context, marked not refined |
 | `skills/haring-report-bug/` | `SKILL.md` | write a bug report from the user's words, with no diagnosis |
 | `skills/add-haring-worker/` | `SKILL.md` | how to add another worker harness |
-| `skills/add-haring-manager/` | `SKILL.md` | how to add another manager harness |
+| `skills/add-haring-orchestrator/` | `SKILL.md` | how to add another orchestrator harness |
 | `kinds/` | `rules.md` | the rules every worker gets |
 | | `<kind>/rules.md` | one file per kind of task, added to `rules.md` |
 | | `<kind>/schema.json` | the shape of that kind's report |
 | | `challenger/respondent.md` | what a finished worker is told when it answers a challenger, forked or replayed |
-| `lib/` | `haring_driver.py` | the running manager, named manager sessions, native drivers, and each kind's saved driver and model |
+| `lib/` | `haring_driver.py` | the running orchestrator, named orchestrator sessions, native drivers, and each kind's saved driver and model |
 | | `haring_events.py` | reads a run's stream for every reader |
 | | `haring_live.py` | the one test of whether a heartbeat file was written recently |
 | | `haring_report.py` | turns the stream into `report.json`, and checks the report against its schema |
 | | `haring_run.py` | the numbers a run's report holds, shared by `haring-stats` and `haring-stats-page` |
-| | `haring_runs.py` | where runs live, and which manager run a new agent run belongs under |
-| | `haring_workflow.py` | where a job stands: the workflow record of one manager run |
+| | `haring_runs.py` | where runs live, and which orchestrator run a new agent run belongs under |
+| | `haring_workflow.py` | where a job stands: the workflow record of one orchestrator run |
 | | `haring_ignore.py` | the folder haring writes into a project, kept out of the project's history |
 | | `haring_homes.py` | the folder Codex CLI or Copilot CLI keeps its files in |
-| | `haring_adopt.py` | what each manager's subagent adoption shares |
+| | `haring_adopt.py` | what each orchestrator's subagent adoption shares |
 | | `haring_view.py` | how one moment of the pulse's output fits in one notification |
 | | `haring_question.py` | a challenger's conversations: where they live, how a question meets its answer, and `haring-ask`'s forms that carry them |
 | | `haring_respondent.py` | a finished worker's answer to a challenger: one respondent turn's prompt, command and answer |
@@ -397,7 +397,7 @@ It removes that worker's agent files and leaves every other link in place.
 Everything is linked, not copied, so editing a file here takes effect at once — except an agent.
 Editing a rule or a schema reaches the next worker you start, except the Codex and Copilot CLI agents, which are generated copies: run `./install.sh` after editing their `agents/<kind>.md` or `kinds/`.
 The OpenCode service does not notice an edit to `workers/opencode/agents/<kind>.md`, so run `opencode reload` (or `./install.sh`) after one.
-Editing `SKILL.md` needs a fresh session of your manager.
+Editing `SKILL.md` needs a fresh session of your orchestrator.
 Run `./install.sh` again only when you add a script to `bin/` or move this directory.
 
 <p align="center">

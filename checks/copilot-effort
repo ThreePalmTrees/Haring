@@ -5,7 +5,7 @@
 #
 # It copies this checkout (without .git, .haring, models and drivers) to a temporary folder, points HOME, CODEX_HOME and COPILOT_HOME at temporary folders, and runs the copy's bin/haring-model from a temporary git project, so neither the real homes nor the real <haring-root>/models are touched.
 # Four cases, one line each — ok, or FAIL and why:
-#   1. auto-effort: --model auto --effort high installs haring-worker.agent.md with `reasoning-effort: high` and no model line, so the subagent keeps the manager's model.
+#   1. auto-effort: --model auto --effort high installs haring-worker.agent.md with `reasoning-effort: high` and no model line, so the subagent keeps the orchestrator's model.
 #   2. model-effort: --model check-model --effort low installs `model: check-model` followed by `reasoning-effort: low`.
 #   3. bad-level: a level workers/copilot-cli/efforts does not name is refused with exit 2.
 #   4. change: --model changed-model without --effort replaces the copy with model changed-model and no reasoning-effort line.

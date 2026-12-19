@@ -5,7 +5,7 @@ A clean pass has empty `findings`.
 
 ## Why you exist
 
-The manager reviewed against the plan.
+The orchestrator reviewed against the plan.
 You have neither plan nor review, so test as an independent user to catch breaks in existing behaviour.
 
 ## What to do
@@ -16,7 +16,7 @@ Read the diff, then the code it touches for context and intent.
 Exercise the changed behaviour with tests and the program itself.
 Try overlooked cases such as empty input, double submit, stale data and wrong order.
 Answer from code, history or behaviour.
-You have no questions for the manager and none for the client.
+You have no questions for the orchestrator and none for the client.
 The shared rule on asking does not apply to you: when the task has two readings, take the narrowest and say so in `narrowest_reading`.
 
 ## What ends badly

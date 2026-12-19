@@ -10,7 +10,7 @@
 #      effort, and appends #n only from ordinal 2.
 #   2. ordinal: bin/haring-pulse --once against a temporary project with same-tag runs in
 #      one agents/ folder prints no #n on the first, #2 on the second, and none on a run
-#      of another effort or in another manager folder; ended runs count.
+#      of another effort or in another orchestrator folder; ended runs count.
 #   3. fit: lib/haring_view.py fit() with two runs over budget gives each run its header,
 #      a drop line without a tag, and keeps the whole moment under NOTIFY_CHARS.
 #   4. live-tags: bin/haring-pulse in a Claude Code session opens every live row with its
@@ -60,16 +60,16 @@ def project_at(name):
     return path
 
 
-def manager_folder(project, name):
-    manager = os.path.join(project, ".haring", "runs", name)
-    os.makedirs(os.path.join(manager, "agents"), exist_ok=True)
-    with open(os.path.join(manager, "manager"), "w") as f:
+def orchestrator_folder(project, name):
+    orchestrator = os.path.join(project, ".haring", "runs", name)
+    os.makedirs(os.path.join(orchestrator, "agents"), exist_ok=True)
+    with open(os.path.join(orchestrator, "orchestrator"), "w") as f:
         f.write(f"id={name}\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
-    return manager
+    return orchestrator
 
 
-def make_run(manager, name, meta_lines, report=None, poll=False):
-    run = os.path.join(manager, "agents", name)
+def make_run(orchestrator, name, meta_lines, report=None, poll=False):
+    run = os.path.join(orchestrator, "agents", name)
     os.makedirs(run)
     with open(os.path.join(run, "meta"), "w") as f:
         f.write(meta_lines)
@@ -108,17 +108,17 @@ check("tag", not wrong, "; ".join(wrong))
 
 # Case 2.
 ordinal_project = project_at("ordinal")
-ord_manager = manager_folder(ordinal_project, "check-manager")
-other_manager = manager_folder(ordinal_project, "other-manager")
+ord_orchestrator = orchestrator_folder(ordinal_project, "check-orchestrator")
+other_orchestrator = orchestrator_folder(ordinal_project, "other-orchestrator")
 now = int(time.time())
 same = (f"kind=worker\nmodel=deepseek/deepseek-v4.1-flash\nworker=opencode\n"
         f"effort=high\nstarted={now}\n")
-first = make_run(ord_manager, "2026-01-01-000000-worker-a", same, report={}, poll=True)
-second = make_run(ord_manager, "2026-01-01-000001-worker-b", same, report={}, poll=True)
-lower = make_run(ord_manager, "2026-01-01-000002-worker-c",
+first = make_run(ord_orchestrator, "2026-01-01-000000-worker-a", same, report={}, poll=True)
+second = make_run(ord_orchestrator, "2026-01-01-000001-worker-b", same, report={}, poll=True)
+lower = make_run(ord_orchestrator, "2026-01-01-000002-worker-c",
                  f"kind=worker\nmodel=deepseek/deepseek-v4.1-flash\nworker=opencode\n"
                  f"effort=low\nstarted={now}\n", report={}, poll=True)
-elsewhere = make_run(other_manager, "2026-01-01-000003-worker-d", same,
+elsewhere = make_run(other_orchestrator, "2026-01-01-000003-worker-d", same,
                      report={}, poll=True)
 polled = subprocess.run([PULSE, ordinal_project, "--once"], env=base_env,
                         capture_output=True, text=True, timeout=30)
@@ -167,11 +167,11 @@ check("fit", fit_ok,
 
 # Case 4.
 live_project = project_at("live")
-live_manager = manager_folder(live_project, "check-manager")
-run_a = make_run(live_manager, "2026-01-01-000000-worker-a",
+live_orchestrator = orchestrator_folder(live_project, "check-orchestrator")
+run_a = make_run(live_orchestrator, "2026-01-01-000000-worker-a",
                  f"kind=worker\nmodel=deepseek/deepseek-v4.1-flash\nworker=opencode\n"
                  f"effort=high\npid=999999\nstarted={now}\n")
-run_b = make_run(live_manager, "2026-01-01-000001-qa-b",
+run_b = make_run(live_orchestrator, "2026-01-01-000001-qa-b",
                  f"kind=qa\nmodel=claude-sonnet-5-5\nworker=opencode\n"
                  f"pid=999998\nstarted={now}\n")
 stop_beating = threading.Event()

@@ -11,10 +11,10 @@
 set -e
 HARING=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
-# The manager flavors this install covers. Each owns a skills folder and a worker:
+# The orchestrator flavors this install covers. Each owns a skills folder and a worker:
 # claude owns ~/.claude/skills and workers/claude, codex owns ~/.agents/skills and
 # workers/codex, copilot owns <copilot home>/skills (lib/haring_homes.py) and workers/copilot-cli. The other
-# workers and the bin/ scripts are shared by every manager.
+# workers and the bin/ scripts are shared by every orchestrator.
 flavors=""
 usage() { echo "usage: install.sh [--flavor claude,codex,copilot]" >&2; exit 2; }
 case $# in
@@ -166,10 +166,10 @@ done
 echo
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) : ;;
-  *) echo "warning: $HOME/.local/bin is not on your PATH. Add it, or the manager cannot find haring-root." >&2 ;;
+  *) echo "warning: $HOME/.local/bin is not on your PATH. Add it, or the orchestrator cannot find haring-root." >&2 ;;
 esac
 
-# Record the manager flavors this install covers. A chosen flavor is recorded only when
+# Record the orchestrator flavors this install covers. A chosen flavor is recorded only when
 # its skill links and its own worker installed, and no shared part failed. A flavor from an
 # earlier run and not chosen now stays in the record, because its links are still in place.
 chosen_list=""
@@ -198,7 +198,7 @@ printf '%s\n' "$flavors_recorded" > "$HARING/installed-flavor"
 
 if [ "$failed" != 0 ]; then
   if [ "$shared_failed" = 1 ]; then
-    printf 'haring: %s left out, because a shared part did not install; /haring will refuse under every manager until the lines marked SKIP above are dealt with.\n' "$left_out" >&2
+    printf 'haring: %s left out, because a shared part did not install; /haring will refuse under every orchestrator until the lines marked SKIP above are dealt with.\n' "$left_out" >&2
   else
     printf 'haring: %s left out; /haring under %s will refuse until the lines marked SKIP above are dealt with.\n' "$left_out" "$left_out" >&2
   fi
@@ -208,5 +208,5 @@ echo "Done. Run /haring inside any project."
 echo
 echo "Editing rules, schemas or reference files takes effect on the next worker you"
 echo "start, except the codex and copilot-cli copies: run ./install.sh after editing kinds/."
-echo "Editing SKILL.md may need a fresh session of your manager, because the"
+echo "Editing SKILL.md may need a fresh session of your orchestrator, because the"
 echo "skill list is read when a session begins."

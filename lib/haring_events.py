@@ -1,12 +1,12 @@
 """Turn a run's events.jsonl into the entries haring's readers show.
 
 A run's event stream is the one record haring owns, and more than one command reads
-it: haring-pulse sends its newest steps to the manager and shows the stream live on
+it: haring-pulse sends its newest steps to the orchestrator and shows the stream live on
 stderr, and anything that wants a single detail
 out of a run reads the same file. This module holds what they share — how one tool
 call's arguments become a line of text, the clock a step is timed by, and how the
 stream becomes labelled entries: one per tool call, one per thinking or speech block
-carrying the whole block, one per message the manager sent into a running worker, and the
+carrying the whole block, one per message the orchestrator sent into a running worker, and the
 reasoning tokens a step spent.
 
 An event's shape belongs to the worker that wrote it, not here: the run's meta
@@ -73,7 +73,7 @@ def run_pid_alive(run, pid):
     The runner touches <run>/alive every second while it lives, and nothing writes that
     file once it has stopped, so the file's age answers the question from any sandbox.
     The pid in meta stays as information about the process; it is not a test, because a
-    signal to a process another shell call started is refused under a manager's sandbox.
+    signal to a process another shell call started is refused under an orchestrator's sandbox.
     A run that never wrote an alive file reads as not alive.
     """
     return haring_live.fresh(os.path.join(run, "alive"))
@@ -104,7 +104,7 @@ def run_alive(run, meta=None):
     """Whether a run's worker is still going.
 
     A run whose meta carries a pid is tested by run_pid_alive, as every run haring starts
-    as a process of its own is. A run with no pid — a Claude Code subagent the manager
+    as a process of its own is. A run with no pid — a Claude Code subagent the orchestrator
     started with the Agent tool — has no process haring launched, so its worker module
     answers instead: alive(run, meta) when it defines one. A module with no such function
     cannot say a pid-less run is alive, and the run reads as ended.
@@ -214,7 +214,7 @@ class RunReader:
     """Reads one run's events.jsonl and returns the entries added since the last read.
 
     Each entry is a triple: the label that goes in the tool-name column — the tool's
-    own name for a call, "thinking", "says" or "manager" for the worker's blocks — the
+    own name for a call, "thinking", "says" or "orchestrator" for the worker's blocks — the
     text that follows it, and the event's timestamp. A tool call is one entry with its
     arguments rendered. A thinking or speech block is one entry whose text is the whole
     block, its lines joined with newlines, so a caller that prints line by line splits
@@ -292,7 +292,7 @@ class RunReader:
                        + " ".join(str(e.get("error") or "").split()))[:ARGS_LIMIT]
             self.when = time.time()
             return (e.get("name", "?"), arg, ts)
-        if kind in ("thinking", "says", "manager"):
+        if kind in ("thinking", "says", "orchestrator"):
             if kind == "thinking":
                 self.has_thought = True
             rows = [l for l in (" ".join(x.split())

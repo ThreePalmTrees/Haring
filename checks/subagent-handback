@@ -184,11 +184,11 @@ moment = datetime.datetime.now(datetime.timezone.utc)
 now = moment.isoformat().replace("+00:00", "Z")
 started = moment.timestamp()
 stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
-manager = os.path.join(project, ".haring", "runs", "check-manager")
-run = os.path.join(manager, "agents", f"{stamp}-worker-repair")
+orchestrator = os.path.join(project, ".haring", "runs", "check-orchestrator")
+run = os.path.join(orchestrator, "agents", f"{stamp}-worker-repair")
 os.makedirs(run, exist_ok=True)
-with open(os.path.join(manager, "manager"), "w") as f:
-    f.write("id=check-manager\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
+with open(os.path.join(orchestrator, "orchestrator"), "w") as f:
+    f.write("id=check-orchestrator\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
 partial = [
     {"type": "user", "timestamp": now, "uuid": "u-repair-1", "cwd": "/tmp",
      "message": {"role": "user", "content": "Task for repair."}},

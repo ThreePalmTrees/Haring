@@ -8,7 +8,7 @@
 # The agent files live in agents/<kind>.md beside this script.
 # Claude Code names an agent after the `name:` in its frontmatter, and finds it through the file it is linked as, so each one is installed as ~/.claude/agents/haring-<kind>.md.
 # When <haring-root>/models has a line for `claude <kind>` (an explicit `auto` counts), that file is a generated copy of the source whose first `model:` line names that model and, when the models line saves an effort level as its fourth word, whose next line is `effort: <level>`.
-# When the fourth word is manager-decides, no effort line is written, so the Agent tool's effort parameter applies per launch.
+# When the fourth word is orchestrator-decides, no effort line is written, so the Agent tool's effort parameter applies per launch.
 # The copy ends with a blank line and a marker naming its source.
 # Every role is installed only when such a line exists; without one install prints a skip line and removes only a copy or own link a previous install left, never a foreign file or link.
 # The generated copy also fills every @HARING@ with this installation's root, so the chief's Read paths find the rules.
@@ -59,7 +59,7 @@ EOF
 render() {  # render <source> <destination> <model> <effort>
   r_src=$1; r_dest=$2; r_model=$3; r_effort=$4
   awk -v model="$r_model" -v effort="$r_effort" -v haring="$HARING" '
-    !done && /^model:/ { print "model: " model; if (effort != "" && effort != "manager-decides") print "effort: " effort; done = 1; next }
+    !done && /^model:/ { print "model: " model; if (effort != "" && effort != "orchestrator-decides") print "effort: " effort; done = 1; next }
     { gsub("@HARING@", haring); print }
   ' "$r_src" > "$r_dest"
   printf '\n<!-- haring source: %s -->\n' "$r_src" >> "$r_dest"
@@ -137,7 +137,7 @@ do_install() {
     install_copy "$f" "$dest" "$model_of_value" "$model_of_effort"
   done
   if ! command -v claude >/dev/null 2>&1; then
-    echo "warning: claude is not on your PATH. The manager starts these agents from" >&2
+    echo "warning: claude is not on your PATH. The orchestrator starts these agents from" >&2
     echo "  Claude Code; install it before using them." >&2
   fi
   [ "$failed" = 0 ] || exit 1

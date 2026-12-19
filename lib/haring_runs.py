@@ -1,29 +1,29 @@
-"""Where runs live, and which manager run a new agent run belongs under.
+"""Where runs live, and which orchestrator run a new agent run belongs under.
 
 A project's runs live under <project>/.haring/runs/. That folder holds one folder per
-manager run, and each manager run holds its agent runs under agents/:
+orchestrator run, and each orchestrator run holds its agent runs under agents/:
 
-    .haring/runs/<manager-run id>/manager
-    .haring/runs/<manager-run id>/agents/<agent run>/meta
+    .haring/runs/<orchestrator-run id>/orchestrator
+    .haring/runs/<orchestrator-run id>/agents/<agent run>/meta
 
-The manager file is key=value and holds id, label, harness, session and created. A
-manager run never has a meta file, so every reader that takes a folder with meta for an
-agent run can never take a manager folder for one.
+The orchestrator file is key=value and holds id, label, harness, session and created. A
+orchestrator run never has a meta file, so every reader that takes a folder with meta for an
+agent run can never take an orchestrator folder for one.
 
-A session selects its manager run in .haring/jobs/<harness>-<session id>, one line per
-change: "<epoch seconds> <manager-run id or ->". A new agent run goes under the manager
+A session selects its orchestrator run in .haring/jobs/<harness>-<session id>, one line per
+change: "<epoch seconds> <orchestrator-run id or ->". A new agent run goes under the orchestrator
 run in effect when it started, so an adopted subagent keeps the selection it started
-under even when the manager has selected another since.
+under even when the orchestrator has selected another since.
 
 The shell commands call this file for a path, and the Python callers import it.
 
     python3 lib/haring_runs.py resolve <run name or path> [cwd]
     python3 lib/haring_runs.py resolve-queue <queue id or folder> [cwd]
     python3 lib/haring_runs.py parent <project> [when]
-    python3 lib/haring_runs.py select <project> <label|manager-run id|none> [when]
+    python3 lib/haring_runs.py select <project> <label|orchestrator-run id|none> [when]
 
-resolve prints the run folder, resolve-queue the queue folder, parent the manager-run
-folder in effect, and select the manager-run folder the new selection names. Each exits
+resolve prints the run folder, resolve-queue the queue folder, parent the orchestrator-run
+folder in effect, and select the orchestrator-run folder the new selection names. Each exits
 2 on a refusal, with the reason on standard error.
 """
 import glob, os, re, subprocess, sys, time
@@ -42,7 +42,7 @@ OTHER_SESSIONS = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
 LABEL = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 USAGE = ("usage: haring_runs.py resolve <run name or path> [cwd] | "
          "resolve-queue <queue id or folder> [cwd] | "
-         "parent <project> [when] | select <project> <label|manager-run id|none> [when]")
+         "parent <project> [when] | select <project> <label|orchestrator-run id|none> [when]")
 
 
 class RunError(Exception):
@@ -57,7 +57,7 @@ def project_of(path):
 
 
 def runs_root(project):
-    """The folder every manager run of a project lives under."""
+    """The folder every orchestrator run of a project lives under."""
     return os.path.join(os.path.abspath(project), ".haring", "runs")
 
 
@@ -72,10 +72,10 @@ def project_of_run(run):
 
 
 def agent_runs(project):
-    """Every agent run folder under the project's manager runs, sorted.
+    """Every agent run folder under the project's orchestrator runs, sorted.
 
-    A folder counts only when it holds a meta file, so a manager run folder (which holds
-    a manager file and never a meta) is never one of them.
+    A folder counts only when it holds a meta file, so an orchestrator run folder (which holds
+    an orchestrator file and never a meta) is never one of them.
     """
     found = glob.glob(os.path.join(runs_root(project), "*", "agents", "*"))
     return sorted(run for run in found
@@ -102,31 +102,31 @@ def resolve_run(arg, cwd=None):
     if not found:
         raise RunError(f"no run named {name} under {runs_root(project)}")
     if len(found) > 1:
-        raise RunError("ambiguous run name: %s is in more than one manager run:\n  %s"
+        raise RunError("ambiguous run name: %s is in more than one orchestrator run:\n  %s"
                        % (name, "\n  ".join(found)))
     return found[0]
 
 
 def resolve_job(arg, cwd=None):
-    """A manager-run folder from a path or a job name under the project's runs.
+    """An orchestrator-run folder from a path or a job name under the project's runs.
 
     Read-only: it never changes a session's selection and never creates a job. A path
-    holds its answer when it is a folder with a manager file. A bare name is a job folder
-    name under runs/, or an id or label that names exactly one manager run there.
+    holds its answer when it is a folder with an orchestrator file. A bare name is a job folder
+    name under runs/, or an id or label that names exactly one orchestrator run there.
     """
     cwd = os.path.abspath(cwd or os.getcwd())
     name = arg.rstrip("/") or arg
-    if os.path.isdir(name) and os.path.isfile(os.path.join(name, "manager")):
+    if os.path.isdir(name) and os.path.isfile(os.path.join(name, "orchestrator")):
         return os.path.abspath(name)
     if "/" in name:
         raise RunError(f"not a haring job folder: {name}")
     project = project_of(cwd)
     direct = os.path.join(runs_root(project), name)
-    if os.path.isdir(direct) and os.path.isfile(os.path.join(direct, "manager")):
+    if os.path.isdir(direct) and os.path.isfile(os.path.join(direct, "orchestrator")):
         return direct
     matches = []
-    for folder in _manager_folders(project):
-        fields = _manager_fields(folder)
+    for folder in _orchestrator_folders(project):
+        fields = _orchestrator_fields(folder)
         if not fields:
             continue
         if fields.get("id") == name or fields.get("label") == name:
@@ -181,13 +181,13 @@ def resolve_queue(arg, cwd=None):
     if "/" in name:
         raise RunError(f"not a haring queue folder: {name}")
     project = project_of(cwd)
-    current = current_manager(project)
+    current = current_orchestrator(project)
     if current:
         direct = os.path.join(queues_root(current), name)
         if os.path.isdir(direct) and os.path.isfile(os.path.join(direct, "queue.json")):
             return direct
     found = []
-    for job in _manager_folders(project):
+    for job in _orchestrator_folders(project):
         if current and os.path.abspath(job) == os.path.abspath(current):
             continue
         candidate = os.path.join(queues_root(job), name)
@@ -202,16 +202,16 @@ def resolve_queue(arg, cwd=None):
 
 
 def harness_session():
-    """The running manager's harness and full session id, or (harness, None).
+    """The running orchestrator's harness and full session id, or (harness, None).
 
-    OpenCode names a shell with OPENCODE_SESSION_ID and none of the other three manager
-    variables; otherwise the manager is haring_driver.manager()'s choice. The id is that
+    OpenCode names a shell with OPENCODE_SESSION_ID and none of the other three orchestrator
+    variables; otherwise the orchestrator is haring_driver.orchestrator()'s choice. The id is that
     harness's own variable.
     """
     if os.environ.get("OPENCODE_SESSION_ID") and not any(
             os.environ.get(name) for name in OTHER_SESSIONS):
         return "opencode", os.environ["OPENCODE_SESSION_ID"]
-    harness = haring_driver.manager()
+    harness = haring_driver.orchestrator()
     name = dict(HARNESS_VARS).get(harness)
     return harness, (os.environ.get(name) if name else None)
 
@@ -223,7 +223,7 @@ def selection_file(project, harness, session):
 
 
 def selections(project, harness, session):
-    """One (epoch seconds, manager-run id or -) per line, oldest first."""
+    """One (epoch seconds, orchestrator-run id or -) per line, oldest first."""
     lines = []
     try:
         with open(selection_file(project, harness, session)) as f:
@@ -257,11 +257,11 @@ def _set_selection(project, harness, session, run_id, when):
     _write_selection(project, harness, session, run_id, when)
 
 
-def _manager_fields(folder):
-    """A manager-run folder's manager file as a dict, or {} when it has none."""
+def _orchestrator_fields(folder):
+    """An orchestrator-run folder's orchestrator file as a dict, or {} when it has none."""
     fields = {}
     try:
-        with open(os.path.join(folder, "manager")) as f:
+        with open(os.path.join(folder, "orchestrator")) as f:
             for line in f:
                 if "=" in line:
                     key, value = line.rstrip("\n").split("=", 1)
@@ -275,8 +275,8 @@ def _stamp(when):
     return time.strftime("%Y-%m-%d-%H%M%S", time.localtime(when))
 
 
-def _make_manager(project, label, harness, session, when):
-    """Create a manager-run folder with the first free name, and return it.
+def _make_orchestrator(project, label, harness, session, when):
+    """Create an orchestrator-run folder with the first free name, and return it.
 
     The mkdir is exclusive, so two sessions that make the same name at the same second
     get <name>, <name>-2 and so on rather than sharing a folder.
@@ -295,13 +295,13 @@ def _make_manager(project, label, harness, session, when):
         except FileExistsError:
             n += 1
     os.mkdir(os.path.join(folder, "agents"))
-    with open(os.path.join(folder, "manager"), "w") as f:
+    with open(os.path.join(folder, "orchestrator"), "w") as f:
         f.write(f"id={name}\n")
         f.write(f"label={label}\n")
         f.write(f"harness={harness}\n")
         f.write(f"session={session}\n")
         f.write(f"created={float(when):.3f}\n")
-    # The job's workflow record is made with its folder, so a manager that lost its
+    # The job's workflow record is made with its folder, so an orchestrator that lost its
     # context can read where the job stands. The import waits until here because
     # lib/haring_workflow.py imports this module for the --step command. A workflow
     # fault is a note on standard error: the record can be made on its first read or
@@ -314,17 +314,17 @@ def _make_manager(project, label, harness, session, when):
     return folder
 
 
-def _manager_folders(project):
+def _orchestrator_folders(project):
     return sorted(glob.glob(os.path.join(runs_root(project), "*")))
 
 
 def select(project, arg, now=None):
-    """Select this session's manager run and return its folder.
+    """Select this session's orchestrator run and return its folder.
 
-    none selects nothing and returns the session fallback. An existing manager-run id is
+    none selects nothing and returns the session fallback. An existing orchestrator-run id is
     selected as it stands. A label this session already has selected stays where it is,
-    and one it selected earlier comes back as the latest manager run with that label.
-    Any other valid label creates a new manager run.
+    and one it selected earlier comes back as the latest orchestrator run with that label.
+    Any other valid label creates a new orchestrator run.
     """
     project = project_of(project)
     # Rounded to the precision the selection file keeps, so the line written for this
@@ -338,7 +338,7 @@ def select(project, arg, now=None):
         return parent_for(project, when=when)
 
     existing = os.path.join(runs_root(project), arg) if "/" not in arg else ""
-    if existing and os.path.isdir(existing) and _manager_fields(existing):
+    if existing and os.path.isdir(existing) and _orchestrator_fields(existing):
         if session:
             _set_selection(project, harness, session, arg, when)
         return existing
@@ -347,31 +347,31 @@ def select(project, arg, now=None):
         history = selections(project, harness, session)
         if history and history[-1][1] == arg:
             current = os.path.join(runs_root(project), arg)
-            if os.path.isdir(current) and _manager_fields(current):
+            if os.path.isdir(current) and _orchestrator_fields(current):
                 return current
-        # The latest manager run this session selected under this label comes back.
+        # The latest orchestrator run this session selected under this label comes back.
         for _, run_id in reversed(history):
             if run_id == "-":
                 continue
             folder = os.path.join(runs_root(project), run_id)
-            if _manager_fields(folder).get("label") == arg:
+            if _orchestrator_fields(folder).get("label") == arg:
                 _set_selection(project, harness, session, run_id, when)
                 return folder
 
     if not LABEL.match(arg):
         raise RunError("bad label: %r — a label is 1 to 40 characters from "
                        "A-Z a-z 0-9 . _ -" % arg)
-    folder = _make_manager(project, arg, harness, session or "", when)
+    folder = _make_orchestrator(project, arg, harness, session or "", when)
     if session:
         _set_selection(project, harness, session, os.path.basename(folder), when)
     return folder
 
 
-def _selected_manager(project, harness, session, when):
-    """The manager run a session's selections name at when, or None.
+def _selected_orchestrator(project, harness, session, when):
+    """The orchestrator run a session's selections name at when, or None.
 
     The last selection at or before when wins, unless it is none or names a folder that
-    is gone: then the session fallback found by its manager file's session.
+    is gone: then the session fallback found by its orchestrator file's session.
     """
     chosen = None
     for selected_at, run_id in selections(project, harness, session):
@@ -379,12 +379,12 @@ def _selected_manager(project, harness, session, when):
             chosen = run_id
     if chosen and chosen != "-":
         folder = os.path.join(runs_root(project), chosen)
-        if _manager_fields(folder):
+        if _orchestrator_fields(folder):
             return folder
 
     fallback_label = f"session-{session[:8]}"
-    for folder in _manager_folders(project):
-        fields = _manager_fields(folder)
+    for folder in _orchestrator_folders(project):
+        fields = _orchestrator_fields(folder)
         if (fields.get("harness") == harness
                 and fields.get("session") == session
                 and fields.get("label") == fallback_label):
@@ -393,7 +393,7 @@ def _selected_manager(project, harness, session, when):
 
 
 def session_jobs(project, harness, session):
-    """Every manager-run folder a session selected or used as its session fallback."""
+    """Every orchestrator-run folder a session selected or used as its session fallback."""
     if not session:
         return []
     project = project_of(project)
@@ -402,8 +402,8 @@ def session_jobs(project, harness, session):
         if run_id and run_id != "-" and run_id not in names:
             names.append(run_id)
     fallback_label = f"session-{session[:8]}"
-    for folder in _manager_folders(project):
-        fields = _manager_fields(folder)
+    for folder in _orchestrator_folders(project):
+        fields = _orchestrator_fields(folder)
         if (fields.get("harness") == harness and fields.get("session") == session
                 and fields.get("label") == fallback_label):
             name = os.path.basename(folder)
@@ -412,8 +412,8 @@ def session_jobs(project, harness, session):
     return [os.path.join(runs_root(project), name) for name in names]
 
 
-def current_manager(project, when=None):
-    """The manager-run folder in effect now for this session, or None.
+def current_orchestrator(project, when=None):
+    """The orchestrator-run folder in effect now for this session, or None.
 
     It follows parent_for's selection rules without making anything: no session variable,
     no selection, a selection of none and a selection naming a folder that is gone all
@@ -425,15 +425,15 @@ def current_manager(project, when=None):
     harness, session = harness_session()
     if not session:
         return None
-    return _selected_manager(project, harness, session, when)
+    return _selected_orchestrator(project, harness, session, when)
 
 
 def parent_for(project, when=None):
-    """The manager-run folder in effect at when for this session.
+    """The orchestrator-run folder in effect at when for this session.
 
     The last selection at or before when wins, unless it is none or names a folder that
     is gone: then the session fallback, made at when on first need and found again by its
-    manager file's session. A session with no session variable gets a new manager run of
+    orchestrator file's session. A session with no session variable gets a new orchestrator run of
     its own on every call.
     """
     project = project_of(project)
@@ -441,13 +441,13 @@ def parent_for(project, when=None):
     harness, session = harness_session()
 
     if not session:
-        return _make_manager(project, f"nosession-{os.getpid()}", harness, "",
+        return _make_orchestrator(project, f"nosession-{os.getpid()}", harness, "",
                              when)
 
-    folder = _selected_manager(project, harness, session, when)
+    folder = _selected_orchestrator(project, harness, session, when)
     if folder:
         return folder
-    return _make_manager(project, f"session-{session[:8]}", harness, session, when)
+    return _make_orchestrator(project, f"session-{session[:8]}", harness, session, when)
 
 
 def main(argv):

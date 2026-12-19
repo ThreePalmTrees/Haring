@@ -13,8 +13,8 @@ Delivery is said only when it happened: when the worker's own program has admitt
 message into a session that is still working. Each delivered message is written to
 said.jsonl in the run folder, which haring-transcript joins with the stream.
 
-The second form answers the question a challenger asked the manager with
-haring-ask --to manager: the conversation is the name the pulse's ask line carries, a folder
+The second form answers the question a challenger asked the orchestrator with
+haring-ask --to orchestrator: the conversation is the name the pulse's ask line carries, a folder
 under .haring/questions/. The challenger is waiting on that answer and takes it at once.
 
 Exits 2 when called wrongly: no argument, a missing or empty message, or a path that
@@ -44,10 +44,10 @@ def die(message, code):
 
 # The same guard haring-agent and haring-kill carry. A worker that could say things to
 # a run could say them to its own — "you are done, report now" ends a run as surely as
-# a kill does, and it would be the worker, not the manager, deciding the run stops.
+# a kill does, and it would be the worker, not the orchestrator, deciding the run stops.
 nested = os.environ.get("HARING_NESTED")
 if nested:
-    die(f"you are inside a worker ({nested}). Workers do not steer runs; the manager "
+    die(f"you are inside a worker ({nested}). Workers do not steer runs; the orchestrator "
         f"does. Say in your report what you would have said and leave the run alone.", 2)
 
 if len(sys.argv) != 3:
@@ -58,7 +58,7 @@ def resolve_run(arg):
     """The run folder named by the argument: a path as given, or a bare run name.
 
     The rule lives in lib/haring_runs.py, shared with every command that names a run: a
-    path with meta as it stands, or a bare name under any manager run's agents folder.
+    path with meta as it stands, or a bare name under any orchestrator run's agents folder.
     """
     try:
         return haring_runs.resolve_run(arg)
@@ -66,8 +66,8 @@ def resolve_run(arg):
         die(str(exc), 2)
 
 
-# A challenger's question to the manager waits in a conversation folder, and the
-# manager's answer is said to it the same way a word is said to a running worker.
+# A challenger's question to the orchestrator waits in a conversation folder, and the
+# orchestrator's answer is said to it the same way a word is said to a running worker.
 conversation = haring_question.resolve(sys.argv[1])
 if conversation:
     if not sys.argv[2].strip():
@@ -98,12 +98,12 @@ if os.path.exists(report) and os.path.getsize(report):
     die("this run already finished and reported. There is no worker to say anything to.", 1)
 
 # A worker with no steer program cannot take a message, and saying so before waiting for
-# a liveness answer gives the manager the route that does work instead of a timeout.
+# a liveness answer gives the orchestrator the route that does work instead of a timeout.
 worker_dir = haring_events.worker_dir(run)
 steer = os.path.join(worker_dir, "steer")
 if not (os.path.isfile(steer) and os.access(steer, os.X_OK)):
     agent = meta.get("agent_id") or ""
-    die("this worker has no steer program; the manager steers it with its own tools"
+    die("this worker has no steer program; the orchestrator steers it with its own tools"
         + (f" (agent {agent})" if agent else ""), 1)
 
 # A run started moments ago may not have its runner up yet; one whose runner is gone

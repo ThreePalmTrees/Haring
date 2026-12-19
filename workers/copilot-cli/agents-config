@@ -8,7 +8,7 @@
 # The source agent files live in agents/<kind>.md beside this script.
 # Copilot runs a personal subagent from <copilot home>/agents/haring-<kind>.agent.md.
 # install writes a generated copy, not a link, because the copy must inline bin/haring-prompt <kind> and the kind's schema in place of @RULES@.
-# Its `model: auto` line is removed so the subagent inherits the manager's model, unless <haring-root>/models has a line for `copilot-cli <kind>` (an explicit `auto` counts), which replaces it with that model; a link would keep the placeholders and the auto model, and a Copilot subagent cannot read files outside the project.
+# Its `model: auto` line is removed so the subagent inherits the orchestrator's model, unless <haring-root>/models has a line for `copilot-cli <kind>` (an explicit `auto` counts), which replaces it with that model; a link would keep the placeholders and the auto model, and a Copilot subagent cannot read files outside the project.
 # A models line whose model is `auto` keeps the inheriting: no model line is written.
 # When the models line saves an effort as its fourth word, a `reasoning-effort: <level>` line takes the model line's place, after the model when there is one.
 # An effort beside the `auto` model is the form that works on a Copilot plan with no paid models: a subagent naming the free model fails with "400 The requested model is not supported", while one inheriting it runs at the saved effort, which Copilot records as reasoningEffort on the subagent.configured log line.
@@ -150,7 +150,7 @@ do_install() {
     rm -f "$tmp"; tmp=""
   done
   if ! command -v copilot >/dev/null 2>&1; then
-    echo "warning: copilot is not on your PATH. The manager starts these agents from" >&2
+    echo "warning: copilot is not on your PATH. The orchestrator starts these agents from" >&2
     echo "  GitHub Copilot CLI; install it, then sign in with: copilot login" >&2
   fi
   [ "$failed" = 0 ] || exit 1

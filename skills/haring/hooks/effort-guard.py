@@ -3,10 +3,10 @@
 
 Claude Code sends this hook one PreToolUse event on stdin. For an Agent call whose
 subagent_type is haring-<kind> (worker, qa, challenger, chief), a saved models line for
-claude <kind> naming manager-decides requires a concrete effort, and every haring call
+claude <kind> naming orchestrator-decides requires a concrete effort, and every haring call
 with an effort must name one in workers/claude/efforts. Every other call is left alone,
 and an unreadable event, models file or efforts file allows the call because a hook fault
-must not stop the manager.
+must not stop the orchestrator.
 """
 
 import json
@@ -55,10 +55,10 @@ def decide(event, haring_driver):
     effort = tool_input.get("effort")
     has_effort = effort is not None and effort != ""
     offered = " ".join(levels)
-    if saved_word == "manager-decides" and (
-            not has_effort or effort == "manager-decides"):
+    if saved_word == "orchestrator-decides" and (
+            not has_effort or effort == "orchestrator-decides"):
         deny(
-            f"The {kind} kind is saved with effort policy manager-decides, so this Agent "
+            f"The {kind} kind is saved with effort policy orchestrator-decides, so this Agent "
             f"call needs a concrete effort from workers/claude/efforts: {offered}."
         )
         return

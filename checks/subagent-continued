@@ -1,6 +1,6 @@
 #!/bin/sh
-# checks/subagent-continued — prove the pulse follows a subagent the manager continues
-# after its report: the new turn's steps reach the manager, the first turn is not printed
+# checks/subagent-continued — prove the pulse follows a subagent the orchestrator continues
+# after its report: the new turn's steps reach the orchestrator, the first turn is not printed
 # again, its end is said once, and report.json keeps the first turn's answer.
 #
 #     checks/subagent-continued
@@ -148,11 +148,11 @@ PY
 # Case 2: a Copilot session with a reported worker.
 cp_project=$scratch/copilot-project
 cp_log=$scratch/copilot-state/cp-session/events.jsonl
-cp_manager=$cp_project/.haring/runs/check-manager
-cp_run=$cp_manager/agents/2026-01-01-000000-worker-check-copilot
+cp_orchestrator=$cp_project/.haring/runs/check-orchestrator
+cp_run=$cp_orchestrator/agents/2026-01-01-000000-worker-check-copilot
 mkdir -p "$cp_run" "$(dirname "$cp_log")" && git -C "$cp_project" init -q 2>/dev/null || exit 2
-printf 'id=check-manager\nlabel=check\nharness=copilot-cli\nsession=\ncreated=0\n' \
-  > "$cp_manager/manager"
+printf 'id=check-orchestrator\nlabel=check\nharness=copilot-cli\nsession=\ncreated=0\n' \
+  > "$cp_orchestrator/orchestrator"
 for step in "subagent.started" "user.message task" "assistant.message FIRST" \
             "assistant.turn_end" "subagent.completed"; do
   # shellcheck disable=SC2086
@@ -203,22 +203,22 @@ fi
 
 # Cases 3 and 4: a Claude Code session with two reported subagents.
 cl_project=$scratch/claude-project
-cl_manager=$cl_project/.haring/runs/check-manager
+cl_orchestrator=$cl_project/.haring/runs/check-orchestrator
 agents=$scratch/claude-projects/p/cl-session/subagents
 mkdir -p "$cl_project" "$agents" && git -C "$cl_project" init -q 2>/dev/null || exit 2
-mkdir -p "$cl_manager"
-printf 'id=check-manager\nlabel=check\nharness=claude\nsession=\ncreated=0\n' \
-  > "$cl_manager/manager"
+mkdir -p "$cl_orchestrator"
+printf 'id=check-orchestrator\nlabel=check\nharness=claude\nsession=\ncreated=0\n' \
+  > "$cl_orchestrator/orchestrator"
 for a in follow old; do
   fx claude "$agents/agent-$a.jsonl" user task
   fx claude "$agents/agent-$a.jsonl" assistant FIRST
   fx sidecar "$agents/agent-$a.meta.json" finished
-  reported_run "$cl_manager/agents/2026-01-01-00000$([ $a = follow ] && echo 0 || echo 1)-worker-$a" \
+  reported_run "$cl_orchestrator/agents/2026-01-01-00000$([ $a = follow ] && echo 0 || echo 1)-worker-$a" \
     "kind=worker\nworker=claude\nagent_id=$a\ntranscript=$agents/agent-$a.jsonl\nstarted=$(date +%s)\n" \
     "$agents/agent-$a.jsonl" || exit 2
 done
-follow=$cl_manager/agents/2026-01-01-000000-worker-follow
-old=$cl_manager/agents/2026-01-01-000001-worker-old
+follow=$cl_orchestrator/agents/2026-01-01-000000-worker-follow
+old=$cl_orchestrator/agents/2026-01-01-000001-worker-old
 cp "$follow/report.json" "$scratch/follow-report.before"
 cp "$old/report.json" "$scratch/old-report.before"
 # The old one was continued and finished before the pulse began.

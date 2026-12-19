@@ -1,7 +1,7 @@
 #!/bin/sh
-# checks/subagent-silence — prove a stuck subagent or challenger reaches the manager in
+# checks/subagent-silence — prove a stuck subagent or challenger reaches the orchestrator in
 # time: a Copilot subagent silent for fifteen minutes reads as ended even while the
-# manager keeps its log fresh, but gets no report until it really ends; a silent
+# orchestrator keeps its log fresh, but gets no report until it really ends; a silent
 # subagent's line says it may be thinking or stuck; and a --once poll with a live
 # challenger speaks within two minutes and names what is still live.
 #
@@ -71,7 +71,7 @@ def log(minutes_ago, stamped=True):
     then = (now - datetime.timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
     lines = [{"type": "subagent.started", "agentId": "check-agent"},
              {"type": "assistant.message", "agentId": "check-agent"},
-             # the manager's own line, written now, keeps the file fresh
+             # the orchestrator's own line, written now, keeps the file fresh
              {"type": "assistant.message", "timestamp": now.isoformat().replace("+00:00", "Z")}]
     if stamped:
         for line in lines[:2]:
@@ -118,11 +118,11 @@ quiet_env() {
 
 # live_run PROJECT NAME KIND — a run with a pid whose alive file a background loop keeps fresh.
 live_run() {
-  manager=$1/.haring/runs/check-manager
-  dir=$manager/agents/$2
+  orchestrator=$1/.haring/runs/check-orchestrator
+  dir=$orchestrator/agents/$2
   mkdir -p "$dir" || return 1
-  printf 'id=check-manager\nlabel=check\nharness=opencode\nsession=\ncreated=0\n' \
-    > "$manager/manager"
+  printf 'id=check-orchestrator\nlabel=check\nharness=opencode\nsession=\ncreated=0\n' \
+    > "$orchestrator/orchestrator"
   printf 'kind=%s\nworker=opencode\npid=999999\nstarted=%s\n' "$3" "$(date +%s)" > "$dir/meta"
   : > "$dir/events.jsonl"
   : > "$dir/alive"
@@ -145,7 +145,7 @@ live_run "$scratch/midgap" 2026-01-01-000000-worker-check worker
 # Case 3: a Copilot subagent worker whose own last line is 14m57s old, beside a live qa run
 # that keeps the pulse going after the subagent reads as ended.
 live_run "$scratch/unfinished" 2026-01-01-000000-qa-keeper qa
-sub=$scratch/unfinished/.haring/runs/check-manager/agents/2026-01-01-000001-worker-check-copilot
+sub=$scratch/unfinished/.haring/runs/check-orchestrator/agents/2026-01-01-000001-worker-check-copilot
 log=$scratch/copilot.log
 mkdir -p "$sub" && : > "$sub/events.jsonl"
 python3 - "$sub" "$log" <<'PY' || exit 2

@@ -19,7 +19,7 @@ Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.
 The installer installs a role only with a saved `claude` model, counting an explicit `auto`, and otherwise prints a skip line and removes only its own generated copy or link.
 There is no built-in default model.
 Efforts are low, medium, high, xhigh and max.
-Under `manager-decides` the installed agent has no `effort:` line, and the manager passes the Agent tool's `effort`.
+Under `orchestrator-decides` the installed agent has no `effort:` line, and the orchestrator passes the Agent tool's `effort`.
 The skill's hook refuses a `haring-<kind>` call without a valid level, and the adopted run records the level used.
 Continue a claim check for directly related changes to retain unreported findings.
 

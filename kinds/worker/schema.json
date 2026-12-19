@@ -4,7 +4,7 @@
  "properties": {
   "task_as_i_read_it": {
    "type": "string",
-   "description": "the task as you read it, in your own words, one or two sentences, written before the work. The manager compares it with what was sent, so a misreading shows here."
+   "description": "the task as you read it, in your own words, one or two sentences, written before the work. The orchestrator compares it with what was sent, so a misreading shows here."
   },
   "narrowest_reading": {
    "type": "string",
@@ -69,7 +69,7 @@
   },
   "verification": {
    "type": "array",
-   "description": "the manager names the commands and the worker runs them",
+   "description": "the orchestrator names the commands and the worker runs them",
    "items": {
     "type": "object",
     "additionalProperties": false,
@@ -121,7 +121,7 @@
     },
     "needed_to_continue": {
      "type": "string",
-     "description": "exactly what you would need, or what the manager has to decide"
+     "description": "exactly what you would need, or what the orchestrator has to decide"
     }
    },
    "required": [

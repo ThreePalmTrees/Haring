@@ -39,7 +39,7 @@ def resolve_run(arg):
     """The run folder named by the argument: a path as given, or a bare run name.
 
     The rule lives in lib/haring_runs.py, shared with every command that names a run: a
-    path with meta as it stands, or a bare name under any manager run's agents folder.
+    path with meta as it stands, or a bare name under any orchestrator run's agents folder.
     """
     try:
         return haring_runs.resolve_run(arg)
@@ -130,7 +130,7 @@ print(
     f"error={n['error']} "
     f"ended={n['ended']}"
 )
-# A denial the manager has to know about is still a denial whether it happened in the
+# A denial the orchestrator has to know about is still a denial whether it happened in the
 # run's last turn or an earlier one.
 if n["denials"]:
     print(f"denials={n['denials']}")

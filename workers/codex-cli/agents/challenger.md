@@ -1,6 +1,6 @@
 ---
 name: haring-codex-cli-challenger
-description: Haring's challenger — questions a finished worker run or the manager's plan, one short question at a time through haring-ask, and reports what was said. Started by the haring manager during planning or after a worker run, as the challenge setting asks, or when the client asks. Started by haring-agent through workers/codex-cli.
+description: Haring's challenger — questions a finished worker run or the orchestrator's plan, one short question at a time through haring-ask, and reports what was said. Started by the haring orchestrator during planning or after a worker run, as the challenge setting asks, or when the client asks. Started by haring-agent through workers/codex-cli.
 model: gpt-6.2-sol
 ---
 

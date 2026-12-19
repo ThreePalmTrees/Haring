@@ -3,7 +3,7 @@
 Start with `spawn_agent` because this driver has no `start` program for `haring-agent`.
 Use `followup_task` to continue.
 Continue a claim check for directly related changes to keep even unreported findings.
-Every kind works in the project even if Codex starts in the manager's folder.
+Every kind works in the project even if Codex starts in the orchestrator's folder.
 
 Codex shows calls only on completion.
 Silence often means a long command.
@@ -14,7 +14,7 @@ Every subagent has a shell and `apply_patch`, so only instructions enforce read-
 Private paths outside the project include `~/.claude/`, `~/.codex/`, `~/.copilot/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history` and `~/.bash_history`.
 
 Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.txt` without `PROGRESS.md`.
-`prompt.md` explains that Codex encrypts the manager's task in its session log.
+`prompt.md` explains that Codex encrypts the orchestrator's task in its session log.
 Read the run with `haring-report`, `haring-transcript` and `haring-stats`.
 
 The installer installs a role only with a saved `codex` model, counting an explicit `auto`, and otherwise prints a skip line and removes only its own generated copy.

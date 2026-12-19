@@ -1,17 +1,17 @@
 """The Copilot CLI subagent worker's transcript, as the haring core reads it.
 
-A subagent the Copilot CLI manager starts with its own `task` tool writes its lines into
-the manager's session log, ~/.copilot/session-state/<session>/events.jsonl, and every
+A subagent the Copilot CLI orchestrator starts with its own `task` tool writes its lines into
+the orchestrator's session log, ~/.copilot/session-state/<session>/events.jsonl, and every
 line carries a top-level agentId. The run's events.jsonl holds only the lines for one
 agent. The core keeps what every worker shares — render_args, the step clock, retry
 counting and the report checks — and asks the run's worker module three questions:
 session(), entries() and summary(). A run with no pid in its meta asks a fourth, alive(),
-which this module answers from the manager's log and its own age.
+which this module answers from the orchestrator's log and its own age.
 """
 import json, os, time
 from datetime import datetime, timezone
 
-# Copilot's tool names, under the labels every reader and the manager's skill already
+# Copilot's tool names, under the labels every reader and the orchestrator's skill already
 # use. haring-report's evidence list counts Read, Glob, Grep and Bash by these labels,
 # so a worker's shell call has to arrive as Bash to count as evidence at all.
 TOOL_LABELS = {
@@ -126,7 +126,7 @@ def event_entries(event, seen):
 
 # A Copilot session that dies mid-subagent writes no subagent.completed or
 # subagent.failed, and a subagent can stop answering while the session goes on. The log is
-# the manager's as well as the subagent's, so the manager's own writes keep the file fresh
+# the orchestrator's as well as the subagent's, so the orchestrator's own writes keep the file fresh
 # while a stuck subagent writes nothing: the age that counts is that of the subagent's own
 # last line. Fifteen minutes without one is far past any single step a subagent takes,
 # and the same silence haring-agent's watchdog stops a run for.
@@ -217,12 +217,12 @@ END_TYPES = ("subagent.completed", "subagent.failed")
 
 
 def agent_state(run, meta):
-    """What the manager's log says about one subagent: (ended, last), or None when the
+    """What the orchestrator's log says about one subagent: (ended, last), or None when the
     meta names no log or agent, or the log cannot be read.
 
     ended is True when the agent's own end is the last word: a subagent.completed or
     subagent.failed line with nothing after it, or, after one, a continued turn that has
-    gone idle. A continued turn — the manager's write_agent to a finished subagent —
+    gone idle. A continued turn — the orchestrator's write_agent to a finished subagent —
     writes no second end line. Copilot writes an assistant.turn_start and turn_end around
     every model call, so a turn_end alone is no end; the turn is read as idle when the
     agent's last line is a turn_end and its last assistant.message asked for no tool,
@@ -277,13 +277,13 @@ def completed(run, meta):
 
 
 def alive(run, meta):
-    """Whether the subagent is still working, answered from the manager's session log.
+    """Whether the subagent is still working, answered from the orchestrator's session log.
 
     A run whose meta names no transcript or no agent id has no evidence that the
     subagent is going, so it reads as ended. A log that has not been written for
     STALE_AFTER is ended too, because a session that dies mid-subagent writes no
     subagent.completed or subagent.failed, and so is a subagent whose own newest
-    timestamped line is STALE_AFTER old while the manager goes on writing the log. Its
+    timestamped line is STALE_AFTER old while the orchestrator goes on writing the log. Its
     own end, as agent_state reads it, is the end, whoever started reading it.
     """
     meta = meta or {}

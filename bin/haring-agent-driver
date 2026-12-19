@@ -4,10 +4,10 @@
 #   haring-agent-driver
 #   haring-agent-driver --driver <driver>
 #   haring-agent-driver --kind <kind> --driver <driver>
-#   haring-agent-driver --challenge both|manager-only|worker-only|none
-#   haring-agent-driver --qa-pass always|manager-decides|on-demand
-#   haring-agent-driver --challenger-pass always|manager-decides|on-demand
-#   haring-agent-driver --chief-pass always|manager-decides|on-demand
+#   haring-agent-driver --challenge both|orchestrator-only|worker-only|none
+#   haring-agent-driver --qa-pass always|orchestrator-decides|on-demand
+#   haring-agent-driver --challenger-pass always|orchestrator-decides|on-demand
+#   haring-agent-driver --chief-pass always|orchestrator-decides|on-demand
 #   haring-agent-driver --max-parallel <n>
 #
 # With no argument, prints each kind and its saved driver, with the file the driver came from, or not set.
@@ -19,16 +19,16 @@
 # that kind's line and keeps every other line.
 #
 # A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, and is not set when neither names the kind.
-# A native driver (claude, codex or copilot-cli) is usable only under its own manager.
+# A native driver (claude, codex or copilot-cli) is usable only under its own orchestrator.
 #
 # --challenge writes the challenge setting, as the line `challenge <choice>` in the
-# same file, settled the same way. manager-only (the default) questions the manager's plan
+# same file, settled the same way. orchestrator-only (the default) questions the orchestrator's plan
 # during planning and nothing after a worker run; worker-only questions each finished
 # worker run, when it can be questioned; both does both; none starts none, and the client
 # may still ask for one. With no argument the effective choices are printed last.
 #
-# --qa-pass, --challenger-pass and --chief-pass write whether QA, the challenger and the chief run, as the lines `qa-pass <choice>`, `challenger-pass <choice>` and `chief-pass <choice>` in the same file, settled the same way: always, manager-decides or on-demand, each explained in lib/haring_driver.py.
-# QA and chief default to manager-decides, and the challenger defaults to always.
+# --qa-pass, --challenger-pass and --chief-pass write whether QA, the challenger and the chief run, as the lines `qa-pass <choice>`, `challenger-pass <choice>` and `chief-pass <choice>` in the same file, settled the same way: always, orchestrator-decides or on-demand, each explained in lib/haring_driver.py.
+# QA and chief default to orchestrator-decides, and the challenger defaults to always.
 # The keys end in -pass, never qa, because `qa <driver>` already names the qa kind's driver.
 #
 # --max-parallel writes the most haring-agent runs that may be live at once in a project,
@@ -52,10 +52,10 @@ KINDS="worker qa challenger chief"
 
 usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
-  echo "       haring-agent-driver --challenge both|manager-only|worker-only|none [--project]" >&2
-  echo "       haring-agent-driver --qa-pass always|manager-decides|on-demand [--project]" >&2
-  echo "       haring-agent-driver --challenger-pass always|manager-decides|on-demand [--project]" >&2
-  echo "       haring-agent-driver --chief-pass always|manager-decides|on-demand [--project]" >&2
+  echo "       haring-agent-driver --challenge both|orchestrator-only|worker-only|none [--project]" >&2
+  echo "       haring-agent-driver --qa-pass always|orchestrator-decides|on-demand [--project]" >&2
+  echo "       haring-agent-driver --challenger-pass always|orchestrator-decides|on-demand [--project]" >&2
+  echo "       haring-agent-driver --chief-pass always|orchestrator-decides|on-demand [--project]" >&2
   echo "       haring-agent-driver --max-parallel <n> [--project]" >&2
   echo "       haring-agent-driver" >&2
   exit 2
@@ -144,24 +144,24 @@ while [ $# -gt 0 ]; do
                 *) driver_flag=$2; shift 2 ;;
               esac ;;
     --challenge) case "${2-}" in
-                     both|manager-only|worker-only|none)
+                     both|orchestrator-only|worker-only|none)
                        challenge_flag=$2; shift 2 ;;
-                     *) echo "haring-agent-driver: --challenge is both, manager-only, worker-only or none" >&2; usage ;;
+                     *) echo "haring-agent-driver: --challenge is both, orchestrator-only, worker-only or none" >&2; usage ;;
                    esac ;;
     --qa-pass) case "${2-}" in
-                 always|manager-decides|on-demand)
+                 always|orchestrator-decides|on-demand)
                    qa_pass_flag=$2; shift 2 ;;
-                 *) echo "haring-agent-driver: --qa-pass is always, manager-decides or on-demand" >&2; usage ;;
+                 *) echo "haring-agent-driver: --qa-pass is always, orchestrator-decides or on-demand" >&2; usage ;;
                esac ;;
     --challenger-pass) case "${2-}" in
-                 always|manager-decides|on-demand)
+                 always|orchestrator-decides|on-demand)
                    challenger_pass_flag=$2; shift 2 ;;
-                 *) echo "haring-agent-driver: --challenger-pass is always, manager-decides or on-demand" >&2; usage ;;
+                 *) echo "haring-agent-driver: --challenger-pass is always, orchestrator-decides or on-demand" >&2; usage ;;
                esac ;;
     --chief-pass) case "${2-}" in
-                 always|manager-decides|on-demand)
+                 always|orchestrator-decides|on-demand)
                    chief_pass_flag=$2; shift 2 ;;
-                 *) echo "haring-agent-driver: --chief-pass is always, manager-decides or on-demand" >&2; usage ;;
+                 *) echo "haring-agent-driver: --chief-pass is always, orchestrator-decides or on-demand" >&2; usage ;;
                esac ;;
     --max-parallel) case "${2-}" in
                       ''|-*|*[!0-9]*)

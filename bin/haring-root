@@ -1,17 +1,17 @@
 #!/bin/sh
 # haring-root — print the absolute path of the haring repository.
-# The manager skill uses this to find the rule files, because the skill itself is
+# The orchestrator skill uses this to find the rule files, because the skill itself is
 # reached through a symlink and cannot see where it really lives.
 #
 #   haring-root
 #   haring-root --check
 #
-# --check is the skill's first call. It reads the running manager from
-# <root>/lib/haring_driver.py, and the manager flavors that install.sh recorded in
-# <root>/installed-flavor, one per line. When the running manager's flavor is in that
+# --check is the skill's first call. It reads the running orchestrator from
+# <root>/lib/haring_driver.py, and the orchestrator flavors that install.sh recorded in
+# <root>/installed-flavor, one per line. When the running orchestrator's flavor is in that
 # record it prints nothing and exits 0. Otherwise it prints one message naming the
 # installed flavors (or that none are) and the command that installs the running
-# manager's flavor too, and exits 1. A record holding only the old word "main" counts
+# orchestrator's flavor too, and exits 1. A record holding only the old word "main" counts
 # as nothing installed.
 usage() { echo "usage: haring-root [--check]" >&2; exit 2; }
 check=""
@@ -31,13 +31,13 @@ done
 root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
 [ -n "$check" ] || { printf '%s\n' "$root"; exit 0; }
 
-manager=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.manager())' "$root/lib" 2>/dev/null)
-case "$manager" in
+orchestrator=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.orchestrator())' "$root/lib" 2>/dev/null)
+case "$orchestrator" in
   claude) flavor=claude ;;
   codex) flavor=codex ;;
   copilot-cli) flavor=copilot ;;
   *)
-    echo "haring: cannot tell which manager is running. Run this from a Claude Code, Codex CLI or Copilot CLI session." >&2
+    echo "haring: cannot tell which orchestrator is running. Run this from a Claude Code, Codex CLI or Copilot CLI session." >&2
     exit 1
     ;;
 esac
@@ -58,7 +58,7 @@ for name in claude codex copilot; do
   fi
 done
 if [ -z "$installed_list" ]; then
-  echo "haring: no manager flavor is recorded as installed for \`$root\`."
+  echo "haring: no orchestrator flavor is recorded as installed for \`$root\`."
 else
   echo "haring: Haring is installed for \`$installed_list\` only, not for \`$flavor\`."
 fi

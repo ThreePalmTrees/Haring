@@ -61,11 +61,11 @@ def write_json(path, value):
 
 
 def make_run(name, worker):
-    manager = os.path.join(project, ".haring", "runs", "check-manager")
-    run = os.path.join(manager, "agents", name)
+    orchestrator = os.path.join(project, ".haring", "runs", "check-orchestrator")
+    run = os.path.join(orchestrator, "agents", name)
     os.makedirs(run)
-    with open(os.path.join(manager, "manager"), "w") as f:
-        f.write("id=check-manager\nlabel=check\nharness=opencode\nsession=\ncreated=0\n")
+    with open(os.path.join(orchestrator, "orchestrator"), "w") as f:
+        f.write("id=check-orchestrator\nlabel=check\nharness=opencode\nsession=\ncreated=0\n")
     with open(os.path.join(run, "meta"), "w") as f:
         f.write(f"kind=worker\nworker={worker}\nmodel=fake-model\n"
                 f"workdir={project}\nstarted=0\n")
@@ -118,7 +118,7 @@ codex_events = [
                  "parent_thread_id": "root-parent"}},
     {"type": "response_item",
      "payload": {"type": "message", "role": "user",
-                 "content": [{"type": "text", "text": "MANAGER ENCRYPTED TASK"}]}},
+                 "content": [{"type": "text", "text": "ORCHESTRATOR ENCRYPTED TASK"}]}},
     {"type": "event_msg",
      "payload": {"type": "item_completed", "thread_id": "root-parent",
                  "session_id": "root-parent",
@@ -311,7 +311,7 @@ try:
               "TOOL CALL Collab:", "spawn_agent", "other-thread",
               "TOOL CALL Message:", "/root/child", "TOOL CALL Subagent:", "/root/other"]
     absent = ["PARENT REPLAY MESSAGE MUST NOT APPEAR", "SECRET REASONING",
-              "MANAGER ENCRYPTED TASK"]
+              "ORCHESTRATOR ENCRYPTED TASK"]
     codex_prompt = haring_respondent.replay_prompt(codex_run, "Why?", "codex")
     check("codex replay holds only own items and shows the report's task reading",
           all(part in codex_record for part in wanted)

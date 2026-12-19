@@ -8,7 +8,7 @@ it is a non-empty string, and the saved effort policy for the kind, and prompt.m
 first user message. The projects root is ~/.claude/projects unless HARING_CLAUDE_PROJECTS
 names another folder, which is what points a check at a fixture instead.
 
-bin/haring-pulse loads this module for a Claude manager alone and calls session() once,
+bin/haring-pulse loads this module for a Claude orchestrator alone and calls session() once,
 before_scan() every one-second look, adopt() after every scan, and finish() for an ended
 run whose events.jsonl must be made whole before its report is written.
 """
@@ -85,7 +85,7 @@ def adopt(project, known):
 
     A run is created at the moment the transcript's first line was written, so its
     elapsed times are the subagent's own rather than the pulse's. The meta holds the
-    transcript to read, the id the manager needs to steer or stop it, the start the
+    transcript to read, the id the orchestrator needs to steer or stop it, the start the
     readers measure from, the sidecar's non-empty effort, and the saved effort policy for
     the kind or none. A subagent with no run and a transcript not yet readable is left for
     the next look. known holds the agent ids this pulse has already seen and is added to

@@ -7,18 +7,18 @@ It starts runs, reads their event streams, builds reports, watches live runs, st
 
 A worker is everything under `workers/<name>/`.
 It knows one coding-agent harness: how to start it, how to send a message to it, how to stop it, and what its event stream means.
-A worker the manager starts with its own tools may leave out the start, steer and stop programs; the core then reads the transcript those tools write and tells the manager to use its own tools.
+A worker the orchestrator starts with its own tools may leave out the start, steer and stop programs; the core then reads the transcript those tools write and tells the orchestrator to use its own tools.
 
 The core calls the worker folder by path.
 It does not import the harness and does not read the harness's own configuration.
 This file describes what a worker folder must provide and what the core does with it today.
-`workers/opencode/` is the worked example for a worker with its own programs; `workers/codex/`, `workers/copilot-cli/` and `workers/claude/` are the worked examples for ones the manager starts.
+`workers/opencode/` is the worked example for a worker with its own programs; `workers/codex/`, `workers/copilot-cli/` and `workers/claude/` are the worked examples for ones the orchestrator starts.
 
 ## The file boundary
 
 haring talks to a process outside its own shell only through files in the run folder.
 A run is alive while `<run>/alive` is fresh, read with `fresh()` in `lib/haring_live.py`; a stop is the `<run>/stopped` request, written with `request_stop()` in `lib/haring_live.py`.
-No command sends a signal to, or runs `ps` against, a process another shell call started, because a Codex manager's sandbox refuses those signals.
+No command sends a signal to, or runs `ps` against, a process another shell call started, because a Codex orchestrator's sandbox refuses those signals.
 The one exception is the runner ending the worker it started, after it sees the request.
 
 ## 1. What a worker folder is
@@ -34,14 +34,14 @@ The core uses these files.
   Every command that reads a run's event stream loads it.
 - `start` is optional.
   When present, it runs one worker turn and writes the event stream.
-  A worker the manager starts with its own tools has none.
+  A worker the orchestrator starts with its own tools has none.
 - `steer` is optional.
   When present, it delivers a message into a live session.
 - `stop` is optional.
   When present, it interrupts a live session.
 - `agents-config` installs, removes and checks the worker's harness-side files.
   `install.sh` and `uninstall.sh` call its `install` and `remove`; `haring-agent` calls `check` before it launches a worker with a `start` program.
-  A worker the manager starts still has one, for the agent files the manager's tool loads, but `haring-agent` refuses that worker before the check.
+  A worker the orchestrator starts still has one, for the agent files the orchestrator's tool loads, but `haring-agent` refuses that worker before the check.
 - `agents/<kind>.md` is one file per kind.
   It sets the kind's tools and limits; a line for that worker and kind in `<haring-root>/models` supplies its model, and an agent file's `model:` line is not a default.
   A fresh launch of a role with no saved model is refused as not set.
@@ -56,10 +56,10 @@ The core uses these files.
   `workers/opencode/tools.py` implements the opencode-only `instructions <workdir>` check for `haring-agent --untrusted-instructions`, refusing a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; other launches read those files and `--tools` does not remove them.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
-- `adopt.py` is the module for a worker whose harness is also a manager here.
-  The pulse loads `workers/<manager>/adopt.py` for the running manager alone.
-  It defines `session()`, `before_scan(project, settled)`, `adopt(project, known)` and `finish(run, meta)`, described in "A worker the manager starts".
-  A worker that is never the manager has none.
+- `adopt.py` is the module for a worker whose harness is also an orchestrator here.
+  The pulse loads `workers/<orchestrator>/adopt.py` for the running orchestrator alone.
+  It defines `session()`, `before_scan(project, settled)`, `adopt(project, known)` and `finish(run, meta)`, described in "A worker the orchestrator starts".
+  A worker that is never the orchestrator has none.
 
 A worker folder may hold other files.
 The core ignores them.
@@ -79,35 +79,35 @@ The OpenCode example has this shape.
 - `workers/opencode/api.py` builds the one `opencode api` request used by `steer`, `stop` and `variants`.
 
 The Claude Code example has this shape.
-The manager starts it with Claude Code's Agent tool, and haring reads the transcript the subagent writes.
+The orchestrator starts it with Claude Code's Agent tool, and haring reads the transcript the subagent writes.
 
 - `workers/claude/events.py` reads a subagent transcript and turns its user and assistant turns into haring's entries and summary.
 - `workers/claude/agents-config` installs `agents/<kind>.md` into `~/.claude/agents` as a generated copy named `haring-<kind>.md` when the role's claude model is saved.
 - `workers/claude/agents/worker.md`, `qa.md` and `challenger.md` are the Claude Code agents, one for each kind.
 - It has no `start`, `steer` or `stop`.
-  The manager starts the subagent with the Agent tool, steers it with SendMessage and stops it with TaskStop.
+  The orchestrator starts the subagent with the Agent tool, steers it with SendMessage and stops it with TaskStop.
   `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
 The Codex example has this shape.
-The manager starts it with Codex CLI's `spawn_agent`, and haring reads the rollout file the subagent writes.
+The orchestrator starts it with Codex CLI's `spawn_agent`, and haring reads the rollout file the subagent writes.
 
 - `workers/codex/events.py` reads a rollout file under `HARING_CODEX_SESSIONS`, or `<codex home>/sessions`; `lib/haring_homes.py` gives that home as `CODEX_HOME` or `~/.codex`.
   It turns the file into haring's entries and summary.
 - `workers/codex/agents-config` writes `agents/<kind>.md` into `<codex home>/agents` as generated `haring-<kind>.toml` copies carrying the rules and schema.
-  It also writes `haring.config.toml` in that home, the profile the manager starts Codex with.
+  It also writes `haring.config.toml` in that home, the profile the orchestrator starts Codex with.
 - `workers/codex/agents/worker.md`, `qa.md` and `challenger.md` are the Codex agents, one for each kind.
 - It has no `start`, `steer` or `stop`.
-  The manager starts the subagent with `spawn_agent`, steers it with `send_message`, continues it with `followup_task` and stops its current turn with `interrupt_agent`.
+  The orchestrator starts the subagent with `spawn_agent`, steers it with `send_message`, continues it with `followup_task` and stops its current turn with `interrupt_agent`.
   `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
 The Copilot CLI example has this shape.
-The manager starts it with Copilot CLI's `task` tool, and haring reads the lines the subagent writes into the manager's session log.
+The orchestrator starts it with Copilot CLI's `task` tool, and haring reads the lines the subagent writes into the orchestrator's session log.
 
-- `workers/copilot-cli/events.py` reads the manager's log at `$HARING_COPILOT_STATE/<session>/events.jsonl` and turns one agent's lines into haring's entries and summary.
+- `workers/copilot-cli/events.py` reads the orchestrator's log at `$HARING_COPILOT_STATE/<session>/events.jsonl` and turns one agent's lines into haring's entries and summary.
 - `workers/copilot-cli/agents-config` writes `agents/<kind>.md` into `<copilot home>/agents` as generated `haring-<kind>.agent.md` copies carrying the rules and schema; `lib/haring_homes.py` gives that home as `COPILOT_HOME` or `~/.copilot`.
 - `workers/copilot-cli/agents/worker.md`, `qa.md` and `challenger.md` are the Copilot agents, one for each kind.
 - It has no `start`, `steer` or `stop`.
-  The manager starts the subagent with the `task` tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill` and `haring-say` exit 1 and name the agent id.
+  The orchestrator starts the subagent with the `task` tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill` and `haring-say` exit 1 and name the agent id.
   `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
 ## 2. Thinking, fork and steering
@@ -122,9 +122,9 @@ A worker whose stream has not carried a thought yet gets the plain "nothing new"
 `fork`: a continued run always asks the worker's `start` program to fork, passing `--fork`.
 A `start` program that cannot fork resumes the same session instead, so the run it continues and the new run share that transcript.
 
-`steer` and `stop`: a worker the manager starts with its own tools has neither program.
+`steer` and `stop`: a worker the orchestrator starts with its own tools has neither program.
 `haring-say` and `haring-kill` then reach nothing.
-They exit 1 with one line, the same for every worker, saying this worker has no steer (or stop) program and the manager steers (or stops) it with its own tools.
+They exit 1 with one line, the same for every worker, saying this worker has no steer (or stop) program and the orchestrator steers (or stops) it with its own tools.
 When the run's `meta` has an `agent_id`, the line ends with that id in parentheses.
 
 ## 3. events.py
@@ -196,7 +196,7 @@ It returns one dict with exactly these keys.
 
 The core uses `final` and `error` to build `report.json`.
 It uses the other keys for the report's counts: `session` becomes `session_id`, `steps` becomes `num_turns`, `reason` becomes `stop_reason`, `tokens` becomes `usage`, `cost` becomes `costUSD`, and `first` and `last` become the duration.
-`bin/haring-session` also loads a worker's `events.py` and uses `summary()` for a Codex CLI or Copilot CLI manager session; `checks/session-managers` holds one log per manager and checks the numbers.
+`bin/haring-session` also loads a worker's `events.py` and uses `summary()` for a Codex CLI or Copilot CLI orchestrator session; `checks/session-orchestrators` holds one log per orchestrator and checks the numbers.
 A worker whose stream reports running thread totals may also define `totals(events)`, which returns the token totals after the last finished turn in the same keys as `tokens`, or `None` when no turn finished, for a continued run to pass as `base`.
 Such a worker's `summary(events, base=None)` also takes `base`, the thread's token totals before this stream began in the same keys as `tokens`; the core passes it, read from the run named by the meta's `resumed_from`, only to a worker that defines `totals`.
 
@@ -289,7 +289,7 @@ A real Read call from the same stream, with its event shortened the same way:
 The core calls each program by its full path.
 A program must not depend on the current directory.
 `start` runs with the run's work directory as its current directory.
-`steer` and `stop` run in whatever directory the manager's command runs in.
+`steer` and `stop` run in whatever directory the orchestrator's command runs in.
 
 ### start
 
@@ -363,7 +363,7 @@ It can contain spaces and newlines.
 The program must deliver it to the live session and return.
 
 The core does not read standard output.
-It reads standard error when the exit code is not 0, and shows that text to the manager.
+It reads standard error when the exit code is not 0, and shows that text to the orchestrator.
 The core passes no input on standard input.
 
 Exit 0 means the session accepted the message.
@@ -396,38 +396,38 @@ The watchdog counts only observed silence: an interval over 60 seconds between c
 The watchdog ignores both output and exit code.
 The request is a file, so `haring-kill` itself sends no signal; the runner is the one exception and ends the worker it started.
 
-### A worker the manager starts
+### A worker the orchestrator starts
 
-Some harnesses run inside the manager's own session.
-The manager starts the work with the harness's tool, and haring only reads the transcript.
+Some harnesses run inside the orchestrator's own session.
+The orchestrator starts the work with the harness's tool, and haring only reads the transcript.
 `workers/codex/`, `workers/copilot-cli/` and `workers/claude/` are the examples.
 
 Such a worker leaves out `start`, `steer` and `stop`.
 `haring-agent` refuses to launch it: when the settled driver has no `start` program it exits 2, names the missing path, and creates no run folder.
-A Codex CLI manager starts the run with `spawn_agent` and steers it with `send_message`; `followup_task` continues it and `interrupt_agent` stops its current turn.
-A Copilot CLI manager starts a `copilot-cli` with the `task` tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill` and `haring-say` exit 1 for one and name the agent id.
-A Claude Code manager starts a `claude` subagent with its own Agent tool, steers it with SendMessage and stops it with TaskStop.
+A Codex CLI orchestrator starts the run with `spawn_agent` and steers it with `send_message`; `followup_task` continues it and `interrupt_agent` stops its current turn.
+A Copilot CLI orchestrator starts a `copilot-cli` with the `task` tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill` and `haring-say` exit 1 for one and name the agent id.
+A Claude Code orchestrator starts a `claude` subagent with its own Agent tool, steers it with SendMessage and stops it with TaskStop.
 
 When a worker has no `steer` or `stop`, `haring-say` and `haring-kill` do not try to reach it.
-They exit 1 with one line, the same for every worker: this worker has no steer (or stop) program, and the manager steers (or stops) it with its own tools.
+They exit 1 with one line, the same for every worker: this worker has no steer (or stop) program, and the orchestrator steers (or stops) it with its own tools.
 When the run's `meta` has an `agent_id`, the same line ends with that id in parentheses.
 
-An adopted run belongs to the manager that is running.
-`bin/haring-pulse` reads `manager()` in `lib/haring_driver.py` once and loads only `workers/<manager>/adopt.py`.
-The other managers' session variables are ignored, so a Claude variable beside a Codex one does not make one pulse adopt both.
-`checks/pulse-adopt` runs one fixture per manager and two mixed cases.
+An adopted run belongs to the orchestrator that is running.
+`bin/haring-pulse` reads `orchestrator()` in `lib/haring_driver.py` once and loads only `workers/<orchestrator>/adopt.py`.
+The other orchestrators' session variables are ignored, so a Claude variable beside a Codex one does not make one pulse adopt both.
+`checks/pulse-adopt` runs one fixture per orchestrator and two mixed cases.
 
-A worker whose harness is a manager provides `adopt.py` with four functions, and two optional ones the pulse calls when they exist.
-`session()` takes no arguments and returns the manager's session id from the environment, or `""` when it names none; with `""` the pulse adopts nothing and says so once.
+A worker whose harness is an orchestrator provides `adopt.py` with four functions, and two optional ones the pulse calls when they exist.
+`session()` takes no arguments and returns the orchestrator's session id from the environment, or `""` when it names none; with `""` the pulse adopts nothing and says so once.
 `before_scan(project, settled)` runs before each scan; `settled` is the set of run folders the pulse has finished with, and the Copilot module uses the call to read new log lines and mirror live runs.
 `adopt(project, known)` runs after every scan; `known` is the set of agent ids the pulse has seen, and it returns the run folders it created.
 `finish(run, meta)` runs for an ended adopted run before its report is written: it makes `events.jsonl` whole, by copying a separate transcript or appending the last log lines, and returns True when the run is ready.
-`grown(run, meta)` runs for a reported adopted run and returns True when the subagent's transcript holds more than the run's `events.jsonl`, which means the manager continued it.
+`grown(run, meta)` runs for a reported adopted run and returns True when the subagent's transcript holds more than the run's `events.jsonl`, which means the orchestrator continued it.
 `reopen(run, meta)` runs for a grown run that is still alive and links the run to its transcript again, so the pulse follows the continued turn as it is written.
-A run whose `worker=` names a manager that is not the running one is made whole by `whole_events()` in `lib/haring_adopt.py` instead.
+A run whose `worker=` names an orchestrator that is not the running one is made whole by `whole_events()` in `lib/haring_adopt.py` instead.
 The rest of the shared code is in `lib/haring_adopt.py`: timestamps, message text, the kind name, landing and run-folder creation.
 
-Under a Claude Code manager, the pulse records the subagents of its own session as runs.
+Under a Claude Code orchestrator, the pulse records the subagents of its own session as runs.
 It looks only in the session named by `CLAUDE_CODE_SESSION_ID`, under the folder named by `HARING_CLAUDE_PROJECTS` or, when that is unset, `~/.claude/projects`.
 
 The pulse scans the runs folder once each pass and keeps what it learned about a run.
@@ -449,13 +449,13 @@ The run has no pid.
 Its liveness comes from the worker module's `alive()`, which reads the `"finished"` flag in the sidecar meta file beside the transcript.
 A transcript not written for fifteen minutes also reads as ended, so a session that dies mid-subagent does not leave a run live for ever; such a run is finished as any other ended run is.
 
-Under a Codex CLI manager, `workers/codex/adopt.py` adopts the subagents named by `CODEX_SESSION_ID`, under `HARING_CODEX_SESSIONS` or `<codex home>/sessions`; `lib/haring_homes.py` gives that home as `CODEX_HOME` or `~/.codex`.
+Under a Codex CLI orchestrator, `workers/codex/adopt.py` adopts the subagents named by `CODEX_SESSION_ID`, under `HARING_CODEX_SESSIONS` or `<codex home>/sessions`; `lib/haring_homes.py` gives that home as `CODEX_HOME` or `~/.codex`.
 Its `events.py` reads a rollout file under the same root.
-Codex encrypts the manager's task in the rollout, so an adopted run's `prompt.md` says so rather than holding the task.
+Codex encrypts the orchestrator's task in the rollout, so an adopted run's `prompt.md` says so rather than holding the task.
 The run has no pid, and `alive()` reads the last `task_started` and the file's age, because Codex writes no sidecar.
 
-Under a Copilot CLI manager, `workers/copilot-cli/adopt.py` does the same for Copilot CLI subagents.
-It reads the manager's log at `$HARING_COPILOT_STATE/<session>/events.jsonl`, where `HARING_COPILOT_STATE` defaults to `<copilot home>/session-state`; `lib/haring_homes.py` gives that home as `COPILOT_HOME` or `~/.copilot`.
+Under a Copilot CLI orchestrator, `workers/copilot-cli/adopt.py` does the same for Copilot CLI subagents.
+It reads the orchestrator's log at `$HARING_COPILOT_STATE/<session>/events.jsonl`, where `HARING_COPILOT_STATE` defaults to `<copilot home>/session-state`; `lib/haring_homes.py` gives that home as `COPILOT_HOME` or `~/.copilot`.
 Each `subagent.started` with a `user.message` becomes `<project>/.haring/runs/<job>/agents/<stamp>-<kind>-<agent id>/`, with `worker=copilot-cli` and the started event's time.
 Its `events.jsonl` is a real file holding only that agent's lines, appended in log order as the log grows; it is never a copy of the whole session log.
 An ended Copilot run is finished with `report.json` and `stats.txt` and no copy step.
@@ -466,11 +466,11 @@ It exits 0 after the first pass that printed anything, and otherwise exits as a 
 It writes each live run's reader byte position to `<run>/pulse.pos` on exit, and a later `--once` starts its reader there, so a restarted poll prints only what is new.
 It keeps the ask position in `<run>/ask.pos` so a question is printed by one poll.
 A question written in the run's last second is read before the run's ended line, so it is printed once and not lost; `checks/pulse-asks` holds that case and a question written while the run is live.
-A manager-target question is surfaced on a look that sees no run at all, because it belongs to a conversation folder rather than to a run.
-A pulse started in an OpenCode manager shell, named by `OPENCODE_SESSION_ID`, is a poll without the flag, since an OpenCode background shell notifies only when its command exits; the manager starts the next poll after reading the one that just ended.
-An explicit `--once` is a poll whatever the environment names, including when another manager's session variable is inherited beside `OPENCODE_SESSION_ID`.
+An orchestrator-target question is surfaced on a look that sees no run at all, because it belongs to a conversation folder rather than to a run.
+A pulse started in an OpenCode orchestrator shell, named by `OPENCODE_SESSION_ID`, is a poll without the flag, since an OpenCode background shell notifies only when its command exits; the orchestrator starts the next poll after reading the one that just ended.
+An explicit `--once` is a poll whatever the environment names, including when another orchestrator's session variable is inherited beside `OPENCODE_SESSION_ID`.
 A Claude Code, Codex or Copilot session keeps the ordinary pulse and its output modes.
-A poll that ends for a manager question while a Claude hand-back is still pending names that held run and asks for the next poll, without calling it a live worker.
+A poll that ends for an orchestrator question while a Claude hand-back is still pending names that held run and asks for the next poll, without calling it a live worker.
 Without `--once` the pulse keeps its cadence, output and exit as before.
 
 A command-line run this pulse watched live is held through a heartbeat gap of up to `HEARTBEAT_GRACE` seconds before it is called gone.
@@ -522,9 +522,9 @@ The core names only a missing file.
 A module without `session`, `entries` or `summary` raises `AttributeError` when that function is called.
 
 A missing `start` stops a launch before the run folder exists: `haring-agent` exits 2 and names the path.
-A worker the manager starts with its own tools has no `start` program; the manager starts it with its own tool instead.
+A worker the orchestrator starts with its own tools has no `start` program; the orchestrator starts it with its own tool instead.
 
-A missing `steer` makes `haring-say` exit 1 before waiting, with the line that says this worker has no steer program and the manager steers it with its own tools, followed by the run's `agent_id` from `meta` when there is one.
+A missing `steer` makes `haring-say` exit 1 before waiting, with the line that says this worker has no steer program and the orchestrator steers it with its own tools, followed by the run's `agent_id` from `meta` when there is one.
 A missing `stop` makes `haring-kill` exit 1 before it writes a stop request, with the same line for stop; it writes no `stopped` marker.
 The watchdog ignores a missing `stop`'s output and exit code and still kills the run's process group.
 
@@ -550,7 +550,7 @@ A fresh run settles its kind's driver from two files.
 It reads the last line for the kind in `<project>/.haring/drivers`, then in `<haring-root>/drivers`; the project file wins when it names the kind.
 A drivers file holds one `<kind> <driver>` per line; blank lines and lines whose first word starts with # are ignored, and the last line for a kind wins.
 When neither file names the kind, the kind is not set.
-A saved native driver (`claude`, `codex` or `copilot-cli`) is not usable under a named manager other than its own.
+A saved native driver (`claude`, `codex` or `copilot-cli`) is not usable under a named orchestrator other than its own.
 
 The settled name must be a folder under `workers/`.
 When it is not, `haring-agent` stops before it creates the run folder.
@@ -613,15 +613,15 @@ It keeps every question and answer verbatim in `transcript.jsonl` and `transcrip
 - A finished run made by `haring-agent` (opencode, codex-cli) is questioned through a fork of its session, run by `lib/haring_respondent.py`.
   OpenCode forks it under the `haring-respondent` agent, which has no tools; Codex forks it in the read-only sandbox.
   The fork's id is the conversation's `respondent_session=`, and later questions continue it, so the run's own session is never changed.
-  A copilot-cli, Claude or Codex run has no session it can fork from outside the manager's session, so it is questioned from a replay of its `events.jsonl` in a fresh session with no tools: Copilot CLI, `claude -p`, or a read-only `codex exec`, with Claude and Codex replaying from a folder outside the project.
-- The manager is questioned through files, as the file boundary requires.
+  A copilot-cli, Claude or Codex run has no session it can fork from outside the orchestrator's session, so it is questioned from a replay of its `events.jsonl` in a fresh session with no tools: Copilot CLI, `claude -p`, or a read-only `codex exec`, with Claude and Codex replaying from a folder outside the project.
+- The orchestrator is questioned through files, as the file boundary requires.
   `haring-ask` writes `pending`; `haring-pulse` prints it as `<conversation> ask Q<n>: <question>` and writes `shown`, so it is printed once even across `--once` polls; `haring-say <conversation> "<answer>"` writes `answer`; `haring-ask` reads it, appends the pair to the transcript and removes both files.
   A question waits five minutes by default, then exits 3, and `--wait` keeps waiting for the same one.
 
 One challenger run questions one target; a `haring-agent` run asking a second is refused.
 The `challenge` line in the drivers files chooses whether automatic challenge runs.
-`manager-only` (the default) questions the manager's plan during planning and nothing after a worker run; `worker-only` questions each finished worker run when it can be questioned, and says when it cannot without substituting the manager; `both` does both; `none` starts none.
+`orchestrator-only` (the default) questions the orchestrator's plan during planning and nothing after a worker run; `worker-only` questions each finished worker run when it can be questioned, and says when it cannot without substituting the orchestrator; `both` does both; `none` starts none.
 The choice never stops the client from asking for a challenge of either target.
 The `qa-pass` setting chooses when a QA pass runs; README.md lists its values under `--qa-pass`.
 
-`checks/challenger-questions` plays both sides of a conversation with the manager offline.
+`checks/challenger-questions` plays both sides of a conversation with the orchestrator offline.

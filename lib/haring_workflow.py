@@ -1,12 +1,12 @@
-"""Where a job stands: the workflow record of one manager run.
+"""Where a job stands: the workflow record of one orchestrator run.
 
-A manager run holds <manager-run>/workflow-state.json in the shape the owner's spec names:
+An orchestrator run holds <orchestrator-run>/workflow-state.json in the shape the owner's spec names:
 
     {"phase": "planning",
      "planning": {"research", "draft", "challenge", "challengeEvaluation", "chief",
                   "chiefEvaluation", "revisedPlanChallenge", "revisedPlanEvaluation",
                   "finalization", "taskCreation"},
-     "implementation": {"execution", "managerReview"},
+     "implementation": {"execution", "orchestratorReview"},
      "validation": {"qa", "findingsEvaluation", "corrections", "finalReview"},
      "updatedAt": null}
 
@@ -16,28 +16,28 @@ A record without the map is read as having no job choices, and every write keeps
 Every step is a plain status: pending, in_progress, completed or skipped. The phase is
 planning, implementation, validation or completed. updatedAt is the ISO time of the last
 write. Who last set each step lives beside the JSON in
-<manager-run>/workflow-state.owners, one "<section.step> manager" or
+<orchestrator-run>/workflow-state.owners, one "<section.step> orchestrator" or
 "<section.step> haring <agent run id>" line, so the JSON keeps the spec's shape and
 nothing in it is a count or a report.
 
-The record is made with the manager run. A manager run made before this module gets one
+The record is made with the orchestrator run. An orchestrator run made before this module gets one
 on its first write; a read shows it as every step pending and creates nothing.
 
 Haring observes two steps. A chief launch takes planning.chief and a qa launch takes
 validation.qa, under the rule in claim; their report completes the step, under the rule
-in complete. A launch after a manager skipped a step takes it, while a step the manager
-completed is never taken. A manager write through update always applies and makes the
-owner manager, so a late report never replaces a later manager decision. A report
+in complete. A launch after an orchestrator skipped a step takes it, while a step the orchestrator
+completed is never taken. An orchestrator write through update always applies and makes the
+owner orchestrator, so a late report never replaces a later orchestrator decision. A report
 completes a step only when its own run took it, so an older run's report never completes
 a step a newer run holds.
 
-    python3 haring_workflow.py init <manager-run folder>
-    python3 haring_workflow.py show <manager-run folder>
+    python3 haring_workflow.py init <orchestrator-run folder>
+    python3 haring_workflow.py show <orchestrator-run folder>
     python3 haring_workflow.py set <project> [--phase P] [--pass <kind>=<choice>] <section.step>=<status>...
-    python3 haring_workflow.py set-job <project> <label|manager-run id> [--phase P] [--pass <kind>=<choice>] <section.step>=<status>...
+    python3 haring_workflow.py set-job <project> <label|orchestrator-run id> [--phase P] [--pass <kind>=<choice>] <section.step>=<status>...
     python3 haring_workflow.py launch <agent-run folder>
 
-Every write takes an exclusive lock on <manager-run>/workflow-state.lock, reads, applies,
+Every write takes an exclusive lock on <orchestrator-run>/workflow-state.lock, reads, applies,
 stamps updatedAt, and replaces the file in one move. launched and reported are called
 from a launch and from a report, so each catches every error and writes it to standard
 error: workflow bookkeeping never reaches the launch or the report beside it.
@@ -51,24 +51,24 @@ SECTIONS = {
     "planning": ("research", "draft", "challenge", "challengeEvaluation", "chief",
                  "chiefEvaluation", "revisedPlanChallenge", "revisedPlanEvaluation",
                  "finalization", "taskCreation"),
-    "implementation": ("execution", "managerReview"),
+    "implementation": ("execution", "orchestratorReview"),
     "validation": ("qa", "findingsEvaluation", "corrections", "finalReview"),
 }
 STEPS = tuple(f"{section}.{step}" for section, steps in SECTIONS.items()
               for step in steps)
 STATUSES = ("pending", "in_progress", "completed", "skipped")
 PHASES = ("planning", "implementation", "validation", "completed")
-# The steps Haring observes rather than the manager: the kind that takes one, and the
+# The steps Haring observes rather than the orchestrator: the kind that takes one, and the
 # step it takes.
 OBSERVED = {"chief": "planning.chief", "qa": "validation.qa"}
-USAGE = ("usage: haring_workflow.py init <manager-run folder> | "
-         "show <manager-run folder> | set <project> [--phase P] [--pass <kind>=<choice>] <step>=<status>... | "
-         "set-job <project> <label|manager-run id> [--phase P] [--pass <kind>=<choice>] <step>=<status>... | "
+USAGE = ("usage: haring_workflow.py init <orchestrator-run folder> | "
+         "show <orchestrator-run folder> | set <project> [--phase P] [--pass <kind>=<choice>] <step>=<status>... | "
+         "set-job <project> <label|orchestrator-run id> [--phase P] [--pass <kind>=<choice>] <step>=<status>... | "
          "launch <agent-run folder>")
 PASS_REMINDERS = {
-    "qa": "QA: manager-decides — the summary says in one line whether QA ran and why.",
-    "challenger": "Challenger: manager-decides — the summary says in one line whether a challenger ran and why.",
-    "chief": "Chief: manager-decides — the summary says in one line whether the chief ran and why.",
+    "qa": "QA: orchestrator-decides — the summary says in one line whether QA ran and why.",
+    "challenger": "Challenger: orchestrator-decides — the summary says in one line whether a challenger ran and why.",
+    "chief": "Chief: orchestrator-decides — the summary says in one line whether the chief ran and why.",
 }
 
 
@@ -98,15 +98,15 @@ def default_state():
 
 
 def parent_of(run):
-    """The manager-run folder an agent run belongs to, read from its own path.
+    """The orchestrator-run folder an agent run belongs to, read from its own path.
 
-    A run lives at <manager-run>/agents/<run>, so the parent is that path and never a
+    A run lives at <orchestrator-run>/agents/<run>, so the parent is that path and never a
     selection that may have moved since: the run keeps the job it started under.
     """
     path = os.path.abspath(run)
     agents, name = os.path.split(path)
     if os.path.basename(agents) != "agents":
-        raise WorkflowError(f"not an agent run under a manager run: {path}")
+        raise WorkflowError(f"not an agent run under an orchestrator run: {path}")
     return os.path.dirname(agents)
 
 
@@ -116,7 +116,7 @@ def run_id(run):
 
 @contextlib.contextmanager
 def locked(folder):
-    """Hold the manager run's workflow lock for one read and write."""
+    """Hold the orchestrator run's workflow lock for one read and write."""
     fd = os.open(lock_path(folder), os.O_CREAT | os.O_RDWR, 0o644)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -197,14 +197,14 @@ def pass_overrides(folder):
 
 
 def _read_owners(folder):
-    """The owner of each step that has one, as ("manager", None) or ("haring", run id)."""
+    """The owner of each step that has one, as ("orchestrator", None) or ("haring", run id)."""
     owners = {}
     try:
         with open(owners_path(folder)) as f:
             for line in f:
                 fields = line.split()
-                if len(fields) == 2 and fields[0] in STEPS and fields[1] == "manager":
-                    owners[fields[0]] = ("manager", None)
+                if len(fields) == 2 and fields[0] in STEPS and fields[1] == "orchestrator":
+                    owners[fields[0]] = ("orchestrator", None)
                 elif (len(fields) == 3 and fields[0] in STEPS
                       and fields[1] == "haring"):
                     owners[fields[0]] = ("haring", fields[2])
@@ -239,7 +239,7 @@ def _write_owners(folder, owners):
 
 
 def _read_or_init(folder):
-    """The state and owners, making the record when the manager run predates it."""
+    """The state and owners, making the record when the orchestrator run predates it."""
     state = _read_state(folder)
     if state is not None:
         return state, _read_owners(folder)
@@ -252,7 +252,7 @@ def _change(folder, change):
     """Apply a change under the lock and return what it returned.
 
     change gets the state and owner dicts and edits them in place; a false return means
-    the change made no difference, so nothing is stamped or rewritten. A manager run with
+    the change made no difference, so nothing is stamped or rewritten. An orchestrator run with
     no record still gets one here.
     """
     with locked(folder):
@@ -281,10 +281,10 @@ def init(folder):
         _read_or_init(folder)
 
 
-def update(folder, steps=None, phase=None, by="manager", passes=None):
-    """Apply manager writes and say whether the record was written.
+def update(folder, steps=None, phase=None, by="orchestrator", passes=None):
+    """Apply orchestrator writes and say whether the record was written.
 
-    by is "manager" or ("haring", run id); a manager write always applies and makes the owner manager.
+    by is "orchestrator" or ("haring", run id); an orchestrator write always applies and makes the owner orchestrator.
     Unknown step names, statuses, phases and pass choices are errors.
     A pass choice merges into the job's optional passes map, keeping the other choices.
     """
@@ -300,8 +300,8 @@ def update(folder, steps=None, phase=None, by="manager", passes=None):
             raise WorkflowError(f"bad pass value for {kind}: {choice} — the values are: "
                                 f"{', '.join(haring_driver.PASS)}\n{USAGE}")
         valid_passes[kind] = choice
-    if by == "manager":
-        owner = ("manager", None)
+    if by == "orchestrator":
+        owner = ("orchestrator", None)
     elif (isinstance(by, tuple) and len(by) == 2 and by[0] == "haring" and by[1]):
         owner = ("haring", by[1])
     else:
@@ -325,10 +325,10 @@ def update(folder, steps=None, phase=None, by="manager", passes=None):
 def claim(folder, step, run_id, resumed_from=None):
     """Take an observed step for a run, when Haring's rule lets this run take it.
 
-    It takes the step when the step is pending or skipped, or in_progress with the manager
-    as its owner (the manager reopened it), or owned by the run this one continues, or
+    It takes the step when the step is pending or skipped, or in_progress with the orchestrator
+    as its owner (the orchestrator reopened it), or owned by the run this one continues, or
     completed by an earlier Haring run (a second run of the kind). It never takes a step
-    the manager marked completed.
+    the orchestrator marked completed.
     """
     def change(state, owners):
         status = _status(state, step)
@@ -337,7 +337,7 @@ def claim(folder, step, run_id, resumed_from=None):
         if status == "completed" and not by_haring:
             return False
         if not (status in ("pending", "skipped")
-                or (status == "in_progress" and owner == ("manager", None))
+                or (status == "in_progress" and owner == ("orchestrator", None))
                 or (status == "completed" and by_haring)
                 or (resumed_from and owner == ("haring", resumed_from))):
             return False
@@ -352,7 +352,7 @@ def complete(folder, step, run_id):
     """Complete an observed step for its own run, and never for any other writer.
 
     It completes the step when this run owns it, or when it is pending with no owner (a
-    run adopted after it already reported). A manager write to completed or skipped, or
+    run adopted after it already reported). An orchestrator write to completed or skipped, or
     a newer run's take, is left as it stands.
     """
     def change(state, owners):
@@ -452,11 +452,11 @@ def reported(run, report):
 
 
 def show(folder):
-    """The job's state as lines: the manager-run id and phase, then every step that is
+    """The job's state as lines: the orchestrator-run id and phase, then every step that is
     not pending, in_progress ones first and the rest in the spec's order.
 
     It only reads: a caller that shows the state, haring-meta above all, makes no file
-    and takes no lock. A manager run with no record reads as every step pending.
+    and takes no lock. An orchestrator run with no record reads as every step pending.
     """
     state = _read_state(folder) or default_state()
     lines = [f"Job: {os.path.basename(os.path.abspath(folder))} — phase {state['phase']}"]
@@ -494,7 +494,7 @@ def parse_set(args):
             kind, sep, choice = value.partition("=")
             if not sep or not kind:
                 raise WorkflowError(
-                    f"a pass is <kind>=<always|manager-decides|on-demand>, not {value!r}\n{USAGE}")
+                    f"a pass is <kind>=<always|orchestrator-decides|on-demand>, not {value!r}\n{USAGE}")
             if kind not in haring_driver.PASS_KINDS:
                 raise WorkflowError(f"bad pass kind: {kind} — the kinds are: "
                                     f"{', '.join(haring_driver.PASS_KINDS)}\n{USAGE}")
@@ -516,13 +516,13 @@ def set_current(project, args):
     """Write the session's current job from a --step/--phase/--pass invocation.
 
     With no session in the environment the write is refused: parent_for would make a
-    throwaway manager run, and the state would land where the manager never looks.
+    throwaway orchestrator run, and the state would land where the orchestrator never looks.
     """
     steps, phase, passes = parse_set(args)
     harness, session = haring_runs.harness_session()
     if not session:
-        raise WorkflowError("no manager session in the environment, so the write would "
-                            "land in a throwaway job. Run it from the manager's session.")
+        raise WorkflowError("no orchestrator session in the environment, so the write would "
+                            "land in a throwaway job. Run it from the orchestrator's session.")
     folder = haring_runs.parent_for(project)
     return update(folder, steps, phase, passes=passes), folder, phase
 
@@ -530,15 +530,15 @@ def set_current(project, args):
 def set_job(project, label, args):
     """Validate a combined --job write, select the job, and write its workflow record.
 
-    Every step, status, phase, pass value and the manager session are checked before
+    Every step, status, phase, pass value and the orchestrator session are checked before
     selection, so a bad invocation leaves the session's selected job unchanged.
     """
     steps, phase, passes = parse_set(args)
     steps = _valid_steps(steps)
     harness, session = haring_runs.harness_session()
     if not session:
-        raise WorkflowError("no manager session in the environment, so the write would "
-                            "land in a throwaway job. Run it from the manager's session.")
+        raise WorkflowError("no orchestrator session in the environment, so the write would "
+                            "land in a throwaway job. Run it from the orchestrator's session.")
     if label == "none":
         raise WorkflowError("--job none cannot be combined with --step, --phase or --pass")
     try:
@@ -553,7 +553,7 @@ def qa_lines(project, phase, overrides=None):
     """The pass lines a --step/--phase write prints after the job lines.
 
     A validation phase prints the effective QA setting on the same QA line haring-meta prints, using the job's choice when it has one.
-    A completed phase reminds the summary about each role whose effective choice is manager-decides.
+    A completed phase reminds the summary about each role whose effective choice is orchestrator-decides.
     Other phases print nothing.
     """
     if phase not in ("validation", "completed"):
@@ -568,7 +568,7 @@ def qa_lines(project, phase, overrides=None):
     lines = []
     for kind in haring_driver.PASS_KINDS:
         choice, _ = haring_driver.settle_pass(project, haring, kind, overrides)
-        if choice == "manager-decides":
+        if choice == "orchestrator-decides":
             lines.append(PASS_REMINDERS[kind])
     return lines
 

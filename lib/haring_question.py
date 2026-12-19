@@ -9,12 +9,12 @@ conversation is a folder, <project>/.haring/questions/<name>/, holding:
                       for a replayable run answered from its recorded events
     transcript.jsonl  one line per question: n, question, asked, answer, answered
     transcript.md     the same, for reading
-    pending           the question the manager has not answered yet, as JSON {n, question}
+    pending           the question the orchestrator has not answered yet, as JSON {n, question}
     shown             the n of the last pending question the pulse printed
-    answer            the manager's answer to the pending question, as JSON {n, answer}
+    answer            the orchestrator's answer to the pending question, as JSON {n, answer}
     ended             why the challenger ended the conversation
 
-A question to the manager is the only one that waits on a person: haring-ask writes
+A question to the orchestrator is the only one that waits on a person: haring-ask writes
 `pending` and waits for `answer`; haring-pulse prints the pending question as an ask line;
 haring-say <conversation> "<answer>" writes `answer`. Everything is a file, as the file
 boundary in workers/README.md requires.
@@ -78,7 +78,7 @@ def read_json(path):
 
 
 def pending(conversation):
-    """The question waiting for the manager, as {n, question}, or None."""
+    """The question waiting for the orchestrator, as {n, question}, or None."""
     return read_json(os.path.join(conversation, PENDING))
 
 
@@ -94,7 +94,7 @@ def post_answer(conversation, text):
 
 
 def unshown(project):
-    """Each pending manager question the pulse has not printed yet, oldest first, as
+    """Each pending orchestrator question the pulse has not printed yet, oldest first, as
     (conversation folder, n, question). Marks nothing: the caller calls mark_shown."""
     root = questions_dir(project)
     try:
@@ -119,7 +119,7 @@ def mark_shown(conversation, n):
 
 
 # ------------------------------------------------------------------ haring-ask's conversation forms
-USAGE = ('usage: haring-ask --to <run-folder|manager> "<question>" [--max N] [--timeout S]\n'
+USAGE = ('usage: haring-ask --to <run-folder|orchestrator> "<question>" [--max N] [--timeout S]\n'
          '       haring-ask --in <conversation> "<question>" [--timeout S]\n'
          '       haring-ask --wait <conversation> [--timeout S]\n'
          '       haring-ask --end <conversation> "<why>"')
@@ -146,7 +146,7 @@ def parse(argv):
         a = argv[i]
         if a == "--to":
             if i + 1 >= len(argv):
-                die("--to needs a run folder or manager", 2)
+                die("--to needs a run folder or orchestrator", 2)
             args["target"] = argv[i + 1]
             i += 2
         elif a in ("--in", "--wait", "--end"):
@@ -202,7 +202,7 @@ def find_run(name):
     except haring_runs.RunError as exc:
         if "ambiguous" in str(exc):
             die(str(exc), 1)
-        die(f"not a haring run folder, and not `manager`: {name}", 1)
+        die(f"not a haring run folder, and not `orchestrator`: {name}", 1)
 
 
 def run_report(run):
@@ -243,10 +243,10 @@ def questionable(run, meta):
 # ------------------------------------------------------------------ starting one
 def start(args):
     nested = os.environ.get("HARING_NESTED") or ""
-    if args["target"] == "manager":
+    if args["target"] == "orchestrator":
         project = haring_runs.project_of_run(nested) if nested else project_of(os.getcwd())
-        meta = {"target": "manager"}
-        tag = "manager"
+        meta = {"target": "orchestrator"}
+        tag = "orchestrator"
     else:
         run = find_run(args["target"])
         rmeta = read_run_meta(run)
@@ -270,7 +270,7 @@ def start(args):
         for other in owned(project, nested):
             if read_meta(other).get("target") != meta["target"]:
                 die(f"this challenger run already questions {read_meta(other).get('target')} "
-                    f"in {os.path.basename(other)}. One run questions one target; the manager "
+                    f"in {os.path.basename(other)}. One run questions one target; the orchestrator "
                     f"starts another challenger for a second.", 1)
     ignore_folder(project)
     name = time.strftime("%Y-%m-%d-%H%M%S") + f"-{tag}-{os.getpid()}"
@@ -285,7 +285,7 @@ def start(args):
         f.write("".join(f"{k}={v}\n" for k, v in meta.items()))
     open(os.path.join(conv, "transcript.jsonl"), "w").close()
     with open(os.path.join(conv, "transcript.md"), "w") as f:
-        who = "the manager" if meta["target"] == "manager" else f"the worker run {meta['target']}"
+        who = "the orchestrator" if meta["target"] == "orchestrator" else f"the worker run {meta['target']}"
         f.write(f"# Challenge {name}\n\nQuestioning {who}.\n\n")
         if meta.get("respondent") == "replay":
             f.write(REPLAY_LINE + "\n\n")
@@ -312,8 +312,8 @@ def set_meta(conv, key, value):
         f.write("".join(f"{k}={v}\n" for k, v in meta.items()))
 
 
-def ask_manager(conv, n, question, timeout, fresh=True):
-    """Post the question for the manager and wait for the answer. None when it is late."""
+def ask_orchestrator(conv, n, question, timeout, fresh=True):
+    """Post the question for the orchestrator and wait for the answer. None when it is late."""
     answer_path = os.path.join(conv, ANSWER)
     if fresh:
         if os.path.exists(answer_path):
@@ -356,7 +356,7 @@ def ask(conv, question, timeout):
     if os.path.exists(os.path.join(conv, ENDED)):
         die(f"conversation {os.path.basename(conv)} has ended", 1)
     if pending(conv):
-        die(f"question {pending(conv)['n']} is still waiting for the manager; "
+        die(f"question {pending(conv)['n']} is still waiting for the orchestrator; "
             f"run haring-ask --wait {os.path.basename(conv)}", 1)
     done = history(conv)
     n = len(done) + 1
@@ -364,8 +364,8 @@ def ask(conv, question, timeout):
         die(f"conversation {os.path.basename(conv)} has reached its limit of "
             f"{meta.get('limit')} questions; write your report", 1)
     asked = stamp()
-    if meta["target"] == "manager":
-        answer = ask_manager(conv, n, question, timeout)
+    if meta["target"] == "orchestrator":
+        answer = ask_orchestrator(conv, n, question, timeout)
         if answer is None:
             return late(conv, n)
     else:
@@ -391,7 +391,7 @@ def ask(conv, question, timeout):
 
 
 def late(conv, n):
-    print(f"No answer yet to question {n}: the manager has not replied. Run "
+    print(f"No answer yet to question {n}: the orchestrator has not replied. Run "
           f"haring-ask --wait {os.path.basename(conv)} to keep waiting.")
     sys.exit(3)
 
@@ -411,7 +411,7 @@ def wait(conv, timeout):
     waiting = pending(conv)
     if not waiting:
         die(f"no question is waiting in {os.path.basename(conv)}", 1)
-    answer = ask_manager(conv, waiting["n"], waiting["question"], timeout, fresh=False)
+    answer = ask_orchestrator(conv, waiting["n"], waiting["question"], timeout, fresh=False)
     if answer is None:
         return late(conv, waiting["n"])
     finish(conv, read_meta(conv), {"n": waiting["n"], "question": waiting["question"],

@@ -1,6 +1,6 @@
 ---
 name: haring-qa
-description: Haring's QA pass — breaks what a finished, reviewed diff changed and reports only what is wrong. Started by the haring manager in a job's validation as the QA setting asks, or when the client asks; the task names a base and a head commit.
+description: Haring's QA pass — breaks what a finished, reviewed diff changed and reports only what is wrong. Started by the haring orchestrator in a job's validation as the QA setting asks, or when the client asks; the task names a base and a head commit.
 tools: Read, Glob, Grep, Bash
 model: claude-opus-5-5
 ---

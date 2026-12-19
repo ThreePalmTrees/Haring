@@ -15,10 +15,10 @@ Two kinds of directory are named and never walked, each with the reason beside i
 name: anything `git check-ignore` calls ignored, and anything on a fixed list of
 dependency and tooling directories. Nothing else is special-cased.
 
-When it is the manager's own form, and only then, the block also prints the current job's workflow lines right after the QA line: its id and phase, and each step that is not pending.
+When it is the orchestrator's own form, and only then, the block also prints the current job's workflow lines right after the QA line: its id and phase, and each step that is not pending.
 With no session, or with no job named yet, it says so in one line.
 The lines come from lib/haring_workflow.py and are read only: asking for the block never makes a job or a workflow file.
-The manager's form also prints a setup block naming each role with a missing driver or model, or a driver not usable under this manager.
+The orchestrator's form also prints a setup block naming each role with a missing driver or model, or a driver not usable under this orchestrator.
 --no-guide leaves both out, so agent prompts never carry them.
 
 Between the listing and the closing line the block carries a <facts> section
@@ -28,14 +28,14 @@ with one line saying the list is empty and naming the path where it would live: 
 reader that sees no tags at all cannot tell an empty list from a feature that is
 not there.
 
-After the block comes a <guide> section: the guidance for the manager in use, then one section for each distinct usable driver the worker, qa, challenger and chief kinds settle on, read from skills/haring/guide/.
-The manager is the session the environment names (Codex under CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code otherwise), as lib/haring_driver.py decides.
-An unset driver or one not usable under this manager has no driver section.
-So the manager reads only the text for itself and the drivers it uses.
---no-guide leaves the <guide> section out; haring-agent passes it, because a worker needs the project, not the manager's guidance.
+After the block comes a <guide> section: the guidance for the orchestrator in use, then one section for each distinct usable driver the worker, qa, challenger and chief kinds settle on, read from skills/haring/guide/.
+The orchestrator is the session the environment names (Codex under CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code otherwise), as lib/haring_driver.py decides.
+An unset driver or one not usable under this orchestrator has no driver section.
+So the orchestrator reads only the text for itself and the drivers it uses.
+--no-guide leaves the <guide> section out; haring-agent passes it, because a worker needs the project, not the orchestrator's guidance.
 
 --brief writes one briefing file for a challenger under <project>/.haring/briefs/
-and prints its path: the project's facts and instruction files, the running manager's
+and prints its path: the project's facts and instruction files, the running orchestrator's
 own instructions and memories, each target's task, final answer and rules, the diff, and
 every file named with --include. lib/haring_brief.py says what goes in and why.
 
@@ -44,7 +44,7 @@ prompt is exactly that.
 
 Exits 0 with the block. Exits 1 when a guide section file is missing: the block and
 the sections found are still printed, and a line inside <guide> and on standard error
-names what is missing, because a manager must not be handed part of its guidance as
+names what is missing, because an orchestrator must not be handed part of its guidance as
 though it were all of it. Exits 2 when called wrongly — an unknown option, more than
 one project directory, or a project directory that does not exist — with the reason
 and the usage line on standard error. A directory that cannot be read simply lists as
@@ -201,11 +201,11 @@ def facts(root):
 
 
 def job_lines(root):
-    # The current job's workflow lines for the manager's own form. current_manager finds
-    # the job without making one, so a bare haring-meta never creates a manager run or a
+    # The current job's workflow lines for the orchestrator's own form. current_orchestrator finds
+    # the job without making one, so a bare haring-meta never creates an orchestrator run or a
     # workflow file. Anything that goes wrong is one line and the block goes on.
     try:
-        folder = haring_runs.current_manager(root)
+        folder = haring_runs.current_orchestrator(root)
         if folder is None:
             return ["Job: none yet (name one with haring-agent --job <name>)"]
         return haring_workflow.show(folder)
@@ -216,7 +216,7 @@ def job_lines(root):
 def job_passes(root):
     # The current job's own pass choices, read without making a job, or {}.
     try:
-        folder = haring_runs.current_manager(root)
+        folder = haring_runs.current_orchestrator(root)
         if folder is None:
             return {}
         return haring_workflow.pass_overrides(folder)
@@ -269,8 +269,8 @@ def build(root, with_job=False):
     L.append(f"Parallel workers: {parallel_count} (at most {parallel_count} haring-agent runs at once in a project)")
     when, _ = haring_driver.settle_challenge(root, haring)
     automatic = {
-        "both": "the manager's plan during planning, and each finished worker run when it can be questioned",
-        "manager-only": "the manager's plan, during planning; nothing after worker runs",
+        "both": "the orchestrator's plan during planning, and each finished worker run when it can be questioned",
+        "orchestrator-only": "the orchestrator's plan, during planning; nothing after worker runs",
         "worker-only": "each finished worker run, when it can be questioned",
         "none": "no automatic challenge; only when the client asks",
     }[when]
@@ -281,7 +281,7 @@ def build(root, with_job=False):
     if with_job:
         L.extend(job_lines(root))
         if setup:
-            L.append("Setup: the manager asks the client for each missing or unusable driver and model.")
+            L.append("Setup: the orchestrator asks the client for each missing or unusable driver and model.")
             L.extend(setup)
     L.append("")
     L.append(f"Files and directories, {MAXD} levels deep, {PERDIR} entries per directory,\nnames cut at {NAMEMAX} characters. Anything")
@@ -299,15 +299,15 @@ def build(root, with_job=False):
 
 
 GUIDE = os.path.join(HARING, "skills", "haring", "guide")
-MANAGER_SECTION = {"claude": "manager-claude", "codex": "manager-codex",
-                   "copilot-cli": "manager-copilot"}
+ORCHESTRATOR_SECTION = {"claude": "orchestrator-claude", "codex": "orchestrator-codex",
+                   "copilot-cli": "orchestrator-copilot"}
 
 
 def guide(root):
-    # The manager's section, then one section per distinct usable driver the kinds settle on, in that order.
-    # Unset drivers and drivers not usable under this manager have no section.
+    # The orchestrator's section, then one section per distinct usable driver the kinds settle on, in that order.
+    # Unset drivers and drivers not usable under this orchestrator have no section.
     # Returns the lines and the names of the sections that are missing.
-    names = [MANAGER_SECTION[haring_driver.manager()]]
+    names = [ORCHESTRATOR_SECTION[haring_driver.orchestrator()]]
     for kind in KINDS:
         driver, _ = settle_driver(root, HARING, kind)
         if not driver or driver == haring_driver.NOT_SET:
@@ -324,7 +324,7 @@ def guide(root):
         except OSError:
             missing.append(name)
     L = ["<guide>"]
-    L.append("Your guidance as this manager, with these drivers. Read it before you plan or hand out work.")
+    L.append("Your guidance as this orchestrator, with these drivers. Read it before you plan or hand out work.")
     L.append("")
     L.append("\n\n".join(parts))
     for name in missing:

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""haring-ask — a worker asks its manager the question its task left open.
+"""haring-ask — a worker asks its orchestrator the question its task left open.
 
     haring-ask "<question>"
 
 The question is appended to ask.jsonl in this run's folder, and haring-pulse prints it
-to the manager the moment it lands. The answer comes back the way every word reaches a
+to the orchestrator the moment it lands. The answer comes back the way every word reaches a
 worker already: haring-say posts it into this worker's live session, and the worker
 takes it at its next step. So this waits for nothing — a worker's turn
 cannot end while it is inside a command, so a question that waited for its reply could
@@ -13,38 +13,38 @@ depend on the answer.
 
 This is the worker's side of the channel and nothing else. It takes no run folder: the
 run it belongs to is the one this worker was started in, named by HARING_NESTED. A
-manager has nobody to ask — its questions belong in the task.
+orchestrator has nobody to ask — its questions belong in the task.
 
 A Claude Code subagent has no run folder and so cannot call this form at all.
 
 A challenger has four more forms, and they wait for the answer:
 
-    haring-ask --to <run-folder|manager> "<question>" [--max N] [--timeout S]
+    haring-ask --to <run-folder|orchestrator> "<question>" [--max N] [--timeout S]
     haring-ask --in <conversation> "<question>" [--timeout S]
     haring-ask --wait <conversation> [--timeout S]
     haring-ask --end <conversation> "<why>"
 
 --to starts a conversation with a finished worker run, whose session is forked with no
 tools to answer — or, for a copilot-cli, Claude or Codex run, a fresh session with no
-tools that answers from a replay of the run's recorded events — or with the manager, who
+tools that answers from a replay of the run's recorded events — or with the orchestrator, who
 sees the question as an ask line from haring-pulse and answers with haring-say
 <conversation> "<answer>".
 Waiting is what lets any driver hold a conversation, a subagent included, since a subagent
 cannot be steered.
-A question to the manager waits --timeout seconds (300 by default) and then exits 3;
+A question to the orchestrator waits --timeout seconds (300 by default) and then exits 3;
 --wait keeps waiting. --end ends the conversation; the first --end before the limit asks
 once to look back. Each conversation is a folder under <project>/.haring/questions/,
 which keeps every question and answer verbatim; lib/haring_question.py has the layout.
 
 Exits 2 when called wrongly: no argument, more than one argument, or a question that is
 empty or longer than 2000 characters. Exits 1 when HARING_NESTED is unset or names no
-run folder — this command is for a worker, and the manager has no one to ask. Exits 0
+run folder — this command is for a worker, and the orchestrator has no one to ask. Exits 0
 once the question is written.
 """
 import sys, os, json, time
 
 USAGE = ('usage: haring-ask "<question>"\n'
-         '       haring-ask --to <run-folder|manager> "<question>"   (a challenger; see above)')
+         '       haring-ask --to <run-folder|orchestrator> "<question>"   (a challenger; see above)')
 LIMIT = 2000   # a question that cannot be said in this is a report, not a question
 
 
@@ -56,7 +56,7 @@ def die(message, code):
 
 
 # A challenger's conversation forms carry one question to a finished worker run or to
-# the manager and wait for the answer; their code lives in lib/haring_question.py.
+# the orchestrator and wait for the answer; their code lives in lib/haring_question.py.
 # Which forms a caller may use is checked where the caller is known: a run haring-agent
 # started names itself in HARING_NESTED, and its meta says its kind. A subagent carries no
 # such marker, so for it the split stays a rule of its kind.
@@ -72,7 +72,7 @@ def nested_kind():
 if len(sys.argv) > 1 and sys.argv[1] in ("--to", "--in", "--wait", "--end"):
     if nested_kind() not in (None, "challenger"):
         die(f"the conversation forms are a challenger's; this is a {nested_kind()} run. "
-            f"Ask the manager with haring-ask \"<question>\".", 1)
+            f"Ask the orchestrator with haring-ask \"<question>\".", 1)
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
     import haring_question
     haring_question.cli(sys.argv[1:])
@@ -95,7 +95,7 @@ if len(question) > LIMIT:
 # can go.
 run = os.environ.get("HARING_NESTED")
 if not run or not os.path.isdir(run) or not os.path.isfile(os.path.join(run, "meta")):
-    die("there is no run to ask from. This command is for a worker, and the manager "
+    die("there is no run to ask from. This command is for a worker, and the orchestrator "
         "has no one to ask.", 1)
 
 with open(os.path.join(run, "ask.jsonl"), "a") as f:

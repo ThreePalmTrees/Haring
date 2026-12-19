@@ -1,11 +1,11 @@
 ---
-name: add-haring-manager
-description: Add support for another coding-agent harness to haring as the manager. Use when the user wants to run haring from a fourth harness (Claude Code, Codex CLI and GitHub Copilot CLI are the managers today). The skill measures the harness on a real run, chooses the worker routes it can carry, and says where each answer goes.
+name: add-haring-orchestrator
+description: Add support for another coding-agent harness to haring as the orchestrator. Use when the user wants to run haring from a fourth harness (Claude Code, Codex CLI and GitHub Copilot CLI are the orchestrators today). The skill measures the harness on a real run, chooses the worker routes it can carry, and says where each answer goes.
 ---
 
-# Add a manager harness to haring
+# Add an orchestrator harness to haring
 
-Managers load `skills/haring/SKILL.md` and run `haring-*` commands.
+Orchestrators load `skills/haring/SKILL.md` and run `haring-*` commands.
 One tree supports Claude Code, Codex CLI and GitHub Copilot CLI.
 The worker contract in `workers/README.md` takes precedence because it describes the code.
 
@@ -18,23 +18,23 @@ Never guess the path.
 
 Read these under `$ROOT`.
 
-- `workers/README.md` sections 1, 3, "A worker the manager starts" and 6.
+- `workers/README.md` sections 1, 3, "A worker the orchestrator starts" and 6.
 - All of `skills/haring/SKILL.md` and `skills/haring/guide/`.
-  `haring-meta` prints the current `manager-<name>.md` and each selected `driver-<driver>.md`.
-- `lib/haring_driver.py` for `manager()`, `named_manager()`, `NATIVE_DRIVERS` and driver file order in `settle_driver()`.
+  `haring-meta` prints the current `orchestrator-<name>.md` and each selected `driver-<driver>.md`.
+- `lib/haring_driver.py` for `orchestrator()`, `named_orchestrator()`, `NATIVE_DRIVERS` and driver file order in `settle_driver()`.
 - `install.sh` for `--flavor`, `skill_dir()`, `flavor_worker()` and `installed-flavor`.
-- `bin/haring-root --check` for manager to flavor mapping.
-- `bin/haring-meta` for `MANAGER_SECTION` and `guide()`.
+- `bin/haring-root --check` for orchestrator to flavor mapping.
+- `bin/haring-meta` for `ORCHESTRATOR_SECTION` and `guide()`.
 - `workers/claude/agents/`, `workers/claude/agents-config`, `workers/claude/events.py` and `workers/claude/adopt.py`.
   Other subagent workers are `workers/codex/` and `workers/copilot-cli/`.
-- `bin/haring-pulse` for `load_adopter()` and `MANAGER = haring_driver.manager()`.
+- `bin/haring-pulse` for `load_adopter()` and `ORCHESTRATOR = haring_driver.orchestrator()`.
 
-## 2. Know what a manager is
+## 2. Know what an orchestrator is
 
-- Command-line workers run under any manager.
+- Command-line workers run under any orchestrator.
   `haring-agent` starts `workers/<name>/start` separately (see `workers/opencode/` and `skills/add-haring-worker`).
-- Subagents require the manager's own harness.
-  The manager starts them with its session tool as in `workers/claude/`.
+- Subagents require the orchestrator's own harness.
+  The orchestrator starts them with its session tool as in `workers/claude/`.
   `haring-pulse` adopts each as a run and reads its transcript.
 
 Choose a driver for one kind or all kinds.
@@ -46,11 +46,11 @@ Add `--project` for one project only.
 Without arguments the command lists each kind's driver.
 
 If the harness starts subagents from agent files, build that route first.
-For that route, use the worker folder name for the harness and add it to `NATIVE_DRIVERS` in `lib/haring_driver.py` so it is usable only under this manager.
+For that route, use the worker folder name for the harness and add it to `NATIVE_DRIVERS` in `lib/haring_driver.py` so it is usable only under this orchestrator.
 No driver is a default: a fresh install has no driver or model set, and the client chooses one.
 This lets the harness manage its own workers.
-An optional command-line worker serves other managers and cannot replace subagents.
-Write `workers/<name>/adopt.py` (item l) in the worker folder, separate from other managers.
+An optional command-line worker serves other orchestrators and cannot replace subagents.
+Write `workers/<name>/adopt.py` (item l) in the worker folder, separate from other orchestrators.
 Never skip subagents because they need this module.
 
 ## 3. Measure on a real run
@@ -85,7 +85,7 @@ If needed, use a personal instructions file pointing to `skills/haring/SKILL.md`
 Without either, stop (section 5).
 
 **b. Shell.**
-Stop if the manager cannot run commands or find `haring-*` on `PATH`.
+Stop if the orchestrator cannot run commands or find `haring-*` on `PATH`.
 A login shell like Codex's `zsh -lc` may resolve commands to the last tree linked by `./install.sh`.
 Before installing the flavor, probe with full paths under `$ROOT/bin` to use this tree.
 
@@ -97,11 +97,11 @@ No separate background completion signal is needed.
 Claude Code's Monitor delivers pulse lines during runs.
 By default `haring-agent` requires a live pulse.
 
-If only command completion wakes the manager, `haring-pulse --once` waits for a worker and exits after the first pass that prints output.
+If only command completion wakes the orchestrator, `haring-pulse --once` waits for a worker and exits after the first pass that prints output.
 It saves positions per run folder so polls show only new output.
 Start it in the background before the worker and restart on each completion while a run is live.
 Use `haring-stats` only as a check.
-Warn that the manager learns of trouble only when the command ends.
+Warn that the orchestrator learns of trouble only when the command ends.
 
 Without wake-ups, if shell reads can wait (Codex `write_stdin`), keep one `haring-pulse` running.
 Repeat a single 300-second read of its session per pulse interval.
@@ -110,12 +110,12 @@ This takes one Codex request per pass versus 3.3 with `wait_agent`, which also w
 Measure the longest single shell read.
 Codex `exec_command` stopped at 30 seconds, but `write_stdin` held 275 seconds until completion with the code cell wait also set to 300 seconds.
 
-**e. The manager's session id, visible to its shell commands.**
-`lib/haring_driver.py` has `named_manager()` check `CODEX_SESSION_ID`, then `COPILOT_AGENT_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`.
-Add the new session variable to `named_manager()` before `return None` because adoption needs the id (item l) and native driver usability names the manager.
-`manager()` returns that name or `claude`; keep it for adoption, session reporting and the manager guide.
+**e. The orchestrator's session id, visible to its shell commands.**
+`lib/haring_driver.py` has `named_orchestrator()` check `CODEX_SESSION_ID`, then `COPILOT_AGENT_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`.
+Add the new session variable to `named_orchestrator()` before `return None` because adoption needs the id (item l) and native driver usability names the orchestrator.
+`orchestrator()` returns that name or `claude`; keep it for adoption, session reporting and the orchestrator guide.
 Add the harness's native driver name to `NATIVE_DRIVERS` in `lib/haring_driver.py`.
-Use the worker folder name for the manager so `bin/haring-pulse` loads `workers/<that name>/adopt.py`.
+Use the worker folder name for the orchestrator so `bin/haring-pulse` loads `workers/<that name>/adopt.py`.
 Without an id use command-line workers.
 
 **f. Custom subagent definitions.**
@@ -127,7 +127,7 @@ Enforce limits in the harness wherever possible.
 Keep `qa` read only and give the worker a shell and edit tool.
 Test a real write by a real `qa` subagent because unknown keys can prevent loading or be silently ignored.
 Codex ignored `sandbox_mode = "read-only"` and wrote under the parent's sandbox.
-Put unenforceable limits in agent instructions and disclose them in `skills/haring/guide/manager-<name>.md`.
+Put unenforceable limits in agent instructions and disclose them in `skills/haring/guide/orchestrator-<name>.md`.
 Use distinct names such as `haring-<kind>` for subagents and `haring-cli-<kind>` for command-line workers because they often share a folder.
 Without custom agents use command-line workers.
 
@@ -145,32 +145,32 @@ The start event often shows model and source.
 Find which names the user's plan accepts.
 If the plan allows only automatic selection, tell the user and record it.
 Rejected names prevent startup, even when generated by an automatic setting.
-If automatic selection fails this way, omit the installed model line to inherit the manager's model, keeping any name the user wrote.
+If automatic selection fails this way, omit the installed model line to inherit the orchestrator's model, keeping any name the user wrote.
 For fresh command-line runs `haring-agent` uses `--model`, else the worker and kind entry in `<haring-root>/models`; an agent file's `model:` line is not a default.
 A fresh run with neither `--model` nor a saved model is refused as not set.
 
 **i. Starting a subagent in the background, and being told when it ends.**
 Claude Code runs Agent in the background.
-Document the harness's method in `skills/haring/guide/manager-<name>.md` (item r).
+Document the harness's method in `skills/haring/guide/orchestrator-<name>.md` (item r).
 Blocking subagents work but prevent watching or steering during the run.
 
 **j. Sending a message to a running subagent.**
-`haring-say` exits 1 for manager-started workers and gives the `agent_id`.
-Use the manager tool (Claude Code SendMessage) named in `skills/haring/guide/manager-<name>.md`.
+`haring-say` exits 1 for orchestrator-started workers and gives the `agent_id`.
+Use the orchestrator tool (Claude Code SendMessage) named in `skills/haring/guide/orchestrator-<name>.md`.
 Without one, correct by continuing after the report.
 
 **k. Stopping a running subagent.**
 Claude Code uses TaskStop.
-Without a stop tool let the subagent finish and document this in `skills/haring/guide/manager-<name>.md`.
+Without a stop tool let the subagent finish and document this in `skills/haring/guide/orchestrator-<name>.md`.
 
 **l. Subagent transcripts.**
 Find transcript location, format, final message and token usage.
 `workers/codex/adopt.py` reads one rollout per subagent.
-`workers/copilot-cli/adopt.py` reads lines tagged with its id between start and end events in the manager log.
+`workers/copilot-cli/adopt.py` reads lines tagged with its id between start and end events in the orchestrator log.
 Write `workers/<harness>/events.py` following `workers/README.md` section 3, including `alive()`.
 Implement `session()`, `before_scan()`, `adopt()`, `finish()`, `grown()` and `reopen()` in `workers/<harness>/adopt.py` using `lib/haring_adopt.py` helpers.
 The pulse needs the last two for continued subagents though `workers/README.md` lists only four.
-Every manager needs `adopt.py` because the pulse loads it at startup.
+Every orchestrator needs `adopt.py` because the pulse loads it at startup.
 Without subagents return `""` from `session()` and do nothing in the other functions.
 
 - For shared logs wait for both subagent start and first prompt line before creating the run.
@@ -184,19 +184,19 @@ Subagents must never start haring workers.
 Only `haring-agent` sets `HARING_NESTED`, so subagents have no nesting marker.
 State both in every agent file as in `workers/claude/agents/`.
 
-**n. Manager cost.**
+**n. Orchestrator cost.**
 `bin/haring-session` reads Claude Code transcripts, Codex rollouts (`report_codex()`) and Copilot logs (`report_copilot()`).
-Locate per-call token usage, add a reader and dispatch branch and name the manager in `MANAGER_LABELS`.
-Add a `checks/session-managers` fixture.
+Locate per-call token usage, add a reader and dispatch branch and name the orchestrator in `ORCHESTRATOR_LABELS`.
+Add a `checks/session-orchestrators` fixture.
 If per-call usage is missing, have the branch explain and exit 1 to avoid false counts.
 
 **o. Driver choices and native drivers.**
 There is no default driver and no session default: a fresh install has no driver or model set.
 `haring-agent-driver --driver <driver>` saves every role's driver, `--kind <kind> --driver <driver>` saves one, and `--project` writes the project's file.
-Add the harness's native driver to `NATIVE_DRIVERS` in `lib/haring_driver.py` so it is refused under another named manager.
+Add the harness's native driver to `NATIVE_DRIVERS` in `lib/haring_driver.py` so it is refused under another named orchestrator.
 `bin/haring-meta`, `bin/haring-model`, `bin/haring-agent` and `bin/haring-agent-driver` share `settle_driver()` and `settle_model()`.
 
-**p. A sandbox around the manager's shell.**
+**p. A sandbox around the orchestrator's shell.**
 Measure access to `$ROOT`, `haring-*` links in `~/.local/bin` and the project's `.haring/` using the harness sandbox runner (Codex `codex sandbox -- sh -c 'haring-root'`).
 The sandbox can hide heartbeat files that identify live command-line runs without signals or `ps` (`checks/no-signals`).
 Subagents need no such heartbeat.
@@ -207,11 +207,11 @@ Only the user decides whether to lift the sandbox.
 `workers/opencode/agents/` denies shell commands on `*/.claude`.
 Add the harness folder holding sessions and credentials to `kinds/rules.md` and, if the harness supports permission rules, to its agent files.
 
-**r. The manager's instructions.**
+**r. The orchestrator's instructions.**
 Keep harness tool names out of the shared `skills/haring/SKILL.md`.
-In `skills/haring/guide/manager-<name>.md` name tools for starting subagents, Monitor or item d's fallback, messaging and stopping.
+In `skills/haring/guide/orchestrator-<name>.md` name tools for starting subagents, Monitor or item d's fallback, messaging and stopping.
 Keep every rule and document each chosen fallback.
-Add `"<name>": "manager-<name>"` to `MANAGER_SECTION` in `bin/haring-meta` so `guide()` prints it.
+Add `"<name>": "orchestrator-<name>"` to `ORCHESTRATOR_SECTION` in `bin/haring-meta` so `guide()` prints it.
 For a new subagent worker write `skills/haring/guide/driver-<worker>.md`.
 `haring-meta` prints the selected section or names the missing one.
 
@@ -224,14 +224,14 @@ Use one flavor name in `install.sh` and `bin/haring-root --check`.
 
 - In `install.sh` extend `--flavor` usage, default `flavors` and the validation `case` (also see item a).
   For flavor-specific workers map install failures to the flavor in the `wflavor` case (item f).
-- `bin/haring-root --check` compares the manager flavor with `installed-flavor` written by `install.sh`.
-  Add the `manager()` name to the flavor `case`.
+- `bin/haring-root --check` compares the orchestrator flavor with `installed-flavor` written by `install.sh`.
+  Add the `orchestrator()` name to the flavor `case`.
   Extend `grep -E '^(claude|codex|copilot)$'` and `for name in claude codex copilot` so both installed and install lists include it.
-- Add a manager row under `## Supported managers` in `README.md`.
+- Add an orchestrator row under `## Supported orchestrators` in `README.md`.
 
 ## 5. Hard stops
 
-If the harness lacks a shell or cannot load manager instructions, stop and tell the user this harness cannot be a manager.
+If the harness lacks a shell or cannot load orchestrator instructions, stop and tell the user this harness cannot be an orchestrator.
 
 ## 6. Test in a scratch project
 
@@ -240,21 +240,21 @@ Use a small scratch project under `/tmp`, never the user's project.
 1. Run `./install.sh` in the haring root.
 2. Open an interactive harness session in the scratch project and start the haring skill because one-shot mode may wait differently for background work.
 3. Run `haring-meta`.
-4. Start `haring-pulse` using item d's fallback if lines cannot wake the manager.
+4. Start `haring-pulse` using item d's fallback if lines cannot wake the orchestrator.
 5. Send one small question task through each supported route.
 6. Read each run using the pulse's `ended` line and `haring-report <run>`.
 7. Follow one subagent from `haring-pulse` adoption through pulse or one-pass display.
    Check its `ended` line names `haring-report <run>` and `report.json` matches the kind's schema.
 8. Check the run folder contains `report.json`, `haring-transcript` reads the run in order and `haring-stats` shows it.
-9. Run `./install.sh --flavor <name>` and export the new manager's session variable with any non-empty value.
+9. Run `./install.sh --flavor <name>` and export the new orchestrator's session variable with any non-empty value.
    Check `haring-root --check` prints nothing and exits 0.
    Remove `<name>` from `installed-flavor` in the haring root and repeat the check.
    Expect `Install it with ... ./install.sh --flavor ...` and exit 1.
    Rerun `./install.sh --flavor <name>`.
 10. Add a `checks/pulse-adopt` fixture subagent in its own session, a `check` call for it alone and a mixed case with its session variable alongside Claude's.
-    Name the new manager in the header comment.
+    Name the new orchestrator in the header comment.
     Run the check and verify every line says ok.
-    If the manager has a cost reader, also run `checks/session-managers` (item n).
+    If the orchestrator has a cost reader, also run `checks/session-orchestrators` (item n).
 
 Fix failures in the files named here.
 Never hide failures with core changes outside `workers/README.md`'s contract.

@@ -61,14 +61,14 @@ start_case() {
   project=$scratch/$case_name/project
   out=$scratch/$case_name/pulse.out
   err=$scratch/$case_name/pulse.err
-  manager=$project/.haring/runs/check-manager
-  run=$manager/agents/$stamp-worker-check-ask-$case_name
+  orchestrator=$project/.haring/runs/check-orchestrator
+  run=$orchestrator/agents/$stamp-worker-check-ask-$case_name
   if ! mkdir -p "$run" || ! git -C "$project" init -q 2>/dev/null; then
     echo "FAIL $case_name: cannot make the temporary project $project"
     return 1
   fi
-  printf 'id=check-manager\nlabel=check\nharness=opencode\nsession=\ncreated=0\n' \
-    > "$manager/manager"
+  printf 'id=check-orchestrator\nlabel=check\nharness=opencode\nsession=\ncreated=0\n' \
+    > "$orchestrator/orchestrator"
   printf 'kind=worker\nworker=opencode\npid=999999\nstarted=%s\n' "$(date +%s)" \
     > "$run/meta"
   : > "$run/events.jsonl"
@@ -150,7 +150,7 @@ verify() {
 failed=0
 
 # Case 1: the question and the report land in the same moment, while the run is live, and
-# the pulse's next look sees both. The question is what the manager must still learn.
+# the pulse's next look sees both. The question is what the orchestrator must still learn.
 question_one="check-ask-last-second: should I stop here?"
 start_case last-second "$(date +%Y-%m-%d-%H%M%S)" || exit 1
 sleep 2

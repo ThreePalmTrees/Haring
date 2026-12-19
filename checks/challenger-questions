@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""checks/challenger-questions — prove a challenger's question reaches the manager
-and the manager's answer comes back, through files alone.
+"""checks/challenger-questions — prove a challenger's question reaches the orchestrator
+and the orchestrator's answer comes back, through files alone.
 
     checks/challenger-questions
 
 In a temporary git project holding one live challenger run, it starts bin/haring-pulse
 and plays both sides:
 
-- haring-ask --to manager asks question 1 and waits; the pulse must print it once as an
+- haring-ask --to orchestrator asks question 1 and waits; the pulse must print it once as an
   ask line naming the conversation; haring-say <conversation> answers it, and
   haring-ask must print that answer and exit 0. Question 2 goes --in the same
   conversation the same way, and the transcript must hold both, word for word.
@@ -17,22 +17,22 @@ and plays both sides:
   the conversation, and a question after it is refused.
 - haring-say to a conversation with nothing waiting exits 1; a run with no events.jsonl
   and a driver that cannot be questioned are both refused with exit 1.
-- the challenger run, which questions the manager, is refused a second target.
-- a worker run that ends under the default manager-only setting adds no challenge line.
+- the challenger run, which questions the orchestrator, is refused a second target.
+- a worker run that ends under the default orchestrator-only setting adds no challenge line.
 - under both, a copilot-cli worker run, which has no session of its own, is followed by
   the line asking for one challenger for the run, because it is questioned from a
   replay of its events.
-- the four challenge choices, both, manager-only, worker-only and none, each request
+- the four challenge choices, both, orchestrator-only, worker-only and none, each request
   the right targets; worker-only and both say an unavailable target was skipped instead
-  of substituting the manager; manager-only adds no line after a run; none adds no line.
+  of substituting the orchestrator; orchestrator-only adds no line after a run; none adds no line.
 - the old challenge values are refused with exit 2 and change no file, and a stored old
   value is skipped like an unknown value to the next file or the default.
 - the setting is global, a project override leaves the global file and another eval copy
   alone, and haring-meta prints each of the four effective choices.
-- an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as one poll with
-  no --once flag: a manager question with no live run is printed on stdout, the poll ends,
+- an OpenCode orchestrator shell, named by OPENCODE_SESSION_ID, runs the pulse as one poll with
+  no --once flag: an orchestrator question with no live run is printed on stdout, the poll ends,
   the next poll does not print it again, and answering it releases haring-ask.
-- a manager question is not held by a Claude hand-back still inside its settle window: the
+- an orchestrator question is not held by a Claude hand-back still inside its settle window: the
   poll ends with the question rather than waiting for the unrelated run.
 
 It prints one line per case, ok or FAIL and why, and stops what it started. It exits 0
@@ -52,12 +52,12 @@ OLD_CHALLENGES = ("after-worker", "on-request")
 
 
 def run_folder(where, name):
-    """A run folder under a manager run in the new layout, with its manager file."""
-    manager = os.path.join(where, ".haring", "runs", "check-manager")
-    run = os.path.join(manager, "agents", name)
+    """A run folder under an orchestrator run in the new layout, with its orchestrator file."""
+    orchestrator = os.path.join(where, ".haring", "runs", "check-orchestrator")
+    run = os.path.join(orchestrator, "agents", name)
     os.makedirs(run, exist_ok=True)
-    with open(os.path.join(manager, "manager"), "w") as f:
-        f.write("id=check-manager\nlabel=check\nharness=opencode\nsession=\ncreated=0\n")
+    with open(os.path.join(orchestrator, "orchestrator"), "w") as f:
+        f.write("id=check-orchestrator\nlabel=check\nharness=opencode\nsession=\ncreated=0\n")
     return run
 
 
@@ -161,8 +161,8 @@ def one_shot(choice, tag, worker="opencode", report=None):
 
 try:
     time.sleep(2)
-    # Case 1: two questions to the manager, each printed once and answered.
-    p = question("--to", "manager", "Why this design and not another?", "--timeout", "60")
+    # Case 1: two questions to the orchestrator, each printed once and answered.
+    p = question("--to", "orchestrator", "Why this design and not another?", "--timeout", "60")
     shown = wait_for(lambda: any("ask Q1: Why this design" in l for l in pulse_lines()))
     name = conversation()
     check("question 1 is printed as an ask line", shown and name is not None,
@@ -243,7 +243,7 @@ try:
     _, err = p.communicate(timeout=30)
     check("a second target is refused", p.returncode == 1 and "already questions" in err, err)
 
-    # Case 6: a worker run ends, and the default manager-only adds no challenge line.
+    # Case 6: a worker run ends, and the default orchestrator-only adds no challenge line.
     worker = run_folder(project, time.strftime("%Y-%m-%d-%H%M%S") + "-worker-check")
     with open(os.path.join(worker, "meta"), "w") as f:
         f.write(f"kind=worker\nworker=opencode\npid=999998\nstarted={int(time.time())}\n")
@@ -257,7 +257,7 @@ try:
                                 for l in pulse_lines()))
     time.sleep(1)
     quiet = not any("worker-check" in l and "challenge" in l for l in pulse_lines())
-    check("the default manager-only adds no line after an ended worker run", said and quiet,
+    check("the default orchestrator-only adds no line after an ended worker run", said and quiet,
           "\n".join(pulse_lines()[-5:]))
 
     # Case 7: under both, a copilot-cli worker run has no session of its own, so it is
@@ -265,48 +265,48 @@ try:
     out, tag, full = one_shot("both", "worker-copilot-check", worker="copilot-cli",
                               report={"subtype": "success"})
     line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
-    check("both asks a copilot-cli run from its replay, not the manager",
-          bool(line) and f"--to {full}" in line and "--to manager" not in line
+    check("both asks a copilot-cli run from its replay, not the orchestrator",
+          bool(line) and f"--to {full}" in line and "--to orchestrator" not in line
           and "side by side" not in line, out)
 
-    # Case 8: manager-only adds no line after a landed worker run.
-    out, tag, full = one_shot("manager-only", "worker-manager-only", worker="claude")
-    check("manager-only adds no line after a worker run",
+    # Case 8: orchestrator-only adds no line after a landed worker run.
+    out, tag, full = one_shot("orchestrator-only", "worker-orchestrator-only", worker="claude")
+    check("orchestrator-only adds no line after a worker run",
           full in out and "ended, reported" in out and "challenge" not in out, out)
 
-    # Case 9: worker-only asks the questionable run and not the manager.
+    # Case 9: worker-only asks the questionable run and not the orchestrator.
     out, tag, full = one_shot("worker-only", "worker-worker-only",
                               report={"subtype": "success", "session_id": "ses_worker_only"})
     line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
-    check("worker-only asks the run and not the manager",
-          bool(line) and f"--to {full}" in line and "--to manager" not in line, out)
+    check("worker-only asks the run and not the orchestrator",
+          bool(line) and f"--to {full}" in line and "--to orchestrator" not in line, out)
 
-    # Case 10: worker-only asks a claude or codex run from its replay and not the manager.
+    # Case 10: worker-only asks a claude or codex run from its replay and not the orchestrator.
     for worker in ("claude", "codex"):
         out, tag, full = one_shot("worker-only", f"worker-worker-only-{worker}",
                                   worker=worker, report={"subtype": "success"})
         line = next((l for l in out.splitlines() if tag in l
                      and "challenge now" in l), "")
-        check(f"worker-only asks a {worker} run from its replay and not the manager",
-              bool(line) and f"--to {full}" in line and "--to manager" not in line,
+        check(f"worker-only asks a {worker} run from its replay and not the orchestrator",
+              bool(line) and f"--to {full}" in line and "--to orchestrator" not in line,
               out)
 
-    # Case 11: both asks only the run, not the manager.
+    # Case 11: both asks only the run, not the orchestrator.
     out, tag, full = one_shot("both", "worker-both",
                               report={"subtype": "success", "session_id": "ses_both"})
     line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
-    check("both asks the run and not the manager",
-          bool(line) and f"--to {full}" in line and "--to manager" not in line
+    check("both asks the run and not the orchestrator",
+          bool(line) and f"--to {full}" in line and "--to orchestrator" not in line
           and "side by side" not in line, out)
 
-    # Case 11b: both asks a claude or codex run from its replay and not the manager.
+    # Case 11b: both asks a claude or codex run from its replay and not the orchestrator.
     for worker in ("claude", "codex"):
         out, tag, full = one_shot("both", f"worker-both-{worker}",
                                   worker=worker, report={"subtype": "success"})
         line = next((l for l in out.splitlines() if tag in l
                      and "challenge now" in l), "")
-        check(f"both asks a {worker} run from its replay and not the manager",
-              bool(line) and f"--to {full}" in line and "--to manager" not in line
+        check(f"both asks a {worker} run from its replay and not the orchestrator",
+              bool(line) and f"--to {full}" in line and "--to orchestrator" not in line
               and "side by side" not in line, out)
 
     # Case 12: none adds no automatic line to a landed worker run.
@@ -315,7 +315,7 @@ try:
     check("none issues no automatic prompt",
           full in out and "ended, reported" in out and "challenge" not in out, out)
     none_project = os.path.join(scratch, "mode-worker-none")
-    manual = subprocess.run([os.path.join(BIN, "haring-ask"), "--to", "manager",
+    manual = subprocess.run([os.path.join(BIN, "haring-ask"), "--to", "orchestrator",
                              "check-none: can a client still ask?", "--timeout", "1"],
                             cwd=none_project, env=env, capture_output=True, text=True)
     check("none still allows an explicitly requested challenge",
@@ -339,10 +339,10 @@ try:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(source, target)
     driver_cmd = os.path.join(fake_haring, "bin", "haring-agent-driver")
-    global_write = subprocess.run([driver_cmd, "--challenge", "manager-only"],
+    global_write = subprocess.run([driver_cmd, "--challenge", "orchestrator-only"],
                                   cwd=eval_one, capture_output=True, text=True)
     accepted = []
-    for choice in ("both", "manager-only", "worker-only", "none"):
+    for choice in ("both", "orchestrator-only", "worker-only", "none"):
         wrote = subprocess.run([driver_cmd, "--challenge", choice, "--project"],
                                cwd=eval_one, capture_output=True, text=True)
         printed = subprocess.run([driver_cmd], cwd=eval_one,
@@ -357,9 +357,9 @@ try:
     check("all four choices write a project override and print as the effective one",
           all(accepted), f"accepted {accepted}")
     check("a project override leaves the global file and another eval copy alone",
-          global_write.returncode == 0 and "challenge manager-only\n" in global_text
+          global_write.returncode == 0 and "challenge orchestrator-only\n" in global_text
           and not os.path.exists(os.path.join(eval_two, ".haring", "drivers"))
-          and "challenge: manager-only " in other_project.stdout,
+          and "challenge: orchestrator-only " in other_project.stdout,
           f"global {global_text!r}, other {other_project.stdout!r}")
     project_file = os.path.join(eval_one, ".haring", "drivers")
     global_file = os.path.join(fake_haring, "drivers")
@@ -372,9 +372,9 @@ try:
         r_global = subprocess.run([driver_cmd, "--challenge", old],
                                   cwd=eval_one, capture_output=True, text=True)
         refused.append(r_project.returncode == 2 and r_global.returncode == 2
-                       and "challenge is both, manager-only, worker-only or none"
+                       and "challenge is both, orchestrator-only, worker-only or none"
                        in r_project.stderr
-                       and "challenge is both, manager-only, worker-only or none"
+                       and "challenge is both, orchestrator-only, worker-only or none"
                        in r_global.stderr)
     check("the old challenge values are refused with exit 2 and change no file",
           all(refused)
@@ -394,7 +394,7 @@ try:
         line = next((l for l in r.stdout.splitlines() if l.startswith("challenge:")), "")
         source = line[line.find("(") + 1:line.rfind(")")] if "(" in line and ")" in line else ""
         skipped_next.append(r.returncode == 0
-                            and line.startswith("challenge: manager-only (")
+                            and line.startswith("challenge: orchestrator-only (")
                             and os.path.realpath(source) == global_source
                             and eval_two_file not in line
                             and os.path.realpath(eval_two_file) not in line)
@@ -409,15 +409,15 @@ try:
         r = subprocess.run([driver_cmd], cwd=eval_two, capture_output=True, text=True)
         line = next((l for l in r.stdout.splitlines() if l.startswith("challenge:")), "")
         skipped_default.append(r.returncode == 0
-                               and line == "challenge: manager-only (default)")
+                               and line == "challenge: orchestrator-only (default)")
     check("a stored old challenge line with no other file settles as the default",
           all(skipped_default), f"skipped {skipped_default}")
     with open(global_file, "w") as f:
-        f.write("challenge manager-only\n")
+        f.write("challenge orchestrator-only\n")
 
     # Case 14: haring-meta names each of the four effective choices.
     expected_meta = {"both": "Challenge: both ",
-                     "manager-only": "Challenge: manager-only ",
+                     "orchestrator-only": "Challenge: orchestrator-only ",
                      "worker-only": "Challenge: worker-only ",
                      "none": "Challenge: none "}
     meta_seen = {}
@@ -432,15 +432,15 @@ try:
           all(meta_seen[choice].startswith(expected_meta[choice]) for choice in expected_meta),
           f"{meta_seen}")
 
-    # Case 15: an OpenCode manager shell, named by OPENCODE_SESSION_ID, runs the pulse as a
-    # poll without --once. A manager question with no live run must reach stdout and end
+    # Case 15: an OpenCode orchestrator shell, named by OPENCODE_SESSION_ID, runs the pulse as a
+    # poll without --once. An orchestrator question with no live run must reach stdout and end
     # that poll, and the next poll must not print it again.
     oc_project = os.path.join(scratch, "opencode-project")
     os.makedirs(oc_project)
     subprocess.run(["git", "init", "-q", oc_project], check=True)
-    oc_env = dict(env, OPENCODE_SESSION_ID="check-opencode-manager")
-    oc_question = "check-opencode: is the manager woken without a live run?"
-    asked = subprocess.Popen([os.path.join(BIN, "haring-ask"), "--to", "manager",
+    oc_env = dict(env, OPENCODE_SESSION_ID="check-opencode-orchestrator")
+    oc_question = "check-opencode: is the orchestrator woken without a live run?"
+    asked = subprocess.Popen([os.path.join(BIN, "haring-ask"), "--to", "orchestrator",
                               oc_question, "--timeout", "60"],
                              cwd=oc_project, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
@@ -473,7 +473,7 @@ try:
     time.sleep(2)
     second.terminate()
     second_out, _ = second.communicate(timeout=10)
-    check("an OpenCode manager shell polls without --once and re-arms",
+    check("an OpenCode orchestrator shell polls without --once and re-arms",
           polled is not None and polled.returncode == 0
           and oc_question in polled.stdout
           and answered is not None and answered.returncode == 0
@@ -481,7 +481,7 @@ try:
           f"poll {getattr(polled, 'stdout', 'timed out')!r}, "
           f"answer {getattr(answered, 'stderr', '')!r}, second poll {second_out!r}")
 
-    # Case 16: a Claude hand-back still inside its settle window must not delay a manager
+    # Case 16: a Claude hand-back still inside its settle window must not delay an orchestrator
     # question. The ended Claude run is held in `pending`, and the question still ends the
     # poll at once.
     hb_project = os.path.join(scratch, "handback-project")
@@ -508,7 +508,7 @@ try:
     with open(os.path.join(hb_run, "pulse.pos"), "w") as f:
         f.write("0\n")
     hb_question = "check-handback: does the question wait for the settle?"
-    hb_asked = subprocess.Popen([os.path.join(BIN, "haring-ask"), "--to", "manager",
+    hb_asked = subprocess.Popen([os.path.join(BIN, "haring-ask"), "--to", "orchestrator",
                                  hb_question, "--timeout", "60"],
                                 cwd=hb_project, env=env, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
@@ -520,7 +520,7 @@ try:
             hb_name = names[0]
             break
         time.sleep(0.2)
-    hb_env = dict(env, CLAUDE_CODE_SESSION_ID="check-claude-manager")
+    hb_env = dict(env, CLAUDE_CODE_SESSION_ID="check-claude-orchestrator")
     began = time.time()
     hb_polled = None
     if hb_name is not None:
@@ -540,7 +540,7 @@ try:
         hb_answer_text, _ = hb_asked.communicate(timeout=30)
     else:
         hb_answer_text, _ = hb_asked.communicate()
-    check("a pending hand-back does not delay a manager question",
+    check("a pending hand-back does not delay an orchestrator question",
           hb_polled is not None and hb_polled.returncode == 0
           and hb_question in hb_polled.stdout and took < 10
           and "awaiting a Claude hand-back" in hb_polled.stdout

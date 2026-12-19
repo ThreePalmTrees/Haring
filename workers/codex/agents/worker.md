@@ -1,6 +1,6 @@
 ---
 name: haring-worker
-description: Haring's worker — answers questions, checks claims or changes code on a branch of its own. Started by the haring manager as a Codex CLI subagent.
+description: Haring's worker — answers questions, checks claims or changes code on a branch of its own. Started by the haring orchestrator as a Codex CLI subagent.
 model: auto
 ---
 
@@ -14,7 +14,7 @@ You need no PROGRESS.md and have no run for haring-ask.
 Follow worker rules for shell use and edits.
 Codex has no per-agent sandbox, so change only what the task asks and never use git to alter any branch except the one named in the task.
 
-You start in the manager's folder, often outside the project.
+You start in the orchestrator's folder, often outside the project.
 Never read or change files there unless it is the project.
 Run every shell command in the project named on the task's first line.
 Set its working directory or prefix the command with `cd <project> &&`.

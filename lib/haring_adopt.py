@@ -1,7 +1,7 @@
-"""What the manager adoption modules share: timestamps, message text, kind, run folders.
+"""What the orchestrator adoption modules share: timestamps, message text, kind, run folders.
 
-Each manager's subagent adoption lives in workers/<manager>/adopt.py, and bin/haring-pulse
-loads the one for the manager that is running. The code those modules share lives here:
+Each orchestrator's subagent adoption lives in workers/<orchestrator>/adopt.py, and bin/haring-pulse
+loads the one for the orchestrator that is running. The code those modules share lives here:
 turning a transcript timestamp into epoch seconds, reading the text of a message content,
 naming an agent's haring kind, creating a run folder, and making an ended run's
 events.jsonl whole before its report is written.
@@ -60,14 +60,14 @@ def landed(run):
 
 
 def run_path(project, started, kind, agent_id):
-    """The run folder a subagent gets: under the manager run in effect at its start."""
+    """The run folder a subagent gets: under the orchestrator run in effect at its start."""
     stamp = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(started))
     parent = haring_runs.parent_for(project, when=started)
     return os.path.join(parent, "agents", f"{stamp}-{kind}-{agent_id}")
 
 
 def parent_id(run):
-    """The manager-run id an agent run folder sits under."""
+    """The orchestrator-run id an agent run folder sits under."""
     return os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(run))))
 
 
@@ -115,7 +115,7 @@ def copy_transcript(run, meta):
 
 def copy_grown(run, meta):
     """Whether a reported run's transcript holds more than the copy its report was made
-    from: the manager has continued the subagent since. The copy is a byte prefix of the
+    from: the orchestrator has continued the subagent since. The copy is a byte prefix of the
     transcript, which only grows, so comparing sizes is the whole test."""
     transcript = str(meta.get("transcript") or "").strip().strip("'")
     events = os.path.join(run, "events.jsonl")
@@ -144,9 +144,9 @@ def relink(run, meta):
 
 
 def whole_events(run, meta):
-    """Make a run's events.jsonl whole when its manager's module is not the loaded one.
+    """Make a run's events.jsonl whole when its orchestrator's module is not the loaded one.
 
-    A run left by another manager's earlier session still gets its report: a worker whose
+    A run left by another orchestrator's earlier session still gets its report: a worker whose
     transcript is a separate file keeps a copy of it, and a Copilot run already owns its
     events.jsonl. True when the file is ready for the report.
     """

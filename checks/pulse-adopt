@@ -1,15 +1,15 @@
 #!/bin/sh
-# checks/pulse-adopt — prove haring-pulse adopts a subagent only for the running manager.
+# checks/pulse-adopt — prove haring-pulse adopts a subagent only for the running orchestrator.
 #
 #     checks/pulse-adopt
 #
 # Builds one throwaway fake session for Claude Code, Codex CLI and Copilot CLI under a
 # single temporary folder, each holding one finished haring-worker subagent. For each
-# manager alone it starts bin/haring-pulse in a temporary project with that manager's
+# orchestrator alone it starts bin/haring-pulse in a temporary project with that orchestrator's
 # session variables, waits for the adopted run folder under <project>/.haring/runs, and
-# checks its meta says kind=worker, the manager's worker= line and the subagent's
+# checks its meta says kind=worker, the orchestrator's worker= line and the subagent's
 # agent_id=. Two further cases set Claude's variable beside Codex's, and Claude's beside
-# Copilot's: only the manager lib/haring_driver.py chooses may adopt, so the Codex or
+# Copilot's: only the orchestrator lib/haring_driver.py chooses may adopt, so the Codex or
 # Copilot subagent is adopted and the Claude one is not. It prints one line per case —
 # ok, or FAIL and why — and stops the pulse it started. It exits 0 only when every case
 # passes, 1 otherwise, and 2 when called wrongly.
@@ -106,7 +106,7 @@ write_lines(codex_file, [
     {"type": "event_msg", "payload": {"type": "task_complete"}},
 ])
 
-# Copilot CLI: the manager's session log under <session-state root>/<session>/.
+# Copilot CLI: the orchestrator's session log under <session-state root>/<session>/.
 copilot_project = os.path.join(base, "copilot", "project")
 write_lines(os.path.join(base, "copilot", "state", copilot_sid, "events.jsonl"), [
     {"type": "subagent.started", "agentId": copilot_agent, "timestamp": stamp,
@@ -169,7 +169,7 @@ check() {
 
   ignored_run=
   if [ -n "$run" ] && [ -n "$ignored" ]; then
-    # A second manager's adoption runs on the same one-second look as the wanted one, so
+    # A second orchestrator's adoption runs on the same one-second look as the wanted one, so
     # after another pass the folder would already be there if the pulse adopted it.
     sleep 2
     for dir in "$project"/.haring/runs/*/agents/*-"$ignored"; do
@@ -193,7 +193,7 @@ check() {
   fi
 
   if [ -n "$ignored_run" ]; then
-    echo "FAIL $name: adopted agent $ignored from a manager that is not running (${ignored_run##*/})"
+    echo "FAIL $name: adopted agent $ignored from an orchestrator that is not running (${ignored_run##*/})"
     return 1
   fi
 

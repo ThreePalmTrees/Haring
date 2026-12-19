@@ -1,18 +1,18 @@
 #!/bin/sh
-# checks/session-managers — prove haring-session reports the running manager's session
+# checks/session-orchestrators — prove haring-session reports the running orchestrator's session
 # and haring_brief finds a project's Claude Code memory files.
 #
-#     checks/session-managers
+#     checks/session-orchestrators
 #
-# Builds one small log per manager under a temporary folder, with known token numbers:
+# Builds one small log per orchestrator under a temporary folder, with known token numbers:
 # a Claude Code transcript for a project and another filed under a different project
 # folder, found by CLAUDE_CODE_SESSION_ID, a Codex CLI rollout plus two subagent rollouts,
 # and a Copilot CLI session log with subagent lines. The Claude project path is a symlink
 # inside the scratch folder whose real folder holds "_" and ".", and its Claude Code
 # projects entry is computed with the full regex in the check. haring_brief's
 # instruction-file list must include a memory file under that entry in a scratch HOME.
-# Each manager's log carries a haring-agent launch and a haring-agent-driver call that
-# must not count. It runs bin/haring-session against each with that manager's session
+# Each orchestrator's log carries a haring-agent launch and a haring-agent-driver call that
+# must not count. It runs bin/haring-session against each with that orchestrator's session
 # variables and the HARING_* override pointing at the fixture, and checks the printed
 # line for every number. It also checks that -l under Codex and Copilot prints one line
 # saying only the running session is read and exits 1.
@@ -24,7 +24,7 @@
 set -u
 
 usage() {
-  echo "usage: checks/session-managers" >&2
+  echo "usage: checks/session-orchestrators" >&2
   exit 2
 }
 
@@ -36,7 +36,7 @@ esac
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
 session=$root/bin/haring-session
 
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-session-managers.XXXXXX") || exit 2
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-session-orchestrators.XXXXXX") || exit 2
 claude_real=$scratch/claude/real_proj.v1
 claude_project=$scratch/claude/linked_project.v2
 claude_elsewhere_project=$scratch/claude/elsewhere
@@ -119,13 +119,13 @@ write_lines(os.path.join(scratch, "claude", "projects", "filed-elsewhere",
                   "cache_read_input_tokens": 140, "cache_creation_input_tokens": 12}}},
 ])
 
-# Codex CLI: the manager's rollout with one haring-agent launch and one driver call, one
+# Codex CLI: the orchestrator's rollout with one haring-agent launch and one driver call, one
 # haring subagent and one other subagent. The subagents' tokens must not reach the
-# manager's totals, only the haring subagent and the manager's own launch are workers, and
+# orchestrator's totals, only the haring subagent and the orchestrator's own launch are workers, and
 # the driver call is not a launch.
 codex_day = os.path.join(scratch, "codex", "sessions", f"{day.year:04d}",
                          f"{day.month:02d}", f"{day.day:02d}")
-write_lines(os.path.join(codex_day, "rollout-check-manager.jsonl"), [
+write_lines(os.path.join(codex_day, "rollout-check-orchestrator.jsonl"), [
     {"type": "session_meta", "timestamp": stamp,
      "payload": {"session_id": codex_sid, "id": codex_sid, "timestamp": stamp,
                  "cwd": codex_project}},
@@ -144,13 +144,13 @@ write_lines(os.path.join(codex_day, "rollout-check-manager.jsonl"), [
     {"type": "event_msg", "timestamp": stamp,
      "payload": {"type": "item_completed", "session_id": codex_sid,
                  "thread_id": codex_sid,
-                 "item": {"id": "check-manager-launch", "type": "CommandExecution",
+                 "item": {"id": "check-orchestrator-launch", "type": "CommandExecution",
                           "command": ["/bin/zsh", "-lc",
                                       "haring-agent worker /tmp/p /tmp/p/.haring/tasks/t.md"]}}},
     {"type": "event_msg", "timestamp": stamp,
      "payload": {"type": "item_completed", "session_id": codex_sid,
                  "thread_id": codex_sid,
-                 "item": {"id": "check-manager-driver", "type": "CommandExecution",
+                 "item": {"id": "check-orchestrator-driver", "type": "CommandExecution",
                           "command": ["/bin/zsh", "-lc", "haring-agent-driver worker"]}}},
 ])
 write_lines(os.path.join(codex_day, "rollout-check-haring.jsonl"), [
@@ -178,9 +178,9 @@ write_lines(os.path.join(codex_day, "rollout-check-reviewer.jsonl"), [
                            "cache_write_input_tokens": 7000}}},
 ])
 
-# Copilot CLI: two manager turns with one haring-agent launch and one driver call, one
+# Copilot CLI: two orchestrator turns with one haring-agent launch and one driver call, one
 # haring subagent and one other. The agentId lines are the subagents' and must not reach
-# the manager's totals; the manager's launch counts and the driver call does not.
+# the orchestrator's totals; the orchestrator's launch counts and the driver call does not.
 write_lines(os.path.join(scratch, "copilot", "state", copilot_sid, "events.jsonl"), [
     {"type": "assistant.turn_end", "timestamp": stamp},
     {"type": "session.usage_record", "id": "usage-1", "timestamp": stamp,
@@ -190,10 +190,10 @@ write_lines(os.path.join(scratch, "copilot", "state", copilot_sid, "events.jsonl
     {"type": "session.usage_record", "id": "usage-2", "timestamp": stamp,
      "data": {"usage": {"inputTokens": 200, "outputTokens": 40,
                         "cacheReadTokens": 60, "cacheWriteTokens": 10}}},
-    {"type": "tool.execution_start", "id": "check-manager-launch", "timestamp": stamp,
+    {"type": "tool.execution_start", "id": "check-orchestrator-launch", "timestamp": stamp,
      "data": {"toolName": "bash",
               "arguments": {"command": "haring-agent qa /tmp/p /tmp/p/.haring/tasks/t.md"}}},
-    {"type": "tool.execution_start", "id": "check-manager-driver", "timestamp": stamp,
+    {"type": "tool.execution_start", "id": "check-orchestrator-driver", "timestamp": stamp,
      "data": {"toolName": "bash",
               "arguments": {"command": "haring-agent-driver worker"}}},
     {"type": "subagent.started", "agentId": "check-copilot-haring", "timestamp": stamp,
@@ -212,7 +212,7 @@ rc=0
 out=
 err=
 
-# run_case NAME PROJECT [FLAG...] — run haring-session for that manager with every
+# run_case NAME PROJECT [FLAG...] — run haring-session for that orchestrator with every
 # override pointing into the fixture, leaving rc, out and err for verify.
 run_case() {
   name=$1
@@ -296,7 +296,7 @@ err=$scratch/brief.err
 import os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "lib"))
 import haring_brief
-print("\n".join(haring_brief.manager_files(sys.argv[2])))
+print("\n".join(haring_brief.orchestrator_files(sys.argv[2])))
 PY
 ) >"$out" 2>"$err" || rc=$?
 verify brief "$brief_memory"

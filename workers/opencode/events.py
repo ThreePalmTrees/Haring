@@ -8,7 +8,7 @@ the run's worker module three questions: session(), entries() and summary().
 """
 import json, time
 
-# OpenCode's tool names, under the labels every reader and the manager's skill already
+# OpenCode's tool names, under the labels every reader and the orchestrator's skill already
 # use. haring-report's evidence list counts Read, Glob, Grep and Bash by these labels,
 # so a worker's shell call has to arrive as Bash to count as evidence at all.
 TOOL_LABELS = {"read": "Read", "glob": "Glob", "grep": "Grep", "shell": "Bash",

@@ -2,10 +2,10 @@
 
     haring-meta --brief [--target <run-folder>]... [--diff <base>..<head>] [--include <file>]...
 
-The challenger is the manager's partner, not something the manager tests, so it is
+The challenger is the orchestrator's partner, not something the orchestrator tests, so it is
 briefed with everything that could help it, the way an analyst briefs the person in the
 room. This writes one briefing file under <project>/.haring/briefs/ and prints its path;
-the manager names that path in the challenger's task. The file lives inside the project
+the orchestrator names that path in the challenger's task. The file lives inside the project
 because a Copilot subagent cannot read outside it.
 
 Always in the briefing, when the files exist:
@@ -13,9 +13,9 @@ Always in the briefing, when the files exist:
 - the project's .haring/FACTS.md, the durable facts the project has taught;
 - the instruction files the harnesses read from the project: CLAUDE.md, AGENTS.md and
   .github/copilot-instructions.md, at the project and at each target's work directory;
-- the running manager's own instructions: its global instruction file and, under Claude
-  Code, the memory files it keeps for this project, so what the manager works under
-  never depends on the manager remembering to name it.
+- the running orchestrator's own instructions: its global instruction file and, under Claude
+  Code, the memory files it keeps for this project, so what the orchestrator works under
+  never depends on the orchestrator remembering to name it.
 
 For each --target, a finished worker run the challenger will question:
 
@@ -28,7 +28,7 @@ of the work sees it.
 
 --diff adds `git diff --stat -p` of that range, read in the first target's work
 directory or the project. --include adds any other file whole: the conversation with the
-client, the manager's own instruction files and memories, design documents. Name every
+client, the orchestrator's own instruction files and memories, design documents. Name every
 one that could help; hold nothing back.
 
 project is the git top level of the current directory. Exits 2 when called wrongly,
@@ -90,13 +90,13 @@ def secrets(text):
     return out
 
 
-def manager_files(project):
-    """The running manager's own instruction file, and its memories for this project."""
-    manager = haring_driver.manager()
+def orchestrator_files(project):
+    """The running orchestrator's own instruction file, and its memories for this project."""
+    orchestrator = haring_driver.orchestrator()
     home = os.path.expanduser("~")
-    if manager == "codex":
+    if orchestrator == "codex":
         return [os.path.join(haring_homes.codex(), "AGENTS.md")]
-    if manager == "copilot-cli":
+    if orchestrator == "copilot-cli":
         return [os.path.join(haring_homes.copilot(), "copilot-instructions.md")]
     files = [os.path.join(home, ".claude", "CLAUDE.md")]
     # Claude Code keeps a project's memories under a folder named from the real path of
@@ -187,7 +187,7 @@ def cli(argv):
     args = parse(argv)
     project = haring_runs.project_of(os.getcwd())
     parts = ["# Briefing for a challenger",
-             f"Project: {project}. Written {time.strftime('%Y-%m-%d %H:%M %Z')} by the manager. "
+             f"Project: {project}. Written {time.strftime('%Y-%m-%d %H:%M %Z')} by the orchestrator. "
              "Everything below is given to help you; nothing was held back."]
     workdirs = [project]
     for run in args["targets"]:
@@ -206,7 +206,7 @@ def cli(argv):
     seen = set()
     sources = [os.path.join(project, ".haring", "FACTS.md")]
     sources += [os.path.join(w, name) for w in workdirs for name in INSTRUCTION_FILES]
-    sources += manager_files(project)
+    sources += orchestrator_files(project)
     sources += args["include"]
     for path in sources:
         real = os.path.realpath(path)

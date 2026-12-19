@@ -35,7 +35,7 @@
      },
      "target": {
       "type": "string",
-      "description": "the run folder you questioned, or manager."
+      "description": "the run folder you questioned, or orchestrator."
      },
      "questions": {
       "type": "integer",
@@ -124,7 +124,7 @@
   },
   "worth_checking": {
    "type": "array",
-   "description": "statements the researcher made that the manager may want to verify. Not verified here.",
+   "description": "statements the researcher made that the orchestrator may want to verify. Not verified here.",
    "items": {
     "type": "object",
     "additionalProperties": false,

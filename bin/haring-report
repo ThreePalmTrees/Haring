@@ -28,9 +28,9 @@ Prints the structured output only, dropping nulls, empty lists and empty strings
 The whole report.json is roughly twice this size and most of the difference is
 fields the worker had nothing to put in.
 
-Every field is printed whole. A report's long fields are the ones the manager came
+Every field is printed whole. A report's long fields are the ones the orchestrator came
 for — a pasted block, a command's output, a diff — and a field cut short sends the
-manager to report.json with a hand-written script, which costs two turns and prints
+orchestrator to report.json with a hand-written script, which costs two turns and prints
 the same thing. A report too long to read is a task that asked a worker to transcribe,
 and that is fixed in the task.
 The data field is printed whole as stored, with no pruning inside it; its machine location in report.json is structured_output.data.
@@ -356,7 +356,7 @@ def resolve_run(arg):
     """The run folder named by the argument: a path as given, or a bare run name.
 
     The rule lives in lib/haring_runs.py, shared with every command that names a run: a
-    path with meta as it stands, or a bare name under any manager run's agents folder.
+    path with meta as it stands, or a bare name under any orchestrator run's agents folder.
     """
     try:
         return haring_runs.resolve_run(arg)

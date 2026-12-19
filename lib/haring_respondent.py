@@ -442,7 +442,7 @@ def copilot_answer(p):
 def ask_copilot(meta, text, raw_path):
     session = meta.get("respondent_session")
     model = meta.get("target_model")
-    # A Copilot session started from inside the manager's would carry its marker.
+    # A Copilot session started from inside the orchestrator's would carry its marker.
     env = dict(os.environ)
     env.pop("COPILOT_AGENT_SESSION_ID", None)
 

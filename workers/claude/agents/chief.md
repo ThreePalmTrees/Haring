@@ -1,6 +1,6 @@
 ---
 name: haring-chief
-description: Haring's Chief — consulted at a decision that is hard or costly to get wrong, reads the code, answers once and changes nothing. Started by the haring manager only when a chief model is saved.
+description: Haring's Chief — consulted at a decision that is hard or costly to get wrong, reads the code, answers once and changes nothing. Started by the haring orchestrator only when a chief model is saved.
 tools: Read, Glob, Grep
 model: auto
 ---
