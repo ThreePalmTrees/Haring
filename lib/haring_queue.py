@@ -250,10 +250,19 @@ def owner_entitled(record, run):
     return haring_identity.chain_reaches(run, root, project)
 
 
+def supervisor_guardian_active(record):
+    """Whether the orchestrator holds a supervisor-bound queue as explicit guardian."""
+    return (isinstance(record.get("supervisor_binding"), dict)
+            and record.get("owner") == "orchestrator"
+            and bool(record.get("supervisor_guardian")))
+
+
 def supervisor_bound_owner_live(record):
-    """Whether a supervisor-bound queue has a live entitled owner."""
+    """Whether a supervisor-bound queue has a live entitled owner or orchestrator guardian."""
     binding = record.get("supervisor_binding")
     if not isinstance(binding, dict):
+        return True
+    if supervisor_guardian_active(record):
         return True
     owner = record.get("owner")
     if not owner_entitled(record, owner):
@@ -1309,23 +1318,54 @@ def cmd_claim(args):
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
-        if isinstance(record.get("supervisor_binding"), dict):
-            if info.get("kind") != "supervisor":
+        binding = record.get("supervisor_binding")
+        supervisor_bound = isinstance(binding, dict)
+        orchestrator_claim = False
+        guardian_takeover = False
+        if supervisor_bound:
+            if info.get("kind") == "orchestrator" and identity == "orchestrator":
+                check_owner(record, "claim", identity)
+                orchestrator_claim = True
+            elif info.get("kind") == "supervisor":
+                check_supervisor_binding(record, info, "claim")
+                owner = record.get("owner")
+                ownerless = owner is None or owner == ""
+                guardian = supervisor_guardian_active(record)
+                if not ownerless and not guardian:
+                    raise QueueError(f"queue already has an owner ({owner}); claim works only on "
+                                     "a queue with no owner or an orchestrator supervisor_guardian.")
+                guardian_takeover = guardian
+            else:
                 raise QueueError("this queue is bound to a supervisor root; only the bound root "
                                  "or an authorized continuation can claim it")
-            check_supervisor_binding(record, info, "claim")
         elif info.get("kind") == "supervisor":
             check_supervisor_binding(record, info, "claim")
-        check_owner(record, "claim", identity)
+            check_owner(record, "claim", identity)
+        else:
+            check_owner(record, "claim", identity)
         if record.get("state") == "running":
             require_fresh_pulse(record["project"])
-        previous = record.get("owner_lost_from")
+        previous = record.get("owner") if guardian_takeover else record.get("owner_lost_from")
+        if orchestrator_claim:
+            record["supervisor_guardian"] = {
+                "by": "orchestrator",
+                "at": time.time(),
+                "previous_owner": previous,
+                "supervisor_root": binding.get("supervisor_root"),
+                "supervisor_run": binding.get("supervisor_run"),
+            }
+        elif guardian_takeover or (supervisor_bound and info.get("kind") == "supervisor"):
+            record.pop("supervisor_guardian", None)
         record["owner"] = identity
         record.pop("owner_lost_from", None)
         record.pop("owner_lost_at", None)
         record.pop("owner_cleanup_at", None)
-        append_event(record, "claimed", f"claimed by {identity}", owner=identity,
-                     previous_owner=previous)
+        event_fields = {"owner": identity, "previous_owner": previous}
+        if orchestrator_claim:
+            event_fields["guardian"] = True
+        elif guardian_takeover:
+            event_fields["guardian_cleared"] = True
+        append_event(record, "claimed", f"claimed by {identity}", **event_fields)
         save_record_locked(queue_dir, record)
         state = record.get("state")
     if state == "running":
@@ -2240,7 +2280,9 @@ class Dispatcher:
         info = None
         with queue_lock(self.queue_dir):
             record = load_record(self.queue_dir)
-            if record.get("state") != "running" or record.get("owner_lost_at") is not None:
+            if record.get("state") != "running" or (
+                    record.get("owner_lost_at") is not None
+                    and not supervisor_guardian_active(record)):
                 return
             item = next((candidate for candidate in record.get("items", [])
                          if candidate.get("state") == "waiting"), None)
@@ -2627,7 +2669,7 @@ def cmd_queued_verify(args):
     state = record.get("state")
     if state in ("stopping", "paused"):
         raise QueueError(f"queue state {state} does not allow dispatch", 76)
-    if record.get("owner_lost_at") is not None:
+    if record.get("owner_lost_at") is not None and not supervisor_guardian_active(record):
         raise QueueError("queue owner loss has frozen dispatch", 75)
     if state != "running":
         raise QueueError(f"queue state {state} does not allow dispatch")
