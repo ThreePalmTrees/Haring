@@ -31,6 +31,7 @@
 # The worker is the folder under workers/<name>/: its start program runs one turn.
 # A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers; a role with no saved driver is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
 # A saved native driver (claude, codex or copilot-cli) is refused when its orchestrator is not the running one.
+# A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists; a supervisor launch on any other driver is refused before any file is written.
 # A continue keeps the worker, model and effort recorded in the run it continues, whatever is saved now; a legacy run whose meta has no worker line is read as opencode.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models, <worker> <kind> <model> [<effort>]; an agent file supplies no default.
 # A fresh role with no saved model is refused with exit 2 before any further check or file write, and the orchestrator asks the client for its driver and model.
@@ -87,6 +88,11 @@ HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
 # Why a saved driver cannot run under the running orchestrator, or nothing when it can.
 driver_unusable() {  # driver_unusable <driver>
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.driver_unusable_reason(sys.argv[2]) or "")' "$HARING/lib" "$1"
+}
+
+# Why a driver cannot run the supervisor kind, or nothing when it can.
+supervisor_reason() {  # supervisor_reason <driver>
+  python3 "$HARING/lib/haring_driver.py" supervisor-reason "$1"
 }
 
 # The most haring-agent runs that may be live at once in one project. It is a choice, not
@@ -477,6 +483,15 @@ else
   if [ -n "${HARING_QUEUE_ITEM-}" ] && [ -n "${HARING_QUEUE_DRIVER-}" ]; then
     worker=$HARING_QUEUE_DRIVER
     worker_source="queue pinned"
+  fi
+fi
+
+if [ "$kind" = "supervisor" ] && [ -n "$worker" ] && [ "$worker" != "not set" ] \
+   && [ -d "$HARING/workers/$worker" ]; then
+  supervisor_reason_output=$(supervisor_reason "$worker")
+  if [ -n "$supervisor_reason_output" ]; then
+    echo "haring-agent: refused — $supervisor_reason_output" >&2
+    exit 2
   fi
 fi
 

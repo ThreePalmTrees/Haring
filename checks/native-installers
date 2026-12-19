@@ -57,7 +57,9 @@ KINDS = ROLES + ("supervisor",)
 
 
 def roles_for(worker):
-    return KINDS if worker == "claude" else ROLES
+    if os.path.isfile(os.path.join(copy, "workers", worker, "agents", "supervisor.md")):
+        return KINDS
+    return ROLES
 
 
 def check(name, ok, why=""):

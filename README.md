@@ -244,6 +244,7 @@ Or the orchestrator runs another harness's command-line workers through `haring-
 Each kind's driver is the folder under `workers/` that runs it: `opencode`, `claude`, `codex`, `codex-cli` or `copilot-cli`.
 It settles from `<project>/.haring/drivers`, then `<haring-root>/drivers`, and is not set when neither names it.
 A driver this orchestrator can use is `opencode` or `codex-cli` under any orchestrator, and a native driver only under its own orchestrator.
+Only `opencode` and `claude` carry the `supervisor` kind, exactly when `workers/<driver>/agents/supervisor.md` exists; saving or launching a supervisor on any other driver is refused.
 When `haring-meta` prints its Setup block, ask the client for each role's driver, model, effort when the model takes levels, and run setting.
 Each kind's model is a line in the untracked `<haring-root>/models`, written with `haring-model --kind <kind> --model <model>`; an agent file's `model:` line is not a default.
 There is no built-in default model.

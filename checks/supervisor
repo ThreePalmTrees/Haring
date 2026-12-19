@@ -7,8 +7,8 @@ It copies bin, lib, workers and kinds into a temporary haring root, creates a st
 start-program driver whose supervisor side calls haring-agent queue and whose worker
 side writes a final report event, and runs against temporary git projects. It covers a
 three-item queue finishing with a valid bulk report, a queue pausing on a dead child,
-pulse filtering of a supervisor and its queue child, and audit tool comparison with a
-supervisor report mismatch warning.
+pulse filtering of a supervisor and its queue child, audit tool comparison with a
+supervisor report mismatch warning, and refusals for drivers without a supervisor agent.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
@@ -34,7 +34,9 @@ home = os.path.join(scratch, "home")
 os.makedirs(home)
 
 stub = os.path.join(tree, "workers", "stub")
-os.makedirs(stub)
+os.makedirs(os.path.join(stub, "agents"))
+with open(os.path.join(stub, "agents", "supervisor.md"), "w") as f:
+    f.write("stub supervisor\n")
 with open(os.path.join(stub, "efforts"), "w") as f:
     f.write("low high max\n")
 with open(os.path.join(stub, "tools"), "w") as f:
@@ -647,6 +649,141 @@ try:
           f"audit_rc={audit_result.returncode} audit_out={audit_result.stdout!r} "
           f"audit_err={audit_result.stderr!r} mismatch_rc={mismatch.returncode} "
           f"mismatch_out={mismatch.stdout!r} mismatch_err={mismatch.stderr!r}")
+
+    # 5. A driver supports supervisor exactly when its supervisor agent file exists.
+    supported_drivers = ("claude", "opencode")
+    unsupported_drivers = ("codex", "codex-cli", "copilot-cli")
+    driver_tool = os.path.join(tree, "bin", "haring-agent-driver")
+    model_tool = os.path.join(tree, "bin", "haring-model")
+    agent_tool = os.path.join(tree, "bin", "haring-agent")
+    refusal_project = os.path.join(scratch, "supervisor-refusal")
+    os.makedirs(refusal_project)
+    subprocess.run(["git", "init", "-q", refusal_project], check=True)
+    drivers_before = open(os.path.join(tree, "drivers")).read()
+    models_before = open(os.path.join(tree, "models")).read()
+    kind_refusals = []
+    details = []
+    for driver in unsupported_drivers:
+        r = subprocess.run([driver_tool, "--kind", "supervisor", "--driver", driver,
+                            "--project"],
+                           cwd=refusal_project, env=env_for(),
+                           capture_output=True, text=True, timeout=30)
+        ok = (r.returncode == 2
+              and "refused" in r.stderr
+              and driver in r.stderr
+              and "drivers that support supervisor" in r.stderr
+              and all(name in r.stderr for name in supported_drivers)
+              and not os.path.exists(os.path.join(refusal_project, ".haring"))
+              and open(os.path.join(tree, "drivers")).read() == drivers_before
+              and open(os.path.join(tree, "models")).read() == models_before)
+        kind_refusals.append(ok)
+        if not ok:
+            details.append(f"{driver}: exit {r.returncode}, out {r.stdout!r}, err {r.stderr!r}")
+    supported_ok = True
+    for driver in supported_drivers:
+        r = subprocess.run([driver_tool, "--kind", "supervisor", "--driver", driver,
+                            "--project"],
+                           cwd=refusal_project, env=env_for(),
+                           capture_output=True, text=True, timeout=30)
+        project_drivers = os.path.join(refusal_project, ".haring", "drivers")
+        ok = (r.returncode == 0 and os.path.isfile(project_drivers)
+              and f"supervisor {driver}\n" in open(project_drivers).read())
+        supported_ok = supported_ok and ok
+        if not ok:
+            details.append(f"supported {driver}: exit {r.returncode}, err {r.stderr!r}")
+    check("supervisor-driver-refuses-unsupported-and-accepts-supported",
+          all(kind_refusals) and supported_ok,
+          "; ".join(details) or f"refusals={kind_refusals!r} supported={supported_ok}")
+
+    all_results = []
+    details = []
+    for driver in unsupported_drivers:
+        with open(os.path.join(tree, "drivers"), "w") as f:
+            f.write("worker opencode\nqa claude\n")
+        r = subprocess.run([driver_tool, "--driver", driver],
+                           cwd=refusal_project, env=env_for(),
+                           capture_output=True, text=True, timeout=30)
+        lines = open(os.path.join(tree, "drivers")).read().splitlines()
+        skip_lines = [line for line in r.stdout.splitlines()
+                      if line.startswith("supervisor:")]
+        ok = (r.returncode == 0
+              and all(f"{kind} {driver}" in lines
+                      for kind in ("worker", "qa", "challenger", "chief"))
+              and not any(line.startswith("supervisor ") for line in lines)
+              and len(skip_lines) == 1
+              and "skipped" in skip_lines[0]
+              and driver in skip_lines[0]
+              and "drivers that support supervisor" in skip_lines[0]
+              and all(name in skip_lines[0] for name in supported_drivers))
+        all_results.append(ok)
+        if not ok:
+            details.append(f"{driver}: exit {r.returncode}, out {r.stdout!r}, "
+                           f"err {r.stderr!r}, drivers {lines!r}")
+    with open(os.path.join(tree, "drivers"), "w") as f:
+        f.write("worker claude\n")
+    r = subprocess.run([driver_tool, "--driver", "opencode"],
+                       cwd=refusal_project, env=env_for(),
+                       capture_output=True, text=True, timeout=30)
+    lines = open(os.path.join(tree, "drivers")).read().splitlines()
+    supported_all_ok = (r.returncode == 0 and "supervisor opencode" in lines
+                        and not any("skipped" in line
+                                    for line in r.stdout.splitlines()))
+    check("driver-all-unsupported-skips-supervisor-with-one-line",
+          all(all_results) and supported_all_ok,
+          "; ".join(details) or f"results={all_results!r} supported={supported_all_ok}")
+
+    with open(os.path.join(tree, "drivers"), "w") as f:
+        f.write("worker opencode\nqa claude\nsupervisor codex-cli\n")
+    models_before = open(os.path.join(tree, "models")).read()
+    r_saved = subprocess.run([model_tool, "--kind", "supervisor", "--model", "model-x"],
+                             cwd=refusal_project, env=env_for(),
+                             capture_output=True, text=True, timeout=30)
+    r_worker = subprocess.run([model_tool, "--worker", "copilot-cli",
+                               "--kind", "supervisor", "--model", "model-x"],
+                              cwd=refusal_project, env=env_for(),
+                              capture_output=True, text=True, timeout=30)
+    model_refused = (
+        r_saved.returncode == 2 and r_worker.returncode == 2
+        and "refused" in r_saved.stderr and "codex-cli" in r_saved.stderr
+        and "refused" in r_worker.stderr and "copilot-cli" in r_worker.stderr
+        and all(name in r_saved.stderr for name in supported_drivers)
+        and all(name in r_worker.stderr for name in supported_drivers)
+        and "drivers that support supervisor" in r_saved.stderr
+        and "drivers that support supervisor" in r_worker.stderr
+        and open(os.path.join(tree, "models")).read() == models_before)
+    check("model-supervisor-refuses-unsupported-driver-without-writing",
+          model_refused,
+          f"saved=({r_saved.returncode},{r_saved.stderr!r}) "
+          f"worker=({r_worker.returncode},{r_worker.stderr!r})")
+
+    launch_refusals = []
+    details = []
+    for driver in unsupported_drivers:
+        project = make_project("launch-refuse-" + driver)
+        drivers_file = os.path.join(project, ".haring", "drivers")
+        with open(drivers_file, "w") as f:
+            f.write(f"max-parallel 4\nsupervisor {driver}\n")
+        before_drivers = open(drivers_file).read()
+        prompt = os.path.join(scratch, "refused-supervisor-prompt.md")
+        with open(prompt, "w") as f:
+            f.write("Refused supervisor.\n")
+        r = subprocess.run([agent_tool, "supervisor", project, prompt,
+                            "--tools", "read,glob,grep", "--no-pulse"],
+                           cwd=project, env=env_for(),
+                           capture_output=True, text=True, timeout=30)
+        ok = (r.returncode == 2 and not r.stdout.strip()
+              and "refused" in r.stderr and driver in r.stderr
+              and "drivers that support supervisor" in r.stderr
+              and all(name in r.stderr for name in supported_drivers)
+              and open(drivers_file).read() == before_drivers
+              and sorted(os.listdir(os.path.join(project, ".haring"))) == ["drivers"])
+        launch_refusals.append(ok)
+        if not ok:
+            details.append(f"{driver}: exit {r.returncode}, out {r.stdout!r}, "
+                           f"err {r.stderr!r}, files "
+                           f"{sorted(os.listdir(os.path.join(project, '.haring')))!r}")
+    check("agent-supervisor-refuses-unsupported-driver-before-run-folder",
+          all(launch_refusals), "; ".join(details))
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

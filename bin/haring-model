@@ -16,6 +16,7 @@
 # The effort is printed only when the models line saves one.
 #
 # --kind <kind> --model <model> [--effort <level>] without --worker uses <kind>'s driver from <haring-root>/drivers, writes only the models line and no drivers file, and reinstalls that worker's agents.
+# A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists; a supervisor model write for any other driver is refused with exit 2 and writes nothing.
 # When the current project's .haring/drivers names another driver for the kind, the line printed after the write says so and names that file.
 # When <haring-root>/drivers names no driver for the kind, the write is refused with exit 2 saying the kind's driver is not set.
 # --worker <name> --kind <kind> --model <model> [--effort <level>] writes that worker and kind's model, and the effort when given, into <haring-root>/models, replacing any line for them and keeping every other line.
@@ -34,7 +35,7 @@
 #
 # project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
-# Exits 2 when called wrongly: an unknown option or kind, a bare word, --worker without a name, --effort without --model, a level the worker's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a name with no worker folder, or a kind whose Haring driver is not set.
+# Exits 2 when called wrongly: an unknown option or kind, a bare word, --worker without a name, --effort without --model, a level the worker's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a name with no worker folder, a kind whose Haring driver is not set, or a supervisor write whose driver has no supervisor agent file.
 # Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, or the worker's agents could not be reinstalled.
 set -e
 
@@ -83,6 +84,11 @@ EOF
 # Why a saved driver cannot run under a named running orchestrator, or nothing when it can.
 driver_unusable() {  # driver_unusable <driver>
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.driver_unusable_reason(sys.argv[2]) or "")' "$HARING/lib" "$1"
+}
+
+# Why a driver cannot run the supervisor kind, or nothing when it can.
+supervisor_reason() {  # supervisor_reason <driver>
+  python3 "$HARING/lib/haring_driver.py" supervisor-reason "$1"
 }
 
 # A kind's model is the models file's line for the worker and kind, or not set.
@@ -266,6 +272,13 @@ else
   worker_write=$saved_driver
 fi
 require_worker "$worker_write"
+if [ "$kind_flag" = "supervisor" ]; then
+  supervisor_reason_output=$(supervisor_reason "$worker_write")
+  if [ -n "$supervisor_reason_output" ]; then
+    echo "haring-model: refused — $supervisor_reason_output" >&2
+    exit 2
+  fi
+fi
 if [ -n "$effort_flag" ]; then
   require_effort "$worker_write" "$model_flag" "$effort_flag"
 fi

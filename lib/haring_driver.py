@@ -5,6 +5,7 @@ NOT_SET is the one explicit result settle_driver and settle_model return when no
 Haring runs under a Claude Code orchestrator, a Codex CLI orchestrator or a Copilot CLI orchestrator, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code.
 When more than one session variable is set, CODEX wins over COPILOT, and both win over Claude; the environment is not expected to name two orchestrators at once.
 A native driver (claude, codex or copilot-cli) is usable only under its own orchestrator; opencode and codex-cli start programs work under any orchestrator.
+A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists.
 
 The shell commands run this file, and haring-meta imports it, so the choice is made in one place.
 """
@@ -38,6 +39,34 @@ def driver_unusable_reason(driver):
     if driver in NATIVE_DRIVERS and named is not None and driver != named:
         return f"not usable under this orchestrator ({named})"
     return None
+
+
+def supervisor_agent_path(haring, driver):
+    """The agent file that makes a driver support the supervisor kind."""
+    return os.path.join(haring, "workers", driver, "agents", "supervisor.md")
+
+
+def supports_supervisor(haring, driver):
+    """Whether a driver supports the supervisor kind: its supervisor agent file exists."""
+    return bool(driver) and os.path.isfile(supervisor_agent_path(haring, driver))
+
+
+def supervisor_drivers(haring):
+    """The drivers that support the supervisor kind, sorted by name."""
+    try:
+        names = sorted(os.listdir(os.path.join(haring, "workers")))
+    except OSError:
+        return []
+    return [name for name in names if supports_supervisor(haring, name)]
+
+
+def supervisor_unsupported_reason(haring, driver):
+    """Why a driver cannot run the supervisor kind, or None when it supports it."""
+    if supports_supervisor(haring, driver):
+        return None
+    supported = ", ".join(supervisor_drivers(haring)) or "none"
+    return (f"supervisor is not supported by {driver} "
+            f"(drivers that support supervisor: {supported})")
 
 
 def driver_from_file(path, kind):
@@ -340,6 +369,9 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3 and sys.argv[1] == "effort-policy":
         haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         print("yes" if supports_effort_policy(haring, sys.argv[2]) else "no")
+    elif len(sys.argv) == 3 and sys.argv[1] == "supervisor-reason":
+        haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        print(supervisor_unsupported_reason(haring, sys.argv[2]) or "")
     elif len(sys.argv) == 4 and sys.argv[1] == "levels":
         haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         levels, source, warning = effort_levels(haring, sys.argv[2], sys.argv[3])
@@ -355,4 +387,5 @@ if __name__ == "__main__":
         print("       haring_driver.py max-parallel <project>", file=sys.stderr)
         print("       haring_driver.py effort-policy <worker>", file=sys.stderr)
         print("       haring_driver.py levels <worker> <model>", file=sys.stderr)
+        print("       haring_driver.py supervisor-reason <driver>", file=sys.stderr)
         sys.exit(2)

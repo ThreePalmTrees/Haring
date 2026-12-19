@@ -12,7 +12,10 @@
 #
 # With no argument, prints each kind and its saved driver, with the file the driver came from, or not set.
 #
-# --driver writes the driver for every kind, and --kind writes it for one. With
+# --driver writes the driver for every kind whose driver can run it, and --kind writes it for one.
+# A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists.
+# --kind supervisor with any other driver is refused with exit 2 and writes nothing; --driver with
+# any other driver saves every other kind and skips supervisor with one line saying why. With
 # --project the write goes to <project>/.haring/drivers, else to <haring-root>/drivers.
 # A drivers file holds one <kind> <driver> per line; blank lines and lines whose first
 # word starts with # are ignored, and the last line for a kind wins. A write replaces
@@ -44,7 +47,8 @@
 #
 # Exits 2 when called wrongly: an unknown option or kind, --kind without --driver, a
 # bare word, --project with nothing to write, a --max-parallel value that is not a
-# whole number of 1 or more, or a driver with no worker folder. Exits
+# whole number of 1 or more, a driver with no worker folder, or --kind supervisor
+# with a driver that has no supervisor agent file. Exits
 # 1 when haring's own directory could not be found, or a driver could not be written.
 set -e
 
@@ -99,6 +103,11 @@ require_driver() {  # require_driver <name>
     echo "  the worker folders are:${driver_names}" >&2
     exit 2
   fi
+}
+
+# Why a driver cannot run the supervisor kind, or nothing when it can.
+supervisor_reason() {  # supervisor_reason <driver>
+  python3 "$HARING/lib/haring_driver.py" supervisor-reason "$1"
 }
 
 # Write one kind's driver into a drivers file, replacing its line and keeping the rest.
@@ -222,6 +231,14 @@ fi
 
 [ -z "$driver_flag" ] || require_driver "$driver_flag"
 
+if [ -n "$kind_flag" ] && [ "$kind_flag" = "supervisor" ]; then
+  supervisor_reason_output=$(supervisor_reason "$driver_flag")
+  if [ -n "$supervisor_reason_output" ]; then
+    echo "haring-agent-driver: refused — $supervisor_reason_output" >&2
+    exit 2
+  fi
+fi
+
 if [ -n "$project_flag" ]; then
   mkdir -p "$project/.haring" || { echo "haring-agent-driver: could not create $project/.haring" >&2; exit 1; }
   python3 "$HARING/lib/haring_ignore.py" "$project" || {
@@ -241,7 +258,12 @@ if [ -z "$driver_flag" ]; then
 elif [ -n "$kind_flag" ]; then
   write_driver "$drivers_file" "$kind_flag" "$driver_flag"
 else
+  all_supervisor_reason=$(supervisor_reason "$driver_flag")
   for kind in $KINDS; do
+    if [ "$kind" = "supervisor" ] && [ -n "$all_supervisor_reason" ]; then
+      echo "supervisor: skipped — $all_supervisor_reason"
+      continue
+    fi
     write_driver "$drivers_file" "$kind" "$driver_flag"
   done
 fi
