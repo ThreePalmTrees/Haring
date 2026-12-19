@@ -212,6 +212,20 @@ With no run live it ends exactly as a plain pulse does.
 A --monitor pulse starts from the checkpoint the way a --once poll does, so a step, question or ending from the gap prints once and a run that ended in the gap gets its ended line.
 Without --once or --monitor a plain pulse changes nothing about cadence, output or exit.
 
+Queues live beside runs as <job>/queues/<id>/queue.json and are read with one cursor per
+queue saved in <queue>/events.pos, in the continuous loop and in a poll. A queue whose
+<queue>/alive is fresh keeps the pulse alive even with no running child. Each outer pass
+prints one line per unended queue with its item-state counts, such as `queue <id>: 31
+done, 2 failed, 4 running, 50 waiting`. From queue events the pulse prints whole lines
+for a failed, killed or launch-error item (with haring-report when it has a run), a pause
+caused by a launch error with its reason and resume command, a stale dispatcher while the
+queue is not ended with the resume command once per stale spell, owner loss and cleanup,
+and the queue ending with counts and `haring-agent queue status <id>`. With the challenge
+setting worker-only or both a queue ending also gets one queue challenge line naming its
+status command. Runs whose meta has a queue key send no step rows, quiet lines, end lines
+or per-run challenges to stdout, while their steps still show on the stderr live view and
+their questions still print.
+
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no
 worker ever appears at all — how long this waits for a first worker is what keeps a
 pulse started against a project where nothing is ever launched from sitting there
@@ -221,7 +235,7 @@ There is no way to be called rightly and still fail, except one: a haring-pulse
 already watches this project, and one pulse to a project is the design — that
 refusal exits 1.
 """
-import sys, os, time, json, subprocess, signal, shlex, importlib.util
+import sys, os, time, json, subprocess, signal, shlex, importlib.util, glob
 
 USAGE = "usage: haring-pulse [project-dir] [--every SECONDS] [--first SECONDS] [--once] [--monitor]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -453,6 +467,10 @@ heartbeat_gaps = {}    # command-line runs held through a stale heartbeat -> mon
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
+queue_pos = {}       # queue folder -> last event seq the pulse printed
+queue_stale = set()  # queues whose stale-dispatcher line this pulse already printed
+queue_ended = set()  # queue folders whose ending this pulse already printed
+live_dispatchers = []  # queue folders whose dispatcher heartbeat is fresh
 
 
 def warn_unloadable(run):
@@ -797,6 +815,9 @@ CONTINUED = "continued"     # <run>/continued, a reported subagent given another
 POLL_ASKS = "ask.pos"       # <run>/ask.pos, the poll's ask.jsonl position
 POLL_GAPS = "gaps.pos"      # <run>/gaps.pos, the pulse's gaps position
 GAPS = "gaps"               # <run>/gaps, observation gaps recorded by the watchdog
+QUEUE_POS = "events.pos"    # <queue>/events.pos, the pulse's queue event sequence cursor
+QUEUE_ENDED = "pulse.ended" # <queue>/pulse.ended, the printed queue ending marker
+QUEUE_STALE = "pulse.stale" # <queue>/pulse.stale, the printed stale-dispatcher marker
 
 
 def new_reader(run):
@@ -848,6 +869,7 @@ def save_positions():
     ask and gaps positions are kept the same way, so a question or observation gap printed
     by one pulse is not printed by the next.
     """
+    save_queue_positions()
     if not checkpointing:
         return
     if once:
@@ -1085,6 +1107,249 @@ def marker_value(path):
         return {}
 
 
+def is_queued_meta(meta):
+    """Whether a run's meta carries a queue key."""
+    return "queue" in meta
+
+
+def queue_paths():
+    """Every queue record path in the project's job folders, sorted."""
+    return sorted(glob.glob(os.path.join(haring_runs.runs_root(project), "*", "queues",
+                                         "*", "queue.json")))
+
+
+def load_queue_record(path):
+    """One queue record as a dict, or None when it is missing or unreadable."""
+    try:
+        with open(path) as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def queue_name(record, queue_dir):
+    """The queue id, from its record or its folder name."""
+    return str(record.get("id") or os.path.basename(queue_dir))
+
+
+def saved_queue_pos(queue_dir):
+    """The event sequence an earlier pulse printed for this queue."""
+    try:
+        with open(os.path.join(queue_dir, QUEUE_POS)) as f:
+            return max(int(f.read().strip()), 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def save_queue_positions():
+    """Write every queue cursor under its folder for continuous and poll restarts."""
+    for queue_dir, pos in queue_pos.items():
+        try:
+            with open(os.path.join(queue_dir, QUEUE_POS), "w") as f:
+                f.write(f"{pos}\n")
+        except OSError:
+            pass
+
+
+def queue_counts(record):
+    """The item states of a queue as the comma-separated counts a summary line uses."""
+    counts = {}
+    for item in record.get("items", []):
+        state = item.get("state") or "unknown"
+        counts[state] = counts.get(state, 0) + 1
+    order = ("done", "failed", "killed", "launch_error", "running", "starting",
+             "waiting", "removed", "never_started", "abandoned")
+    parts = [f"{counts[state]} {state}" for state in order if counts.get(state)]
+    for state in sorted(key for key in counts if key not in order):
+        parts.append(f"{counts[state]} {state}")
+    return ", ".join(parts) if parts else "0 items"
+
+
+def queue_is_ended(record):
+    """Whether a queue has ended: drained, closed, or stopping with nothing active."""
+    state = record.get("state")
+    if state in ("drained", "closed"):
+        return True
+    if state != "stopping":
+        return False
+    for item in record.get("items", []):
+        if item.get("state") in ("starting", "running"):
+            return False
+        for attempt in item.get("attempts", []):
+            if attempt.get("state") in ("starting", "running"):
+                return False
+    return True
+
+
+def queue_attempt_run(record, item_id, attempt_id):
+    """The run folder recorded by one queue attempt, or None."""
+    for item in record.get("items", []):
+        if str(item.get("id")) != str(item_id):
+            continue
+        for attempt in item.get("attempts", []):
+            if str(attempt.get("id")) == str(attempt_id):
+                return attempt.get("run")
+    return None
+
+
+def queue_challenge_line(queue_id, record):
+    """The one challenge line a finished queue gets under worker-only or both."""
+    when = haring_driver.settle_challenge(project, HARING)[0]
+    if when not in ("worker-only", "both"):
+        return None
+    try:
+        job_passes = haring_workflow.pass_overrides(record.get("job", ""))
+    except Exception:
+        job_passes = {}
+    choice = haring_driver.settle_pass(project, HARING, "challenger", job_passes)[0]
+    if choice == "on-demand":
+        return None
+    word = "optional" if choice == "manager-decides" else "now"
+    status = f"haring-agent queue status {queue_id}"
+    return (f"queue {queue_id} challenge {word}: review the finished queue with {status} "
+            f"and challenge its runs with haring-ask --to <run>; brief with "
+            f"haring-meta --brief --target <run>; start haring-pulse again first if this "
+            f"one has ended, since their questions reach you through it")
+
+
+def queue_ending_lines(queue_dir, record):
+    """The ending line and optional challenge line for one ended queue."""
+    queue_id = queue_name(record, queue_dir)
+    lines = [f"queue {queue_id} ended: {queue_counts(record)} — "
+             f"haring-agent queue status {queue_id}"]
+    challenge = queue_challenge_line(queue_id, record)
+    if challenge:
+        lines.append(challenge)
+    return lines
+
+
+def mark_queue_ended(queue_dir):
+    """Remember a printed queue ending in memory and in its folder."""
+    queue_ended.add(queue_dir)
+    try:
+        with open(os.path.join(queue_dir, QUEUE_ENDED), "w") as f:
+            f.write(f"at={int(time.time())}\n")
+    except OSError:
+        pass
+
+
+def queue_event_lines(queue_dir, record, event):
+    """The full output lines one queue event adds, and whether it printed the queue ending."""
+    queue_id = queue_name(record, queue_dir)
+    event_type = event.get("type")
+    if event_type == "attempt_state":
+        state = event.get("state")
+        if state in ("failed", "killed", "launch_error"):
+            item_id = event.get("item")
+            attempt_id = event.get("attempt")
+            run = event.get("run") or queue_attempt_run(record, item_id, attempt_id)
+            reason = event.get("result") or event.get("error") or event.get("launch_error")
+            lines = [f"queue {queue_id}: item {item_id} attempt {attempt_id} {state}"
+                     + (f": {reason}" if reason else "")
+                     + (f"; haring-report {os.path.basename(run)}" if run else "")]
+            if state == "launch_error" and record.get("state") == "paused":
+                pause_reason = (event.get("error") or event.get("launch_error")
+                                or event.get("message") or "unknown")
+                lines.append(f"queue {queue_id}: paused after launch error: "
+                             f"{pause_reason}; resume with haring-agent queue resume {queue_id}")
+            return lines, False
+    elif event_type == "owner_lost":
+        owner = event.get("owner") or record.get("owner_lost_from") or "unknown"
+        return [f"queue {queue_id}: owner lost: {owner}; dispatch frozen"], False
+    elif event_type == "owner_cleanup":
+        message = event.get("message") or (
+            f"owner loss cleanup requested stops for {event.get('count', 0)} running child(s)")
+        return [f"queue {queue_id}: {message}"], False
+    elif event_type in ("drained", "closed"):
+        if queue_dir in queue_ended:
+            return [], False
+        return queue_ending_lines(queue_dir, record), True
+    return [], False
+
+
+def look_queues():
+    """Read every queue's new events, print full queue alerts and track live dispatchers."""
+    global live_dispatchers
+    said = False
+    live = []
+    for path in queue_paths():
+        queue_dir = os.path.dirname(path)
+        record = load_queue_record(path)
+        if record is None:
+            continue
+        if queue_dir not in queue_pos:
+            queue_pos[queue_dir] = saved_queue_pos(queue_dir)
+            if os.path.exists(os.path.join(queue_dir, QUEUE_ENDED)):
+                queue_ended.add(queue_dir)
+        events = sorted(record.get("events", []),
+                        key=lambda event: int(event.get("seq", 0) or 0))
+        cursor = queue_pos[queue_dir]
+        for event in events:
+            try:
+                seq = int(event.get("seq", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if seq <= cursor:
+                continue
+            lines, ended_now = queue_event_lines(queue_dir, record, event)
+            for line in lines:
+                output.line(line)
+                said = True
+            if ended_now:
+                mark_queue_ended(queue_dir)
+            cursor = seq
+        queue_pos[queue_dir] = cursor
+        ended = queue_is_ended(record) or queue_dir in queue_ended
+        stale_marker = os.path.join(queue_dir, QUEUE_STALE)
+        if not ended:
+            if haring_live.fresh(os.path.join(queue_dir, "alive")):
+                live.append(queue_dir)
+                queue_stale.discard(queue_dir)
+                try:
+                    os.remove(stale_marker)
+                except OSError:
+                    pass
+            elif queue_dir not in queue_stale:
+                queue_id = queue_name(record, queue_dir)
+                if not os.path.exists(stale_marker):
+                    output.line(f"queue {queue_id}: dispatcher is not running while the queue "
+                                f"is not ended; resume with haring-agent queue resume {queue_id}")
+                    said = True
+                    try:
+                        with open(stale_marker, "w") as f:
+                            f.write(f"at={int(time.time())}\n")
+                    except OSError:
+                        pass
+                queue_stale.add(queue_dir)
+        else:
+            queue_stale.discard(queue_dir)
+            try:
+                os.remove(stale_marker)
+            except OSError:
+                pass
+            if queue_dir not in queue_ended:
+                for line in queue_ending_lines(queue_dir, record):
+                    output.line(line)
+                    said = True
+                mark_queue_ended(queue_dir)
+    live_dispatchers = live
+    return said
+
+
+def queue_summaries():
+    """Add one summary line per unended queue for this outer pass."""
+    said = False
+    for path in queue_paths():
+        queue_dir = os.path.dirname(path)
+        record = load_queue_record(path)
+        if record is None or queue_is_ended(record):
+            continue
+        output.line(f"queue {queue_name(record, queue_dir)}: {queue_counts(record)}")
+        said = True
+    return said
+
+
 def gap_bounds(line):
     """The from and to values on one observation gap line, or None when incomplete."""
     fields = {}
@@ -1176,7 +1441,8 @@ def follow_up(run, meta):
     A copilot-cli, Claude or Codex run is questioned from a replay of its recorded events.
     The setting does not limit a challenge the client asks for.
     """
-    if meta.get("kind") != "worker" or os.path.exists(os.path.join(run, UNFINISHED)):
+    if is_queued_meta(meta) or meta.get("kind") != "worker" \
+            or os.path.exists(os.path.join(run, UNFINISHED)):
         return
     when = haring_driver.settle_challenge(project, HARING)[0]
     if when in ("none", "manager-only"):
@@ -1220,6 +1486,25 @@ def report_ended(runs):
     said = False
     for run, meta, meta_path in runs:
         if run in pending:
+            continue
+        if is_queued_meta(meta):
+            if run not in taken or run in reported_ended:
+                continue
+            if checkpointing and os.path.exists(os.path.join(run, POLL_ENDED)):
+                reported_ended.add(run)
+                continue
+            feed = take_feed(run, meta)
+            feed.drain()
+            feed.take()
+            if surface_asks([(run, meta, meta_path)]):
+                said = True
+            reported_ended.add(run)
+            if checkpointing:
+                try:
+                    with open(os.path.join(run, POLL_ENDED), "w") as f:
+                        f.write(f"at={int(time.time())}\n")
+                except OSError:
+                    pass
             continue
         if os.path.exists(os.path.join(run, CONTINUED)):
             end_continued(run, meta, meta_path)
@@ -1485,14 +1770,16 @@ def take_pulse_down():
 
 
 def look():
-    """Run one seven-step scan and return (live, reopened, what report_ended returned)."""
+    """Run one scan and return (live runs, reopened runs, run ending said, queue said)."""
     beat()
     look_adopter()
     live, ended, reported_runs = scan_runs()
     adopt_subagents()
     finish_subagents(ended)
     reopened = look_continued()
-    return live, reopened, report_ended(ended + reported_runs)
+    ended_said = report_ended(ended + reported_runs)
+    queue_said = look_queues()
+    return live, reopened, ended_said, queue_said
 
 
 def live_runs(runs, reopened):
@@ -1501,13 +1788,18 @@ def live_runs(runs, reopened):
     return list(runs) + [item for item in reopened if item[0] not in seen]
 
 
-def stop_monitor(runs):
-    """Write the checkpoint, remove the pid file, name the live runs and exit 0."""
+def stop_monitor(runs, dispatchers=()):
+    """Write the checkpoint, remove the pid file, name what is live and exit 0."""
     output.flush()
     save_positions()
     take_pulse_down()
-    output.line(f"pulse stopping before Monitor's 30-minute limit with {len(runs)} runs live: "
-                f"start it again with Monitor: cd {shlex.quote(project)} && haring-pulse --monitor")
+    if runs:
+        output.line(f"pulse stopping before Monitor's 30-minute limit with {len(runs)} runs live: "
+                    f"start it again with Monitor: cd {shlex.quote(project)} && haring-pulse --monitor")
+    else:
+        output.line(f"pulse stopping before Monitor's 30-minute limit with {len(dispatchers)} "
+                    f"queue dispatchers live: start it again with Monitor: cd "
+                    f"{shlex.quote(project)} && haring-pulse --monitor")
     sys.exit(0)
 
 
@@ -1531,7 +1823,7 @@ try:
     ever_live = False
     seed_polls()
     while True:
-        live, reopened, ended_said = look()
+        live, reopened, ended_said, queue_said = look()
         if reopened:
             ever_live = True
             if once:
@@ -1540,6 +1832,12 @@ try:
             ever_live = True
             if once:
                 reported = True
+        if queue_said:
+            ever_live = True
+            if once:
+                reported = True
+        if live_dispatchers:
+            ever_live = True
         runs = live
         # A manager-target question is not attached to a run folder: it is surfaced even
         # on a look that sees no worker, so a waiting challenger is not left silent
@@ -1557,6 +1855,9 @@ try:
             for run, meta, meta_path in runs:
                 feed = take_feed(run, meta)
                 feed.drain()
+                if is_queued_meta(meta):
+                    feed.take()
+                    continue
                 lines = feed.take()
                 tag, name, rows = stream_rows(run, meta, lines)
                 output.rows(tag, name, rows)
@@ -1581,24 +1882,29 @@ try:
             # The pass above took a moment to gather; anything asked or recorded as an
             # observation gap while it did is caught here rather than held until the next
             # look a whole gap later.
-            if surface_gaps(runs):
+            nonqueued = [item for item in runs if not is_queued_meta(item[1])]
+            if surface_gaps(nonqueued):
                 reported = True
             if surface_asks(runs):
                 reported = True
+        if queue_summaries():
+            reported = True
         if once and reported and (not pending or asked_manager):
-            end_poll(runs + reopened, pending)
+            end_poll([item for item in runs + reopened if not is_queued_meta(item[1])],
+                     pending)
         if ever_live:
-            if not runs and not reopened and not pending:
+            if not runs and not reopened and not pending and not live_dispatchers:
                 sys.exit(0)
         elif time.time() - start >= FIRST_LIVE_DEADLINE:
             sys.exit(0)
 
         take_cadence()
         output.flush()
+        save_queue_positions()
         if monitor and not once and time.time() >= monitor_deadline:
             live_now = live_runs(runs, reopened)
-            if live_now:
-                stop_monitor(live_now)
+            if live_now or live_dispatchers:
+                stop_monitor(live_now, live_dispatchers)
 
         if not ever_live:
             # Look again every second until the first worker appears, rather than sleeping a
@@ -1617,10 +1923,14 @@ try:
         deadline = time.time() + gap
         while time.time() < deadline:
             time.sleep(1)
-            live, reopened, ended_said = look()
-            printed = ended_said or bool(reopened)
+            live, reopened, ended_said, queue_said = look()
+            printed = ended_said or bool(reopened) or queue_said
             if once and printed:
                 reported = True
+            if queue_said and not once:
+                reported = True
+            if live_dispatchers:
+                ever_live = True
             now_live = live
             taken.update(run for run, _, _ in now_live)
             if challenging(now_live):
@@ -1629,7 +1939,8 @@ try:
                 feed = take_feed(run, meta)
                 feed.drain()
                 feed.waiting(meta_path)
-            if surface_gaps(now_live):
+            nonqueued = [item for item in now_live if not is_queued_meta(item[1])]
+            if surface_gaps(nonqueued):
                 reported = True
             if surface_asks(now_live):
                 reported = True
@@ -1637,14 +1948,16 @@ try:
                 reported = True
                 asked_manager = True
             output.flush()
+            save_queue_positions()
             if once and reported and (not pending or asked_manager):
-                end_poll(now_live + reopened, pending)
-            if not now_live and not reopened and not pending:
+                end_poll([item for item in now_live + reopened
+                          if not is_queued_meta(item[1])], pending)
+            if not now_live and not reopened and not pending and not live_dispatchers:
                 sys.exit(0)
             if monitor and not once and time.time() >= monitor_deadline:
                 live_now = live_runs(now_live, reopened)
-                if live_now:
-                    stop_monitor(live_now)
+                if live_now or live_dispatchers:
+                    stop_monitor(live_now, live_dispatchers)
 finally:
     output.flush()
     save_positions()

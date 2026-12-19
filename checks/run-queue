@@ -437,6 +437,63 @@ def make_run_folder(project, job_name, run_name, alive=False, report=False,
     return run
 
 
+def pulse_env(extra=None):
+    """Environment for haring-pulse fixtures, with every session root in scratch."""
+    env = env_for(None, session=None)
+    env["HARING_CLAUDE_PROJECTS"] = os.path.join(scratch, "pulse-claude-projects")
+    env["HARING_CODEX_SESSIONS"] = os.path.join(scratch, "pulse-codex-sessions")
+    env["HARING_COPILOT_STATE"] = os.path.join(scratch, "pulse-copilot-state")
+    if extra:
+        env.update(extra)
+    return env
+
+
+def run_pulse(project, args=(), timeout=20, env_extra=None):
+    """Run one haring-pulse poll or plain pulse against a fixture project."""
+    return subprocess.run(
+        [os.path.join(tree, "bin", "haring-pulse"), project, *args],
+        cwd=project, env=pulse_env(env_extra), capture_output=True, text=True,
+        timeout=timeout)
+
+
+def start_pulse(project, out_path, err_path, args=(), env_extra=None):
+    """Start a continuous pulse with stdout and stderr in files."""
+    out_handle = open(out_path, "w")
+    err_handle = open(err_path, "w")
+    proc = subprocess.Popen(
+        [os.path.join(tree, "bin", "haring-pulse"), project, *args],
+        cwd=project, env=pulse_env(env_extra), stdout=out_handle, stderr=err_handle)
+    return proc, out_handle, err_handle
+
+
+def stop_pulse(proc, out_handle, err_handle):
+    """Terminate a continuous pulse and wait for its final checkpoint."""
+    if proc.poll() is None:
+        proc.terminate()
+    try:
+        proc.wait(timeout=6)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=3)
+    out_handle.close()
+    err_handle.close()
+
+
+def keep_alive(path):
+    """Create a heartbeat file whose future mtime stays fresh for fixture tests."""
+    touch(path)
+    stamp = time.time() + 100
+    os.utime(path, (stamp, stamp))
+
+
+def queue_event(seq, event_type, message="", **fields):
+    event = {"seq": seq, "at": time.time(), "type": event_type}
+    if message:
+        event["message"] = message
+    event.update(fields)
+    return event
+
+
 def spawn_dispatcher(queue_dir, project, env_extra=None):
     """Start one foreground dispatcher subprocess for a fixture queue."""
     return subprocess.Popen(
@@ -1565,6 +1622,199 @@ try:
           r_session.returncode == 0
           and "workers      2 launched" in r_session.stdout.splitlines(),
           f"rc={r_session.returncode} out={r_session.stdout!r} err={r_session.stderr!r}")
+
+    # 13. Pulse queue lines, full event alerts, endings, challenge and poll cursor.
+    proj = make_project("pulse-events", cap=1)
+    with open(os.path.join(proj, ".haring", "drivers"), "w") as f:
+        f.write("challenge both\n")
+    q_counts = fixture_queue(
+        proj, "counts-q", state="running", job_name="pulse-job",
+        items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"},
+               {"id": "item-2", "state": "failed", "attempts": [], "task_content": "x\n"},
+               {"id": "item-3", "state": "running", "attempts": [], "task_content": "x\n"},
+               {"id": "item-4", "state": "waiting", "attempts": [], "task_content": "x\n"}])
+    keep_alive(os.path.join(q_counts, "alive"))
+    q_alert = fixture_queue(
+        proj, "alert-q", state="paused", job_name="pulse-job",
+        events=[queue_event(1, "attempt_state", "item-1 failed", item="item-1",
+                            attempt=1, state="failed", result="crashed",
+                            run="/tmp/queue-fail-run"),
+                queue_event(2, "attempt_state", "item-2 killed", item="item-2",
+                            attempt=2, state="killed", result="killed",
+                            run="/tmp/queue-kill-run"),
+                queue_event(3, "attempt_state", "item-3 launch_error", item="item-3",
+                            attempt=3, state="launch_error",
+                            error="no start program")],
+        items=[{"id": "item-1", "state": "failed", "attempts": [], "task_content": "x\n"},
+               {"id": "item-2", "state": "killed", "attempts": [], "task_content": "x\n"},
+               {"id": "item-3", "state": "launch_error", "attempts": [], "task_content": "x\n"}])
+    keep_alive(os.path.join(q_alert, "alive"))
+    q_owner = fixture_queue(
+        proj, "owner-q", state="running", job_name="pulse-job",
+        events=[queue_event(1, "owner_lost", "owner lost: /tmp/old-owner",
+                            owner="/tmp/old-owner"),
+                queue_event(2, "owner_cleanup",
+                            "owner loss cleanup requested stops for 1 running child(s)",
+                            owner="/tmp/old-owner", count=1,
+                            children=["/tmp/child-run"])],
+        items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
+    keep_alive(os.path.join(q_owner, "alive"))
+    q_stale = fixture_queue(
+        proj, "stale-q", state="running", job_name="pulse-job",
+        items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
+    q_ended = fixture_queue(
+        proj, "ended-q", state="drained", job_name="pulse-job",
+        events=[queue_event(1, "drained", "queue drained")],
+        items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"},
+               {"id": "item-2", "state": "failed", "attempts": [], "task_content": "x\n"}])
+    r_pulse1 = run_pulse(proj, ["--once"])
+    lines1 = r_pulse1.stdout.splitlines()
+    alert_events = [line for line in lines1 if line.startswith("queue alert-q: item ")]
+    check("pulse-prints-queue-summaries-events-endings-and-challenge-once",
+          r_pulse1.returncode == 0
+          and "queue counts-q: 1 done, 1 failed, 1 running, 1 waiting" in lines1
+          and "queue alert-q: 1 failed, 1 killed, 1 launch_error" in lines1
+          and "queue alert-q: item item-1 attempt 1 failed: crashed; haring-report queue-fail-run" in lines1
+          and "queue alert-q: item item-2 attempt 2 killed: killed; haring-report queue-kill-run" in lines1
+          and "queue alert-q: item item-3 attempt 3 launch_error: no start program" in lines1
+          and "queue alert-q: paused after launch error: no start program; resume with haring-agent queue resume alert-q" in lines1
+          and "queue owner-q: owner lost: /tmp/old-owner; dispatch frozen" in lines1
+          and "queue owner-q: owner loss cleanup requested stops for 1 running child(s)" in lines1
+          and "queue stale-q: dispatcher is not running while the queue is not ended; resume with haring-agent queue resume stale-q" in lines1
+          and sum(1 for line in lines1 if "queue stale-q: dispatcher is not running" in line) == 1
+          and "queue ended-q ended: 1 done, 1 failed — haring-agent queue status ended-q" in lines1
+          and any(line.startswith("queue ended-q challenge now:")
+                  and "haring-agent queue status ended-q" in line for line in lines1)
+          and not any(line.startswith("queue ended-q:") for line in lines1)
+          and int(open(os.path.join(q_alert, "events.pos")).read().strip()) == 3
+          and int(open(os.path.join(q_owner, "events.pos")).read().strip()) == 2
+          and int(open(os.path.join(q_ended, "events.pos")).read().strip()) == 1,
+          f"rc={r_pulse1.returncode} out={r_pulse1.stdout!r} err={r_pulse1.stderr!r}")
+    r_pulse2 = run_pulse(proj, ["--once"])
+    lines2 = r_pulse2.stdout.splitlines()
+    old_alerts_repeated = [line for line in lines2
+                           if any(mark in line for mark in
+                                  ("attempt 1 failed", "attempt 2 killed",
+                                   "attempt 3 launch_error", "paused after launch error",
+                                   "owner lost:", "owner loss cleanup",
+                                   "dispatcher is not running", "ended:", "challenge"))]
+    rec_owner = queue_record(q_owner)
+    rec_owner["events"].append(queue_event(
+        3, "attempt_state", "item-9 failed", item="item-9", attempt=4,
+        state="failed", result="stalled", run="/tmp/queue-new-run"))
+    write_record(q_owner, rec_owner)
+    r_pulse3 = run_pulse(proj, ["--once"])
+    lines3 = r_pulse3.stdout.splitlines()
+    check("pulse-poll-cursor-survives-restart-and-reads-only-new-events",
+          r_pulse2.returncode == 0
+          and not old_alerts_repeated
+          and "queue counts-q: 1 done, 1 failed, 1 running, 1 waiting" in lines2
+          and r_pulse3.returncode == 0
+          and "queue owner-q: item item-9 attempt 4 failed: stalled; haring-report queue-new-run" in lines3
+          and not any("owner lost:" in line for line in lines3)
+          and not any("attempt 1 failed" in line for line in lines3)
+          and int(open(os.path.join(q_owner, "events.pos")).read().strip()) == 3,
+          f"poll2 rc={r_pulse2.returncode} out={r_pulse2.stdout!r} repeated={old_alerts_repeated!r}; "
+          f"poll3 rc={r_pulse3.returncode} out={r_pulse3.stdout!r} err={r_pulse3.stderr!r}")
+
+    # 14. Continuous cursor restart, live dispatcher keeping the pulse alive and one stale line.
+    proj = make_project("pulse-continuous", cap=1)
+    q_live = fixture_queue(
+        proj, "live-q", state="running", job_name="pulse-cont-job",
+        events=[queue_event(1, "owner_lost", "owner lost: /tmp/cont-owner",
+                            owner="/tmp/cont-owner")],
+        items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
+    keep_alive(os.path.join(q_live, "alive"))
+    q_stale2 = fixture_queue(
+        proj, "stale-cont", state="running", job_name="pulse-cont-job",
+        items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
+    out_cont1 = os.path.join(scratch, "pulse-cont1.out")
+    err_cont1 = os.path.join(scratch, "pulse-cont1.err")
+    proc_cont1, out_h1, err_h1 = start_pulse(proj, out_cont1, err_cont1)
+    saw_cont1 = wait_until(
+        lambda: os.path.exists(out_cont1)
+        and "queue live-q: owner lost: /tmp/cont-owner; dispatch frozen" in open(out_cont1).read()
+        and "queue stale-cont: dispatcher is not running" in open(out_cont1).read(),
+        timeout=6)
+    time.sleep(2.0)
+    alive_cont1 = proc_cont1.poll() is None
+    stop_pulse(proc_cont1, out_h1, err_h1)
+    cont_text1 = open(out_cont1).read()
+    out_cont2 = os.path.join(scratch, "pulse-cont2.out")
+    err_cont2 = os.path.join(scratch, "pulse-cont2.err")
+    proc_cont2, out_h2, err_h2 = start_pulse(proj, out_cont2, err_cont2)
+    saw_cont2 = wait_until(
+        lambda: os.path.exists(out_cont2)
+        and "queue live-q: 1 waiting" in open(out_cont2).read(), timeout=6)
+    time.sleep(1.5)
+    alive_cont2 = proc_cont2.poll() is None
+    stop_pulse(proc_cont2, out_h2, err_h2)
+    cont_text2 = open(out_cont2).read()
+    check("pulse-continuous-cursor-restart-and-live-dispatcher-keeps-alive",
+          saw_cont1 and alive_cont1 and saw_cont2 and alive_cont2
+          and cont_text1.count("owner lost: /tmp/cont-owner") == 1
+          and cont_text1.count("queue stale-cont: dispatcher is not running") == 1
+          and "queue live-q: 1 waiting" in cont_text1.splitlines()
+          and "queue live-q: 1 waiting" in cont_text2.splitlines()
+          and "owner lost: /tmp/cont-owner" not in cont_text2
+          and "queue stale-cont: dispatcher is not running" not in cont_text2
+          and int(open(os.path.join(q_live, "events.pos")).read().strip()) >= 1,
+          f"saw1={saw_cont1} alive1={alive_cont1} saw2={saw_cont2} alive2={alive_cont2} "
+          f"out1={cont_text1!r} out2={cont_text2!r}")
+
+    # 15. Queued run steps reach stderr live view but no stdout steps, endings or challenges.
+    proj = make_project("pulse-queued-run", cap=1)
+    job = os.path.join(proj, ".haring", "runs", "queued-pulse-job")
+    os.makedirs(os.path.join(job, "agents"), exist_ok=True)
+    with open(os.path.join(job, "manager"), "w") as f:
+        f.write("id=queued-pulse-job\nlabel=queued-pulse-job\nharness=claude\nsession=\ncreated=0\n")
+    qrun = os.path.join(job, "agents", "2026-01-01-000000-worker-qrun")
+    os.makedirs(qrun)
+    with open(os.path.join(qrun, "meta"), "w") as f:
+        f.write("kind=worker\nworker=opencode\nmodel=test-model\neffort=high\n"
+                f"pid=999111\nqueue=queued-q\nstarted={int(time.time())}\n")
+    event_line = {"type": "tool_use", "sessionID": "ses_queue",
+                  "timestamp": int(time.time() * 1000),
+                  "part": {"id": "part-step-1", "tool": "shell",
+                           "state": {"status": "completed",
+                                     "input": {"command": "echo queued-step-marker"}}}}
+    with open(os.path.join(qrun, "events.jsonl"), "w") as f:
+        f.write(json.dumps(event_line) + "\n")
+    with open(os.path.join(qrun, "ask.jsonl"), "w") as f:
+        f.write(json.dumps({"content": "queued question marker"}) + "\n")
+    keep_alive(os.path.join(qrun, "alive"))
+    q_pulse = fixture_queue(
+        proj, "queued-q", state="running", job_name="queued-pulse-job",
+        items=[{"id": "item-1", "state": "running",
+                "attempts": [make_attempt(1, "running", run=qrun)],
+                "task_content": "QUEUE_TEST=hang\n"}])
+    keep_alive(os.path.join(q_pulse, "alive"))
+    out_q = os.path.join(scratch, "pulse-queued.out")
+    err_q = os.path.join(scratch, "pulse-queued.err")
+    proc_q, out_hq, err_hq = start_pulse(proj, out_q, err_q)
+    saw_step_err = wait_until(
+        lambda: os.path.exists(err_q) and "queued-step-marker" in open(err_q).read(),
+        timeout=6)
+    saw_question_out = wait_until(
+        lambda: os.path.exists(out_q) and "queued question marker" in open(out_q).read(),
+        timeout=6)
+    with open(os.path.join(qrun, "report.json"), "w") as f:
+        json.dump({"is_error": False, "structured_output": {"ok": True},
+                   "result": "done", "session_id": "ses_queue"}, f)
+    time.sleep(2.0)
+    stop_pulse(proc_q, out_hq, err_hq)
+    queued_out = open(out_q).read()
+    queued_err = open(err_q).read()
+    check("pulse-queued-run-steps-stderr-not-stdout-and-no-end-or-challenge",
+          saw_step_err and saw_question_out
+          and "queued-step-marker" in queued_err
+          and "queued-step-marker" not in queued_out
+          and "ended," not in queued_out
+          and "challenge" not in queued_out
+          and "queued question marker" in queued_out
+          and "queue queued-q:" in queued_out,
+          f"step_err={saw_step_err} question_out={saw_question_out} "
+          f"out={queued_out!r} err={queued_err!r}")
 
     # Fixture start checks still refuse bad inputs, require a pulse and a headless driver,
     # lower the cap and pin qa policy.
