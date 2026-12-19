@@ -794,8 +794,8 @@ try:
           f"mismatch_out={mismatch.stdout!r} mismatch_err={mismatch.stderr!r}")
 
     # 5. A driver supports supervisor exactly when its supervisor agent file exists.
-    supported_drivers = ("claude", "opencode")
-    unsupported_drivers = ("codex", "codex-cli", "copilot-cli")
+    supported_drivers = ("claude", "codex", "copilot-cli", "opencode")
+    unsupported_drivers = ("codex-cli",)
     driver_tool = os.path.join(tree, "bin", "haring-agent-driver")
     model_tool = os.path.join(tree, "bin", "haring-model")
     agent_tool = os.path.join(tree, "bin", "haring-agent")
@@ -862,15 +862,21 @@ try:
         if not ok:
             details.append(f"{driver}: exit {r.returncode}, out {r.stdout!r}, "
                            f"err {r.stderr!r}, drivers {lines!r}")
-    with open(os.path.join(tree, "drivers"), "w") as f:
-        f.write("worker claude\n")
-    r = subprocess.run([driver_tool, "--driver", "opencode"],
-                       cwd=refusal_project, env=env_for(),
-                       capture_output=True, text=True, timeout=30)
-    lines = open(os.path.join(tree, "drivers")).read().splitlines()
-    supported_all_ok = (r.returncode == 0 and "supervisor opencode" in lines
-                        and not any("skipped" in line
-                                    for line in r.stdout.splitlines()))
+    supported_all_ok = True
+    details = []
+    for driver in supported_drivers:
+        with open(os.path.join(tree, "drivers"), "w") as f:
+            f.write("worker claude\n")
+        r = subprocess.run([driver_tool, "--driver", driver],
+                           cwd=refusal_project, env=env_for(),
+                           capture_output=True, text=True, timeout=30)
+        lines = open(os.path.join(tree, "drivers")).read().splitlines()
+        ok = (r.returncode == 0 and f"supervisor {driver}" in lines
+              and not any("skipped" in line for line in r.stdout.splitlines()))
+        supported_all_ok = supported_all_ok and ok
+        if not ok:
+            details.append(f"supported all {driver}: exit {r.returncode}, "
+                           f"out {r.stdout!r}, err {r.stderr!r}, drivers {lines!r}")
     check("driver-all-unsupported-skips-supervisor-with-one-line",
           all(all_results) and supported_all_ok,
           "; ".join(details) or f"results={all_results!r} supported={supported_all_ok}")
@@ -881,14 +887,14 @@ try:
     r_saved = subprocess.run([model_tool, "--kind", "supervisor", "--model", "model-x"],
                              cwd=refusal_project, env=env_for(),
                              capture_output=True, text=True, timeout=30)
-    r_worker = subprocess.run([model_tool, "--worker", "copilot-cli",
+    r_worker = subprocess.run([model_tool, "--worker", "codex-cli",
                                "--kind", "supervisor", "--model", "model-x"],
                               cwd=refusal_project, env=env_for(),
                               capture_output=True, text=True, timeout=30)
     model_refused = (
         r_saved.returncode == 2 and r_worker.returncode == 2
         and "refused" in r_saved.stderr and "codex-cli" in r_saved.stderr
-        and "refused" in r_worker.stderr and "copilot-cli" in r_worker.stderr
+        and "refused" in r_worker.stderr and "codex-cli" in r_worker.stderr
         and all(name in r_saved.stderr for name in supported_drivers)
         and all(name in r_worker.stderr for name in supported_drivers)
         and "drivers that support supervisor" in r_saved.stderr
