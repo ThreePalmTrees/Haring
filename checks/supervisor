@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""checks/supervisor — prove a headless supervisor runs a worker queue end to end.
+
+    checks/supervisor
+
+It copies bin, lib, workers and kinds into a temporary haring root, creates a stub
+start-program driver whose supervisor side calls haring-agent queue and whose worker
+side writes a final report event, and runs against temporary git projects. It covers a
+three-item queue finishing with a valid bulk report and a queue pausing on a dead child.
+
+It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
+1 otherwise, and 2 when called wrongly.
+"""
+import glob, json, os, shutil, subprocess, sys, tempfile, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/supervisor", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-supervisor."))
+tree = os.path.join(scratch, "haring")
+for name in ("bin", "lib", "workers", "kinds"):
+    shutil.copytree(os.path.join(ROOT, name), os.path.join(tree, name))
+home = os.path.join(scratch, "home")
+os.makedirs(home)
+
+stub = os.path.join(tree, "workers", "stub")
+os.makedirs(stub)
+with open(os.path.join(stub, "efforts"), "w") as f:
+    f.write("low high max\n")
+with open(os.path.join(stub, "tools"), "w") as f:
+    f.write("read glob grep shell edit\n")
+for name, body in (("stop", "#!/bin/sh\nexit 0\n"),
+                   ("agents-config", "#!/bin/sh\nexit 0\n")):
+    path = os.path.join(stub, name)
+    with open(path, "w") as f:
+        f.write(body)
+    os.chmod(path, 0o755)
+with open(os.path.join(stub, "events.py"), "w") as f:
+    f.write("""import time
+def entries(event, seen):
+    return []
+def session(event):
+    return event.get("session") or ""
+def summary(rows, base=None):
+    final = next((row.get("final") for row in reversed(rows)
+                  if row.get("type") == "stub_result"), "")
+    return {"tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+                       "reasoning": 0},
+            "cost": 0.0, "session": "ses_stub", "final": final, "error": None,
+            "steps": len(rows), "last": time.time(), "reason": "end"}
+""")
+stub_start = os.path.join(stub, "start")
+with open(stub_start, "w") as f:
+    f.write(r'''#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys, time
+args = sys.argv[1:]
+kind = args[args.index("--kind") + 1]
+message = pathlib.Path(args[-1]).resolve()
+run = message.parent
+tree = pathlib.Path(__file__).resolve().parents[2]
+text = message.read_text(errors="replace") if message.exists() else ""
+def meta_value(key):
+    try:
+        for raw in (run / "meta").read_text().splitlines():
+            name, sep, value = raw.partition("=")
+            if sep and name == key:
+                return value.strip().strip("'")
+    except OSError:
+        pass
+    return ""
+project = pathlib.Path(meta_value("workdir"))
+if "--session-file" in args:
+    pathlib.Path(args[args.index("--session-file") + 1]).write_text("ses_stub\n")
+def emit(value):
+    print(json.dumps({"type": "stub_result", "session": "ses_stub",
+                      "final": json.dumps(value)}), flush=True)
+if kind == "worker":
+    if "STUB_DIE=1" in text:
+        sys.stderr.write("stub worker dies\n")
+        sys.exit(1)
+    emit({"task_as_i_read_it": "Complete the stub item.", "answers": [],
+          "files_changed": [], "verification": [], "one_true_thing": "stub item",
+          "environment": {"ok": True, "what_failed": ""}, "commit": "",
+          "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+          "redacted": False})
+    sys.exit(0)
+if kind != "supervisor":
+    sys.exit(2)
+def touch_pulse():
+    path = project / ".haring" / "pulse"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+def queue(*words, timeout=30):
+    return subprocess.run([str(tree / "bin" / "haring-agent"), "queue", *words],
+                          cwd=project, env=dict(os.environ), capture_output=True,
+                          text=True, timeout=timeout)
+die_case = "STUB_CASE=die" in text
+touch_pulse()
+tasks = []
+for number in range(1, 4):
+    path = project.parent / (project.name + "-task-%d.md" % number)
+    content = "STUB_DIE=1\n" if die_case and number == 2 else "Item %d. Return done.\n" % number
+    path.write_text(content)
+    tasks.append(str(path))
+made = queue("start", "worker", str(project), *tasks,
+             "--tools", "read,glob,grep", "--parallel", "2")
+if made.returncode:
+    sys.stderr.write(made.stderr + made.stdout)
+    sys.exit(made.returncode)
+queue_dir = made.stdout.strip().splitlines()[-1]
+terminal = ("done", "failed", "killed", "launch_error", "never_started")
+deadline = time.time() + 25
+compact_output = ""
+record = None
+while time.time() < deadline:
+    touch_pulse()
+    status = queue("status", queue_dir, "--json")
+    if status.returncode:
+        sys.stderr.write(status.stderr)
+        sys.exit(status.returncode)
+    record = json.loads(status.stdout)
+    if die_case:
+        if record.get("state") == "paused" and record.get("stopped_early") == "run_died":
+            break
+        waited = queue("wait", queue_dir, "--compact", "--timeout", "1")
+        if waited.stdout:
+            compact_output = waited.stdout
+    else:
+        if record.get("state") in ("drained", "closed") and all(
+                item["state"] in terminal for item in record["items"]):
+            break
+        waited = queue("wait", queue_dir, "--compact", "--timeout", "1")
+        if waited.stdout:
+            compact_output = waited.stdout
+    time.sleep(0.05)
+else:
+    sys.stderr.write("stub supervisor timed out waiting for the queue\n")
+    sys.exit(1)
+if die_case:
+    paused = queue("pause", queue_dir)
+    if paused.returncode:
+        sys.stderr.write(paused.stderr)
+        sys.exit(paused.returncode)
+else:
+    if not compact_output:
+        waited = queue("wait", queue_dir, "--compact", "--timeout", "0")
+        if waited.stdout:
+            compact_output = waited.stdout
+    (run / "compact-wait.txt").write_text(compact_output)
+    for item in record["items"]:
+        if item.get("state") == "done":
+            done = queue("result", queue_dir, item["id"], "done",
+                         "--detail", "stub validation passed")
+            if done.returncode:
+                sys.stderr.write(done.stderr)
+                sys.exit(done.returncode)
+    closed = queue("close", queue_dir)
+    if closed.returncode:
+        sys.stderr.write(closed.stderr)
+        sys.exit(closed.returncode)
+items = []
+for item in record["items"]:
+    attempts = item.get("attempts") or []
+    attempt = attempts[-1] if attempts else None
+    state = item.get("state")
+    if state == "done":
+        result = "done"
+    elif state == "killed":
+        result = "killed"
+    elif state == "failed":
+        result = "died"
+    else:
+        result = "not_started"
+    summary = {"done": "stub child completed", "died": "stub child died without a report",
+               "not_started": "not started after early return"}.get(result, result)
+    items.append({
+        "queue": record["id"],
+        "item": item["id"],
+        "attempt": attempt["id"] if attempt else 0,
+        "task": item.get("task", ""),
+        "run": attempt.get("run") if attempt else None,
+        "result": result,
+        "summary": summary,
+        "problems": [],
+        "decisions": ["accepted stub result" if result == "done" else "early return on died child"],
+        "correction_used": bool(item.get("correction_used")),
+        "untrusted": False,
+    })
+emit({
+    "queue": record["id"],
+    "task_as_i_read_it": "Run three stub workers through one supervisor queue and return a bulk report." if not die_case
+                         else "Run three stub workers through one supervisor queue and return early when one dies.",
+    "items": items,
+    "stopped_early": "run_died" if die_case else "none",
+    "stop_detail": (record.get("stop_detail") or "a child died without a report") if die_case else "",
+    "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+})
+''')
+os.chmod(stub_start, 0o755)
+
+with open(os.path.join(tree, "drivers"), "w") as f:
+    f.write("supervisor stub\nworker stub\nqa stub\n")
+with open(os.path.join(tree, "models"), "w") as f:
+    f.write("stub supervisor stub-model high\nstub worker stub-model high\nstub qa stub-model high\n")
+
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def make_project(name):
+    project = os.path.join(scratch, name)
+    os.makedirs(os.path.join(project, ".haring"))
+    with open(os.path.join(project, ".haring", "drivers"), "w") as f:
+        f.write("max-parallel 4\n")
+    subprocess.run(["git", "init", "-q", project], check=True)
+    return project
+
+
+def touch(path):
+    with open(path, "a"):
+        pass
+    os.utime(path, None)
+
+
+def fresh_pulse(project):
+    touch(os.path.join(project, ".haring", "pulse"))
+
+
+def env_for():
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("HARING_NESTED", "HARING_ALLOW_NESTING",
+                        "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE",
+                        "HARING_QUEUE_DRIVER", "HARING_QUEUE_EFFORT_POLICY",
+                        "HARING_SUPERVISOR_SESSION", "HARING_SUPERVISOR_AGENT",
+                        "MAX_PARALLEL_WORKERS", "OPENCODE_SESSION_ID",
+                        "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID")}
+    env["HOME"] = home
+    env["CLAUDE_CODE_SESSION_ID"] = "check-supervisor"
+    return env
+
+
+def wait_until(predicate, timeout=15.0, interval=0.05):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if predicate():
+                return True
+        except Exception:
+            pass
+        time.sleep(interval)
+    return False
+
+
+def queue_folder(project):
+    paths = glob.glob(os.path.join(project, ".haring", "runs", "*", "queues", "*", "queue.json"))
+    if len(paths) != 1:
+        return None
+    with open(paths[0]) as f:
+        return json.load(f)
+
+
+def supervisor_report_problems():
+    sys.path.insert(0, os.path.join(tree, "lib"))
+    import haring_report
+    with open(os.path.join(tree, "kinds", "supervisor", "schema.json")) as f:
+        schema = json.load(f)
+    return haring_report, schema
+
+
+def launch(project, case):
+    prompt = os.path.join(scratch, f"prompt-{project.rsplit(os.sep, 1)[-1]}.md")
+    with open(prompt, "w") as f:
+        f.write(f"Run the stub supervisor case.\nSTUB_CASE={case}\n")
+    fresh_pulse(project)
+    result = subprocess.run(
+        [os.path.join(tree, "bin", "haring-agent"), "supervisor", project, prompt,
+         "--tools", "read,glob,grep"],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    run_dir = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
+    if run_dir:
+        wait_until(lambda: os.path.exists(os.path.join(run_dir, "report.json"))
+                   and os.path.getsize(os.path.join(run_dir, "report.json")) > 0)
+    return result, run_dir
+
+
+try:
+    # 1. Headless supervisor runs three items to done, closes the queue and returns a bulk report.
+    project = make_project("e2e")
+    result, run_dir = launch(project, "end_to_end")
+    report = {}
+    if run_dir:
+        try:
+            with open(os.path.join(run_dir, "report.json")) as f:
+                report = json.load(f)
+        except (OSError, ValueError):
+            report = {}
+    bulk = report.get("structured_output") if isinstance(report, dict) else None
+    compact_path = os.path.join(run_dir, "compact-wait.txt") if run_dir else ""
+    compact_text = open(compact_path).read() if compact_path and os.path.isfile(compact_path) else ""
+    rec = queue_folder(project) or {}
+    items = rec.get("items", [])
+    attempts = [attempt for item in items for attempt in item.get("attempts", [])]
+    result_events = [event for event in rec.get("events", [])
+                     if event.get("type") == "result" and event.get("result") == "done"]
+    haring_report_mod, schema = supervisor_report_problems()
+    schema_problems = haring_report_mod.problems(bulk, schema) if isinstance(bulk, dict) else ["no structured report"]
+    pinned = all(attempt.get("tools") == "read,glob,grep" for attempt in attempts) and len(attempts) == 3
+    meta_pinned = all(attempt.get("run") and
+                      "tools=read,glob,grep" in open(os.path.join(attempt["run"], "meta")).read()
+                      for attempt in attempts)
+    check("supervisor-runs-three-items-and-returns-valid-bulk-report",
+          result.returncode == 0 and bool(run_dir)
+          and isinstance(report, dict) and report.get("is_error") is False
+          and not schema_problems
+          and isinstance(bulk, dict) and bulk.get("stopped_early") == "none"
+          and len(bulk.get("items", [])) == 3
+          and all(entry.get("result") == "done" for entry in bulk.get("items", []))
+          and [item.get("state") for item in items] == ["done", "done", "done"]
+          and pinned and meta_pinned
+          and len(result_events) == 3
+          and all(item.get("validation_result") == "done" for item in items)
+          and rec.get("state") == "closed"
+          and bool(compact_text.strip()),
+          f"launch={result.returncode}:{result.stderr!r} report={report!r} "
+          f"schema_problems={schema_problems!r} states={[i.get('state') for i in items]!r} "
+          f"attempts={[(a.get('tools'), a.get('run')) for a in attempts]!r} "
+          f"result_events={len(result_events)} queue_state={rec.get('state')!r} "
+          f"compact={len(compact_text)}")
+
+    # 2. One child dies, so the supervisor queue pauses with stopped_early run_died.
+    project = make_project("die")
+    result, run_dir = launch(project, "die")
+    report = {}
+    if run_dir:
+        try:
+            with open(os.path.join(run_dir, "report.json")) as f:
+                report = json.load(f)
+        except (OSError, ValueError):
+            report = {}
+    bulk = report.get("structured_output") if isinstance(report, dict) else None
+    rec = queue_folder(project) or {}
+    items = rec.get("items", [])
+    died = [item for item in items
+            if item.get("state") == "failed"
+            and item.get("attempts", [{}])[-1].get("result") == "crashed"]
+    haring_report_mod, schema = supervisor_report_problems()
+    schema_problems = haring_report_mod.problems(bulk, schema) if isinstance(bulk, dict) else ["no structured report"]
+    check("supervisor-child-dies-pauses-queue-with-run_died",
+          result.returncode == 0 and bool(run_dir)
+          and rec.get("state") == "paused"
+          and rec.get("stopped_early") == "run_died"
+          and len(died) == 1
+          and isinstance(report, dict) and report.get("is_error") is False
+          and not schema_problems
+          and isinstance(bulk, dict) and bulk.get("stopped_early") == "run_died",
+          f"launch={result.returncode}:{result.stderr!r} queue_state={rec.get('state')!r} "
+          f"stopped_early={rec.get('stopped_early')!r} stop_detail={rec.get('stop_detail')!r} "
+          f"states={[i.get('state') for i in items]!r} "
+          f"attempts={[(a.get('state'), a.get('result')) for i in items for a in i.get('attempts', [])]!r} "
+          f"report={report!r} schema_problems={schema_problems!r}")
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)
