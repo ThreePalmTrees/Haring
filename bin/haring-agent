@@ -1146,6 +1146,11 @@ queued_item_pointer=""
 if [ -n "$queue_id" ]; then
   queued_item_pointer=$HARING_QUEUE_ITEM
 fi
+# A supervisor's shell must not inherit the orchestrator's per-launch cap override;
+# its queue cap comes from the project's saved setting.
+if [ "$kind" = "supervisor" ]; then
+  unset MAX_PARALLEL_WORKERS
+fi
 unset HARING_QUEUE_ITEM HARING_ALLOW_NESTING HARING_QUEUE_DRIVER \
   HARING_QUEUE_EFFORT_POLICY HARING_QUEUE_SETTLE \
   HARING_SUPERVISOR_SESSION HARING_SUPERVISOR_AGENT

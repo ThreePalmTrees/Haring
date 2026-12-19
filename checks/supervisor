@@ -86,6 +86,8 @@ def meta_value(key):
         pass
     return ""
 project = pathlib.Path(meta_value("workdir"))
+(run / (kind + "-env.txt")).write_text(
+    "MAX_PARALLEL_WORKERS=" + os.environ.get("MAX_PARALLEL_WORKERS", "<unset>") + "\n")
 if "--session-file" in args:
     pathlib.Path(args[args.index("--session-file") + 1]).write_text("ses_stub\n")
 def emit(value):
@@ -117,10 +119,14 @@ def touch_pulse():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.touch()
 def queue(*words, timeout=30):
+    env = dict(os.environ)
+    if inject_max:
+        env["MAX_PARALLEL_WORKERS"] = "8"
     return subprocess.run([str(tree / "bin" / "haring-agent"), "queue", *words],
-                          cwd=project, env=dict(os.environ), capture_output=True,
+                          cwd=project, env=env, capture_output=True,
                           text=True, timeout=timeout)
 die_case = "STUB_CASE=die" in text
+inject_max = "STUB_CASE=max_env" in text
 touch_pulse()
 tasks = []
 for number in range(1, 4):
@@ -298,15 +304,18 @@ def supervisor_report_problems():
     return haring_report, schema
 
 
-def launch(project, case):
+def launch(project, case, extra=None):
     prompt = os.path.join(scratch, f"prompt-{project.rsplit(os.sep, 1)[-1]}.md")
     with open(prompt, "w") as f:
         f.write(f"Run the stub supervisor case.\nSTUB_CASE={case}\n")
     fresh_pulse(project)
+    env = env_for()
+    if extra:
+        env.update(extra)
     result = subprocess.run(
         [os.path.join(tree, "bin", "haring-agent"), "supervisor", project, prompt,
          "--tools", "read,glob,grep"],
-        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+        cwd=project, env=env, capture_output=True, text=True, timeout=30)
     run_dir = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
     if run_dir:
         wait_until(lambda: os.path.exists(os.path.join(run_dir, "report.json"))
@@ -389,6 +398,24 @@ def fixture_queue(project, job, queue_id, sup_run, items, state="paused",
 def read_queue(queue_dir):
     with open(os.path.join(queue_dir, "queue.json")) as f:
         return json.load(f)
+
+
+def write_queue(queue_dir, record):
+    path = os.path.join(queue_dir, "queue.json")
+    tmp = path + ".fixture.tmp"
+    with open(tmp, "w") as f:
+        json.dump(record, f, indent=2)
+    os.replace(tmp, path)
+
+
+def fixture_report_run(project, job, name):
+    run = os.path.join(job, "agents", name)
+    write_meta(run, [("kind", "worker"), ("workdir", f"'{project}'"),
+                     ("model", "stub-model"), ("worker", "stub"),
+                     ("tools", "read,glob")])
+    with open(os.path.join(run, "report.json"), "w") as f:
+        json.dump({"is_error": False, "structured_output": {}}, f)
+    return run
 
 
 def run_bin(name, args, cwd, nested=None, extra=None, session="check-supervisor"):
@@ -1171,9 +1198,12 @@ try:
     sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-failed",
                                  live=False)
     q_dir = fixture_queue(project, job, "q-failed", sup_run, [
-        {"id": "item-1", "state": "done", "attempts": [{"id": 1, "state": "done", "run": None}]},
-        {"id": "item-2", "state": "done", "attempts": [{"id": 2, "state": "done", "run": None}]},
-        {"id": "item-3", "state": "done", "attempts": [{"id": 3, "state": "done", "run": None}]},
+        {"id": "item-1", "state": "done",
+         "attempts": [{"id": 1, "state": "done", "correction": True, "run": None}]},
+        {"id": "item-2", "state": "done",
+         "attempts": [{"id": 2, "state": "done", "correction": True, "run": None}]},
+        {"id": "item-3", "state": "done",
+         "attempts": [{"id": 3, "state": "done", "correction": True, "run": None}]},
     ], state="running")
     r1 = run_agent(["queue", "result", q_dir, "item-1", "failed_check",
                     "--detail", "first failure"], project, nested=sup_run)
@@ -1393,6 +1423,294 @@ try:
           f"item={qa_item.get('state')!r} queue={qa_rec.get('state')!r} "
           f"report={qa_report!r} meta={qa_meta!r} state={wf_state!r} "
           f"owners={owners_text!r}")
+
+    # 15. A supervisor early return can happen again after a resume: a first dead
+    #     child pauses the queue, resume records and clears the early stop, and a
+    #     second dead child pauses it again.
+    project = make_project("early-twice")
+    job = fixture_job(project, "early-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-early",
+                                 live=True)
+    q_dir = fixture_queue(project, job, "q-early", sup_run, [
+        {"id": "item-1", "state": "waiting", "task_content": "STUB_DIE=1\n"},
+        {"id": "item-2", "state": "waiting", "task_content": "STUB_DIE=1\n"},
+    ], state="paused", settings_tools="read,glob", parallel=2, cap=4)
+    fresh_pulse(project)
+    touch(os.path.join(sup_run, "alive"))
+    r_resume_one = run_agent(["queue", "resume", q_dir], project, nested=sup_run)
+    deadline = time.time() + 15
+    rec_one = {}
+    while time.time() < deadline:
+        touch(os.path.join(sup_run, "alive"))
+        rec_one = read_queue(q_dir)
+        first = rec_one.get("items", [{}])[0]
+        if rec_one.get("state") == "paused" \
+                and rec_one.get("stopped_early") == "run_died" \
+                and first.get("state") == "failed":
+            break
+        time.sleep(0.1)
+    fresh_pulse(project)
+    touch(os.path.join(sup_run, "alive"))
+    r_resume_two = run_agent(["queue", "resume", q_dir], project, nested=sup_run)
+    deadline = time.time() + 15
+    rec_two = {}
+    while time.time() < deadline:
+        touch(os.path.join(sup_run, "alive"))
+        rec_two = read_queue(q_dir)
+        second = rec_two.get("items", [{}, {}])[1]
+        if rec_two.get("state") == "paused" \
+                and rec_two.get("stopped_early") == "run_died" \
+                and second.get("state") == "failed":
+            break
+        time.sleep(0.1)
+    events = rec_two.get("events", [])
+    early_events = [event for event in events if event.get("type") == "early_return"]
+    resumed_events = [event for event in events if event.get("type") == "resumed"]
+    prior_resumed = [event for event in resumed_events
+                     if event.get("previous_stopped_early") == "run_died"
+                     and "item-1" in (event.get("previous_stop_detail") or "")]
+    second_item = rec_two.get("items", [{}, {}])[1]
+    check("supervisor-early-return-resumes-and-pauses-again",
+          r_resume_one.returncode == 0 and r_resume_two.returncode == 0
+          and rec_one.get("state") == "paused"
+          and rec_one.get("stopped_early") == "run_died"
+          and any(event.get("reason") == "run_died" and event.get("item") == "item-1"
+                  for event in early_events)
+          and any(event.get("reason") == "run_died" and event.get("item") == "item-2"
+                  for event in early_events)
+          and len(early_events) >= 2
+          and bool(prior_resumed)
+          and rec_two.get("state") == "paused"
+          and rec_two.get("stopped_early") == "run_died"
+          and "item-2" in (rec_two.get("stop_detail") or "")
+          and second_item.get("state") == "failed"
+          and second_item.get("attempts", [{}])[-1].get("result") == "crashed",
+          f"resume1=({r_resume_one.returncode},{r_resume_one.stderr!r}) "
+          f"rec1={rec_one.get('state')!r}/{rec_one.get('stopped_early')!r} "
+          f"resume2=({r_resume_two.returncode},{r_resume_two.stderr!r}) "
+          f"rec2={rec_two.get('state')!r}/{rec_two.get('stopped_early')!r}/"
+          f"{rec_two.get('stop_detail')!r} items={[(i.get('id'), i.get('state')) for i in rec_two.get('items', [])]!r} "
+          f"early={early_events!r} resumed={resumed_events!r}")
+
+    # 15b. A supervisor claim that resumes a running queue records and clears the
+    #      previous early stop in the resumed event as well.
+    project = make_project("claim-resume")
+    job = fixture_job(project, "claim-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-claim",
+                                 live=True)
+    q_dir = fixture_queue(project, job, "q-claim", sup_run, [],
+                          state="running", parallel=2, cap=4)
+    rec = read_queue(q_dir)
+    rec["owner"] = None
+    rec["stopped_early"] = "not_covered"
+    rec["stop_detail"] = "old question"
+    rec["validation_streak"] = 2
+    rec["events"] = [{"seq": 1, "at": time.time(), "type": "created",
+                      "message": "created queue with 0 item(s)", "items": []}]
+    write_queue(q_dir, rec)
+    fresh_pulse(project)
+    touch(os.path.join(sup_run, "alive"))
+    r_claim = run_agent(["queue", "claim", q_dir], project, nested=sup_run)
+    rec_after = read_queue(q_dir)
+    resumed_events = [event for event in rec_after.get("events", [])
+                      if event.get("type") == "resumed"]
+    check("supervisor-claim-clears-early-stop-on-running-queue",
+          r_claim.returncode == 0
+          and rec_after.get("owner") == sup_run
+          and rec_after.get("state") in ("running", "drained")
+          and bool(resumed_events)
+          and resumed_events[-1].get("previous_stopped_early") == "not_covered"
+          and resumed_events[-1].get("previous_stop_detail") == "old question"
+          and not rec_after.get("stopped_early")
+          and not rec_after.get("stop_detail")
+          and not rec_after.get("validation_streak"),
+          f"claim=({r_claim.returncode},{r_claim.stderr!r}) "
+          f"state={rec_after.get('state')!r} owner={rec_after.get('owner')!r} "
+          f"resumed={resumed_events!r} stopped_early={rec_after.get('stopped_early')!r} "
+          f"stop_detail={rec_after.get('stop_detail')!r} "
+          f"streak={rec_after.get('validation_streak')!r}")
+
+    # 16. An old handled question before the early return and resume cannot pause
+    #     the queue again, and resume clears the early stop and validation streak.
+    project = make_project("old-question")
+    job = fixture_job(project, "question-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-question",
+                                 live=True)
+    q_dir = fixture_queue(project, job, "q-question", sup_run, [
+        {"id": "item-1", "state": "waiting", "task_content": "Stub question task.\n"},
+    ], state="paused", settings_tools="read,glob", parallel=2, cap=4)
+    rec = read_queue(q_dir)
+    now = time.time()
+    rec["stopped_early"] = "not_covered"
+    rec["stop_detail"] = "old question handled"
+    rec["validation_streak"] = 1
+    rec["events"] = [
+        {"seq": 1, "at": now, "type": "created",
+         "message": "created queue with 1 item(s)", "items": ["item-1"]},
+        {"seq": 2, "at": now, "type": "question", "message": "old question?",
+         "item": "item-1", "attempt": 1, "question": "old question?", "n": 1},
+        {"seq": 3, "at": now, "type": "early_return",
+         "message": "old question handled", "reason": "not_covered",
+         "stop_detail": "old question handled", "item": "item-1", "attempt": 1},
+        {"seq": 4, "at": now, "type": "paused",
+         "message": "queue paused on early return: not_covered", "reason": "not_covered"},
+    ]
+    write_queue(q_dir, rec)
+    fresh_pulse(project)
+    touch(os.path.join(sup_run, "alive"))
+    r_resume = run_agent(["queue", "resume", q_dir], project, nested=sup_run)
+    deadline = time.time() + 15
+    rec_after = {}
+    while time.time() < deadline:
+        touch(os.path.join(sup_run, "alive"))
+        rec_after = read_queue(q_dir)
+        if rec_after.get("state") == "drained" \
+                and rec_after.get("items", [{}])[0].get("state") == "done":
+            break
+        time.sleep(0.1)
+    resumed_events = [event for event in rec_after.get("events", [])
+                      if event.get("type") == "resumed"]
+    early_events = [event for event in rec_after.get("events", [])
+                    if event.get("type") == "early_return"]
+    resumed_seq = int(resumed_events[-1].get("seq", 0)) if resumed_events else 0
+    check("old-question-does-not-repause-after-resume",
+          r_resume.returncode == 0
+          and rec_after.get("state") == "drained"
+          and rec_after.get("items", [{}])[0].get("state") == "done"
+          and len(early_events) == 1
+          and all(int(event.get("seq", 0)) < resumed_seq for event in early_events)
+          and not rec_after.get("stopped_early")
+          and not rec_after.get("stop_detail")
+          and not rec_after.get("validation_streak")
+          and bool(resumed_events)
+          and resumed_events[-1].get("previous_stopped_early") == "not_covered"
+          and resumed_events[-1].get("previous_stop_detail") == "old question handled",
+          f"resume=({r_resume.returncode},{r_resume.stderr!r}) "
+          f"state={rec_after.get('state')!r} item={rec_after.get('items', [{}])[0]!r} "
+          f"stopped_early={rec_after.get('stopped_early')!r} "
+          f"stop_detail={rec_after.get('stop_detail')!r} "
+          f"streak={rec_after.get('validation_streak')!r} "
+          f"resumed={resumed_events!r} early={early_events!r}")
+
+    # 17. A failed_check before the correction does not count; the failed_check after
+    #     the correction counts once per item, and two such items pause the batch.
+    project = make_project("failed-streak")
+    job = fixture_job(project, "streak-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-streak",
+                                 live=False)
+    run_one = fixture_report_run(project, job, "2026-01-01-000001-worker-first")
+    run_two = fixture_report_run(project, job, "2026-01-01-000002-worker-second")
+    q_dir = fixture_queue(project, job, "q-streak", sup_run, [
+        {"id": "item-1", "state": "done", "correction_used": False,
+         "attempts": [{"id": 1, "state": "done", "run": run_one, "result": "done",
+                       "correction": False, "tools": "read,glob"}]},
+        {"id": "item-2", "state": "done", "correction_used": False,
+         "attempts": [{"id": 1, "state": "done", "run": run_two, "result": "done",
+                       "correction": False, "tools": "read,glob"}]},
+    ], state="paused", settings_tools="read,glob", parallel=2, cap=4)
+    corr_one = task_file("streak-corr-one.md", "Correction one.\n")
+    corr_two = task_file("streak-corr-two.md", "Correction two.\n")
+    r_first = run_agent(["queue", "result", q_dir, "item-1", "failed_check",
+                         "--detail", "first attempt failed"], project, nested=sup_run)
+    rec_first = read_queue(q_dir)
+    r_cont_one = run_agent(["queue", "continue", q_dir, "item-1", corr_one],
+                           project, nested=sup_run)
+    rec_cont_one = read_queue(q_dir)
+    rec_cont_one["state"] = "running"
+    write_queue(q_dir, rec_cont_one)
+    r_after_one = run_agent(["queue", "result", q_dir, "item-1", "failed_check",
+                             "--detail", "correction failed"], project, nested=sup_run)
+    rec_after_one = read_queue(q_dir)
+    r_first_two = run_agent(["queue", "result", q_dir, "item-2", "failed_check",
+                             "--detail", "first attempt failed"], project, nested=sup_run)
+    rec_first_two = read_queue(q_dir)
+    first_two_streak = rec_first_two.get("validation_streak")
+    first_two_state = rec_first_two.get("state")
+    first_two_stopped = rec_first_two.get("stopped_early")
+    rec_first_two["state"] = "paused"
+    write_queue(q_dir, rec_first_two)
+    r_cont_two = run_agent(["queue", "continue", q_dir, "item-2", corr_two],
+                           project, nested=sup_run)
+    rec_cont_two = read_queue(q_dir)
+    rec_cont_two["state"] = "running"
+    write_queue(q_dir, rec_cont_two)
+    r_after_two = run_agent(["queue", "result", q_dir, "item-2", "failed_check",
+                             "--detail", "correction failed"], project, nested=sup_run)
+    rec_final = read_queue(q_dir)
+    early = [event for event in rec_final.get("events", [])
+             if event.get("type") == "early_return"
+             and event.get("reason") == "two_failed_checks"]
+    check("failed-check-counts-only-after-correction-and-two-stop",
+          all(result.returncode == 0 for result in
+              (r_first, r_cont_one, r_after_one, r_first_two, r_cont_two, r_after_two))
+          and rec_first.get("validation_streak") in (None, 0)
+          and rec_first.get("items", [{}])[0].get("attempts", [{}])[-1].get(
+              "validation_result") == "failed_check"
+          and len(rec_cont_one.get("items", [{}])[0].get("attempts", [])) == 2
+          and rec_cont_one["items"][0]["attempts"][-1].get("correction") is True
+          and rec_after_one.get("validation_streak") == 1
+          and rec_after_one.get("state") == "running"
+          and not rec_after_one.get("stopped_early")
+          and first_two_streak == 1
+          and first_two_state == "running"
+          and not first_two_stopped
+          and len(rec_cont_two.get("items", [{}, {}])[1].get("attempts", [])) == 2
+          and rec_cont_two["items"][1]["attempts"][-1].get("correction") is True
+          and rec_final.get("validation_streak") == 2
+          and rec_final.get("state") == "paused"
+          and rec_final.get("stopped_early") == "two_failed_checks"
+          and bool(early)
+          and rec_final["items"][1]["attempts"][-1].get("validation_result") == "failed_check",
+          f"rcs={[r.returncode for r in (r_first, r_cont_one, r_after_one, r_first_two, r_cont_two, r_after_two)]!r} "
+          f"first={rec_first.get('validation_streak')!r} "
+          f"after_one={rec_after_one.get('validation_streak')!r}/{rec_after_one.get('state')!r} "
+          f"first_two={first_two_streak!r}/{first_two_state!r} "
+          f"final={rec_final.get('validation_streak')!r}/{rec_final.get('state')!r}/"
+          f"{rec_final.get('stopped_early')!r} early={early!r} "
+          f"errs={[r.stderr for r in (r_first, r_cont_one, r_after_one, r_first_two, r_cont_two, r_after_two)]!r}")
+
+    # 18. A supervisor launched with MAX_PARALLEL_WORKERS in its launch environment
+    #     still starts and waits on its queue, and neither it nor its children inherit it.
+    project = make_project("max-parallel-env")
+    result, run_dir = launch(project, "max_env", extra={"MAX_PARALLEL_WORKERS": "4"})
+    report = {}
+    if run_dir:
+        try:
+            with open(os.path.join(run_dir, "report.json")) as f:
+                report = json.load(f)
+        except (OSError, ValueError):
+            report = {}
+    bulk = report.get("structured_output") if isinstance(report, dict) else None
+    rec = queue_folder(project) or {}
+    items = rec.get("items", [])
+    attempts = [attempt for item in items for attempt in item.get("attempts", [])]
+    haring_report_mod, schema = supervisor_report_problems()
+    schema_problems = haring_report_mod.problems(bulk, schema) if isinstance(bulk, dict) else ["no structured report"]
+    sup_env_path = os.path.join(run_dir, "supervisor-env.txt") if run_dir else ""
+    sup_env = open(sup_env_path).read() if sup_env_path and os.path.isfile(sup_env_path) else ""
+    child_envs = []
+    for attempt in attempts:
+        path = os.path.join(attempt.get("run") or "", "worker-env.txt")
+        child_envs.append(open(path).read() if attempt.get("run") and os.path.isfile(path) else "")
+    compact_path = os.path.join(run_dir, "compact-wait.txt") if run_dir else ""
+    compact_text = open(compact_path).read() if compact_path and os.path.isfile(compact_path) else ""
+    check("supervisor-launch-with-max-parallel-env-works",
+          result.returncode == 0 and bool(run_dir)
+          and isinstance(report, dict) and report.get("is_error") is False
+          and not schema_problems
+          and isinstance(bulk, dict) and bulk.get("stopped_early") == "none"
+          and len(bulk.get("items", [])) == 3
+          and all(entry.get("result") == "done" for entry in bulk.get("items", []))
+          and [item.get("state") for item in items] == ["done", "done", "done"]
+          and rec.get("state") == "closed"
+          and sup_env.strip() == "MAX_PARALLEL_WORKERS=<unset>"
+          and len(child_envs) == 3
+          and all(env.strip() == "MAX_PARALLEL_WORKERS=<unset>" for env in child_envs)
+          and bool(compact_text.strip()),
+          f"launch=({result.returncode},{result.stderr!r}) report={report!r} "
+          f"schema_problems={schema_problems!r} states={[i.get('state') for i in items]!r} "
+          f"queue={rec.get('state')!r} supervisor_env={sup_env!r} "
+          f"child_envs={child_envs!r} compact={len(compact_text)}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

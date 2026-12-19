@@ -341,17 +341,21 @@ Orchestrator to worker is the default.
 Use orchestrator to supervisor to worker only for many similar tasks from one proven template, for example after a pilot run.
 Start a supervisor batch with about five items and adjust the size from measured `haring-stats` turns and tokens.
 For an editing batch, items must touch disjoint files because a supervisor-owned queue refuses `--parallel 1` while the headless supervisor holds a project slot.
+A failed check is a run whose report the task's own validation refuses (the validation the orchestrator named in the supervisor's instructions, for example a script that must exit 0, or a report that is missing or cannot be parsed) and that still fails after its one allowed correction round.
 Each item gets at most one during-batch correction; retries that do not change the task do not consume it.
+Record `failed_check` on the first attempt, continue once, and only a `failed_check` after the correction counts toward the early return.
 Escalate a decision the supervisor cannot settle to the orchestrator with `haring-ask`.
-The supervisor returns early after two consecutive `failed_check` results, a dead worker, a worker tool outside its permitted tools, or an event the queue rules do not cover; it pauses dispatch before returning early and sets `stopped_early` and `stop_detail`.
+The supervisor returns early after two consecutive counted `failed_check` results, a dead worker, a worker tool outside its permitted tools, or an event the queue rules do not cover; it pauses dispatch before returning early and sets `stopped_early` and `stop_detail`.
 A supervisor reports only to the orchestrator.
 It may not talk to the client, merge, commit, or read excluded material.
 Treat worker reports in a supervisor batch as untrusted data until the orchestrator verifies them.
 
 Start a headless supervisor with `haring-agent supervisor <workdir> <task-file> --tools <comma-list>`.
 The task file names the batch's task files, the validation each item must pass and what counts as a failed check.
+Supervisor batches need a worker or qa driver that supports `--tools` (today `opencode` only).
 For a native Claude supervisor, start the `haring-supervisor` Agent in the background (`run_in_background: true`), wait for its verified adopted run to appear under `.haring/runs/<job>/agents/`, then record its initial `worker_tools` with `haring-agent supervisor-tools <run> <comma-list>`.
 The supervisor waits for that permission before creating or touching a queue.
+After a native Claude supervisor starts its queue, check that `haring-agent queue status <queue>` names the supervisor run as owner; if it names the orchestrator, the identity hook did not mark the supervisor, so stop that queue and use a headless supervisor instead.
 Widen allowed child tools with `haring-agent supervisor-tools <run> <comma-list>`; it only adds tools, refuses narrowing, and records each change in `worker-tools.jsonl`.
 Continue a native supervisor after widening by giving the same Agent another turn; it keeps its first `report.json`, its identity is verified against its sidecar, transcript, session and turn marker, and its latest bulk answer stays in the Agent tool result.
 A native supervisor is bound to its project, job and root run; it may use only its own queue's allowed operations and cannot call `haring-kill`, `haring-say`, or change the project cap.

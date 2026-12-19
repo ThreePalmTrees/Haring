@@ -171,8 +171,6 @@ def check_supervisor_command(command, info):
         raise QueueError(f"a supervisor may call only these queue operations: "
                          f"{', '.join(SUPERVISOR_OPERATIONS)}; refused {command}")
     supervisor_worker_tools(info.get("run"))
-    if "MAX_PARALLEL_WORKERS" in os.environ:
-        raise QueueError("a supervisor cannot change the project cap with MAX_PARALLEL_WORKERS")
 
 
 def validate_supervisor_binding(record):
@@ -987,7 +985,9 @@ def cmd_resume(args):
                 item["state"] = "waiting"
                 item["updated_at"] = now
                 requeued.append(item.get("id"))
-        append_event(record, "resumed", "queue resumed", requeued=requeued)
+        resumed_fields = clear_supervisor_early_stop(record)
+        append_event(record, "resumed", "queue resumed", requeued=requeued,
+                     **resumed_fields)
         save_record_locked(queue_dir, record)
     start_dispatcher(queue_dir)
     return 0
@@ -1273,11 +1273,12 @@ def cmd_result(args):
                      result=outcome, detail=detail, validation_result=outcome)
         streak = int(record.get("validation_streak") or 0)
         if outcome == "failed_check":
-            streak += 1
+            if attempt.get("correction"):
+                streak += 1
         else:
             streak = 0
         record["validation_streak"] = streak
-        if streak >= 2:
+        if outcome == "failed_check" and attempt.get("correction") and streak >= 2:
             set_early_stop_locked(
                 record, "two_failed_checks",
                 f"two consecutive failed_check results; last item {item.get('id')}: {detail}",
@@ -1366,8 +1367,12 @@ def cmd_claim(args):
         elif guardian_takeover:
             event_fields["guardian_cleared"] = True
         append_event(record, "claimed", f"claimed by {identity}", **event_fields)
-        save_record_locked(queue_dir, record)
         state = record.get("state")
+        if supervisor_bound and state == "running":
+            resumed_fields = clear_supervisor_early_stop(record)
+            append_event(record, "resumed", "queue resumed by claim", requeued=[],
+                         **resumed_fields)
+        save_record_locked(queue_dir, record)
     if state == "running":
         start_dispatcher(queue_dir)
     return 0
@@ -1678,11 +1683,11 @@ def owner_grace_from_env():
 
 
 def clean_child_env():
-    """This process's environment without queue and nesting markers."""
+    """This process's environment without queue, nesting and cap override markers."""
     env = dict(os.environ)
     for key in ("HARING_NESTED", "HARING_ALLOW_NESTING", "HARING_QUEUE_ITEM",
                 "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER",
-                "HARING_QUEUE_EFFORT_POLICY",
+                "HARING_QUEUE_EFFORT_POLICY", "MAX_PARALLEL_WORKERS",
                 "HARING_SUPERVISOR_SESSION", "HARING_SUPERVISOR_AGENT"):
         env.pop(key, None)
     return env
@@ -1957,8 +1962,26 @@ def owner_is_lost(project, owner):
     return not owner_held
 
 
+def clear_supervisor_early_stop(record):
+    """Record and clear a supervisor queue's early-stop state when dispatch resumes.
+
+    Returns the resumed event's previous_stopped_early and previous_stop_detail fields;
+    an ordinary queue keeps its fields and adds none.
+    """
+    if not isinstance(record.get("supervisor_binding"), dict):
+        return {}
+    fields = {
+        "previous_stopped_early": record.get("stopped_early"),
+        "previous_stop_detail": record.get("stop_detail") or "",
+    }
+    record.pop("stopped_early", None)
+    record.pop("stop_detail", None)
+    record.pop("validation_streak", None)
+    return fields
+
+
 def set_early_stop_locked(record, reason, detail, item_id=None, attempt_id=None):
-    """Record a supervisor early return and pause dispatch, once."""
+    """Record a supervisor early return and pause dispatch, once per early-stop episode."""
     if record.get("stopped_early") not in (None, "", "none"):
         return False
     now = time.time()
@@ -2113,8 +2136,12 @@ class Dispatcher:
             if scan_questions_locked(self.queue_dir, record):
                 changed = True
             if record.get("supervisor_binding"):
-                question = next((event for event in reversed(record.get("events", []))
-                                 if event.get("type") == "question"), None)
+                events = record.get("events", [])
+                boundary = max([int(event.get("seq", 0)) for event in events
+                                if event.get("type") in ("early_return", "resumed")] or [0])
+                question = next((event for event in reversed(events)
+                                 if event.get("type") == "question"
+                                 and int(event.get("seq", 0)) > boundary), None)
                 if question is not None:
                     if set_early_stop_locked(
                             record, "not_covered",
