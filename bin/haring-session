@@ -26,7 +26,7 @@ orchestrator's own rollout that runs haring-agent worker, qa, challenger, chief 
 
 Under Copilot CLI it reads HARING_COPILOT_STATE/<COPILOT_AGENT_SESSION_ID>/events.jsonl,
 or under ~/.copilot/session-state. Lines with a top-level agentId are the subagents', not
-the orchestrator's, and a subagent.started line naming a haring- agent is a worker launched. A
+the orchestrator's, and a subagent.started line naming a haring- agent is a worker launched. An
 orchestrator tool.execution_start whose command runs haring-agent worker, qa, challenger, chief or continue is a
 launch too.
 

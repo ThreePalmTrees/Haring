@@ -6,7 +6,7 @@ orchestrator run, and each orchestrator run holds its agent runs under agents/:
     .haring/runs/<orchestrator-run id>/orchestrator
     .haring/runs/<orchestrator-run id>/agents/<agent run>/meta
 
-The orchestrator file is key=value and holds id, label, harness, session and created. A
+The orchestrator file is key=value and holds id, label, harness, session and created. An
 orchestrator run never has a meta file, so every reader that takes a folder with meta for an
 agent run can never take an orchestrator folder for one.
 
