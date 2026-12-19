@@ -1,4 +1,4 @@
-"""Queued Haring tasks: the authoritative record and its control commands.
+"""Queued Haring tasks: the authoritative record, its dispatcher and control commands.
 
     python3 lib/haring_queue.py start <kind> <workdir> <task-file>... [options]
     python3 lib/haring_queue.py add <queue> <task-file>... [--at <pos>]
@@ -6,31 +6,43 @@
     python3 lib/haring_queue.py move <queue> <item> --to <pos>
     python3 lib/haring_queue.py pause <queue>
     python3 lib/haring_queue.py resume <queue>
-    python3 lib/haring_queue.py stop <queue>
+    python3 lib/haring_queue.py stop <queue> [--kill]
+    python3 lib/haring_queue.py stop-item <queue> <item>
+    python3 lib/haring_queue.py continue <queue> <item> <task-file>
     python3 lib/haring_queue.py close <queue>
     python3 lib/haring_queue.py claim <queue>
     python3 lib/haring_queue.py status <queue> [--json]
     python3 lib/haring_queue.py wait <queue> [--after <seq>] [--timeout S]
+    python3 lib/haring_queue.py dispatcher <queue>
 
 bin/haring-agent queue forwards here after its nesting guard. Each queue lives at
 <job>/queues/<id>/ and owns one queue.json, written under the queue's flock and replaced
-by an atomic rename. The dispatcher is built by the next task; start_dispatcher is the
-single placeholder where it will be started.
+by an atomic rename. A detached dispatcher holds <queue>/dispatcher.lock, touches
+<queue>/progress once per pass and <queue>/alive every second. The heartbeat thread ends
+the dispatcher when <queue>/progress is older than 300 seconds; the environment variable
+HARING_QUEUE_PROGRESS_SECONDS overrides that limit.
 """
-import contextlib, datetime, fcntl, json, os, shutil, subprocess, sys, tempfile, time
+import contextlib, errno, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 import haring_ignore
 import haring_live
 import haring_runs
 
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+PROGRESS_LIMIT_ENV = "HARING_QUEUE_PROGRESS_SECONDS"
+PROGRESS_LIMIT_DEFAULT = 300.0
+DISPATCHER_INTERVAL = 0.25
+HEARTBEAT_INTERVAL = 1.0
+WAIT_POLL_INTERVAL = 0.5
 USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N]
        haring-agent queue add <queue> <task-file>... [--at <pos>]
        haring-agent queue remove <queue> <item>
        haring-agent queue move <queue> <item> --to <pos>
        haring-agent queue pause <queue>
        haring-agent queue resume <queue>
-       haring-agent queue stop <queue>
+       haring-agent queue stop <queue> [--kill]
+       haring-agent queue stop-item <queue> <item>
+       haring-agent queue continue <queue> <item> <task-file>
        haring-agent queue close <queue>
        haring-agent queue claim <queue>
        haring-agent queue status <queue> [--json]
@@ -70,7 +82,7 @@ def check_owner(record, command, identity):
             raise QueueError(f"queue already has an owner ({owner}); claim works only on a queue with no owner.")
         return
     if identity == "manager":
-        if command in ("pause", "resume", "stop"):
+        if command in ("pause", "resume", "stop", "stop-item"):
             return
         if owner != "manager":
             raise QueueError(f"only the queue owner can run {command}; this queue is owned by {owner or 'nobody'}.")
@@ -117,12 +129,33 @@ def append_event(record, event_type, message="", **fields):
     return event
 
 
+def set_attempt_state(record, item, attempt, new_state, message=None, **extra):
+    """Set one attempt's state and append an event for every state change."""
+    old_state = attempt.get("state")
+    now = time.time()
+    attempt["state"] = new_state
+    attempt["updated_at"] = now
+    if old_state is not None and old_state == new_state:
+        return False
+    if message is None:
+        message = f"{item.get('id')} attempt {attempt.get('id')} {new_state}"
+    fields = {"item": item.get("id"), "attempt": attempt.get("id"), "state": new_state}
+    if old_state is not None:
+        fields["previous"] = old_state
+    if attempt.get("run"):
+        fields["run"] = attempt.get("run")
+    if attempt.get("launch_error"):
+        fields["launch_error"] = attempt.get("launch_error")
+    fields.update(extra)
+    append_event(record, "attempt_state", message, **fields)
+    return True
+
+
 def save_record_locked(queue_dir, record):
-    """Bump the revision, stamp progress and atomically replace queue.json under the flock."""
+    """Bump the revision and atomically replace queue.json under the flock."""
     now = time.time()
     record["revision"] = int(record.get("revision") or 0) + 1
     record["updated_at"] = now
-    record["progress_at"] = now
     path = os.path.join(queue_dir, "queue.json")
     fd, tmp = tempfile.mkstemp(prefix=".queue.", suffix=".tmp", dir=queue_dir)
     try:
@@ -181,6 +214,19 @@ def next_item_number(record):
         identity = str(item.get("id", ""))
         if identity.startswith("item-") and identity[5:].isdigit():
             highest = max(highest, int(identity[5:]))
+    return highest + 1
+
+
+def next_queue_attempt_id(record):
+    """The next attempt id across the whole queue, so attempt lock names stay unique."""
+    highest = 0
+    for item in record.get("items", []):
+        for attempt in item.get("attempts", []):
+            identity = attempt.get("id", 0)
+            if isinstance(identity, int):
+                highest = max(highest, identity)
+            elif str(identity).isdigit():
+                highest = max(highest, int(identity))
     return highest + 1
 
 
@@ -335,7 +381,6 @@ def cmd_start(args):
             "project_cap": cap,
             "created_at": now,
             "updated_at": now,
-            "progress_at": now,
             "items": items,
             "events": [],
         }
@@ -442,7 +487,7 @@ def cmd_remove(args):
         item["updated_at"] = time.time()
         for attempt in item.get("attempts", []):
             if attempt.get("state") == "waiting":
-                attempt["state"] = "removed"
+                set_attempt_state(record, item, attempt, "removed")
         append_event(record, "item_removed", f"removed {item['id']}", item=item["id"])
         save_record_locked(queue_dir, record)
     return 0
@@ -526,13 +571,7 @@ def cmd_resume(args):
         state = record.get("state")
         if state not in ("paused", "running"):
             raise QueueError(f"cannot resume a queue in state {state}")
-        project = record.get("project")
-        if not project:
-            workdir = record.get("workdir")
-            if workdir and os.path.isdir(workdir):
-                project = haring_runs.project_of(workdir)
-            else:
-                project = haring_runs.project_of_run(queue_dir) or queue_dir
+        project = record["project"]
         pulse_file = os.path.join(project, ".haring", "pulse")
         if not haring_live.fresh(pulse_file):
             raise QueueError("refused: nobody is watching this queue's project; a fresh "
@@ -555,11 +594,42 @@ def cmd_resume(args):
     return 0
 
 
-def cmd_stop(args):
-    """Stop launching new items and mark waiting items never_started."""
-    if len(args) != 1:
+def mark_stop_requested(record, item, attempt, identity):
+    """Record and write a stop request for one running attempt."""
+    run = attempt.get("run")
+    if not run or attempt.get("state") != "running":
+        return False
+    changed = False
+    if not attempt.get("stop_requested"):
+        attempt["stop_requested"] = time.time()
+        append_event(record, "stop_requested", f"stop requested for {item.get('id')} attempt {attempt.get('id')}",
+                     item=item.get("id"), attempt=attempt.get("id"), run=run,
+                     by=identity)
+        changed = True
+    haring_live.request_stop(run)
+    return changed
+
+
+def parse_stop(args):
+    """Parse stop arguments and its optional --kill flag."""
+    kill = False
+    positional = []
+    for arg in args:
+        if arg == "--kill":
+            kill = True
+        elif arg.startswith("--"):
+            raise QueueError(f"unknown argument: {arg}")
+        else:
+            positional.append(arg)
+    if len(positional) != 1:
         raise QueueError("stop needs a queue")
-    queue_dir = resolve_queue_arg(args[0])
+    return positional[0], kill
+
+
+def cmd_stop(args):
+    """Stop launching new items, mark waiting items never_started and optionally stop running children."""
+    queue_arg, kill = parse_stop(args)
+    queue_dir = resolve_queue_arg(queue_arg)
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
@@ -567,19 +637,142 @@ def cmd_stop(args):
         state = record.get("state")
         if state in ("drained", "closed"):
             raise QueueError(f"cannot stop a queue in state {state}")
-        if state == "stopping":
-            return 0
-        record["state"] = "stopping"
+        changed = False
         now = time.time()
-        for item in record.get("items", []):
-            if item.get("state") == "waiting":
-                item["state"] = "never_started"
-                item["updated_at"] = now
+        if state != "stopping":
+            record["state"] = "stopping"
+            for item in record.get("items", []):
+                if item.get("state") == "waiting":
+                    item["state"] = "never_started"
+                    item["updated_at"] = now
+                for attempt in item.get("attempts", []):
+                    if attempt.get("state") == "waiting":
+                        set_attempt_state(record, item, attempt, "never_started")
+            append_event(record, "stopping", "queue stopping; no new items will start")
+            changed = True
+        if kill:
+            for item in record.get("items", []):
+                for attempt in item.get("attempts", []):
+                    if mark_stop_requested(record, item, attempt, identity):
+                        changed = True
+        if changed:
+            save_record_locked(queue_dir, record)
+    return 0
+
+
+def cmd_stop_item(args):
+    """Stop one item's running run by writing its stopped file."""
+    if len(args) != 2:
+        raise QueueError("stop-item needs a queue and one item")
+    queue_dir = resolve_queue_arg(args[0])
+    identity = current_identity()
+    with queue_lock(queue_dir):
+        record = load_record(queue_dir)
+        check_owner(record, "stop-item", identity)
+        item = find_item(record, args[1])
+        stopped = []
+        changed = False
+        for attempt in item.get("attempts", []):
+            if attempt.get("state") == "running" and attempt.get("run"):
+                stopped.append(attempt)
+                if mark_stop_requested(record, item, attempt, identity):
+                    changed = True
+        if stopped:
+            if changed:
+                save_record_locked(queue_dir, record)
+            return 0
+        if item.get("state") == "waiting":
+            item["state"] = "removed"
+            item["updated_at"] = time.time()
             for attempt in item.get("attempts", []):
                 if attempt.get("state") == "waiting":
-                    attempt["state"] = "never_started"
-        append_event(record, "stopping", "queue stopping; no new items will start")
-        save_record_locked(queue_dir, record)
+                    set_attempt_state(record, item, attempt, "removed")
+            append_event(record, "item_removed", f"removed {item['id']}", item=item["id"])
+            save_record_locked(queue_dir, record)
+            return 0
+        raise QueueError(f"item {item.get('id')} has no running run to stop")
+
+
+def meta_value(run, key):
+    """One unquoted key=value line from a run's meta, or None."""
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            for line in f:
+                name, sep, value = line.rstrip("\n").partition("=")
+                if sep and name == key:
+                    value = value.strip()
+                    if len(value) > 1 and value[0] == value[-1] == "'":
+                        value = value[1:-1]
+                    return value
+    except OSError:
+        pass
+    return None
+
+
+def cmd_continue(args):
+    """Continue one item's last run with a new task copy on the same item id."""
+    if len(args) != 3:
+        raise QueueError("continue needs a queue, one item and a task file")
+    source = os.path.abspath(args[2])
+    if not os.path.isfile(source):
+        raise QueueError(f"no such task file: {source}")
+    queue_dir = resolve_queue_arg(args[0])
+    identity = current_identity()
+    copied = None
+    try:
+        with queue_lock(queue_dir):
+            record = load_record(queue_dir)
+            check_owner(record, "continue", identity)
+            state = record.get("state")
+            if state == "closed":
+                raise QueueError("queue is closed and cannot be continued")
+            if state == "stopping":
+                raise QueueError("cannot continue an item while the queue is stopping")
+            item = find_item(record, args[1])
+            attempts = item.get("attempts", [])
+            previous = None
+            for attempt in reversed(attempts):
+                run = attempt.get("run")
+                if run and os.path.isdir(run):
+                    previous = run
+                    break
+            if not previous:
+                raise QueueError(f"item {item.get('id')} has no previous run to continue")
+            report_path = os.path.join(previous, "report.json")
+            if not os.path.isfile(report_path) or os.path.getsize(report_path) == 0:
+                raise QueueError(f"item {item.get('id')} last run {previous} has no report to continue from")
+            number = next_queue_attempt_id(record)
+            task = copy_task(queue_dir, f"{item.get('id')}-continue-{number}", source)
+            copied = os.path.join(queue_dir, task)
+            now = time.time()
+            item["task"] = task
+            item["state"] = "waiting"
+            item["updated_at"] = now
+            inherited_tools = meta_value(previous, "tools")
+            if inherited_tools is None:
+                inherited_tools = attempts[-1].get("tools") if attempts else record.get("settings", {}).get("tools", "")
+            attempt = {"id": number, "state": None, "run": None, "result": None,
+                       "launch_error": None, "correction": True,
+                       "continue_from": previous, "tools": inherited_tools or "",
+                       "created_at": now, "updated_at": now, "ask_pos": 0, "ask_count": 0}
+            attempts.append(attempt)
+            set_attempt_state(record, item, attempt, "waiting",
+                              f"{item.get('id')} attempt {number} waiting (continue from {previous})",
+                              correction=True, continue_from=previous)
+            if state in ("paused", "drained"):
+                record["state"] = "running"
+            append_event(record, "continued", f"item {item.get('id')} continues {previous}",
+                         item=item.get("id"), attempt=number, continue_from=previous,
+                         correction=True)
+            save_record_locked(queue_dir, record)
+    except Exception:
+        if copied:
+            try:
+                os.unlink(copied)
+            except OSError:
+                pass
+        raise
+    start_dispatcher(queue_dir)
     return 0
 
 
@@ -623,7 +816,7 @@ def item_run_folders(item):
     """The non-empty run folders recorded by an item's attempts."""
     runs = []
     for attempt in item.get("attempts", []):
-        run = attempt.get("run") or attempt.get("run_folder")
+        run = attempt.get("run")
         if run and run not in runs:
             runs.append(run)
     return runs
@@ -642,9 +835,10 @@ def item_lines(record):
             f"  {item.get('id')}: {item.get('state')} task={item.get('task', '-')} "
             f"attempts={len(attempts)} runs={','.join(runs) if runs else '-'}")
         for attempt in attempts:
-            run = attempt.get("run") or attempt.get("run_folder") or "-"
+            run = attempt.get("run") or "-"
             lines.append(
                 f"    attempt {attempt.get('id')}: {attempt.get('state')} run={run} "
+                f"tools={attempt.get('tools', '') or '-'} "
                 f"result={attempt.get('result') or '-'} "
                 f"launch_error={attempt.get('launch_error') or '-'}")
     return lines
@@ -696,33 +890,12 @@ def cmd_status(args):
     return 0
 
 
-def progress_age(queue_dir, record, now):
-    """Seconds since the queue record last recorded progress."""
-    stamp = None
-    progress_file = os.path.join(queue_dir, "progress_at")
-    if os.path.isfile(progress_file):
-        try:
-            stamp = os.path.getmtime(progress_file)
-        except OSError:
-            stamp = None
-    if stamp is None:
-        value = record.get("progress_at")
-        if isinstance(value, (int, float)):
-            stamp = float(value)
-        elif isinstance(value, str):
-            try:
-                stamp = float(value)
-            except ValueError:
-                try:
-                    stamp = datetime.datetime.fromisoformat(value).timestamp()
-                except ValueError:
-                    stamp = None
-    if stamp is None:
-        try:
-            stamp = os.path.getmtime(os.path.join(queue_dir, "queue.json"))
-        except OSError:
-            return None
-    return max(0.0, now - stamp)
+def progress_age(queue_dir, now):
+    """Seconds since the dispatcher last touched <queue>/progress."""
+    try:
+        return max(0.0, now - os.path.getmtime(os.path.join(queue_dir, "progress")))
+    except OSError:
+        return None
 
 
 def wait_header(queue_dir, record, cursor, new_events):
@@ -738,7 +911,7 @@ def wait_header(queue_dir, record, cursor, new_events):
             heartbeat = "not running (alive unreadable)"
     else:
         heartbeat = "not running (alive missing)"
-    age = progress_age(queue_dir, record, now)
+    age = progress_age(queue_dir, now)
     progress = f"{age:.1f}s" if age is not None else "unknown"
     lines = [
         f"dispatcher heartbeat age: {heartbeat}",
@@ -848,12 +1021,719 @@ def cmd_wait(args):
         if remaining <= 0:
             print(wait_header(queue_dir, record, after, []))
             return 4
-        time.sleep(min(0.1, remaining))
+        time.sleep(min(WAIT_POLL_INTERVAL, remaining))
+
+
+def touch(path):
+    """Create a file when needed and stamp its modification time now."""
+    try:
+        with open(path, "a"):
+            pass
+        os.utime(path, None)
+        return True
+    except OSError:
+        return False
+
+
+def progress_limit_from_env():
+    """The progress limit in seconds, from its environment override or 300."""
+    value = os.environ.get(PROGRESS_LIMIT_ENV)
+    if value:
+        try:
+            limit = float(value)
+            if limit > 0:
+                return limit
+        except ValueError:
+            pass
+    return PROGRESS_LIMIT_DEFAULT
+
+
+def clean_child_env():
+    """This process's environment without queue and nesting markers."""
+    env = dict(os.environ)
+    for key in ("HARING_NESTED", "HARING_ALLOW_NESTING", "HARING_QUEUE_ITEM",
+                "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER",
+                "HARING_QUEUE_EFFORT_POLICY"):
+        env.pop(key, None)
+    return env
+
+
+def heartbeat_loop(queue_dir, progress_limit, started):
+    """Touch alive every second, and end the dispatcher when progress is too old."""
+    progress_path = os.path.join(queue_dir, "progress")
+    alive_path = os.path.join(queue_dir, "alive")
+    while True:
+        try:
+            age = time.time() - os.path.getmtime(progress_path)
+        except OSError:
+            age = time.time() - started
+        if age >= progress_limit:
+            os._exit(0)
+        touch(alive_path)
+        time.sleep(HEARTBEAT_INTERVAL)
+
+
+def live_run_count(project):
+    """Count live haring-agent runs as haring-agent counts them, challengers excluded."""
+    count = 0
+    for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta")):
+        if not os.path.isfile(meta_path):
+            continue
+        fields = {}
+        try:
+            with open(meta_path) as f:
+                for line in f:
+                    key, sep, value = line.rstrip("\n").partition("=")
+                    if sep:
+                        fields[key] = value.strip().strip("'")
+        except OSError:
+            continue
+        pid = str(fields.get("pid") or "")
+        if not pid.isdigit():
+            continue
+        run = os.path.dirname(meta_path)
+        report = os.path.join(run, "report.json")
+        try:
+            if os.path.exists(report) and os.path.getsize(report) > 0:
+                continue
+        except OSError:
+            continue
+        alive = os.path.join(run, "alive")
+        if not os.path.exists(alive):
+            continue
+        if fields.get("kind") == "challenger":
+            continue
+        if haring_live.fresh(alive):
+            count += 1
+    return count
+
+
+def find_attempt_in_record(record, item_id, attempt_id):
+    """Return (item, attempt) by ids, or (None, None)."""
+    for item in record.get("items", []):
+        if str(item.get("id")) != str(item_id):
+            continue
+        for attempt in item.get("attempts", []):
+            if str(attempt.get("id")) == str(attempt_id):
+                return item, attempt
+        return item, None
+    return None, None
+
+
+def attempt_lock_path(queue_dir, attempt_id):
+    """The per-attempt launcher lock path."""
+    return os.path.join(queue_dir, "attempts", f"{attempt_id}.lock")
+
+
+def try_attempt_lock(queue_dir, attempt_id):
+    """Take an attempt lock without waiting, returning fd or None when busy."""
+    attempts_dir = os.path.join(queue_dir, "attempts")
+    os.makedirs(attempts_dir, exist_ok=True)
+    fd = os.open(attempt_lock_path(queue_dir, attempt_id), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        os.close(fd)
+        if exc.errno in (errno.EACCES, errno.EAGAIN):
+            return None
+        raise
+    return fd
+
+
+def release_lock_fd(fd):
+    """Release an flock held through fd and close it."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def find_run_meta(job, queue_id, item_id, attempt_id):
+    """A run folder under job whose meta carries this queue attempt id, or None."""
+    matches = []
+    for meta_path in glob.glob(os.path.join(job, "agents", "*", "meta")):
+        fields = {}
+        try:
+            with open(meta_path) as f:
+                for line in f:
+                    key, sep, value = line.rstrip("\n").partition("=")
+                    if sep:
+                        fields[key] = value.strip().strip("'")
+        except OSError:
+            continue
+        if str(fields.get("queue_attempt", "")) != str(attempt_id):
+            continue
+        if "queue" in fields and fields["queue"] != str(queue_id):
+            continue
+        if "queue_item" in fields and fields["queue_item"] != str(item_id):
+            continue
+        try:
+            stamp = os.path.getmtime(meta_path)
+        except OSError:
+            stamp = 0
+        matches.append((stamp, os.path.dirname(meta_path)))
+    if not matches:
+        return None
+    matches.sort()
+    return matches[-1][1]
+
+
+def scan_questions_locked(queue_dir, record):
+    """Append a question event for each new ask.jsonl line of a starting or running attempt."""
+    changed = False
+    for item in record.get("items", []):
+        for attempt in item.get("attempts", []):
+            if attempt.get("state") not in ("starting", "running"):
+                continue
+            run = attempt.get("run")
+            if not run:
+                continue
+            ask_path = os.path.join(run, "ask.jsonl")
+            pos = int(attempt.get("ask_pos") or 0)
+            try:
+                with open(ask_path, "rb") as f:
+                    f.seek(pos)
+                    data = f.read()
+            except OSError:
+                continue
+            end = data.rfind(b"\n")
+            if end < 0:
+                continue
+            complete = data[:end + 1]
+            attempt["ask_pos"] = pos + len(complete)
+            changed = True
+            for raw in complete.split(b"\n")[:-1]:
+                if not raw.strip():
+                    continue
+                text_line = raw.decode("utf-8", "replace")
+                try:
+                    parsed = json.loads(text_line)
+                    question = parsed.get("content", "") if isinstance(parsed, dict) else text_line
+                except ValueError:
+                    question = text_line
+                if not isinstance(question, str):
+                    question = str(question)
+                count = int(attempt.get("ask_count") or 0) + 1
+                attempt["ask_count"] = count
+                message = question or "(empty question)"
+                append_event(record, "question", message, item=item.get("id"),
+                             attempt=attempt.get("id"), run=run, question=question, n=count)
+    return changed
+
+
+def reconcile_run_outcome(run):
+    """The next state and result of a running attempt from its run folder."""
+    if not run or not os.path.isdir(run):
+        return "failed", "crashed"
+    if os.path.exists(os.path.join(run, "stopped")):
+        return "killed", "killed"
+    if os.path.exists(os.path.join(run, "stalled")):
+        return "failed", "stalled"
+    report_path = os.path.join(run, "report.json")
+    if os.path.isfile(report_path):
+        try:
+            size = os.path.getsize(report_path)
+        except OSError:
+            size = 0
+        if size > 0:
+            try:
+                with open(report_path) as f:
+                    report = json.load(f)
+            except (OSError, ValueError):
+                return "failed", "bad report"
+            if not isinstance(report, dict):
+                return "failed", "bad report"
+            if report.get("is_error") is True or report.get("structured_output") is None:
+                return "failed", "bad report"
+            return "done", "done"
+        if not os.path.exists(os.path.join(run, "run.sh")):
+            return "failed", "crashed"
+    if haring_live.fresh(os.path.join(run, "alive")):
+        return "running", None
+    return "failed", "crashed"
+
+
+class Dispatcher:
+    """One queue's loop state and active launcher threads."""
+
+    def __init__(self, queue_dir):
+        self.queue_dir = queue_dir
+        self.active = {}
+        self.active_lock = threading.Lock()
+
+    def active_keys(self):
+        with self.active_lock:
+            return set(self.active.keys())
+
+    def reconcile_pass(self):
+        """Reconcile attempts and questions, apply state transitions and report whether to continue."""
+        with queue_lock(self.queue_dir):
+            record = load_record(self.queue_dir)
+            changed = False
+            if scan_questions_locked(self.queue_dir, record):
+                changed = True
+            active = self.active_keys()
+            for item in record.get("items", []):
+                for attempt in item.get("attempts", []):
+                    if attempt.get("state") != "starting":
+                        continue
+                    key = (str(item.get("id")), str(attempt.get("id")))
+                    if key in active:
+                        continue
+                    fd = try_attempt_lock(self.queue_dir, attempt.get("id"))
+                    if fd is None:
+                        continue
+                    try:
+                        run = find_run_meta(record.get("job"), record.get("id"),
+                                            str(item.get("id")), str(attempt.get("id")))
+                        if run:
+                            attempt["run"] = run
+                            tools = meta_value(run, "tools")
+                            if tools is not None:
+                                attempt["tools"] = tools
+                            set_attempt_state(record, item, attempt, "running")
+                            item["state"] = "running"
+                            item["updated_at"] = time.time()
+                            changed = True
+                        else:
+                            set_attempt_state(record, item, attempt, "abandoned",
+                                              f"{item.get('id')} attempt {attempt.get('id')} abandoned")
+                            if item.get("state") not in ("removed", "done", "failed", "killed",
+                                                         "launch_error", "never_started"):
+                                item["state"] = "waiting"
+                            item["updated_at"] = time.time()
+                            changed = True
+                    finally:
+                        release_lock_fd(fd)
+            for item in record.get("items", []):
+                for attempt in item.get("attempts", []):
+                    if attempt.get("state") != "running":
+                        continue
+                    new_state, result = reconcile_run_outcome(attempt.get("run"))
+                    if new_state == "running":
+                        continue
+                    attempt["result"] = result
+                    attempt["ended_at"] = time.time()
+                    message = f"{item.get('id')} attempt {attempt.get('id')} {new_state}"
+                    if new_state == "failed" and result:
+                        message += f" ({result})"
+                    set_attempt_state(record, item, attempt, new_state, message, result=result)
+                    item["state"] = new_state
+                    item["updated_at"] = time.time()
+                    changed = True
+            state = record.get("state")
+            active = self.active_keys()
+
+            def has_active_attempts():
+                for item in record.get("items", []):
+                    if item.get("state") in ("starting", "running"):
+                        return True
+                    for attempt in item.get("attempts", []):
+                        if attempt.get("state") in ("starting", "running"):
+                            return True
+                return bool(active)
+
+            keep_running = True
+            if state in ("drained", "closed"):
+                keep_running = False
+            elif state == "paused":
+                keep_running = has_active_attempts()
+            elif state == "stopping":
+                for item in record.get("items", []):
+                    if item.get("state") == "waiting":
+                        item["state"] = "never_started"
+                        item["updated_at"] = time.time()
+                        for attempt in item.get("attempts", []):
+                            if attempt.get("state") == "waiting":
+                                set_attempt_state(record, item, attempt, "never_started")
+                        changed = True
+                keep_running = has_active_attempts()
+            elif state == "running":
+                waiting = any(item.get("state") == "waiting" for item in record.get("items", []))
+                if waiting or has_active_attempts():
+                    keep_running = True
+                else:
+                    owner = record.get("owner")
+                    if owner == "manager":
+                        record["state"] = "closed"
+                        append_event(record, "closed", "queue drained and closed")
+                    else:
+                        record["state"] = "drained"
+                        append_event(record, "drained", "queue drained")
+                    changed = True
+                    keep_running = False
+            else:
+                keep_running = False
+            if changed:
+                save_record_locked(self.queue_dir, record)
+            starting = sum(1 for item in record.get("items", [])
+                           for attempt in item.get("attempts", [])
+                           if attempt.get("state") == "starting")
+            waiting = next((item.get("id") for item in record.get("items", [])
+                            if item.get("state") == "waiting"), None)
+            snapshot = {"state": record.get("state"),
+                        "project": record.get("project"),
+                        "parallel": int(record.get("parallel") or 0),
+                        "project_cap": int(record.get("project_cap") or 0),
+                        "starting": starting, "waiting": waiting}
+            return keep_running, snapshot
+
+    def maybe_launch(self, snapshot):
+        """Launch the next waiting item when live plus starting work is below the limit."""
+        if snapshot.get("state") != "running" or snapshot.get("waiting") is None:
+            return
+        limit = min(snapshot.get("parallel") or 0, snapshot.get("project_cap") or 0)
+        if limit < 1:
+            return
+        live = live_run_count(snapshot.get("project"))
+        if live + snapshot.get("starting", 0) >= limit:
+            return
+        info = None
+        with queue_lock(self.queue_dir):
+            record = load_record(self.queue_dir)
+            if record.get("state") != "running":
+                return
+            item = next((candidate for candidate in record.get("items", [])
+                         if candidate.get("state") == "waiting"), None)
+            if item is None:
+                return
+            attempts = item.setdefault("attempts", [])
+            last = attempts[-1] if attempts else None
+            now = time.time()
+            if last is not None and last.get("state") == "waiting":
+                attempt = last
+                attempt["run"] = None
+                attempt["result"] = None
+                attempt["launch_error"] = None
+                set_attempt_state(record, item, attempt, "starting",
+                                  f"{item.get('id')} attempt {attempt.get('id')} starting")
+            else:
+                attempt_id = next_queue_attempt_id(record)
+                settings = record.get("settings", {})
+                attempt = {"id": attempt_id, "state": None, "run": None, "result": None,
+                           "launch_error": None, "correction": False,
+                           "continue_from": None,
+                           "tools": settings.get("tools", "") or "",
+                           "created_at": now, "updated_at": now,
+                           "ask_pos": 0, "ask_count": 0}
+                attempts.append(attempt)
+                set_attempt_state(record, item, attempt, "starting",
+                                  f"{item.get('id')} attempt {attempt_id} starting")
+            item["state"] = "starting"
+            item["updated_at"] = now
+            save_record_locked(self.queue_dir, record)
+            info = {
+                "item_id": str(item.get("id")),
+                "attempt_id": str(attempt.get("id")),
+                "correction": bool(attempt.get("correction")),
+                "continue_from": attempt.get("continue_from"),
+                "task": os.path.join(self.queue_dir, item.get("task", "")),
+                "settings": dict(record.get("settings", {})),
+                "kind": record.get("kind"),
+                "workdir": record.get("workdir"),
+            }
+        if info:
+            self.start_launcher(info)
+
+    def start_launcher(self, info):
+        """Start one launcher thread for an attempt already recorded as starting."""
+        key = (info["item_id"], info["attempt_id"])
+        thread = threading.Thread(target=self.launch_thread, args=(key, info), daemon=True)
+        with self.active_lock:
+            self.active[key] = thread
+        thread.start()
+
+    def launch_thread(self, key, info):
+        """Run haring-agent for one starting attempt and apply its exit result."""
+        reason = ""
+        result = None
+        rc = 1
+        try:
+            settings = info["settings"]
+            env = clean_child_env()
+            env["HARING_QUEUE_ITEM"] = f"{self.queue_dir}:{info['item_id']}:{info['attempt_id']}"
+            env["HARING_QUEUE_DRIVER"] = settings.get("driver", "") or ""
+            env["HARING_QUEUE_EFFORT_POLICY"] = settings.get("effort_policy", "") or ""
+            command = [os.path.join(HARING, "bin", "haring-agent")]
+            if info["correction"] and info["continue_from"]:
+                command += ["continue", info["kind"], info["continue_from"], info["task"]]
+            else:
+                command += [info["kind"], info["workdir"], info["task"]]
+            if settings.get("model"):
+                command += ["--model", settings.get("model")]
+            if settings.get("effort"):
+                command += ["--effort", settings.get("effort")]
+            if not info["correction"] and settings.get("tools"):
+                command += ["--tools", settings.get("tools")]
+            if settings.get("data"):
+                command.append("--data")
+            if settings.get("untrusted_instructions"):
+                command.append("--untrusted-instructions")
+            result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True)
+            rc = result.returncode
+        except Exception as exc:
+            reason = str(exc)
+            result = None
+            rc = 1
+        try:
+            if rc == 75:
+                with queue_lock(self.queue_dir):
+                    record = load_record(self.queue_dir)
+                    item, attempt = find_attempt_in_record(record, info["item_id"], info["attempt_id"])
+                    if attempt is not None and attempt.get("state") == "starting":
+                        set_attempt_state(record, item, attempt, "waiting",
+                                          f"{item.get('id')} attempt {attempt.get('id')} waiting after busy admission")
+                        if item.get("state") not in ("removed", "done", "failed", "killed",
+                                                     "launch_error", "never_started"):
+                            item["state"] = "waiting"
+                        item["updated_at"] = time.time()
+                        save_record_locked(self.queue_dir, record)
+            elif rc == 0:
+                lines = (result.stdout or "").strip().splitlines() if result is not None else []
+                run = lines[-1].strip() if lines else ""
+                missing_folder = False
+                with queue_lock(self.queue_dir):
+                    record = load_record(self.queue_dir)
+                    item, attempt = find_attempt_in_record(record, info["item_id"], info["attempt_id"])
+                    if attempt is not None and attempt.get("state") == "starting":
+                        if run and os.path.isdir(run):
+                            attempt["run"] = run
+                            tools = meta_value(run, "tools")
+                            if tools is not None:
+                                attempt["tools"] = tools
+                            set_attempt_state(record, item, attempt, "running")
+                            item["state"] = "running"
+                            item["updated_at"] = time.time()
+                            save_record_locked(self.queue_dir, record)
+                        else:
+                            missing_folder = True
+                if missing_folder:
+                    self.mark_launch_error_locked(info, "haring-agent printed no run folder")
+            else:
+                if result is not None:
+                    text = (result.stderr or "").strip() or (result.stdout or "").strip()
+                    reason = " ".join(text.split())[:500]
+                if not reason:
+                    reason = f"haring-agent exited {rc}"
+                self.mark_launch_error_locked(info, reason)
+        finally:
+            with self.active_lock:
+                self.active.pop(key, None)
+
+    def mark_launch_error_locked(self, info, reason):
+        """Mark a failed launch attempt launch_error, pause the queue and append the reason."""
+        with queue_lock(self.queue_dir):
+            record = load_record(self.queue_dir)
+            item, attempt = find_attempt_in_record(record, info["item_id"], info["attempt_id"])
+            if attempt is None or attempt.get("state") in (
+                    "done", "failed", "killed", "abandoned", "removed", "never_started"):
+                return
+            attempt["launch_error"] = reason
+            set_attempt_state(record, item, attempt, "launch_error",
+                              f"{item.get('id')} attempt {attempt.get('id')} launch_error: {reason}",
+                              error=reason)
+            item["state"] = "launch_error"
+            item["updated_at"] = time.time()
+            if record.get("state") in ("running", "paused"):
+                record["state"] = "paused"
+            save_record_locked(self.queue_dir, record)
+
+    def dispatcher_pass(self):
+        """One loop pass: reconcile, maybe launch one item, and report whether to continue."""
+        keep_running, snapshot = self.reconcile_pass()
+        if not keep_running:
+            return False
+        self.maybe_launch(snapshot)
+        return True
+
+
+def dispatcher_main(queue_dir, progress_limit=None):
+    """Hold dispatcher.lock for one queue and run its loop until idleness or end."""
+    lock_path = os.path.join(queue_dir, "dispatcher.lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN):
+                return 1
+            raise
+        progress_path = os.path.join(queue_dir, "progress")
+        touch(os.path.join(queue_dir, "alive"))
+        if progress_limit is None:
+            progress_limit = progress_limit_from_env()
+        heartbeat = threading.Thread(target=heartbeat_loop,
+                                     args=(queue_dir, progress_limit, time.time()), daemon=True)
+        heartbeat.start()
+        dispatcher = Dispatcher(queue_dir)
+        while True:
+            try:
+                keep_running = dispatcher.dispatcher_pass()
+            except Exception as exc:
+                print(f"haring-agent: queue dispatcher pass failed: {exc}", file=sys.stderr)
+                keep_running = True
+            touch(progress_path)
+            if not keep_running:
+                break
+            time.sleep(DISPATCHER_INTERVAL)
+        return 0
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def cmd_dispatcher(args):
+    """Run one queue dispatcher in the foreground, as the detached child does."""
+    if len(args) != 1:
+        raise QueueError("dispatcher needs a queue")
+    queue_dir = resolve_queue_arg(args[0])
+    return dispatcher_main(queue_dir)
 
 
 def start_dispatcher(queue_dir):
-    """Start the detached dispatcher for queue_dir; the next task builds it here."""
-    return None
+    """Start one detached queue dispatcher in its own session."""
+    clean_env = clean_child_env()
+    pid = os.fork()
+    if pid > 0:
+        return None
+    try:
+        os.setsid()
+    except OSError:
+        pass
+    try:
+        if os.fork() > 0:
+            os._exit(0)
+    except OSError:
+        os._exit(1)
+    devnull = os.open(os.devnull, os.O_RDWR)
+    for target in (0, 1, 2):
+        try:
+            os.dup2(devnull, target)
+        except OSError:
+            pass
+    if devnull > 2:
+        os.close(devnull)
+    os.environ.clear()
+    os.environ.update(clean_env)
+    try:
+        code = dispatcher_main(queue_dir)
+    except BaseException:
+        code = 1
+    os._exit(code)
+
+
+def parse_pointer(pointer):
+    """Split HARING_QUEUE_ITEM into queue folder, item id and attempt id."""
+    parts = pointer.rsplit(":", 2)
+    if len(parts) != 3 or not all(parts):
+        raise QueueError("bad HARING_QUEUE_ITEM: expected <queue-folder>:<item>:<attempt>")
+    queue_dir, item_id, attempt_id = parts
+    queue_dir = os.path.abspath(queue_dir)
+    if not os.path.isdir(queue_dir) or not os.path.isfile(os.path.join(queue_dir, "queue.json")):
+        raise QueueError(f"HARING_QUEUE_ITEM names no queue folder: {queue_dir}")
+    for label, value in (("item", item_id), ("attempt", attempt_id)):
+        if "/" in value or value in (".", ".."):
+            raise QueueError(f"bad HARING_QUEUE_ITEM {label} id: {value}")
+    return queue_dir, item_id, attempt_id
+
+
+def cmd_queued_lock(args):
+    """Print the attempt lock path for HARING_QUEUE_ITEM, creating its folder."""
+    if len(args) != 1:
+        raise QueueError("queued-lock needs one pointer")
+    queue_dir, _, attempt_id = parse_pointer(args[0])
+    attempts_dir = os.path.join(queue_dir, "attempts")
+    os.makedirs(attempts_dir, exist_ok=True)
+    print(attempt_lock_path(queue_dir, attempt_id))
+    return 0
+
+
+def arg_bool(value):
+    """A shell flag value as a boolean."""
+    return str(value) not in ("", "0", "false", "False")
+
+
+def cmd_queued_verify(args):
+    """Verify a queued launch pointer and settled settings, printing queue metadata lines."""
+    if len(args) != 11:
+        raise QueueError("queued-verify needs pointer, project, workdir, kind, driver, model, effort, effort_policy, tools, data and untrusted_instructions")
+    (pointer, project, workdir, kind, driver, model, effort, effort_policy,
+     tools, data, untrusted) = args
+    queue_dir, item_id, attempt_id = parse_pointer(pointer)
+    record = load_record(queue_dir)
+    real_queue = os.path.realpath(queue_dir)
+    real_project = os.path.realpath(project)
+    if os.path.realpath(record.get("project", "")) != real_project:
+        raise QueueError("queued launch project does not match the queue record")
+    if os.path.realpath(record.get("job", "")) != os.path.realpath(os.path.dirname(os.path.dirname(real_queue))):
+        raise QueueError("queued launch job does not match the queue record")
+    if os.path.dirname(os.path.realpath(record.get("job", ""))) != os.path.realpath(
+            os.path.join(real_project, ".haring", "runs")):
+        raise QueueError("queued launch job is not under the queue project")
+    if record.get("id") and str(record.get("id")) != os.path.basename(real_queue):
+        raise QueueError("queued launch queue id does not match the queue folder")
+    if os.path.realpath(record.get("workdir", "")) != os.path.realpath(workdir):
+        raise QueueError("queued launch workdir does not match the queue record")
+    if record.get("kind") != kind:
+        raise QueueError("queued launch kind does not match the queue record")
+    item, attempt = find_attempt_in_record(record, item_id, attempt_id)
+    if item is None:
+        raise QueueError(f"queued launch item does not exist: {item_id}")
+    if attempt is None:
+        raise QueueError(f"queued launch attempt does not exist: {attempt_id}")
+    if attempt.get("state") != "starting":
+        raise QueueError(f"queued launch attempt {attempt_id} is {attempt.get('state')}, not starting")
+    if record.get("state") != "running":
+        raise QueueError(f"queue state {record.get('state')} does not allow dispatch")
+    pinned = record.get("settings", {})
+    comparisons = (
+        ("driver", pinned.get("driver"), driver),
+        ("model", pinned.get("model"), model),
+        ("effort", pinned.get("effort") or "", effort or ""),
+        ("effort_policy", pinned.get("effort_policy"), effort_policy),
+        ("tools", pinned.get("tools") or "", tools or ""),
+    )
+    for name, pinned_value, settled in comparisons:
+        if (pinned_value or "") != (settled or ""):
+            raise QueueError(f"queued launch settings differ from pinned {name}: got {settled!r}, pinned {pinned_value!r}")
+    if bool(pinned.get("data")) != arg_bool(data):
+        raise QueueError("queued launch settings differ from pinned data")
+    if bool(pinned.get("untrusted_instructions")) != arg_bool(untrusted):
+        raise QueueError("queued launch settings differ from pinned untrusted_instructions")
+    queue_id = record.get("id") or os.path.basename(queue_dir)
+    print(queue_id)
+    print(item_id)
+    print(attempt_id)
+    print(record.get("job"))
+    return 0
+
+
+def cmd_queued_started(args):
+    """Record a queued run folder on its starting attempt and mark the attempt running."""
+    if len(args) != 3:
+        raise QueueError("queued-started needs pointer, run folder and tools")
+    pointer, run_folder, tools = args
+    queue_dir, item_id, attempt_id = parse_pointer(pointer)
+    with queue_lock(queue_dir):
+        record = load_record(queue_dir)
+        item, attempt = find_attempt_in_record(record, item_id, attempt_id)
+        if item is None or attempt is None:
+            raise QueueError(f"queued launch attempt does not exist: {attempt_id}", 1)
+        if attempt.get("state") == "running" and attempt.get("run") == run_folder:
+            return 0
+        if attempt.get("state") != "starting":
+            raise QueueError(f"queued launch attempt {attempt_id} is {attempt.get('state')}, not starting", 1)
+        attempt["run"] = run_folder
+        attempt["tools"] = tools or ""
+        set_attempt_state(record, item, attempt, "running",
+                          f"{item.get('id')} attempt {attempt.get('id')} running")
+        item["state"] = "running"
+        item["updated_at"] = time.time()
+        save_record_locked(queue_dir, record)
+    return 0
 
 
 def main(argv):
@@ -870,10 +1750,16 @@ def main(argv):
         "pause": cmd_pause,
         "resume": cmd_resume,
         "stop": cmd_stop,
+        "stop-item": cmd_stop_item,
+        "continue": cmd_continue,
         "close": cmd_close,
         "claim": cmd_claim,
         "status": cmd_status,
         "wait": cmd_wait,
+        "dispatcher": cmd_dispatcher,
+        "queued-lock": cmd_queued_lock,
+        "queued-verify": cmd_queued_verify,
+        "queued-started": cmd_queued_started,
     }
     handler = handlers.get(command)
     if handler is None:

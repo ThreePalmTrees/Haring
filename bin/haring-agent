@@ -237,6 +237,36 @@ if [ "${1-}" = "queue" ]; then
   exec python3 "$HARING/lib/haring_queue.py" "$@"
 fi
 
+# A queued launch holds its attempt lock until it prints the run folder or exits.
+# The lock makes leftover starting attempts safe to reconcile without signalling anyone.
+if [ -n "${HARING_QUEUE_ITEM-}" ]; then
+  if queue_lock_file=$(python3 "$HARING/lib/haring_queue.py" queued-lock "$HARING_QUEUE_ITEM"); then
+    :
+  else
+    queue_lock_rc=$?
+    exit "$queue_lock_rc"
+  fi
+  exec 8>>"$queue_lock_file" || {
+    echo "haring-agent: cannot open queued attempt lock: $queue_lock_file" >&2
+    exit 2; }
+  if python3 -c '
+import errno, fcntl, sys
+try:
+    fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError as exc:
+    if exc.errno in (errno.EACCES, errno.EAGAIN):
+        sys.exit(75)
+    print(exc, file=sys.stderr)
+    sys.exit(2)
+' 8; then
+    :
+  else
+    attempt_lock_rc=$?
+    echo "haring-agent: queued attempt lock is busy: $queue_lock_file" >&2
+    exit "$attempt_lock_rc"
+  fi
+fi
+
 bad_max_parallel() {
   echo "haring-agent: MAX_PARALLEL_WORKERS must be a whole number of 1 or more that this launcher can compare; got '$MAX_PARALLEL_WORKERS'." >&2
   echo "  Set it in the environment for this launch, for example:" >&2
@@ -261,7 +291,7 @@ usage() {
   echo "       haring-agent --job <label|manager-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief>=<always|manager-decides|on-demand> [--pass ...] [project]" >&2
-  echo "       haring-agent queue <start|add|remove|move|pause|resume|stop|close|claim|status|wait> ..." >&2
+  echo "       haring-agent queue <start|add|remove|move|pause|resume|stop|stop-item|continue|close|claim|status|wait> ..." >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
 }
@@ -362,9 +392,11 @@ no_pulse=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; model_override=1; shift 2
-             echo "haring-agent: WARNING — model overridden to '$model'." >&2
-             echo "  The manager must not do this on its own. Only do it when the person" >&2
-             echo "  who asked for the work asked for it." >&2 ;;
+             if [ -z "${HARING_QUEUE_ITEM-}" ]; then
+               echo "haring-agent: WARNING — model overridden to '$model'." >&2
+               echo "  The manager must not do this on its own. Only do it when the person" >&2
+               echo "  who asked for the work asked for it." >&2
+             fi ;;
     --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; effort_override=1; shift 2 ;;
     --tools) [ $# -ge 2 ] || usage; tools=$2; tools_set=1; shift 2 ;;
     --data) data=1; shift ;;
@@ -412,7 +444,10 @@ if [ -z "$resume_id" ]; then
   IFS=$(printf '\t') read -r worker worker_source <<EOF
 $worker_settled
 EOF
-  if [ -z "$worker" ] || [ "$worker" = "not set" ]; then
+  if [ -n "${HARING_QUEUE_ITEM-}" ] && [ -n "${HARING_QUEUE_DRIVER-}" ]; then
+    worker=$HARING_QUEUE_DRIVER
+    worker_source="queue pinned"
+  elif [ -z "$worker" ] || [ "$worker" = "not set" ]; then
     echo "haring-agent: the $kind role is not set: no driver is saved for it." >&2
     echo "  The manager asks the client for its driver and model." >&2
     exit 2
@@ -423,6 +458,10 @@ else
     worker_source="legacy meta without a worker line (opencode)"
   else
     worker_source=$prev/meta
+  fi
+  if [ -n "${HARING_QUEUE_ITEM-}" ] && [ -n "${HARING_QUEUE_DRIVER-}" ]; then
+    worker=$HARING_QUEUE_DRIVER
+    worker_source="queue pinned"
   fi
 fi
 
@@ -661,6 +700,9 @@ else
     effort_policy=none
   fi
 fi
+if [ -n "${HARING_QUEUE_ITEM-}" ] && [ -n "${HARING_QUEUE_EFFORT_POLICY-}" ]; then
+  effort_policy=$HARING_QUEUE_EFFORT_POLICY
+fi
 
 # A worker and model's levels come from the driver's variants program when it exists and
 # succeeds, else its efforts file. Any other level is refused, and a worker with neither
@@ -727,7 +769,7 @@ tools_arg=""
 # HEARTBEAT_LIMIT seconds and is not a pulse, and the refusal says so rather than taking
 # the file as the guarantee. --no-pulse lifts the check for one launch; it is consumed
 # here and never reaches the worker or its environment.
-if [ -z "$no_pulse" ]; then
+if [ -z "$no_pulse" ] && [ -z "${HARING_QUEUE_ITEM-}" ]; then
   pulse_file="$project/.haring/pulse"
   why=""
   if ! python3 "$HARING/lib/haring_live.py" fresh "$pulse_file"; then
@@ -788,7 +830,30 @@ lock="$project/.haring/admission.lock"
   exit 1
 }
 exec 9>>"$lock"
-if python3 -c '
+if [ -n "${HARING_QUEUE_ITEM-}" ]; then
+  if python3 -c '
+import errno, fcntl, sys
+try:
+    fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError as exc:
+    if exc.errno in (errno.EACCES, errno.EAGAIN):
+        sys.exit(75)
+    print(exc, file=sys.stderr)
+    sys.exit(2)
+' 9; then
+    :
+  else
+    lock_rc=$?
+    if [ "$lock_rc" -eq 75 ]; then
+      echo "haring-agent: queue admission is busy: $lock" >&2
+    else
+      echo "haring-agent: cannot use the project launch lock: $lock" >&2
+      lock_rc=2
+    fi
+    exit "$lock_rc"
+  fi
+else
+  if python3 -c '
 import errno, fcntl, sys, time
 fd = int(sys.argv[1])
 deadline = time.monotonic() + 120
@@ -805,16 +870,40 @@ while True:
         continue
     break
 ' 9; then
-  :
-else
-  lock_rc=$?
-  if [ "$lock_rc" -eq 1 ]; then
-    echo "haring-agent: refused — could not take the project launch lock within two minutes." >&2
-    echo "  Another launch may still be running; the lock is released when its process exits." >&2
+    :
   else
-    echo "haring-agent: cannot use the project launch lock: $lock" >&2
+    lock_rc=$?
+    if [ "$lock_rc" -eq 1 ]; then
+      echo "haring-agent: refused — could not take the project launch lock within two minutes." >&2
+      echo "  Another launch may still be running; the lock is released when its process exits." >&2
+    else
+      echo "haring-agent: cannot use the project launch lock: $lock" >&2
+    fi
+    exit 1
   fi
-  exit 1
+fi
+
+queue_id=""
+queue_item_id=""
+queue_attempt_id=""
+queue_job=""
+if [ -n "${HARING_QUEUE_ITEM-}" ]; then
+  if queued_info=$(python3 "$HARING/lib/haring_queue.py" queued-verify \
+      "$HARING_QUEUE_ITEM" "$project" "$workdir" "$kind" "$worker" "$model" \
+      "$effort" "$effort_policy" "$tools" "$data" "$untrusted_instructions"); then
+    :
+  else
+    queued_rc=$?
+    exit "$queued_rc"
+  fi
+  {
+    IFS= read -r queue_id
+    IFS= read -r queue_item_id
+    IFS= read -r queue_attempt_id
+    IFS= read -r queue_job
+  } <<EOF
+$queued_info
+EOF
 fi
 
 live=""
@@ -837,6 +926,10 @@ for meta in "$project"/.haring/runs/*/agents/*/meta; do
 $run_dir"
 done
 if [ "$live_count" -ge "$MAX_PARALLEL_WORKERS" ]; then
+  if [ -n "${HARING_QUEUE_ITEM-}" ]; then
+    echo "haring-agent: queue admission cap is full: $live_count workers at cap $MAX_PARALLEL_WORKERS" >&2
+    exit 75
+  fi
   echo "haring-agent: refused — $live_count workers are already going in this project, and" >&2
   echo "  at most $MAX_PARALLEL_WORKERS run at once ($max_parallel_source)." >&2
   echo "  To allow more for this launch, set MAX_PARALLEL_WORKERS=<n> in the environment." >&2
@@ -857,7 +950,9 @@ python3 "$HARING/lib/haring_ignore.py" "$project"
 # nesting guard above allows it only above 0) goes under the nesting run's own parent,
 # so the nesting stays on the manager run it was started under. Every other launch uses
 # the session's manager run in effect now.
-if [ -n "$HARING_NESTED" ]; then
+if [ -n "$queue_job" ]; then
+  parent=$queue_job
+elif [ -n "$HARING_NESTED" ]; then
   case "$HARING_NESTED" in
     */.haring/runs/*/agents/*) parent=${HARING_NESTED%%/agents/*} ;;
     *) parent=$(python3 "$HARING/lib/haring_runs.py" parent "$project") ;;
@@ -908,9 +1003,16 @@ fi
   [ -z "$untrusted_instructions" ] || echo "untrusted_instructions=1"
 } > "$run/meta"
 [ -n "$resume_id" ] && { echo "resumed_from='$prev'" >> "$run/meta"; echo "resumed_session='$resume_id'" >> "$run/meta"; }
-# The run that started this one, when the caller was a worker. It is what counts children
-# against MAX_NESTED_WORKERS; a run the manager started records nothing, having no parent.
-[ -n "$HARING_NESTED" ] && echo "started_by='$HARING_NESTED'" >> "$run/meta"
+# A queued run names its queue and owner token, while a nested run names the worker that
+# started it; a run the manager started records neither.
+if [ -n "$queue_id" ]; then
+  echo "queue=$queue_id" >> "$run/meta"
+  echo "queue_item=$queue_item_id" >> "$run/meta"
+  echo "queue_attempt=$queue_attempt_id" >> "$run/meta"
+  echo "started_by=queue:$queue_id" >> "$run/meta"
+elif [ -n "$HARING_NESTED" ]; then
+  echo "started_by='$HARING_NESTED'" >> "$run/meta"
+fi
 
 # The job's workflow record takes the chief and qa steps as Haring's own: a launch of
 # either takes its step for this run, unless the manager completed it, or another run
@@ -989,6 +1091,15 @@ fi
       fi ;;
   esac
 } > "$run/prompt.md"
+
+# A queued launch keeps the pointer only in this shell for its final record update.
+# The runner and worker never inherit the queue pointer or the nesting lift.
+queued_item_pointer=""
+if [ -n "$queue_id" ]; then
+  queued_item_pointer=$HARING_QUEUE_ITEM
+  unset HARING_QUEUE_ITEM HARING_ALLOW_NESTING HARING_QUEUE_DRIVER \
+    HARING_QUEUE_EFFORT_POLICY HARING_QUEUE_SETTLE
+fi
 
 # Every worker this script starts is marked, so that haring-agent and haring-kill refuse
 # if it tries to start or stop a run of its own. HARING_ALLOW_NESTING lifts that for one
@@ -1176,6 +1287,9 @@ chmod +x "$run/run.sh"
 
 python3 -c '
 import os, sys, subprocess
+if len(sys.argv) > 2 and sys.argv[2]:
+    try: os.close(8)               # the queued attempt lock belongs only to this launcher
+    except OSError: pass
 if os.fork() > 0: os._exit(0)      # leave the caller
 os.setsid()                        # become our own session, out of the group
 if os.fork() > 0: os._exit(0)      # never reacquire a terminal
@@ -1186,7 +1300,7 @@ child = subprocess.Popen(["/bin/sh", sys.argv[1]],
                          pass_fds=(9,))
 os.close(9)                        # run.sh holds the lock until it publishes
 child.wait()
-' "$run/run.sh" </dev/null >/dev/null 2>&1
+' "$run/run.sh" "$queue_id" </dev/null >/dev/null 2>&1
 
 # The runner records its own pid and touches its alive file, and the admission lock above
 # is held until both are there: that is the moment a later launch's cap check can see this
@@ -1201,6 +1315,16 @@ if [ ! -f "$run/alive" ] || ! grep -q '^pid=' "$run/meta"; then
   echo "haring-agent: failed to start $run: its runner did not publish a pid and a heartbeat within ten seconds." >&2
   echo "  Read $run/stderr.txt. If the run appears later, stop it with: haring-kill $run" >&2
   exit 1
+fi
+
+if [ -n "$queue_id" ]; then
+  if python3 "$HARING/lib/haring_queue.py" queued-started \
+      "$queued_item_pointer" "$run" "$tools"; then
+    :
+  else
+    queued_started_rc=$?
+    exit "$queued_started_rc"
+  fi
 fi
 
 # Nothing else names the pulse, and three runs in a row went unwatched for it. The
