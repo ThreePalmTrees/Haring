@@ -19,6 +19,7 @@
 # Each --kind starts one setting, and --model and --effort belong to the setting of the --kind before them; --model and --effort before the first --kind belong to the first setting.
 # A call with one --kind takes every option for that setting in any order, as before.
 # A call with more than one --kind needs --worker <name> right before its --kind or right after --kind <kind>; a --worker anywhere else is refused with exit 2.
+# A --worker between two --kind options belongs to the --kind after it.
 # A setting that names --worker, --model or --effort twice, or two settings for the same kind, is refused with exit 2.
 # Every setting is checked before anything is written; one refusal exits 2 and writes nothing.
 # The models file is rebuilt once with every setting's line, replacing each worker and kind's line and keeping every other line, and moved into place with one mv.
@@ -314,10 +315,10 @@ else
     if [ "$pending_worker" -eq 1 ]; then
       if [ -z "$pending_value" ]; then
         if [ "$current_idx" -ge 0 ]; then target=$current_idx; else target=0; fi
-      elif [ "$worker_prev_typ" = "kind" ]; then
-        target=$current_idx
       elif [ "$record_typ" = "kind" ]; then
         target=$((current_idx + 1))
+      elif [ "$worker_prev_typ" = "kind" ]; then
+        target=$current_idx
       else
         echo "haring-model: --worker must sit right before or after its --kind when setting several kinds" >&2
         usage

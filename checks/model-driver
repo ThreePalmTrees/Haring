@@ -19,6 +19,7 @@
 #   12. duplicate-kind: naming the same kind in two settings exits 2 and changes neither file.
 #   13. duplicate-option: naming --model twice in one setting exits 2 and changes neither file.
 #   14. stray-worker: --worker away from its --kind in a multi-kind call exits 2 and changes neither file.
+#   15. worker-between: a --worker between two --kind options belongs to the --kind after it.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
 set -u
 
@@ -329,6 +330,21 @@ if [ "$stray_worker_rc" -eq 2 ] \
   echo "ok stray-worker: a stray --worker in a multi-kind call exits 2 and changes neither file"
 else
   echo "FAIL stray-worker: rc=$stray_worker_rc stderr=$(show "$scratch/stray-worker.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  failed=1
+fi
+
+# 15. a --worker between two --kind options belongs to the --kind after it
+model "$project" "$scratch/between.out" "$scratch/between.err" \
+  --model between-qa --worker claude --kind qa --worker opencode --kind worker --model between-worker
+between_rc=$?
+if [ "$between_rc" -eq 0 ] \
+   && grep -qx 'claude qa between-qa' "$copy/models" \
+   && grep -qx 'opencode worker between-worker' "$copy/models" \
+   && grep -qx 'qa claude' "$copy/drivers" \
+   && grep -qx 'worker opencode' "$copy/drivers"; then
+  echo "ok worker-between: a --worker between two --kind options belongs to the --kind after it"
+else
+  echo "FAIL worker-between: rc=$between_rc stderr=$(show "$scratch/between.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
   failed=1
 fi
 
