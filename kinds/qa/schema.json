@@ -19,7 +19,7 @@
   },
   "findings": {
    "type": "array",
-   "description": "what is still wrong, one object per finding, only inside the range the task gave. Each carries four things: where, steps_to_reproduce, expected, actual — nothing you cannot point at. An empty list is the report for a clean pass.",
+   "description": "what is still wrong, one object per finding, only inside the range the task gave. Each finding is a defect, regression, mishandled edge case or unmet requirement, never a suggestion. Each carries four things: where, steps_to_reproduce, expected, actual — nothing you cannot point at. An empty list is the report for a clean pass.",
    "items": {
     "type": "object",
     "additionalProperties": false,

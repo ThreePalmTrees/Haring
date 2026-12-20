@@ -49,7 +49,7 @@ Other harnesses are not maintained here.
 
 Orchestrator: Plans, architects, orchestrates, and reviews.<br/>
 Worker: Implements.<br/>
-QA: Finds anything missed.
+QA: Finds defects, regressions and unmet requirements.
 
 ## Prerequisites
 

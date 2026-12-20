@@ -545,6 +545,7 @@ Record the base commit before the first worker task.
 After review and all verified corrections, run any due QA on `base..head`.
 Include every worker commit and committed orchestrator correction.
 In the QA task explicitly exclude uncommitted work and reverted commits.
+State what the change must do in the QA task (the ticket's acceptance criteria or the client's request in plain words) so QA can check unmet requirements, while QA still gets no plan and no review.
 Handle findings as in "Validation" and verify each fix matches your decision.
 
 Without commits there is no diff.
