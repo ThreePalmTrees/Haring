@@ -41,7 +41,7 @@ other=$scratch/other
 home=$scratch/home
 copilot_home=$scratch/copilot
 codex_home=$scratch/codex
-if ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers \
+if ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers --exclude profiles --exclude profiles.lock \
        "$root/" "$copy/" || ! mkdir -p "$project" "$other" "$home" "$copilot_home" "$codex_home" ||
    ! git -C "$project" init -q 2>/dev/null; then
   echo "FAIL setup: cannot make the temporary copy in $scratch"

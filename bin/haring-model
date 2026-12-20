@@ -8,8 +8,10 @@
 #   haring-model --profiles
 #   haring-model --show "<profile>"
 #   haring-model --create "<profile>" [--from "<other>"]
+#   haring-model --use "<profile>"
 #   haring-model --remove "<profile>"
 #   haring-model --rename "<old>" --to "<new>"
+#   haring-model --restore-defaults "<profile>"
 #
 # With no argument, prints one aligned row per kind, in the order supervisor, worker, challenger, chief and qa.
 # Once <haring-root>/profiles exists, a first line Profile: <active> (Haring-wide) names the active profile.
@@ -57,10 +59,16 @@
 # --create "<profile>" [--from "<other>"] copies the active profile or <other> into a new inactive profile without switching.
 # --remove "<profile>" deletes an inactive profile; the active profile and the only remaining profile are refused.
 # --rename "<old>" --to "<new>" renames a profile, changing only active when the old profile is active.
+# --use "<profile>" checks the destination, switches under the profiles lock through the recorded order, reinstalls affected workers once and prints the new table.
+# A refused switch exits 2, writes nothing and prints one haring-model command filling every missing kind, then says to run --use again.
+# An interrupted switch leaves a switching line; the next haring-model call finishes it under the lock, says so in one line, then runs its own command.
+# Switching to a profile without a supervisor removes the Haring-wide supervisor line and prints the supervisor not set line.
+# --restore-defaults "<profile>" replaces the profile's kinds from the tracked suggested-profiles setup of the same name; for the active profile it writes live with the same checks, writes and supervisor rule as --use.
 # With --profile naming an inactive profile, a setting writes only that profile's entry; without --worker it keeps the profile's driver for the kind.
 # With --profile naming the active profile, a setting is exactly a plain write.
 # --profiles and --show write nothing.
-# Only one of --profiles, --show, --create, --remove and --rename can be given, and none can be combined with a --kind setting; --from works only with --create and --to only with --rename.
+# haring-model plain writes and Haring-wide haring-agent-driver writes take the shared profiles lock, with no nested lock between them.
+# Only one of --profiles, --show, --create, --use, --remove, --rename and --restore-defaults can be given, and none can be combined with a --kind setting; --from works only with --create and --to only with --rename.
 #
 # project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
@@ -81,8 +89,10 @@ usage() {
   echo "       haring-model --profiles" >&2
   echo "       haring-model --show \"<profile>\"" >&2
   echo "       haring-model --create \"<profile>\" [--from \"<other>\"]" >&2
+  echo "       haring-model --use \"<profile>\"" >&2
   echo "       haring-model --remove \"<profile>\"" >&2
   echo "       haring-model --rename \"<old>\" --to \"<new>\"" >&2
+  echo "       haring-model --restore-defaults \"<profile>\"" >&2
   exit 2
 }
 
@@ -287,6 +297,154 @@ set_action() {  # set_action <action> <value>
   action_value=$2
 }
 
+# Reinstall each affected worker once after a switch or active restore, naming the saved change on failure.
+reinstall_switch_workers() {  # reinstall_switch_workers <saved_what> <workers...>
+  saved_what=$1
+  shift
+  for worker in "$@"; do
+    agents_config="$HARING/workers/$worker/agents-config"
+    if [ -f "$agents_config" ]; then
+      if ! "$agents_config" install >&2; then
+        echo "haring-model: the $saved_what was saved, but $worker's agents did not reinstall." >&2
+        exit 1
+      fi
+    fi
+  done
+}
+
+# Finish an interrupted switch before the caller's own command, then reinstall affected workers.
+recover_if_needed() {
+  recovery_output=$(python3 "$HARING/lib/haring_profiles.py" recover) || exit $?
+  [ -n "$recovery_output" ] || return 0
+  IFS="$tab" read -r rec_tag rec_from rec_to rec_workers rec_unset <<EOF
+$recovery_output
+EOF
+  echo "haring-model: finished interrupted switch $rec_from -> $rec_to"
+  if [ -n "$rec_workers" ]; then
+    reinstall_switch_workers switch $rec_workers
+  fi
+  if [ "$rec_unset" = "1" ]; then
+    printf 'supervisor: not set (%s sets no supervisor); set one with haring-model --kind supervisor ... if a batch needs it\n' "$rec_to"
+  fi
+}
+
+# Check destination rows: completeness, worker folders, supervisor support and effort levels.
+validate_destination() {  # validate_destination <profile name> <rows>
+  v_name=$1
+  v_rows=$2
+  w_driver=""; w_model=""; w_effort=""
+  qa_driver=""; qa_model=""; qa_effort=""
+  c_driver=""; c_model=""; c_effort=""
+  ch_driver=""; ch_model=""; ch_effort=""
+  s_driver=""; s_model=""; s_effort=""
+  while IFS="$tab" read -r v_kind v_driver v_model v_effort; do
+    [ -n "$v_kind" ] || continue
+    [ "$v_model" = "-" ] && v_model=""
+    [ "$v_effort" = "-" ] && v_effort=""
+    case "$v_kind" in
+      worker) w_driver=$v_driver; w_model=$v_model; w_effort=$v_effort ;;
+      qa) qa_driver=$v_driver; qa_model=$v_model; qa_effort=$v_effort ;;
+      challenger) c_driver=$v_driver; c_model=$v_model; c_effort=$v_effort ;;
+      chief) ch_driver=$v_driver; ch_model=$v_model; ch_effort=$v_effort ;;
+      supervisor) s_driver=$v_driver; s_model=$v_model; s_effort=$v_effort ;;
+    esac
+  done <<EOF
+$v_rows
+EOF
+  fill_cmd="haring-model --profile \"$v_name\""
+  missing_any=0
+  missing_kinds=""
+  for kind in $KINDS; do
+    case "$kind" in
+      worker) d=$w_driver; m=$w_model ;;
+      qa) d=$qa_driver; m=$qa_model ;;
+      challenger) d=$c_driver; m=$c_model ;;
+      chief) d=$ch_driver; m=$ch_model ;;
+      supervisor) d=$s_driver; m=$s_model ;;
+    esac
+    if [ "$kind" = "supervisor" ] && [ -z "$d" ]; then
+      continue
+    fi
+    if [ -z "$d" ]; then
+      fill_cmd="$fill_cmd --worker <driver> --kind $kind --model <model>"
+      missing_any=1
+      missing_kinds="${missing_kinds:+$missing_kinds }$kind"
+    elif [ -z "$m" ]; then
+      fill_cmd="$fill_cmd --kind $kind --model <model>"
+      missing_any=1
+      missing_kinds="${missing_kinds:+$missing_kinds }$kind"
+    fi
+  done
+  if [ "$missing_any" -eq 1 ]; then
+    echo "haring-model: refused — profile $v_name is missing a driver or model for: $missing_kinds" >&2
+    echo "  $fill_cmd" >&2
+    echo "  fill it in, then run haring-model --use \"$v_name\" again." >&2
+    exit 2
+  fi
+  for kind in $KINDS; do
+    case "$kind" in
+      worker) d=$w_driver; m=$w_model; e=$w_effort ;;
+      qa) d=$qa_driver; m=$qa_model; e=$qa_effort ;;
+      challenger) d=$c_driver; m=$c_model; e=$c_effort ;;
+      chief) d=$ch_driver; m=$ch_model; e=$ch_effort ;;
+      supervisor) d=$s_driver; m=$s_model; e=$s_effort ;;
+    esac
+    if [ "$kind" = "supervisor" ] && [ -z "$d" ]; then
+      continue
+    fi
+    require_worker "$d"
+    if [ "$kind" = "supervisor" ]; then
+      supervisor_reason_output=$(supervisor_reason "$d")
+      if [ -n "$supervisor_reason_output" ]; then
+        echo "haring-model: refused — $supervisor_reason_output" >&2
+        exit 2
+      fi
+    fi
+    if [ -n "$e" ]; then
+      require_effort "$d" "$m" "$e"
+    fi
+  done
+}
+
+# Print the aligned kind table and the Profile line when the catalog exists.
+print_plain_table() {
+  catalog_active=$(python3 "$HARING/lib/haring_profiles.py" active-if-exists) || exit $?
+  if [ -n "$catalog_active" ]; then
+    printf 'Profile: %s (Haring-wide)\n' "$catalog_active"
+  fi
+  rows=""
+  show_location=0
+  for kind in $LIST_KINDS; do
+    driver_of "$kind"
+    if [ -z "$driver" ] || [ "$driver" = "not set" ]; then
+      rows="${rows:+$rows$nl}$kind:$tab""not set"
+      continue
+    fi
+    reason=$(driver_unusable "$driver")
+    if [ -n "$reason" ]; then
+      rows="${rows:+$rows$nl}$kind:$tab$driver$tab$reason"
+      continue
+    fi
+    agent_model_of "$driver" "$kind"
+    if [ -z "$agent_model" ] || [ "$agent_model" = "not set" ]; then
+      rows="${rows:+$rows$nl}$kind:$tab$driver$tab""model not set"
+      continue
+    fi
+    short_model=${agent_model##*/}
+    if [ -n "$agent_effort" ]; then
+      rows="${rows:+$rows$nl}$kind:$tab$driver$tab$short_model$tab$agent_effort"
+    else
+      rows="${rows:+$rows$nl}$kind:$tab$driver$tab$short_model"
+    fi
+    show_location=1
+  done
+  printf '%s\n' "$rows" | align_table
+  if [ "$show_location" -eq 1 ]; then
+    printf '\nLocation: %s\n' "$HARING/models"
+  fi
+}
+
+main() {
 action=""
 action_value=""
 from_profile=""
@@ -314,6 +472,18 @@ while [ $# -gt 0 ]; do
           case "${1-}" in
             ''|--*) echo "haring-model: --create needs a profile name" >&2; usage ;;
             *) set_action create "$1"; shift ;;
+          esac ;;
+    --use)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --use needs a profile name" >&2; usage ;;
+            *) set_action use "$1"; shift ;;
+          esac ;;
+    --restore-defaults)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --restore-defaults needs a profile name" >&2; usage ;;
+            *) set_action restore-defaults "$1"; shift ;;
           esac ;;
     --from)
           shift
@@ -410,6 +580,8 @@ else
   fi
 fi
 
+recover_if_needed
+
 if [ "$action" = "profiles" ]; then
   python3 "$HARING/lib/haring_profiles.py" list
   exit 0
@@ -435,46 +607,73 @@ if [ "$action" = "rename" ]; then
   python3 "$HARING/lib/haring_profiles.py" rename "$action_value" "$to_profile"
   exit 0
 fi
+if [ "$action" = "use" ]; then
+  status_output=$(python3 "$HARING/lib/haring_profiles.py" status "$action_value") || exit $?
+  IFS="$tab" read -r use_kind use_name <<EOF
+$status_output
+EOF
+  if [ "$use_kind" = "active" ]; then
+    echo "profile $use_name is already active"
+    exit 0
+  fi
+  use_rows=$(python3 "$HARING/lib/haring_profiles.py" rows "$action_value") || exit $?
+  validate_destination "$use_name" "$use_rows"
+  use_output=$(python3 "$HARING/lib/haring_profiles.py" use "$action_value") || exit $?
+  IFS="$tab" read -r use_tag use_from use_to use_workers use_unset <<EOF
+$use_output
+EOF
+  if [ -n "$use_workers" ]; then
+    reinstall_switch_workers switch $use_workers
+  fi
+  if [ "$use_unset" = "1" ]; then
+    printf 'supervisor: not set (%s sets no supervisor); set one with haring-model --kind supervisor ... if a batch needs it\n' "$use_to"
+  fi
+  print_plain_table
+  exit 0
+fi
+if [ "$action" = "restore-defaults" ]; then
+  restore_output=$(python3 "$HARING/lib/haring_profiles.py" restore-rows "$action_value") || exit $?
+  restore_first=1
+  restore_status=""
+  restore_name=""
+  restore_rows=""
+  while IFS= read -r restore_line; do
+    if [ "$restore_first" -eq 1 ]; then
+      restore_first=0
+      IFS="$tab" read -r restore_status restore_name <<EOF
+$restore_line
+EOF
+    else
+      restore_rows="${restore_rows:+$restore_rows$nl}$restore_line"
+    fi
+  done <<EOF
+$restore_output
+EOF
+  if [ "$restore_status" = "inactive" ]; then
+    python3 "$HARING/lib/haring_profiles.py" restore-inactive "$action_value"
+    exit 0
+  fi
+  validate_destination "$restore_name" "$restore_rows"
+  restore_meta=$(python3 "$HARING/lib/haring_profiles.py" restore-active "$action_value") || exit $?
+  IFS="$tab" read -r restore_tag restore_active_name restore_workers restore_unset <<EOF
+$restore_meta
+EOF
+  if [ -n "$restore_workers" ]; then
+    reinstall_switch_workers restore $restore_workers
+  fi
+  if [ "$restore_unset" = "1" ]; then
+    printf 'supervisor: not set (%s sets no supervisor); set one with haring-model --kind supervisor ... if a batch needs it\n' "$restore_active_name"
+  fi
+  print_plain_table
+  exit 0
+fi
 
 if [ -z "$records" ]; then
   if [ "$profile_set" -eq 1 ]; then
     echo "haring-model: --profile needs a --kind setting" >&2
     usage
   fi
-  catalog_active=$(python3 "$HARING/lib/haring_profiles.py" active-if-exists) || exit $?
-  if [ -n "$catalog_active" ]; then
-    printf 'Profile: %s (Haring-wide)\n' "$catalog_active"
-  fi
-  rows=""
-  show_location=0
-  for kind in $LIST_KINDS; do
-    driver_of "$kind"
-    if [ -z "$driver" ] || [ "$driver" = "not set" ]; then
-      rows="${rows:+$rows$nl}$kind:$tab""not set"
-      continue
-    fi
-    reason=$(driver_unusable "$driver")
-    if [ -n "$reason" ]; then
-      rows="${rows:+$rows$nl}$kind:$tab$driver$tab$reason"
-      continue
-    fi
-    agent_model_of "$driver" "$kind"
-    if [ -z "$agent_model" ] || [ "$agent_model" = "not set" ]; then
-      rows="${rows:+$rows$nl}$kind:$tab$driver$tab""model not set"
-      continue
-    fi
-    short_model=${agent_model##*/}
-    if [ -n "$agent_effort" ]; then
-      rows="${rows:+$rows$nl}$kind:$tab$driver$tab$short_model$tab$agent_effort"
-    else
-      rows="${rows:+$rows$nl}$kind:$tab$driver$tab$short_model"
-    fi
-    show_location=1
-  done
-  printf '%s\n' "$rows" | align_table
-  if [ "$show_location" -eq 1 ]; then
-    printf '\nLocation: %s\n' "$HARING/models"
-  fi
+  print_plain_table
   exit 0
 fi
 
@@ -687,6 +886,11 @@ EOF
   exit 0
 fi
 
+if [ "${HARING_PROFILES_LOCK_HELD-}" != "1" ]; then
+  need_lock=1
+  return 0
+fi
+
 write_models
 
 install_workers=""
@@ -732,4 +936,16 @@ for worker in $install_workers; do
     fi
   fi
 done
+exit 0
+}
+
+if [ "${HARING_PROFILES_LOCK_HELD-}" = "1" ]; then
+  main "$@"
+  exit 0
+fi
+need_lock=0
+main "$@"
+if [ "$need_lock" -eq 1 ]; then
+  exec python3 "$HARING/lib/haring_profiles.py" run-locked "$HARING" "$HARING/bin/haring-model" "$@"
+fi
 exit 0

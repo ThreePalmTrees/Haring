@@ -59,7 +59,7 @@ make_case() {  # make_case <name> — make an isolated copy and homes, setting b
   copilot_home=$base/copilot
   opencode_log=$base/opencode.log
   if ! mkdir -p "$home" "$codex_home" "$copilot_home" ||
-     ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers \
+     ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers --exclude profiles --exclude profiles.lock \
          --exclude installed-links --exclude installed-flavor "$root/" "$copy/"; then
     no "setup-$1" "cannot make the temporary copy in $base"
     exit 1

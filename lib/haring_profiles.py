@@ -13,7 +13,7 @@ it under the profiles lock only after its checks pass.
 
 bin/haring-model runs this file for the profile commands.
 """
-import contextlib, fcntl, os, sys
+import contextlib, fcntl, os, subprocess, sys
 
 import haring_driver
 
@@ -75,12 +75,16 @@ def _bad(path, line_no, message):
     raise CatalogError(f"cannot parse {path} at line {line_no}: {message}")
 
 
-def _parse_kind_line(path, number, line, rows, profile_name):
+def _parse_kind_line(path, number, line, rows, profile_name, allow_driver_only=False):
     fields = line.split()
-    if len(fields) not in (3, 4):
+    if allow_driver_only and len(fields) == 2:
+        kind, driver = fields
+        model, effort = None, None
+    elif len(fields) in (3, 4):
+        kind, driver, model = fields[0], fields[1], fields[2]
+        effort = fields[3] if len(fields) == 4 else None
+    else:
         _bad(path, number, "expected `<kind> <driver> <model> [<effort>]`")
-    kind, driver, model = fields[0], fields[1], fields[2]
-    effort = fields[3] if len(fields) == 4 else None
     if kind not in KINDS:
         _bad(path, number, f"unknown kind: {kind}")
     if kind in rows:
@@ -120,14 +124,34 @@ def _parse_catalog_text(text, path):
         raise CatalogError(f"cannot parse {path} at line 1: {exc}")
     if active != raw_active:
         raise CatalogError(f"cannot parse {path} at line 1: the active name has leading or trailing spaces")
-    profiles = []
-    seen = {active.casefold(): active}
-    current = None
-    current_name = None
+    switching = None
+    body = []
     for number, raw_line in enumerate(lines[1:], start=2):
         line = raw_line.strip()
         if not line:
             continue
+        if line.startswith("switching "):
+            if switching is not None:
+                _bad(path, number, "duplicate switching line")
+            rest = line[len("switching "):]
+            if " -> " not in rest:
+                _bad(path, number, "expected `switching <from> -> <to>`")
+            raw_from, raw_to = rest.split(" -> ", 1)
+            try:
+                from_name = normalize_name(raw_from)
+                to_name = normalize_name(raw_to)
+            except ProfileError as exc:
+                raise CatalogError(f"cannot parse {path} at line {number}: {exc}")
+            if from_name != raw_from or to_name != raw_to:
+                _bad(path, number, "a switching name has leading or trailing spaces")
+            switching = (from_name, to_name)
+            continue
+        body.append((number, line))
+    profiles = []
+    seen = {} if switching is not None else {active.casefold(): active}
+    current = None
+    current_name = None
+    for number, line in body:
         if line.startswith("["):
             current_name = _parse_header(path, number, line, seen)
             current = {}
@@ -135,8 +159,8 @@ def _parse_catalog_text(text, path):
             continue
         if current is None:
             _bad(path, number, "a kind line before any [<name>] header")
-        _parse_kind_line(path, number, line, current, current_name)
-    return active, profiles
+        _parse_kind_line(path, number, line, current, current_name, allow_driver_only=True)
+    return active, profiles, switching
 
 
 def _parse_suggested_text(text, path):
@@ -155,7 +179,7 @@ def _parse_suggested_text(text, path):
             continue
         if current is None:
             _bad(path, number, "a kind line before any [<name>] header")
-        _parse_kind_line(path, number, line, current, current_name)
+        _parse_kind_line(path, number, line, current, current_name, allow_driver_only=False)
     return profiles
 
 
@@ -177,19 +201,16 @@ def live_profile(haring):
 
 
 def stored_rows(rows):
-    """The rows that can be written to a profile: only kinds with both a driver and a model."""
-    out = {}
-    for kind, (driver, model, effort) in rows.items():
-        if model:
-            out[kind] = (driver, model, effort)
-    return out
+    """The rows to save in a profile, including a driver with no model."""
+    return dict(rows)
 
 
 class Catalog:
-    def __init__(self, active, profiles, exists):
+    def __init__(self, active, profiles, exists, switching=None):
         self.active = active
         self.profiles = profiles
         self.exists = exists
+        self.switching = switching
 
     def all_names(self):
         names = [self.active] + [name for name, _ in self.profiles]
@@ -225,29 +246,31 @@ def load_catalog(haring):
         return Catalog(ACTIVE_NAME, [(name, dict(rows)) for name, rows in suggested], False)
     except OSError as exc:
         raise CatalogError(f"cannot read {path}: {exc}")
-    active, profiles = _parse_catalog_text(text, path)
-    return Catalog(active, profiles, True)
+    active, profiles, switching = _parse_catalog_text(text, path)
+    return Catalog(active, profiles, True, switching)
 
 
 def format_catalog(catalog):
     lines = [f"active {catalog.active}"]
+    if catalog.switching:
+        lines.append(f"switching {catalog.switching[0]} -> {catalog.switching[1]}")
     for name, rows in catalog.profiles:
         lines.append(f"[{name}]")
         for kind, (driver, model, effort) in rows.items():
-            line = f"{kind} {driver} {model}"
-            if effort:
-                line += f" {effort}"
+            line = f"{kind} {driver}"
+            if model is not None:
+                line += f" {model}"
+                if effort:
+                    line += f" {effort}"
             lines.append(line)
     return "\n".join(lines) + "\n"
 
 
-def write_catalog(haring, catalog):
-    path = profiles_path(haring)
+def _write_file(path, text):
     tmp = f"{path}.tmp.{os.getpid()}"
-    data = format_catalog(catalog)
     try:
         with open(tmp, "w") as f:
-            f.write(data)
+            f.write(text)
         os.replace(tmp, path)
     except OSError as exc:
         try:
@@ -257,15 +280,30 @@ def write_catalog(haring, catalog):
         raise CatalogError(f"cannot write {path}: {exc}")
 
 
+def write_catalog(haring, catalog):
+    _write_file(profiles_path(haring), format_catalog(catalog))
+
+
 @contextlib.contextmanager
 def locked(haring):
-    """Hold the profiles lock for one read and write of the catalog."""
+    """Hold the profiles lock for one read and write of the catalog, drivers or models."""
+    if os.environ.get("HARING_PROFILES_LOCK_HELD") == "1":
+        yield
+        return
     fd = os.open(lock_path(haring), os.O_CREAT | os.O_RDWR, 0o644)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)
+
+
+def run_locked(haring, command):
+    """Run a command while holding the profiles lock, marking the child as holding it."""
+    env = dict(os.environ)
+    env["HARING_PROFILES_LOCK_HELD"] = "1"
+    with locked(haring):
+        return subprocess.call(command, env=env)
 
 
 def active_if_exists(haring):
@@ -277,7 +315,7 @@ def active_if_exists(haring):
         return ""
     except OSError as exc:
         raise CatalogError(f"cannot read {path}: {exc}")
-    active, _ = _parse_catalog_text(text, path)
+    active, _, _ = _parse_catalog_text(text, path)
     return active
 
 
@@ -460,15 +498,202 @@ def set_kinds(haring, raw_profile, records):
         write_catalog(haring, catalog)
 
 
+def format_rows(rows):
+    lines = []
+    for kind in KINDS:
+        if kind in rows:
+            driver, model, effort = rows[kind]
+            lines.append("\t".join([kind, driver, model or "-", effort or "-"]))
+    return lines
+
+
+def rows_for(haring, raw_name):
+    catalog = load_catalog(haring)
+    kind_found, _, rows = catalog.find(raw_name)
+    source = live_profile(haring) if kind_found == "active" else rows
+    return format_rows(source)
+
+
+def _read_lines(path):
+    try:
+        with open(path) as f:
+            return f.read().splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise CatalogError(f"cannot read {path}: {exc}")
+
+
+def _join_lines(lines):
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def _require_complete(rows, profile_name):
+    for kind in ("worker", "qa", "challenger", "chief"):
+        if kind not in rows or not rows[kind][1]:
+            raise ProfileError(f"profile {profile_name} is missing a driver or model for {kind}")
+    if "supervisor" in rows and not rows["supervisor"][1]:
+        raise ProfileError(f"profile {profile_name} is missing a driver or model for supervisor")
+
+
+def _write_switch_live(haring, rows):
+    """Write destination rows into drivers and models, keeping non-kind and dormant lines."""
+    drivers_path = os.path.join(haring, "drivers")
+    models_path = os.path.join(haring, "models")
+    drivers_out = []
+    for line in _read_lines(drivers_path):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            fields = stripped.split()
+            if fields and fields[0] in KINDS:
+                continue
+        drivers_out.append(line)
+    for kind in KINDS:
+        if kind in rows:
+            drivers_out.append(f"{kind} {rows[kind][0]}")
+    models_pairs = {(rows[kind][0], kind) for kind in rows}
+    models_out = []
+    for line in _read_lines(models_path):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            fields = stripped.split()
+            if len(fields) >= 2 and (fields[0], fields[1]) in models_pairs:
+                continue
+        models_out.append(line)
+    for kind in KINDS:
+        if kind in rows:
+            driver, model, effort = rows[kind]
+            line = f"{driver} {kind} {model}"
+            if effort:
+                line += f" {effort}"
+            models_out.append(line)
+    _write_file(drivers_path, _join_lines(drivers_out))
+    _write_file(models_path, _join_lines(models_out))
+    workers = []
+    for kind in KINDS:
+        if kind in rows:
+            driver = rows[kind][0]
+            if driver not in workers:
+                workers.append(driver)
+    return workers
+
+
+def use_profile(haring, raw_to):
+    with locked(haring):
+        catalog = load_catalog(haring)
+        kind_found, to_name, dest_rows = catalog.find(raw_to)
+        if kind_found == "active":
+            raise ProfileError(f"profile {to_name} is already active")
+        _require_complete(dest_rows, to_name)
+        old_name = catalog.active
+        outgoing = stored_rows(live_profile(haring))
+        catalog.profiles.append((old_name, outgoing))
+        catalog.switching = (old_name, to_name)
+        write_catalog(haring, catalog)
+        workers = _write_switch_live(haring, dest_rows)
+        catalog.profiles = [(pname, rows) for pname, rows in catalog.profiles if pname != to_name]
+        catalog.active = to_name
+        catalog.switching = None
+        write_catalog(haring, catalog)
+    return old_name, to_name, workers, "supervisor" not in dest_rows
+
+
+def recover_switch(haring):
+    if not os.path.exists(profiles_path(haring)):
+        return None
+    catalog = load_catalog(haring)
+    if not catalog.switching:
+        return None
+    with locked(haring):
+        catalog = load_catalog(haring)
+        if not catalog.switching:
+            return None
+        from_name, to_name = catalog.switching
+        dest_name = None
+        dest_rows = None
+        for profile_name, rows in catalog.profiles:
+            if same_name(profile_name, to_name):
+                dest_name = profile_name
+                dest_rows = rows
+                break
+        if dest_rows is None:
+            raise CatalogError(
+                f"cannot finish switch in {profiles_path(haring)}: profile {to_name} is missing")
+        _require_complete(dest_rows, dest_name)
+        workers = _write_switch_live(haring, dest_rows)
+        catalog.profiles = [(pname, rows) for pname, rows in catalog.profiles if pname != dest_name]
+        catalog.active = dest_name
+        catalog.switching = None
+        write_catalog(haring, catalog)
+    return from_name, dest_name, workers, "supervisor" not in dest_rows
+
+
+def _suggested_rows_for(haring, profile_name):
+    suggested = read_suggested(haring)
+    for name, rows in suggested:
+        if same_name(name, profile_name):
+            return name, rows
+    names = ", ".join(name for name, _ in suggested)
+    raise ProfileError(
+        f"refused — profile {profile_name} has no suggested setup; the suggested profiles are: {names}\n"
+        f'  --create "<name>" --from cannot carry a suggested setup to another name')
+
+
+def restore_rows(haring, raw_profile):
+    catalog = load_catalog(haring)
+    kind_found, profile_name, _ = catalog.find(raw_profile)
+    _, suggested_rows = _suggested_rows_for(haring, profile_name)
+    return [f"{kind_found}\t{profile_name}"] + format_rows(suggested_rows)
+
+
+def restore_inactive(haring, raw_profile):
+    catalog = load_catalog(haring)
+    kind_found, profile_name, _ = catalog.find(raw_profile)
+    if kind_found != "inactive":
+        raise ProfileError(f"profile {profile_name} is active; restore it as the active profile")
+    _suggested_rows_for(haring, profile_name)
+    with locked(haring):
+        catalog = load_catalog(haring)
+        kind_found, profile_name, _ = catalog.find(raw_profile)
+        if kind_found != "inactive":
+            raise ProfileError(f"profile {profile_name} is active; restore it as the active profile")
+        _, suggested_rows = _suggested_rows_for(haring, profile_name)
+        catalog.profiles = [(pname, dict(suggested_rows) if pname == profile_name else rows)
+                            for pname, rows in catalog.profiles]
+        write_catalog(haring, catalog)
+    return [f"profile {profile_name}: restored defaults -> {profiles_path(haring)}"]
+
+
+def restore_active(haring, raw_profile):
+    catalog = load_catalog(haring)
+    kind_found, profile_name, _ = catalog.find(raw_profile)
+    if kind_found != "active":
+        raise ProfileError(f"profile {profile_name} is not active; restore it as an inactive profile")
+    _, suggested_rows = _suggested_rows_for(haring, profile_name)
+    with locked(haring):
+        catalog = load_catalog(haring)
+        kind_found, profile_name, _ = catalog.find(raw_profile)
+        if kind_found != "active":
+            raise ProfileError(f"profile {profile_name} is not active; restore it as an inactive profile")
+        _, suggested_rows = _suggested_rows_for(haring, profile_name)
+        _require_complete(suggested_rows, profile_name)
+        workers = _write_switch_live(haring, suggested_rows)
+    return profile_name, workers, "supervisor" not in suggested_rows
+
+
 USAGE = ("usage: haring_profiles.py list | show-rows <profile> | active-if-exists | "
-         "status <profile> | driver <profile> <kind> | create <profile> [--from <profile>] | "
-         "remove <profile> | rename <old> <new> | set-kinds <profile>")
+         "status <profile> | driver <profile> <kind> | rows <profile> | "
+         "create <profile> [--from <profile>] | remove <profile> | rename <old> <new> | "
+         "set-kinds <profile> | use <profile> | recover | restore-rows <profile> | "
+         "restore-inactive <profile> | restore-active <profile> | run-locked <haring> <command...>")
 
 
 def main(argv):
     haring = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     try:
         command = argv[1] if len(argv) > 1 else ""
+        if command == "run-locked" and len(argv) >= 4:
+            return run_locked(argv[2], argv[3:])
         if command == "list" and len(argv) == 2:
             for line in list_profiles(haring):
                 print(line)
@@ -487,6 +712,10 @@ def main(argv):
             return 0
         if command == "driver" and len(argv) == 4:
             print(driver_for(haring, argv[2], argv[3]))
+            return 0
+        if command == "rows" and len(argv) == 3:
+            for line in rows_for(haring, argv[2]):
+                print(line)
             return 0
         if command == "create" and len(argv) in (3, 5) and (len(argv) == 3 or argv[3] == "--from"):
             for line in create_profile(haring, argv[2], argv[4] if len(argv) == 5 else None):
@@ -512,6 +741,28 @@ def main(argv):
                 effort = None if effort_field == "-" else effort_field
                 records.append((kind, driver, model, effort))
             set_kinds(haring, argv[2], records)
+            return 0
+        if command == "use" and len(argv) == 3:
+            old_name, to_name, workers, unset = use_profile(haring, argv[2])
+            print("\t".join(["switched", old_name, to_name, " ".join(workers), "1" if unset else "0"]))
+            return 0
+        if command == "recover" and len(argv) == 2:
+            meta = recover_switch(haring)
+            if meta:
+                old_name, to_name, workers, unset = meta
+                print("\t".join(["recovered", old_name, to_name, " ".join(workers), "1" if unset else "0"]))
+            return 0
+        if command == "restore-rows" and len(argv) == 3:
+            for line in restore_rows(haring, argv[2]):
+                print(line)
+            return 0
+        if command == "restore-inactive" and len(argv) == 3:
+            for line in restore_inactive(haring, argv[2]):
+                print(line)
+            return 0
+        if command == "restore-active" and len(argv) == 3:
+            profile_name, workers, unset = restore_active(haring, argv[2])
+            print("\t".join(["restored", profile_name, " ".join(workers), "1" if unset else "0"]))
             return 0
     except ProfileError as exc:
         print(f"haring-model: {exc}", file=sys.stderr)

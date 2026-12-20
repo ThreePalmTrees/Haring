@@ -41,7 +41,7 @@ trap 'exit 1' HUP INT TERM
 copy=$scratch/haring
 project=$scratch/project
 home=$scratch/home
-if ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers \
+if ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers --exclude profiles --exclude profiles.lock \
        "$root/" "$copy/" || ! mkdir -p "$project" "$home" ||
    ! git -C "$project" init -q 2>/dev/null; then
   echo "FAIL setup: cannot make the temporary copy in $scratch"

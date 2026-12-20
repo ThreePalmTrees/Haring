@@ -14,7 +14,12 @@ It proves:
 - rename: an inactive profile renames, renaming the active profile changes only active, renaming away from a suggested name loses its suggested setup, and duplicate, invalid and unknown names are refused;
 - remove: an inactive profile removes, the active profile is refused with the switch message, the only profile is refused as the main profile, and unknown names are refused;
 - malformed catalog: unreadable or unparseable catalogs are refused with exit 1 naming the file and left untouched;
-- mixed actions: combining actions, settings or misplaced --from and --to exits 2 and writes nothing.
+- mixed actions: combining actions, settings or misplaced --from and --to exits 2 and writes nothing;
+- suggested-profiles: every kind line names a driver folder, so a line without a driver fails the check;
+- switch: switching away and back restores the first setup, keeps dormant model lines and pass lines, unsets the supervisor with its printed line, and refuses incomplete, unsupported, invalid effort and unknown profiles without writing;
+- failed reinstall: exits 1 saying the switch was saved and which worker did not reinstall;
+- recovery: a switch interrupted after step (a) or step (b) is finished by the next call, which then runs its own command;
+- restore-defaults: restores an inactive profile without switching, refuses names without a suggested setup, and writes the active profile live with the supervisor rule.
 
 It prints one line per case, ok or FAIL and why.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
@@ -35,6 +40,7 @@ for name in ("bin", "lib", "workers", "kinds", "skills"):
 shutil.copy2(os.path.join(ROOT, "suggested-profiles"),
              os.path.join(haring, "suggested-profiles"))
 MODEL = os.path.join(haring, "bin", "haring-model")
+KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
 failed = []
 
 home = os.path.join(scratch, "home")
@@ -159,6 +165,92 @@ def row_tokens(stdout):
     return [line.split() for line in stdout.splitlines() if line.strip()]
 
 
+def live_settings():
+    drivers = {}
+    drivers_path = os.path.join(haring, "drivers")
+    if os.path.exists(drivers_path):
+        for line in open(drivers_path):
+            fields = line.split()
+            if len(fields) >= 2 and fields[0] in KINDS:
+                drivers[fields[0]] = fields[1]
+    models = {}
+    models_path = os.path.join(haring, "models")
+    if os.path.exists(models_path):
+        for line in open(models_path):
+            fields = line.split()
+            if len(fields) >= 3 and not fields[0].startswith("#"):
+                models[(fields[0], fields[1])] = (fields[2], fields[3] if len(fields) >= 4 else None)
+    out = {}
+    for kind in KINDS:
+        if kind in drivers:
+            driver = drivers[kind]
+            model, effort = models.get((driver, kind), (None, None))
+            out[kind] = (driver, model, effort)
+    return out
+
+
+def replace_section(name, new_lines):
+    lines = catalog_text().splitlines()
+    out = []
+    skipping = False
+    for line in lines:
+        if line.startswith("["):
+            skipping = line == f"[{name}]"
+        if not skipping:
+            out.append(line)
+    out.extend(new_lines)
+    write_lines(os.path.join(haring, "profiles"), out)
+
+
+def drop_section(lines, name):
+    out = []
+    skipping = False
+    for line in lines:
+        if line.startswith("["):
+            skipping = line == f"[{name}]"
+        if not skipping:
+            out.append(line)
+    return out
+
+
+def format_live_rows(rows):
+    lines = []
+    for kind in KINDS:
+        if kind in rows:
+            driver, model, effort = rows[kind]
+            line = f"{kind} {driver}"
+            if model is not None:
+                line += f" {model}"
+                if effort:
+                    line += f" {effort}"
+            lines.append(line)
+    return lines
+
+
+def make_step_a_catalog(destination_name):
+    lines = catalog_text().splitlines()
+    active = lines[0].split(None, 1)[1]
+    body = drop_section(lines[1:], active)
+    if not any(line == f"[{destination_name}]" for line in body):
+        suggested_lines = open(os.path.join(haring, "suggested-profiles")).read().splitlines()
+        section = []
+        inside = False
+        for line in suggested_lines:
+            if line.startswith("["):
+                if inside:
+                    break
+                inside = line == f"[{destination_name}]"
+                if inside:
+                    section.append(line)
+            elif inside:
+                section.append(line)
+        body.extend(section)
+    outgoing = format_live_rows(live_settings())
+    out = ([f"active {active}", f"switching {active} -> {destination_name}"] + body
+           + [f"[{active}]"] + outgoing)
+    write_lines(os.path.join(haring, "profiles"), out)
+
+
 def clear_prefs():
     for name in ("models", "drivers", "profiles", "profiles.lock"):
         path = os.path.join(haring, name)
@@ -185,6 +277,43 @@ LIVE_MODELS = [
     "codex-cli chief gpt-6.3-astra high",
     "opencode qa opencode-go/kimi-k3.1-pro high",
 ]
+SIMPLE_DRIVERS = [
+    "challenge orchestrator-only",
+    "qa-pass on-demand",
+    "max-parallel 2",
+    "worker claude",
+    "qa claude",
+    "challenger claude",
+    "chief claude",
+    "supervisor claude",
+]
+SIMPLE_MODELS = [
+    "claude worker claude-sonnet-5-5 high",
+    "claude qa claude-opus-5-5 medium",
+    "claude challenger claude-sonnet-5-5 high",
+    "claude chief claude-opus-5-5 high",
+    "claude supervisor claude-sonnet-5-5 medium",
+]
+CLAUDE_ROWS = {
+    "supervisor": ("claude", "claude-sonnet-5-5", "medium"),
+    "worker": ("claude", "claude-sonnet-5-5", "high"),
+    "challenger": ("claude", "claude-sonnet-5-5", "high"),
+    "chief": ("claude", "claude-opus-5-5", "high"),
+    "qa": ("claude", "claude-opus-5-5", "medium"),
+}
+COPILOT_ROWS = {
+    "supervisor": ("copilot-cli", "gpt-6.2-sol", "high"),
+    "worker": ("copilot-cli", "gemini-4-neon", "high"),
+    "challenger": ("copilot-cli", "claude-opus-5.5", "high"),
+    "chief": ("copilot-cli", "gpt-6.3-astra", "max"),
+    "qa": ("copilot-cli", "gpt-6.3-astra", "medium"),
+}
+CODEX_ROWS = {
+    "worker": ("codex-cli", "gpt-6-luna", "xhigh"),
+    "qa": ("codex-cli", "gpt-6.2-sol", "medium"),
+    "challenger": ("codex-cli", "gpt-6.2-sol", "medium"),
+    "chief": ("codex-cli", "gpt-6.3-astra", "high"),
+}
 SUGGESTED = [
     "Balanced", "Codex + OpenCode", "Claude + OpenCode", "Claude + Codex",
     "Copilot Quality", "Claude Only", "Codex Only", "OpenCode Only",
@@ -202,6 +331,20 @@ EXPECTED_LIST = [
 ]
 
 try:
+    suggested_ok = True
+    suggested_why = ""
+    for number, line in enumerate(open(os.path.join(haring, "suggested-profiles")), start=1):
+        line = line.strip()
+        if not line or line.startswith("["):
+            continue
+        fields = line.split()
+        if len(fields) not in (3, 4) or fields[0] not in KINDS \
+                or not os.path.isdir(os.path.join(haring, "workers", fields[1])):
+            suggested_ok = False
+            suggested_why = f"line {number}: {line!r} needs a kind, a driver folder and a model"
+            break
+    check("suggested-profiles: every kind line names a driver folder", suggested_ok, suggested_why)
+
     # Case 1: seeding, list, show Current, reads write nothing, refused seeding writes nothing.
     clear_prefs()
     write_lines(os.path.join(haring, "drivers"), LIVE_DRIVERS)
@@ -241,19 +384,13 @@ try:
     saved_seed_live = prefs()
     r_plain_seed = run(["--worker", "claude", "--kind", "worker",
                         "--model", "no-seed-model", "--effort", "high"])
-    plain_seed_ok = (
-        r_plain_seed.returncode == 0 and prefs()["profiles"] is None
-        and prefs()["profiles.lock"] is None
-    )
+    plain_seed_ok = r_plain_seed.returncode == 0 and prefs()["profiles"] is None
     restore_prefs(saved_seed_live)
     r_active_seed = run(["--profile", "Current", "--worker", "claude", "--kind", "worker",
                          "--model", "no-seed-model", "--effort", "high"])
-    active_seed_ok = (
-        r_active_seed.returncode == 0 and prefs()["profiles"] is None
-        and prefs()["profiles.lock"] is None
-    )
+    active_seed_ok = r_active_seed.returncode == 0 and prefs()["profiles"] is None
     restore_prefs(saved_seed_live)
-    check("seeding: --profiles lists Current and eight suggested, reads and plain writes write nothing, live files stay unchanged, and refused seeding writes nothing",
+    check("seeding: --profiles lists Current and eight suggested, reads write nothing, plain writes do not seed, live files stay unchanged, and refused seeding writes nothing",
           seeding_ok and refused_ok and plain_seed_ok and active_seed_ok,
           f"list {r_list.returncode} {r_list.stdout!r} {r_list.stderr!r}, show {r_show.returncode} {r_show.stdout!r} {r_show.stderr!r}, "
           f"plain {r_plain.returncode} {r_plain.stdout!r}, profiles={after_reads['profiles']!r}, "
@@ -624,6 +761,11 @@ try:
         ["--profiles", "--worker", "claude"],
         ["--remove", "Balanced", "--to", "X"],
         ["--show", "Balanced", "--show", "Current"],
+        ["--profiles", "--use", "Balanced"],
+        ["--use", "Balanced", "--kind", "worker", "--model", "x"],
+        ["--restore-defaults", "Balanced", "--kind", "worker", "--model", "x"],
+        ["--use", "Balanced", "--to", "X"],
+        ["--restore-defaults", "Balanced", "--from", "Current"],
     ]
     mixed_results = [run(args) for args in mixed_cases]
     mixed_ok = (
@@ -633,6 +775,277 @@ try:
     check("mixed actions: combining actions, settings or misplaced --from and --to exits 2 and writes nothing",
           mixed_ok,
           f"results {[(r.returncode, r.stderr.splitlines()[:1]) for r in mixed_results]!r}")
+
+    # Case 11: switch away and back restores the first setup and keeps dormant model and pass lines.
+    saved_before_switch = prefs()
+    clear_prefs()
+    write_lines(os.path.join(haring, "drivers"), SIMPLE_DRIVERS)
+    write_lines(os.path.join(haring, "models"), SIMPLE_MODELS)
+    r_seed_switch = run(["--create", "First"])
+    initial_settings = live_settings()
+    r_away = run(["--use", "Copilot Quality"])
+    away_drivers = open(os.path.join(haring, "drivers")).read().splitlines()
+    away_models = open(os.path.join(haring, "models")).read().splitlines()
+    away_ok = (
+        r_seed_switch.returncode == 0 and r_away.returncode == 0
+        and initial_settings == CLAUDE_ROWS
+        and live_settings() == COPILOT_ROWS
+        and "Profile: Copilot Quality (Haring-wide)" in r_away.stdout.splitlines()
+        and catalog_text().splitlines()[0] == "active Copilot Quality"
+        and "[Current]" in catalog_text().splitlines()
+        and "[Copilot Quality]" not in catalog_text().splitlines()
+        and "challenge orchestrator-only" in away_drivers
+        and "qa-pass on-demand" in away_drivers
+        and "max-parallel 2" in away_drivers
+        and "claude worker claude-sonnet-5-5 high" in away_models
+        and "copilot-cli worker gemini-4-neon high" in away_models
+    )
+    r_back = run(["--use", "Current"])
+    back_drivers = open(os.path.join(haring, "drivers")).read().splitlines()
+    back_models = open(os.path.join(haring, "models")).read().splitlines()
+    back_ok = (
+        r_back.returncode == 0
+        and live_settings() == initial_settings
+        and "Profile: Current (Haring-wide)" in r_back.stdout.splitlines()
+        and catalog_text().splitlines()[0] == "active Current"
+        and "[Current]" not in catalog_text().splitlines()
+        and "challenge orchestrator-only" in back_drivers
+        and "qa-pass on-demand" in back_drivers
+        and "max-parallel 2" in back_drivers
+        and "claude worker claude-sonnet-5-5 high" in back_models
+        and "copilot-cli worker gemini-4-neon high" in back_models
+    )
+    before_active_use = prefs()
+    r_already = run(["--use", "current"])
+    already_ok = (
+        r_already.returncode == 0 and "already active" in r_already.stdout
+        and prefs() == before_active_use
+    )
+    check("switch: away and back restores the first setup exactly, keeps dormant model lines and pass lines, and active profile is already active",
+          away_ok and back_ok and already_ok,
+          f"seed {r_seed_switch.returncode} {r_seed_switch.stderr!r}, away {r_away.returncode} {r_away.stdout!r} {r_away.stderr!r}, "
+          f"away-settings {live_settings() == COPILOT_ROWS}, back {r_back.returncode} {r_back.stdout!r} {r_back.stderr!r}, "
+          f"back-settings {live_settings() == initial_settings}, already {r_already.returncode} {r_already.stdout!r}")
+
+    # Case 12: switching to a profile without a supervisor unsets it and prints the line.
+    r_no_sup = run(["--use", "Codex Only"])
+    no_sup_drivers = open(os.path.join(haring, "drivers")).read().splitlines()
+    no_sup_models = open(os.path.join(haring, "models")).read().splitlines()
+    supervisor_line = ("supervisor: not set (Codex Only sets no supervisor); set one with "
+                       "haring-model --kind supervisor ... if a batch needs it")
+    no_sup_ok = (
+        r_no_sup.returncode == 0
+        and supervisor_line in r_no_sup.stdout.splitlines()
+        and live_settings() == CODEX_ROWS
+        and not any(line.startswith("supervisor ") for line in no_sup_drivers)
+        and "challenge orchestrator-only" in no_sup_drivers
+        and "claude worker claude-sonnet-5-5 high" in no_sup_models
+        and "codex-cli worker gpt-6-luna xhigh" in no_sup_models
+        and catalog_text().splitlines()[0] == "active Codex Only"
+    )
+    r_sup_back = run(["--use", "Current"])
+    sup_back_ok = (
+        r_sup_back.returncode == 0 and live_settings() == CLAUDE_ROWS
+        and "supervisor claude" in open(os.path.join(haring, "drivers")).read().splitlines()
+    )
+    check("switch without supervisor: removes the supervisor driver line, prints the supervisor line, and restores it on switching back",
+          no_sup_ok and sup_back_ok,
+          f"no-sup {r_no_sup.returncode} {r_no_sup.stdout!r} {r_no_sup.stderr!r}, settings {live_settings()}, "
+          f"back {r_sup_back.returncode} {r_sup_back.stderr!r}")
+
+    # Case 13: switch refusals for incomplete, unsupported driver, invalid effort and unknown profile.
+    run(["--create", "Incomplete", "--from", "Current"])
+    replace_section("Incomplete", [
+        "[Incomplete]",
+        "worker claude",
+        "qa claude claude-opus-5-5 medium",
+    ])
+    run(["--create", "Bad Supervisor", "--from", "Current"])
+    replace_section("Bad Supervisor", [
+        "[Bad Supervisor]",
+        "worker claude claude-sonnet-5-5 high",
+        "qa claude claude-opus-5-5 medium",
+        "challenger claude claude-sonnet-5-5 high",
+        "chief claude claude-opus-5-5 high",
+        "supervisor codex-cli gpt-6-luna xhigh",
+    ])
+    run(["--create", "Bad Effort", "--from", "Current"])
+    replace_section("Bad Effort", [
+        "[Bad Effort]",
+        "worker claude claude-sonnet-5-5 bogus",
+        "qa claude claude-opus-5-5 medium",
+        "challenger claude claude-sonnet-5-5 high",
+        "chief claude claude-opus-5-5 high",
+    ])
+    before_switch_refusals = prefs()
+    r_incomplete = run(["--use", "Incomplete"])
+    r_bad_supervisor = run(["--use", "Bad Supervisor"])
+    r_bad_effort_switch = run(["--use", "Bad Effort"])
+    r_unknown_use = run(["--use", "Nope"])
+    fill_command = ('haring-model --profile "Incomplete" --kind worker --model <model> '
+                    '--worker <driver> --kind challenger --model <model> '
+                    '--worker <driver> --kind chief --model <model>')
+    switch_refusals_ok = (
+        r_incomplete.returncode == 2
+        and fill_command in r_incomplete.stderr
+        and '--use "Incomplete" again' in r_incomplete.stderr
+        and r_bad_supervisor.returncode == 2
+        and "supervisor is not supported by codex-cli" in r_bad_supervisor.stderr
+        and r_bad_effort_switch.returncode == 2
+        and "unknown effort level" in r_bad_effort_switch.stderr
+        and r_unknown_use.returncode == 2
+        and "unknown profile" in r_unknown_use.stderr
+        and prefs() == before_switch_refusals
+    )
+    check("switch refusals: incomplete prints one fill-in command, unsupported driver, invalid effort and unknown refuse, and nothing is written",
+          switch_refusals_ok,
+          f"incomplete {r_incomplete.returncode} {r_incomplete.stderr!r}, "
+          f"supervisor {r_bad_supervisor.returncode} {r_bad_supervisor.stderr!r}, "
+          f"effort {r_bad_effort_switch.returncode} {r_bad_effort_switch.stderr!r}, "
+          f"unknown {r_unknown_use.returncode} {r_unknown_use.stderr!r}")
+
+    # Case 14: a failed reinstall reports the saved switch and the worker.
+    saved_ok = prefs()
+    copilot_config = os.path.join(haring, "workers", "copilot-cli", "agents-config")
+    original_config = open(copilot_config, "rb").read()
+    original_mode = os.stat(copilot_config).st_mode
+    write_lines(copilot_config, ["#!/bin/sh", 'echo "simulated reinstall failure" >&2', "exit 1"])
+    os.chmod(copilot_config, 0o755)
+    try:
+        r_failed_reinstall = run(["--use", "Copilot Quality"])
+    finally:
+        with open(copilot_config, "wb") as f:
+            f.write(original_config)
+        os.chmod(copilot_config, original_mode)
+    failed_reinstall_ok = (
+        r_failed_reinstall.returncode == 1
+        and "switch was saved" in r_failed_reinstall.stderr
+        and "copilot-cli" in r_failed_reinstall.stderr
+        and "did not reinstall" in r_failed_reinstall.stderr
+        and catalog_text().splitlines()[0] == "active Copilot Quality"
+        and live_settings() == COPILOT_ROWS
+    )
+    restore_prefs(saved_ok)
+    check("failed reinstall: exits 1 saying the switch was saved and which worker did not reinstall",
+          failed_reinstall_ok,
+          f"rc={r_failed_reinstall.returncode} stdout={r_failed_reinstall.stdout!r} stderr={r_failed_reinstall.stderr!r}")
+
+    # Case 15: a switch interrupted after step (a) or step (b) is finished by the next call.
+    make_step_a_catalog("Copilot Quality")
+    r_rec_a = run(["--profiles"])
+    rec_a_ok = (
+        r_rec_a.returncode == 0
+        and r_rec_a.stdout.splitlines()[0] == "haring-model: finished interrupted switch Current -> Copilot Quality"
+        and "* Copilot Quality (Haring-wide) (suggested)" in r_rec_a.stdout.splitlines()
+        and live_settings() == COPILOT_ROWS
+        and catalog_text().splitlines()[0] == "active Copilot Quality"
+        and not any(line.startswith("switching ") for line in catalog_text().splitlines())
+        and "[Copilot Quality]" not in catalog_text().splitlines()
+        and "[Current]" in catalog_text().splitlines()
+    )
+    restore_prefs(saved_ok)
+    make_step_a_catalog("Copilot Quality")
+    write_lines(os.path.join(haring, "drivers"), [
+        "challenge orchestrator-only", "qa-pass on-demand", "max-parallel 2",
+        "worker copilot-cli", "qa copilot-cli", "challenger copilot-cli",
+        "chief copilot-cli", "supervisor copilot-cli",
+    ])
+    write_lines(os.path.join(haring, "models"), SIMPLE_MODELS + [
+        "copilot-cli worker gemini-4-neon high",
+        "copilot-cli qa gpt-6.3-astra medium",
+        "copilot-cli challenger claude-opus-5.5 high",
+        "copilot-cli chief gpt-6.3-astra max",
+        "copilot-cli supervisor gpt-6.2-sol high",
+    ])
+    before_step_b_recover = (
+        open(os.path.join(haring, "drivers"), "rb").read(),
+        open(os.path.join(haring, "models"), "rb").read(),
+    )
+    r_rec_b = run([])
+    after_step_b_recover = (
+        open(os.path.join(haring, "drivers"), "rb").read(),
+        open(os.path.join(haring, "models"), "rb").read(),
+    )
+    rec_b_ok = (
+        r_rec_b.returncode == 0
+        and r_rec_b.stdout.splitlines()[0] == "haring-model: finished interrupted switch Current -> Copilot Quality"
+        and "Profile: Copilot Quality (Haring-wide)" in r_rec_b.stdout.splitlines()
+        and live_settings() == COPILOT_ROWS
+        and after_step_b_recover == before_step_b_recover
+        and catalog_text().splitlines()[0] == "active Copilot Quality"
+        and not any(line.startswith("switching ") for line in catalog_text().splitlines())
+        and "[Copilot Quality]" not in catalog_text().splitlines()
+    )
+    restore_prefs(saved_ok)
+    check("recovery: a switch interrupted after step (a) or step (b) is finished by the next call, which then runs its own command",
+          rec_a_ok and rec_b_ok,
+          f"step-a {r_rec_a.returncode} {r_rec_a.stdout!r} {r_rec_a.stderr!r}, settings {live_settings()}, "
+          f"step-b {r_rec_b.returncode} {r_rec_b.stdout!r} {r_rec_b.stderr!r} bytes-same {after_step_b_recover == before_step_b_recover}")
+
+    # Case 16: restore-defaults of an inactive profile and its refusals.
+    run(["--profile", "Claude Only", "--worker", "copilot-cli", "--kind", "worker",
+         "--model", "changed", "--effort", "high"])
+    live_before_restore = live_bytes()
+    r_restore_inactive = run(["--restore-defaults", "claude only"])
+    restore_inactive_ok = (
+        r_restore_inactive.returncode == 0
+        and "restored defaults" in r_restore_inactive.stdout
+        and profile_rows("Claude Only") == CLAUDE_ROWS
+        and live_bytes() == live_before_restore
+        and catalog_text().splitlines()[0] == "active Current"
+    )
+    run(["--create", "My Own", "--from", "Current"])
+    before_restore_refusals = prefs()
+    r_restore_no_suggested = run(["--restore-defaults", "My Own"])
+    r_restore_unknown = run(["--restore-defaults", "Nope"])
+    r_restore_active_current = run(["--restore-defaults", "Current"])
+    restore_refusals_ok = (
+        r_restore_no_suggested.returncode == 2
+        and "no suggested setup" in r_restore_no_suggested.stderr
+        and "Balanced" in r_restore_no_suggested.stderr
+        and '--create "<name>" --from' in r_restore_no_suggested.stderr
+        and "cannot carry a suggested setup to another name" in r_restore_no_suggested.stderr
+        and r_restore_unknown.returncode == 2
+        and "unknown profile" in r_restore_unknown.stderr
+        and r_restore_active_current.returncode == 2
+        and "no suggested setup" in r_restore_active_current.stderr
+        and prefs() == before_restore_refusals
+    )
+    check("restore-defaults inactive: restores the suggested setup without switching, and refusals write nothing",
+          restore_inactive_ok and restore_refusals_ok,
+          f"restore {r_restore_inactive.returncode} {r_restore_inactive.stdout!r} {r_restore_inactive.stderr!r}, "
+          f"rows {profile_rows('Claude Only')}, no-suggested {r_restore_no_suggested.returncode} {r_restore_no_suggested.stderr!r}, "
+          f"unknown {r_restore_unknown.returncode} {r_restore_unknown.stderr!r}, current {r_restore_active_current.returncode} {r_restore_active_current.stderr!r}")
+
+    # Case 17: restore-defaults of the active profile writes live with the supervisor rule.
+    run(["--remove", "Claude Only"])
+    run(["--rename", "Current", "--to", "Claude Only"])
+    run(["--profile", "Claude Only", "--kind", "worker", "--model", "changed"])
+    r_restore_active = run(["--restore-defaults", "Claude Only"])
+    restore_active_ok = (
+        r_restore_active.returncode == 0
+        and live_settings() == CLAUDE_ROWS
+        and catalog_text().splitlines()[0] == "active Claude Only"
+        and "Profile: Claude Only (Haring-wide)" in r_restore_active.stdout.splitlines()
+    )
+    run(["--remove", "Codex Only"])
+    run(["--rename", "Claude Only", "--to", "Codex Only"])
+    r_restore_active_no_sup = run(["--restore-defaults", "Codex Only"])
+    restore_active_no_sup_ok = (
+        r_restore_active_no_sup.returncode == 0
+        and live_settings() == CODEX_ROWS
+        and supervisor_line in r_restore_active_no_sup.stdout.splitlines()
+        and not any(line.startswith("supervisor ")
+                    for line in open(os.path.join(haring, "drivers")).read().splitlines())
+        and "claude worker claude-sonnet-5-5 high" in open(os.path.join(haring, "models")).read().splitlines()
+        and catalog_text().splitlines()[0] == "active Codex Only"
+    )
+    restore_prefs(saved_before_switch)
+    check("restore-defaults active: writes the suggested setup live, unsets the supervisor when the setup has none, and prints the line",
+          restore_active_ok and restore_active_no_sup_ok,
+          f"active {r_restore_active.returncode} {r_restore_active.stdout!r} {r_restore_active.stderr!r}, "
+          f"no-sup {r_restore_active_no_sup.returncode} {r_restore_active_no_sup.stdout!r} {r_restore_active_no_sup.stderr!r}, "
+          f"settings {live_settings()}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

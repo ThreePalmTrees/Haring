@@ -79,6 +79,22 @@ while [ -L "$self" ]; do
 done
 HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd) || { echo "haring-agent-driver: could not find haring's own directory" >&2; exit 1; }
 
+# Hold the shared profiles lock for Haring-wide writes; --project writes stay unlocked.
+if [ -z "${HARING_PROFILES_LOCK_HELD-}" ]; then
+  has_project=0
+  has_write=0
+  for arg in "$@"; do
+    case "$arg" in
+      --project) has_project=1 ;;
+      --driver|--challenge|--qa-pass|--challenger-pass|--chief-pass|--supervisor-pass|--max-parallel)
+        has_write=1 ;;
+    esac
+  done
+  if [ "$has_project" -eq 0 ] && [ "$has_write" -eq 1 ]; then
+    exec python3 "$HARING/lib/haring_profiles.py" run-locked "$HARING" "$HARING/bin/haring-agent-driver" "$@"
+  fi
+fi
+
 # The project is the git top level of the current directory, resolved the same way
 # bin/haring-agent resolves a workdir.
 project=$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null || pwd)

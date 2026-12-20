@@ -39,8 +39,8 @@ challenger codex-cli gpt-6.2-sol medium
 worker codex-cli gpt-6-luna xhigh
 qa codex-cli gpt-6.2-sol medium
 [OpenCode Only]
-chief opencode-go/kimi-k3.1-pro max
-challenger opencode-go/glm-5.3-flash max
-worker opencode-go/deepseek-v4.1-flash high
-supervisor opencode-go/deepseek-v4.1-flash high
-qa opencode-go/glm-5.3-flash max
+chief opencode opencode-go/kimi-k3.1-pro max
+challenger opencode opencode-go/glm-5.3-flash max
+worker opencode opencode-go/deepseek-v4.1-flash high
+supervisor opencode opencode-go/deepseek-v4.1-flash high
+qa opencode opencode-go/glm-5.3-flash max
