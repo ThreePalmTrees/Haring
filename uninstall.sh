@@ -11,10 +11,10 @@
 # A plain file named haring* in one of the folders install.sh writes to is listed at the end, to delete by hand.
 # Nothing else is touched: no project's .haring/ folder or .gitignore is read or written.
 #
-# A full uninstall that succeeds removes <haring-root>/models and <haring-root>/drivers and says so in one line each; a missing file is not an error.
-# --preserve-preferences runs the same uninstall and keeps both files, saying so in one line.
-# When the uninstall fails, both preference files are kept so a failed uninstall never loses them.
-# --worker runs only that worker's agents-config remove, so one worker's agent links go and every other link stays, and it never touches either preference file.
+# A full uninstall that succeeds removes <haring-root>/models, <haring-root>/drivers, <haring-root>/profiles and <haring-root>/profiles.lock and says so in one line each; a missing file is not an error.
+# --preserve-preferences runs the same uninstall and keeps those files, saying so in one line.
+# When the uninstall fails, those preference files are kept so a failed uninstall never loses them.
+# --worker runs only that worker's agents-config remove, so one worker's agent links go and every other link stays, and it never touches any preference file.
 # --preserve-preferences with --worker is refused with usage.
 set -e
 HARING=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -171,10 +171,12 @@ if [ "$failed" != 0 ]; then
   exit 1
 fi
 if [ -n "$preserve" ]; then
-  echo "preferences kept: $HARING/models and $HARING/drivers (--preserve-preferences)"
+  echo "preferences kept: $HARING/models, $HARING/drivers, $HARING/profiles and $HARING/profiles.lock (--preserve-preferences)"
 else
   remove_preference models
   remove_preference drivers
+  remove_preference profiles
+  remove_preference profiles.lock
 fi
 if [ "$leftover" -gt 0 ]; then
   echo "$leftover plain file(s) named haring* were left alone; delete them by hand."

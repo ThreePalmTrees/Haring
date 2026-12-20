@@ -236,6 +236,22 @@ Record or widen a supervisor's allowed child tools with `haring-agent supervisor
   `--worker <name> --kind <kind> --model <model>` also saves that worker as the kind's driver in `<haring-root>/drivers`.
   `--effort <level>` saves a level, or `orchestrator-decides` for a level chosen at every launch; writing the model again without `--effort` removes the effort.
   A saved model is changed by writing a new `--model`.
+  Profiles: `haring-model --profiles`, `--show`, `--create [--from]`, `--use`, `--profile`, `--rename`, `--restore-defaults` and `--remove` manage named setups.
+
+<details>
+<summary>Suggested profiles</summary>
+
+- **Balanced** — Orchestrator: Opus 5.5 Medium on Claude Code.
+- **Codex + OpenCode** — Orchestrator: Sol 6.2 Medium on Codex.
+- **Claude + OpenCode** — Orchestrator: Opus 5.5 Medium on Claude Code.
+- **Claude + Codex** — Orchestrator: Opus 5.5 Medium on Claude Code; no supervisor, because `codex-cli` cannot run one.
+- **Copilot Quality** — Orchestrator: Sol 6.2 Max on Copilot CLI.
+- **Claude Only** — Orchestrator: Opus 5.5 Medium on Claude Code.
+- **Codex Only** — Orchestrator: Sol 6.2 Medium on Codex; no supervisor, because `codex-cli` cannot run one.
+- **OpenCode Only** — Orchestrator: DeepSeek V4.1 Flash Max on OpenCode.
+
+Haring can't set the Orchestrator model, so it's suggested rather than enforced.
+</details>
 
 A worker runs one of two ways.
 The orchestrator starts its own subagents with its own tool: Claude Code, Codex CLI and Copilot CLI all do this.
@@ -274,7 +290,7 @@ To remove haring, run:
 It removes every link that points into this repository: the skill links, each worker's agent files and the `haring-*` scripts in `~/.local/bin`.
 It leaves plain files and links to other places alone, and lists plain `haring*` files to delete by hand.
 It does not touch a project's `.haring` folder or `.gitignore`.
-A full uninstall removes the saved preferences in `<haring-root>/models` and `<haring-root>/drivers`; add `--preserve-preferences` to keep them.
+A full uninstall removes the saved preferences in `<haring-root>/models`, `<haring-root>/drivers`, `<haring-root>/profiles` and `<haring-root>/profiles.lock`; add `--preserve-preferences` to keep them.
 
 To remove only one worker's agent files, run:
 

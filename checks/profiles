@@ -16,10 +16,11 @@ It proves:
 - malformed catalog: unreadable or unparseable catalogs are refused with exit 1 naming the file and left untouched;
 - mixed actions: combining actions, settings or misplaced --from and --to exits 2 and writes nothing;
 - suggested-profiles: every kind line names a driver folder, so a line without a driver fails the check;
-- switch: switching away and back restores the first setup, keeps dormant model lines and pass lines, unsets the supervisor with its printed line, and refuses incomplete, unsupported, invalid effort and unknown profiles without writing;
+- switch: switching away and back restores the first setup with drivers byte-for-byte the same and only dormant model lines appended at the end, keeping pass lines, unsetting the supervisor with its printed line, and refusing incomplete, unsupported, invalid effort and unknown profiles without writing;
+- haring-meta: the Drivers and models line ends with the active profile name once a catalog exists and has no suffix without one;
 - failed reinstall: exits 1 saying the switch was saved and which worker did not reinstall;
 - recovery: a switch interrupted after step (a) or step (b) is finished by the next call, which then runs its own command;
-- restore-defaults: restores an inactive profile without switching, refuses names without a suggested setup, and writes the active profile live with the supervisor rule.
+- restore-defaults: restores an inactive profile without switching, refuses names without a suggested setup, writes the active profile live in place with the supervisor rule, and a repeat leaves files byte-for-byte the same.
 
 It prints one line per case, ok or FAIL and why.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
@@ -40,6 +41,7 @@ for name in ("bin", "lib", "workers", "kinds", "skills"):
 shutil.copy2(os.path.join(ROOT, "suggested-profiles"),
              os.path.join(haring, "suggested-profiles"))
 MODEL = os.path.join(haring, "bin", "haring-model")
+META = os.path.join(haring, "bin", "haring-meta")
 KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
 failed = []
 
@@ -163,6 +165,15 @@ def section_text(name):
 
 def row_tokens(stdout):
     return [line.split() for line in stdout.splitlines() if line.strip()]
+
+
+def run_meta():
+    return subprocess.run([META, "--no-guide", project], cwd=project, env=base_env,
+                          capture_output=True, text=True)
+
+
+def line_with(text, prefix):
+    return next((line for line in text.splitlines() if line.startswith(prefix)), "")
 
 
 def live_settings():
@@ -353,6 +364,7 @@ try:
     r_list = run(["--profiles"])
     r_show = run(["--show", "Current"])
     r_plain = run([])
+    r_meta_no_catalog = run_meta()
     after_reads = prefs()
     show_expected = [
         ["supervisor:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
@@ -369,6 +381,8 @@ try:
         and r_plain.returncode == 0 and plain_lines
         and not plain_lines[0].startswith("Profile:")
         and plain_lines[0].startswith("supervisor:")
+        and r_meta_no_catalog.returncode == 0
+        and "(profile " not in line_with(r_meta_no_catalog.stdout, "Drivers and models:")
         and live_bytes() == live_before
         and after_reads["profiles"] is None
         and after_reads["profiles.lock"] is None
@@ -783,14 +797,20 @@ try:
     write_lines(os.path.join(haring, "models"), SIMPLE_MODELS)
     r_seed_switch = run(["--create", "First"])
     initial_settings = live_settings()
+    initial_drivers_bytes = open(os.path.join(haring, "drivers"), "rb").read()
+    initial_models_bytes = open(os.path.join(haring, "models"), "rb").read()
+    r_meta_current = run_meta()
     r_away = run(["--use", "Copilot Quality"])
     away_drivers = open(os.path.join(haring, "drivers")).read().splitlines()
     away_models = open(os.path.join(haring, "models")).read().splitlines()
+    r_meta_copilot = run_meta()
     away_ok = (
         r_seed_switch.returncode == 0 and r_away.returncode == 0
         and initial_settings == CLAUDE_ROWS
         and live_settings() == COPILOT_ROWS
         and "Profile: Copilot Quality (Haring-wide)" in r_away.stdout.splitlines()
+        and line_with(r_meta_current.stdout, "Drivers and models:").endswith(" (profile Current)")
+        and line_with(r_meta_copilot.stdout, "Drivers and models:").endswith(" (profile Copilot Quality)")
         and catalog_text().splitlines()[0] == "active Copilot Quality"
         and "[Current]" in catalog_text().splitlines()
         and "[Copilot Quality]" not in catalog_text().splitlines()
@@ -801,14 +821,22 @@ try:
         and "copilot-cli worker gemini-4-neon high" in away_models
     )
     r_back = run(["--use", "Current"])
-    back_drivers = open(os.path.join(haring, "drivers")).read().splitlines()
-    back_models = open(os.path.join(haring, "models")).read().splitlines()
+    back_drivers_bytes = open(os.path.join(haring, "drivers"), "rb").read()
+    back_models_bytes = open(os.path.join(haring, "models"), "rb").read()
+    back_drivers = back_drivers_bytes.decode().splitlines()
+    back_models = back_models_bytes.decode().splitlines()
+    dormant_models = away_models[len(SIMPLE_MODELS):]
+    expected_back_models = "\n".join(SIMPLE_MODELS + dormant_models) + "\n"
     back_ok = (
         r_back.returncode == 0
         and live_settings() == initial_settings
         and "Profile: Current (Haring-wide)" in r_back.stdout.splitlines()
         and catalog_text().splitlines()[0] == "active Current"
         and "[Current]" not in catalog_text().splitlines()
+        and back_drivers_bytes == initial_drivers_bytes
+        and back_models_bytes.decode() == expected_back_models
+        and back_models_bytes.startswith(initial_models_bytes)
+        and dormant_models
         and "challenge orchestrator-only" in back_drivers
         and "qa-pass on-demand" in back_drivers
         and "max-parallel 2" in back_drivers
@@ -821,11 +849,13 @@ try:
         r_already.returncode == 0 and "already active" in r_already.stdout
         and prefs() == before_active_use
     )
-    check("switch: away and back restores the first setup exactly, keeps dormant model lines and pass lines, and active profile is already active",
+    check("switch: away and back restores the first setup exactly, keeps drivers byte-for-byte and dormant model lines at the end, keeps pass lines, and active profile is already active",
           away_ok and back_ok and already_ok,
           f"seed {r_seed_switch.returncode} {r_seed_switch.stderr!r}, away {r_away.returncode} {r_away.stdout!r} {r_away.stderr!r}, "
-          f"away-settings {live_settings() == COPILOT_ROWS}, back {r_back.returncode} {r_back.stdout!r} {r_back.stderr!r}, "
-          f"back-settings {live_settings() == initial_settings}, already {r_already.returncode} {r_already.stdout!r}")
+          f"away-settings {live_settings() == COPILOT_ROWS}, meta-current={line_with(r_meta_current.stdout, 'Drivers and models:')!r}, "
+          f"meta-copilot={line_with(r_meta_copilot.stdout, 'Drivers and models:')!r}, back {r_back.returncode} {r_back.stdout!r} {r_back.stderr!r}, "
+          f"back-settings {live_settings() == initial_settings}, drivers-same={back_drivers_bytes == initial_drivers_bytes}, "
+          f"models={back_models_bytes.decode()!r} expected={expected_back_models!r}, already {r_already.returncode} {r_already.stdout!r}")
 
     # Case 12: switching to a profile without a supervisor unsets it and prints the line.
     r_no_sup = run(["--use", "Codex Only"])
@@ -1031,6 +1061,15 @@ try:
     run(["--remove", "Codex Only"])
     run(["--rename", "Claude Only", "--to", "Codex Only"])
     r_restore_active_no_sup = run(["--restore-defaults", "Codex Only"])
+    restore_no_sup_bytes = (
+        open(os.path.join(haring, "drivers"), "rb").read(),
+        open(os.path.join(haring, "models"), "rb").read(),
+    )
+    r_restore_active_again = run(["--restore-defaults", "Codex Only"])
+    restore_again_bytes = (
+        open(os.path.join(haring, "drivers"), "rb").read(),
+        open(os.path.join(haring, "models"), "rb").read(),
+    )
     restore_active_no_sup_ok = (
         r_restore_active_no_sup.returncode == 0
         and live_settings() == CODEX_ROWS
@@ -1039,12 +1078,15 @@ try:
                     for line in open(os.path.join(haring, "drivers")).read().splitlines())
         and "claude worker claude-sonnet-5-5 high" in open(os.path.join(haring, "models")).read().splitlines()
         and catalog_text().splitlines()[0] == "active Codex Only"
+        and r_restore_active_again.returncode == 0
+        and restore_again_bytes == restore_no_sup_bytes
     )
     restore_prefs(saved_before_switch)
-    check("restore-defaults active: writes the suggested setup live, unsets the supervisor when the setup has none, and prints the line",
+    check("restore-defaults active: writes the suggested setup live in place, unsets the supervisor when the setup has none, prints the line, and a repeat leaves files byte-for-byte the same",
           restore_active_ok and restore_active_no_sup_ok,
           f"active {r_restore_active.returncode} {r_restore_active.stdout!r} {r_restore_active.stderr!r}, "
           f"no-sup {r_restore_active_no_sup.returncode} {r_restore_active_no_sup.stdout!r} {r_restore_active_no_sup.stderr!r}, "
+          f"again {r_restore_active_again.returncode} bytes-same {restore_again_bytes == restore_no_sup_bytes}, "
           f"settings {live_settings()}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)

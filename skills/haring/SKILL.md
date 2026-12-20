@@ -197,6 +197,16 @@ The client never has to name files, kinds or flags.
 "Don't run <role>" or "run <role> only when I ask" saves `on-demand` with `haring-agent-driver --<role>-pass on-demand`.
 These changes are Haring-wide unless the client says "for this project" (then add `--project` to a driver or run-setting command) or "for this task" (then use a job-only `haring-agent --pass <kind>=<value>` for the run setting).
 A saved model is always Haring-wide; a driver, model or effort change for one run or session is passed at launch.
+"List profiles" runs `haring-model --profiles`.
+"Show profile <profile>" runs `haring-model --show "<profile>"`.
+"Create profile <profile>" or "create profile <profile> from <other>" runs `haring-model --create "<profile>" [--from "<other>"]`.
+"Switch to profile <profile>" runs `haring-model --use "<profile>"`.
+"Set haring <role> model to <name> on <level> in profile <profile>" runs `haring-model --profile "<profile>" --kind <role> --model <id> [--effort <level>]`.
+A role change without a profile name edits the active profile.
+"Rename profile <old> to <new>" runs `haring-model --rename "<old>" --to "<new>"`.
+"Restore the default setup of profile <profile>" runs `haring-model --restore-defaults "<profile>"`.
+"Remove profile <profile>" runs `haring-model --remove "<profile>"`.
+When the active profile changes, tell the client "The default profile for Haring is now set to <name>."
 After every Haring-wide change, tell the client "The default <setting> for Haring is now set to <value>."
 
 ---

@@ -537,36 +537,70 @@ def _require_complete(rows, profile_name):
 
 
 def _write_switch_live(haring, rows):
-    """Write destination rows into drivers and models, keeping non-kind and dormant lines."""
+    """Write destination rows into drivers and models in place, keeping non-kind and dormant lines."""
     drivers_path = os.path.join(haring, "drivers")
     models_path = os.path.join(haring, "models")
-    drivers_out = []
-    for line in _read_lines(drivers_path):
+    driver_lines = _read_lines(drivers_path)
+    last_driver = {}
+    for index, line in enumerate(driver_lines):
         stripped = line.strip()
         if stripped and not stripped.startswith("#"):
             fields = stripped.split()
             if fields and fields[0] in KINDS:
-                continue
+                last_driver[fields[0]] = index
+    drivers_out = []
+    driver_done = set()
+    for index, line in enumerate(driver_lines):
+        stripped = line.strip()
+        fields = stripped.split() if stripped and not stripped.startswith("#") else []
+        if fields and fields[0] in KINDS:
+            kind = fields[0]
+            if kind in rows:
+                if last_driver.get(kind) == index and kind not in driver_done:
+                    drivers_out.append(f"{kind} {rows[kind][0]}")
+                    driver_done.add(kind)
+            continue
         drivers_out.append(line)
     for kind in KINDS:
-        if kind in rows:
+        if kind in rows and kind not in driver_done:
             drivers_out.append(f"{kind} {rows[kind][0]}")
-    models_pairs = {(rows[kind][0], kind) for kind in rows}
-    models_out = []
-    for line in _read_lines(models_path):
+
+    model_lines = _read_lines(models_path)
+    models_pairs = {(rows[kind][0], kind): kind for kind in rows}
+    last_model = {}
+    for index, line in enumerate(model_lines):
         stripped = line.strip()
         if stripped and not stripped.startswith("#"):
             fields = stripped.split()
             if len(fields) >= 2 and (fields[0], fields[1]) in models_pairs:
-                continue
+                last_model[(fields[0], fields[1])] = index
+    models_out = []
+    model_done = set()
+    for index, line in enumerate(model_lines):
+        stripped = line.strip()
+        fields = stripped.split() if stripped and not stripped.startswith("#") else []
+        pair = (fields[0], fields[1]) if len(fields) >= 2 else None
+        if pair in models_pairs:
+            if last_model.get(pair) == index and pair not in model_done:
+                kind = models_pairs[pair]
+                driver, model, effort = rows[kind]
+                line = f"{driver} {kind} {model}"
+                if effort:
+                    line += f" {effort}"
+                models_out.append(line)
+                model_done.add(pair)
+            continue
         models_out.append(line)
     for kind in KINDS:
         if kind in rows:
-            driver, model, effort = rows[kind]
-            line = f"{driver} {kind} {model}"
-            if effort:
-                line += f" {effort}"
-            models_out.append(line)
+            pair = (rows[kind][0], kind)
+            if pair not in model_done:
+                driver, model, effort = rows[kind]
+                line = f"{driver} {kind} {model}"
+                if effort:
+                    line += f" {effort}"
+                models_out.append(line)
+
     _write_file(drivers_path, _join_lines(drivers_out))
     _write_file(models_path, _join_lines(models_out))
     workers = []
