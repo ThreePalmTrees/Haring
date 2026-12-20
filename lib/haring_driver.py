@@ -241,7 +241,7 @@ PASS_DEFAULT = {
 }
 PASS_WORDS = {
     "qa": {
-        "always": "a QA pass in every job that produced commits, unless the client says to skip it",
+        "always": "one QA pass in every job that produced commits, unless the client says to skip it",
         "orchestrator-decides": "the orchestrator decides after its review whether a QA pass runs",
         "on-demand": "a QA pass only when the client asks",
     },

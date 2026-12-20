@@ -185,7 +185,7 @@ Review corrections until nothing remains.
 ### Validation
 
 Follow "Run the QA" for the job's full range.
-Check each finding where cited, decide what to accept and repeat the same grouped corrections and reviews until done.
+Check each finding where cited, decide what to accept and repeat the same grouped corrections and your own reviews until done.
 Before declaring success, confirm any required or chosen QA ran, every finding has a decision and nothing remains open.
 Then follow "When the job is done, hand over one summary".
 
@@ -531,6 +531,10 @@ Without a request, follow QA's run setting at its place in the flowchart:
   Run QA if likely to find a serious defect your checks and review could miss or if the cost of missing one warrants it.
   Otherwise skip it.
 - `on-demand` skips QA at its place unless the client asks.
+A job gets one QA pass, plus any the client asks for.
+Under `always` that means one pass per job with commits, not one after each new commit.
+A driver, model or effort the client names for QA sets how the pass runs, not how many passes run.
+A pass that ends without a report is a failed pass and does not count as the job's one pass.
 "For this work, run QA" is a job-only choice saved with `haring-agent --pass qa=always`; "don't run QA for this task" is saved with `haring-agent --pass qa=on-demand`.
 "Run QA now" is a one-off launch and changes no setting.
 A Haring-wide change is saved with `haring-agent-driver --qa-pass <value>`, and the orchestrator then says "The default qa-pass for Haring is now set to <value>."
@@ -546,7 +550,9 @@ After review and all verified corrections, run any due QA on `base..head`.
 Include every worker commit and committed orchestrator correction.
 In the QA task explicitly exclude uncommitted work and reverted commits.
 State what the change must do in the QA task (the ticket's acceptance criteria or the client's request in plain words) so QA can check unmet requirements, while QA still gets no plan and no review.
-Handle findings as in "Validation" and verify each fix matches your decision.
+Handle findings as in "Validation".
+Verify each QA correction yourself by reading its diff and running its check.
+Never launch another QA pass to recheck corrections.
 
 Without commits there is no diff.
 Validate conclusions yourself and tell the client QA could not run.
