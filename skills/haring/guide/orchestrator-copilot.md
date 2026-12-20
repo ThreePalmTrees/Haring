@@ -8,7 +8,7 @@ For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a k
 `haring-agent-driver` lists drivers.
 Use `haring-agent-driver --kind <kind> --driver <driver>` for one kind or `haring-agent-driver --driver <driver>` for all.
 Add `--project` for this project only.
-`haring-agent-driver --qa-pass`, `--challenger-pass` and `--chief-pass` set `always`, `orchestrator-decides` or `on-demand` for QA (default `orchestrator-decides`), the challenger (default `always`) and the chief (default `orchestrator-decides`).
+`haring-agent-driver --qa-pass`, `--challenger-pass`, `--chief-pass` and `--supervisor-pass` set `always`, `orchestrator-decides` or `on-demand` for QA (default `orchestrator-decides`), the challenger (default `always`), the chief (default `orchestrator-decides`) and the supervisor (default `orchestrator-decides`).
 `haring-agent --pass <kind>=<value>` sets the same choice for this job only.
 
 `haring-meta [dir]` and `haring-model` show each kind's driver, model and saved effort, or that it is not set.

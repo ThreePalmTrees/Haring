@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""checks/pass-settings — prove the three pass settings and job-only choices settle and persist.
+"""checks/pass-settings — prove the four pass settings and job-only choices settle and persist.
 
     checks/pass-settings
 
 It copies the haring tree into a temporary folder, so the real drivers file and real projects are never read or written.
 It proves:
 
-- qa-pass, challenger-pass and chief-pass default to orchestrator-decides, always and orchestrator-decides, and print their source;
+- qa-pass, challenger-pass, chief-pass and supervisor-pass default to orchestrator-decides for QA, always for the challenger, and orchestrator-decides for the chief and supervisor, and print their source;
 - each setting writes to the global or project drivers file, wins in project over global, refuses a bad value with exit 2 and changes no file, and leaves other lines untouched;
-- haring-meta prints each saved value with its short meaning on the Challenge, Chief and QA lines;
+- haring-meta prints each saved value with its short meaning on the Challenge, Chief, Supervisor and QA lines;
 - haring-agent --pass records job-only choices in workflow-state.json, combines with --step and --phase, repeats and merges, refuses a bad kind, value or form with exit 2 and usage, and leaves the record unchanged;
-- haring-meta shows a job's choice on the Challenge, Chief and QA lines, two jobs keep different choices, and a later --step, --phase, launch and report write keep the map;
+- haring-meta shows a job's choice on the Challenge, Chief, Supervisor and QA lines, two jobs keep different choices, and a later --step, --phase, launch and report write keep the map;
 - validation and completed phase lines use each job's effective choices, including one reminder per role whose effective choice is orchestrator-decides;
 - haring-pulse's worker-run challenge line follows the finished run's parent job rather than the session's current job: always says challenge now, orchestrator-decides says challenge optional with the same haring-ask target, and on-demand prints nothing.
 
@@ -110,6 +110,11 @@ CHIEF_WORDS = {
     "orchestrator-decides": "the orchestrator decides at planning whether the chief reviews the plan",
     "on-demand": "the chief only when the client asks",
 }
+SUPERVISOR_WORDS = {
+    "always": "a supervisor for every batch of many similar tasks from one proven template, unless the client says to skip it",
+    "orchestrator-decides": "the orchestrator decides for each batch of many similar tasks whether a supervisor runs it",
+    "on-demand": "a supervisor only when the client asks",
+}
 
 try:
     # Case 1: defaults and printing.
@@ -121,13 +126,16 @@ try:
                    and line_with(r.stdout, "qa-pass:") == "qa-pass: orchestrator-decides (default)"
                    and line_with(r.stdout, "challenger-pass:") == "challenger-pass: always (default)"
                    and line_with(r.stdout, "chief-pass:") == "chief-pass: orchestrator-decides (default)"
+                   and line_with(r.stdout, "supervisor-pass:") == "supervisor-pass: orchestrator-decides (default)"
                    and line_with(r.stdout, "challenge:") == "challenge: orchestrator-only (default)")
-    check("the three pass defaults and the challenge target default print with no drivers file",
+    check("the four pass defaults and the challenge target default print with no drivers file",
           defaults_ok, f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 
     # Case 2: each setting writes globally and a project value wins.
-    global_values = {"qa": "on-demand", "challenger": "orchestrator-decides", "chief": "always"}
-    project_values = {"qa": "always", "challenger": "on-demand", "chief": "orchestrator-decides"}
+    global_values = {"qa": "on-demand", "challenger": "orchestrator-decides",
+                     "chief": "always", "supervisor": "always"}
+    project_values = {"qa": "always", "challenger": "on-demand",
+                      "chief": "orchestrator-decides", "supervisor": "on-demand"}
     global_ok = True
     details = []
     for kind, value in global_values.items():
@@ -168,24 +176,29 @@ try:
     global_before = open(GLOBAL_FILE).read()
     project_before = open(project_file).read()
     refused = []
-    for kind, bad in (("qa", "sometimes"), ("challenger", "every-job"), ("chief", "on-request")):
+    for kind, bad in (("qa", "sometimes"), ("challenger", "every-job"),
+                      ("chief", "on-request"), ("supervisor", "every-batch")):
         r = run_driver(f"--{kind}-pass", bad, "--project", cwd=driver_project)
         refused.append(r.returncode == 2
                        and f"--{kind}-pass is always, orchestrator-decides or on-demand" in r.stderr
                        and open(project_file).read() == project_before
                        and open(GLOBAL_FILE).read() == global_before)
-    check("a bad challenger-pass or chief-pass value is refused with exit 2 and changes no file",
+    check("a bad qa-pass, challenger-pass, chief-pass or supervisor-pass value is refused with exit 2 and changes no file",
           all(refused), f"refused {refused}")
 
     with open(project_file, "a") as f:
         f.write("qa claude\nchallenge none\n")
     r = run_driver("--chief-pass", "on-demand", "--project", cwd=driver_project)
+    r_supervisor = run_driver("--supervisor-pass", "always", "--project", cwd=driver_project)
     lines = open(project_file).read().splitlines()
     check("a pass write leaves driver and challenge lines untouched",
-          r.returncode == 0 and "qa claude" in lines and "challenge none" in lines
+          r.returncode == 0 and r_supervisor.returncode == 0
+          and "qa claude" in lines and "challenge none" in lines
           and sum(1 for l in lines if l.startswith("chief-pass ")) == 1
-          and "chief-pass on-demand" in lines,
-          f"exit {r.returncode}, file {lines!r}")
+          and "chief-pass on-demand" in lines
+          and sum(1 for l in lines if l.startswith("supervisor-pass ")) == 1
+          and "supervisor-pass always" in lines,
+          f"exit {r.returncode}, {r_supervisor.returncode}, file {lines!r}")
 
     os.remove(GLOBAL_FILE)
 
@@ -214,6 +227,12 @@ try:
         if line != f"Chief: {value} ({CHIEF_WORDS[value]})":
             meta_ok = False
             details.append(f"chief {value}: {line!r}")
+        with open(meta_file, "w") as f:
+            f.write(f"supervisor-pass {value}\n")
+        line = line_with(run_meta(meta_project, None, "--no-guide").stdout, "Supervisor:")
+        if line != f"Supervisor: {value} ({SUPERVISOR_WORDS[value]})":
+            meta_ok = False
+            details.append(f"supervisor {value}: {line!r}")
     check("haring-meta prints each saved pass value with its short meaning",
           meta_ok, "; ".join(details))
 
@@ -222,20 +241,22 @@ try:
     job_file = os.path.join(job_project, ".haring", "drivers")
     os.makedirs(os.path.dirname(job_file), exist_ok=True)
     with open(job_file, "w") as f:
-        f.write("challenge both\nqa-pass always\nchallenger-pass always\nchief-pass always\n")
+        f.write("challenge both\nqa-pass always\nchallenger-pass always\nchief-pass always\nsupervisor-pass always\n")
     session = "check-pass-settings"
     r = run_agent(job_project, session, "--job", "alpha")
     alpha = r.stdout.strip()
     if r.returncode == 0 and alpha:
         r = run_agent(job_project, session, "--pass", "qa=on-demand",
                       "--pass", "challenger=orchestrator-decides",
+                      "--pass", "supervisor=on-demand",
                       "--step", "planning.research=completed", "--phase", "validation")
     state = read_state(alpha) if alpha else {}
     lines = r.stdout.splitlines() if alpha else []
     combined_ok = (r.returncode == 0 and state.get("phase") == "validation"
                    and state.get("planning", {}).get("research") == "completed"
                    and state.get("passes") == {"qa": "on-demand",
-                                               "challenger": "orchestrator-decides"}
+                                               "challenger": "orchestrator-decides",
+                                               "supervisor": "on-demand"}
                    and any(l.startswith("QA: on-demand for this job (saved: always)") for l in lines))
     check("haring-agent --pass records choices and combines with --step and --phase",
           combined_ok, f"exit {getattr(r, 'returncode', None)}, stdout {getattr(r, 'stdout', '')!r}, "
@@ -245,12 +266,13 @@ try:
     state = read_state(alpha) if alpha else {}
     check("a repeated --pass merges and keeps the job's other choices",
           r.returncode == 0 and state.get("passes") == {
-              "qa": "on-demand", "challenger": "orchestrator-decides", "chief": "orchestrator-decides"},
+              "qa": "on-demand", "challenger": "orchestrator-decides",
+              "chief": "orchestrator-decides", "supervisor": "on-demand"},
           f"exit {r.returncode}, state {state!r}, stderr {r.stderr!r}")
 
     # Case 6: bad --pass kind, value and form exit 2 with usage and change nothing.
     state_before = open(os.path.join(alpha, "workflow-state.json")).read()
-    bad_args = (("worker=always", "qa, challenger, chief"),
+    bad_args = (("worker=always", "qa, challenger, chief, supervisor"),
                 ("qa=sometimes", "always, orchestrator-decides, on-demand"),
                 ("qa", "a pass is <kind>=<always|orchestrator-decides|on-demand>"))
     bad_results = []
@@ -262,38 +284,44 @@ try:
     check("a bad --pass kind, value or form exits 2 with usage and changes no record",
           all(bad_results), f"results {bad_results!r}")
 
-    # Case 7: haring-meta shows the job's choices on Challenge, Chief and QA, and keeps Job after QA.
+    # Case 7: haring-meta shows the job's choices on Challenge, Chief, Supervisor and QA, and keeps Job after QA.
     meta_out = run_meta(job_project, session).stdout.splitlines()
     qa_line = next((l for l in meta_out if l.startswith("QA:")), "")
     chief_line = next((l for l in meta_out if l.startswith("Chief:")), "")
+    supervisor_line = next((l for l in meta_out if l.startswith("Supervisor:")), "")
     challenge_line = next((l for l in meta_out if l.startswith("Challenge:")), "")
     qa_index = next((i for i, l in enumerate(meta_out) if l.startswith("QA:")), -1)
     job_after_qa = qa_index >= 0 and qa_index + 1 < len(meta_out) \
         and meta_out[qa_index + 1].startswith("Job: ")
     meta_job_ok = (qa_line == "QA: on-demand for this job (saved: always)"
                    and chief_line == "Chief: orchestrator-decides for this job (saved: always)"
+                   and supervisor_line == "Supervisor: on-demand for this job (saved: always)"
                    and "challenger-pass: orchestrator-decides for this job (saved: always)"
                        in challenge_line
                    and job_after_qa)
     no_guide_out = run_meta(job_project, session, "--no-guide").stdout
     check("haring-meta shows a job's choices with saved values and keeps Job after QA",
-          meta_job_ok and "QA: on-demand for this job (saved: always)" in no_guide_out,
-          f"QA {qa_line!r}, Chief {chief_line!r}, Challenge {challenge_line!r}, "
-          f"job-after-qa {job_after_qa}, no-guide {no_guide_out!r}")
+          meta_job_ok and "QA: on-demand for this job (saved: always)" in no_guide_out
+          and "Supervisor: on-demand for this job (saved: always)" in no_guide_out,
+          f"QA {qa_line!r}, Chief {chief_line!r}, Supervisor {supervisor_line!r}, "
+          f"Challenge {challenge_line!r}, job-after-qa {job_after_qa}, no-guide {no_guide_out!r}")
 
     # Case 8: a later --step, --phase, launch and report write keep the map.
     r = run_agent(job_project, session, "--step", "implementation.execution=in_progress")
     state_step = read_state(alpha) if alpha else {}
     step_kept = (r.returncode == 0 and state_step.get("passes") == {
-        "qa": "on-demand", "challenger": "orchestrator-decides", "chief": "orchestrator-decides"})
+        "qa": "on-demand", "challenger": "orchestrator-decides",
+        "chief": "orchestrator-decides", "supervisor": "on-demand"})
     r_phase = run_agent(job_project, session, "--phase", "completed")
     state_phase = read_state(alpha) if alpha else {}
     phase_lines = [l for l in r_phase.stdout.splitlines() if l.startswith("QA:")]
     phase_kept = (r_phase.returncode == 0 and state_phase.get("passes") == {
-        "qa": "on-demand", "challenger": "orchestrator-decides", "chief": "orchestrator-decides"}
+        "qa": "on-demand", "challenger": "orchestrator-decides",
+        "chief": "orchestrator-decides", "supervisor": "on-demand"}
         and any(l.startswith("Challenger: orchestrator-decides —") for l in r_phase.stdout.splitlines())
         and any(l.startswith("Chief: orchestrator-decides —") for l in r_phase.stdout.splitlines())
-        and not any(l.startswith("QA: orchestrator-decides") for l in phase_lines))
+        and not any(l.startswith("QA: orchestrator-decides") for l in phase_lines)
+        and not any(l.startswith("Supervisor:") for l in r_phase.stdout.splitlines()))
     report_run = os.path.join(alpha, "agents", "2026-01-01-000000-chief-check")
     os.makedirs(report_run)
     with open(os.path.join(report_run, "meta"), "w") as f:
@@ -314,7 +342,8 @@ try:
         report_facts = json.loads(probe_out.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         report_facts = {}
-    wanted_passes = {"qa": "on-demand", "challenger": "orchestrator-decides", "chief": "orchestrator-decides"}
+    wanted_passes = {"qa": "on-demand", "challenger": "orchestrator-decides",
+                     "chief": "orchestrator-decides", "supervisor": "on-demand"}
     report_kept = (probe_out.returncode == 0
                    and report_facts.get("launch_pass") == wanted_passes
                    and report_facts.get("launch_step") == "in_progress"
@@ -333,9 +362,11 @@ try:
     fresh_ok = beta_ok and "passes" not in read_state(beta)
     if beta_ok:
         r = run_agent(job_project, session, "--pass", "qa=orchestrator-decides",
-                      "--pass", "challenger=on-demand", "--pass", "chief=always")
+                      "--pass", "challenger=on-demand", "--pass", "chief=always",
+                      "--pass", "supervisor=orchestrator-decides")
         beta_ok = (r.returncode == 0 and read_state(beta).get("passes") == {
-            "qa": "orchestrator-decides", "challenger": "on-demand", "chief": "always"})
+            "qa": "orchestrator-decides", "challenger": "on-demand",
+            "chief": "always", "supervisor": "orchestrator-decides"})
     else:
         beta_ok = False
     if beta_ok:
@@ -343,23 +374,27 @@ try:
         beta_lines_ok = (
             "QA: orchestrator-decides for this job (saved: always)" in beta_meta
             and "Chief: always for this job (saved: always)" in beta_meta
+            and "Supervisor: orchestrator-decides for this job (saved: always)" in beta_meta
             and any("challenger-pass: on-demand for this job (saved: always)" in l
                     for l in beta_meta))
         r_comp = run_agent(job_project, session, "--phase", "completed")
         beta_reminders = [l for l in r_comp.stdout.splitlines()
-                          if l.startswith(("QA:", "Challenger:", "Chief:"))]
+                          if l.startswith(("QA:", "Challenger:", "Chief:", "Supervisor:"))]
         reminders_ok = (r_comp.returncode == 0
                         and beta_reminders == [
-                            "QA: orchestrator-decides — the summary says in one line whether QA ran and why."]
+                            "QA: orchestrator-decides — the summary says in one line whether QA ran and why.",
+                            "Supervisor: orchestrator-decides — the summary says in one line whether a supervisor ran and why."]
                         and read_state(beta).get("passes") == {
-                            "qa": "orchestrator-decides", "challenger": "on-demand", "chief": "always"})
+                            "qa": "orchestrator-decides", "challenger": "on-demand",
+                            "chief": "always", "supervisor": "orchestrator-decides"})
     else:
         beta_lines_ok = reminders_ok = False
     r = run_agent(job_project, session, "--job", "alpha")
     alpha_back = r.stdout.strip() if r.returncode == 0 else ""
     alpha_meta = run_meta(job_project, session).stdout if alpha_back == alpha else ""
     alpha_back_ok = ("QA: on-demand for this job (saved: always)" in alpha_meta
-                     and "Chief: orchestrator-decides for this job (saved: always)" in alpha_meta)
+                     and "Chief: orchestrator-decides for this job (saved: always)" in alpha_meta
+                     and "Supervisor: on-demand for this job (saved: always)" in alpha_meta)
     check("two jobs keep different choices and completed reminders follow each job",
           bool(fresh_ok and beta_ok and beta_lines_ok and reminders_ok and alpha_back_ok),
           f"fresh {fresh_ok}, beta ok {beta_ok}, beta lines {beta_lines_ok}, "

@@ -221,15 +221,15 @@ Record or widen a supervisor's allowed child tools with `haring-agent supervisor
 <details>
 <summary>Read how to choose a driver or a model (optional)</summary>
 
-- `haring-agent-driver` prints each kind's driver or `not set` and the effective challenge, qa-pass, challenger-pass, chief-pass and parallel worker choices.
+- `haring-agent-driver` prints each kind's driver or `not set` and the effective challenge, qa-pass, challenger-pass, chief-pass, supervisor-pass and parallel worker choices.
   `--kind <kind> --driver <driver>` sets one; `--driver <driver>` sets all.
   `--challenge both|orchestrator-only|worker-only|none` chooses whom automatic challenges target (default: `orchestrator-only`).
   `orchestrator-only` questions the orchestrator's plan during planning and nothing after worker runs; `worker-only` questions each finished worker run when it can be questioned; `both` does both; `none` does neither.
-  `--qa-pass`, `--challenger-pass` and `--chief-pass` take `always`, `orchestrator-decides` or `on-demand` for QA (default: `orchestrator-decides`), the challenger (default: `always`) and the chief (default: `orchestrator-decides`).
+  `--qa-pass`, `--challenger-pass`, `--chief-pass` and `--supervisor-pass` take `always`, `orchestrator-decides` or `on-demand` for QA (default: `orchestrator-decides`), the challenger (default: `always`), the chief (default: `orchestrator-decides`) and the supervisor (default: `orchestrator-decides`).
   `always` runs the role at its place in the flow, `orchestrator-decides` lets the orchestrator decide there, and `on-demand` skips it there unless you ask.
   `--project` writes for this project only, and never changes haring's own file or another project.
   A challenge asked for by hand can still target either side under every choice.
-- `haring-agent --pass <kind>=<always|orchestrator-decides|on-demand>` sets QA, challenger or chief for this job only.
+- `haring-agent --pass <kind>=<always|orchestrator-decides|on-demand>` sets QA, challenger, chief or supervisor for this job only.
 - `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default: 4); `MAX_PARALLEL_WORKERS=<n>` overrides it for one launch, and `--project` writes for this project only.
 - `haring-meta` prints a setup block when any role has no driver or model; `haring-model` prints each kind's driver and model, `not set`, or `model not set`, and where the model comes from.
   `--kind <kind> --model <model>` writes only the kind's model line in `<haring-root>/models` using the kind's driver from `<haring-root>/drivers`, and reinstalls that worker's agents.
@@ -322,7 +322,7 @@ It removes that worker's agent files and leaves every other link in place.
 | | `run-queue` | prove queue records, dispatch, controls, ownership, wait, lookup, session counts and pulse lines |
 | | `supervisor` | prove a headless supervisor runs a worker queue end to end, the pulse filters supervisor and child rows, and the audit and report catch tool and queue mismatches |
 | `bin/` | `haring-agent` | start a worker, continue one, run a queue with `queue`, or set this job's pass choice with `--pass <kind>=<value>` |
-| | `haring-agent-driver` | print each kind's driver or not set and the effective challenge, qa-pass, challenger-pass, chief-pass and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|orchestrator-only\|worker-only\|none` chooses automatic challenge, `--qa-pass`/`--challenger-pass`/`--chief-pass always\|orchestrator-decides\|on-demand` choose when each runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
+| | `haring-agent-driver` | print each kind's driver or not set and the effective challenge, qa-pass, challenger-pass, chief-pass, supervisor-pass and parallel worker choices; `--kind <kind> --driver <driver>` sets one, `--driver <driver>` sets all, `--challenge both\|orchestrator-only\|worker-only\|none` chooses automatic challenge, `--qa-pass`/`--challenger-pass`/`--chief-pass`/`--supervisor-pass always\|orchestrator-decides\|on-demand` choose when each runs, `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default 4), and `--project` writes the project's choice only |
 | | `haring-meta` | project name, date, OS, git state, drivers and models or not set, a setup block for missing roles, a listing of the project, and the orchestrator's guidance; `--brief` writes a challenger's briefing |
 | | `haring-model` | print each kind's driver and model or not set; `--kind <kind> --model <model>` writes only the model using the kind's saved driver, `--worker <name> --kind <kind> --model <model>` also saves that worker as the kind's driver in `<haring-root>/drivers`, and a new `--model` changes a saved model |
 | | `haring-pulse` | each live worker's steps on stderr as they happen, and on stdout the newest since the last pass and how each run ended, each run named by kind, model and effort (`#n` is the n-th such run in the job), fast then at a pace you can retune; routine supervisor and queue-child rows are hidden while endings, questions, queue alerts and stuck warnings remain |

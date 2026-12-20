@@ -41,7 +41,7 @@ Your only project edits are bounded corrections under "Make the correction you h
 When `haring-meta` prints its `Setup:` block, walk the client through each listed role before planning.
 Ask one role at a time for its driver, its model, and its effort only when the model takes levels.
 A driver this orchestrator can use is `opencode` or `codex-cli` under any orchestrator, and `claude`, `codex` or `copilot-cli` only under its own orchestrator.
-For `qa`, `challenger` and `chief`, also ask its run setting and offer the default: `orchestrator-decides` for `qa`, `always` for `challenger` and `orchestrator-decides` for `chief`.
+For `qa`, `challenger`, `chief` and `supervisor`, also ask its run setting and offer the default: `orchestrator-decides` for `qa`, `always` for `challenger`, and `orchestrator-decides` for `chief` and `supervisor`.
 The worker has no run setting.
 Save the driver with `haring-agent-driver --kind <kind> --driver <driver>`, the model with `haring-model --kind <kind> --model <model> [--effort <level>]`, and the run setting with `haring-agent-driver --<kind>-pass <value>`.
 Run `haring-meta` again after saving the answers.
@@ -406,6 +406,13 @@ A later session can stop it with `haring-agent queue stop <id> --kill`.
 
 Orchestrator to worker is the default.
 Use orchestrator to supervisor to worker only for many similar tasks from one proven template, for example after a pilot run.
+
+Follow the effective `Supervisor:` line in `haring-meta`.
+Its `supervisor-pass` setting says whether a supervisor runs a batch of many similar tasks from one proven template: `always` runs one for every such batch unless the client says to skip it, `orchestrator-decides` lets the orchestrator decide per batch, and `on-demand` runs one only when the client asks.
+The setting applies only to work that already is such a batch and never makes the orchestrator reshape work into batches.
+"For this work, use a supervisor" is saved with `haring-agent --pass supervisor=always`; "don't use a supervisor for this task" with `haring-agent --pass supervisor=on-demand`.
+A Haring-wide change is saved with `haring-agent-driver --supervisor-pass <value>`, and the orchestrator then says "The default supervisor-pass for Haring is now set to <value>."
+
 Start a supervisor batch with about five items and adjust the size from measured `haring-stats` turns and tokens.
 For an editing batch, items must touch disjoint files because a supervisor-owned queue refuses `--parallel 1` while the headless supervisor holds a project slot.
 A failed check is a run whose report the task's own validation refuses (the validation the orchestrator named in the supervisor's instructions, for example a script that must exit 0, or a report that is missing or cannot be parsed) and that still fails after its one allowed correction round.
@@ -1044,7 +1051,7 @@ After work ends and all workers return, give one short summary on one screen so 
 - Explain decisions you made for the client and why.
 - Include only open points allowed by "Leave nothing open that you could close".
 - Say what you recorded and where, following the facts rule above.
-- Under `orchestrator-decides`, give each of QA, challenger and chief its own summary line saying whether it ran and why.
+- Under `orchestrator-decides`, give each of QA, challenger, chief and supervisor its own summary line saying whether it ran and why.
   For QA, give that line even for short jobs or no commits, naming the risk, evidence for skipping or lack of commits that prevented QA.
 
 Omit file lists, diffs, worker-by-worker accounts and details useful only if something went wrong.

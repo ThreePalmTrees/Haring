@@ -226,18 +226,19 @@ def settle_challenge(root, haring):
     return CHALLENGE_DEFAULT, None
 
 
-# Whether QA, the challenger and the chief run.
-# always: the role runs at its own place in the job flow, unless the client says to skip it.
-# orchestrator-decides: the orchestrator decides at that place whether the role runs.
+# Whether QA, the challenger, the chief and the supervisor run.
+# always: the role runs at its own place in the job flow, unless the client says to skip it; the supervisor's place is a batch of many similar tasks from one proven template.
+# orchestrator-decides: the orchestrator decides at that place whether the role runs; for the supervisor, for each batch of many similar tasks.
 # on-demand: the role runs only when the client asks.
 # Each setting lives in the drivers files as one line, `<kind>-pass <choice>`, settled like a kind's driver: the job's own choice, then the project's file, then haring's file, then the default.
-# The keys are qa-pass, challenger-pass and chief-pass, never qa, because `qa <driver>` already names the qa kind's driver.
-PASS_KINDS = ("qa", "challenger", "chief")
+# The keys are qa-pass, challenger-pass, chief-pass and supervisor-pass, never qa, because `qa <driver>` already names the qa kind's driver.
+PASS_KINDS = ("qa", "challenger", "chief", "supervisor")
 PASS = ("always", "orchestrator-decides", "on-demand")
 PASS_DEFAULT = {
     "qa": "orchestrator-decides",
     "challenger": "always",
     "chief": "orchestrator-decides",
+    "supervisor": "orchestrator-decides",
 }
 PASS_WORDS = {
     "qa": {
@@ -254,6 +255,11 @@ PASS_WORDS = {
         "always": "the chief reviews each plan in every job, unless the client says to skip it",
         "orchestrator-decides": "the orchestrator decides at planning whether the chief reviews the plan",
         "on-demand": "the chief only when the client asks",
+    },
+    "supervisor": {
+        "always": "a supervisor for every batch of many similar tasks from one proven template, unless the client says to skip it",
+        "orchestrator-decides": "the orchestrator decides for each batch of many similar tasks whether a supervisor runs it",
+        "on-demand": "a supervisor only when the client asks",
     },
 }
 

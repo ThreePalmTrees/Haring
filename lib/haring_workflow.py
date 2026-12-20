@@ -69,6 +69,7 @@ PASS_REMINDERS = {
     "qa": "QA: orchestrator-decides — the summary says in one line whether QA ran and why.",
     "challenger": "Challenger: orchestrator-decides — the summary says in one line whether a challenger ran and why.",
     "chief": "Chief: orchestrator-decides — the summary says in one line whether the chief ran and why.",
+    "supervisor": "Supervisor: orchestrator-decides — the summary says in one line whether a supervisor ran and why.",
 }
 
 

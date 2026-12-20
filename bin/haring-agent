@@ -24,7 +24,7 @@
 # A bare <section.step>=<status> with no / before its = is a step too, as if --step preceded it; any other bare argument is the project.
 # Statuses are pending, in_progress, completed and skipped; phases are planning, implementation, validation and completed.
 # An orchestrator write makes the orchestrator the owner of each step it sets.
-# --pass records a choice for this job only: kind qa, challenger or chief, and value always, orchestrator-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
+# --pass records a choice for this job only: kind qa, challenger, chief or supervisor, and value always, orchestrator-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
 #
 # kind is one of: worker qa challenger chief supervisor
 #
@@ -211,7 +211,7 @@ fi
 # and refuses when the environment names no session.
 step_usage() {
   echo "usage: haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
-  echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
+  echo "       haring-agent --pass <qa|challenger|chief|supervisor>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
   exit 2
 }
 case "${1-}" in
@@ -304,7 +304,7 @@ usage() {
   echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]" >&2
   echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
-  echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
+  echo "       haring-agent --pass <qa|challenger|chief|supervisor>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
   echo "       haring-agent supervisor-tools <run> <comma-list>" >&2
   echo "       haring-agent queue <start|add|result|remove|move|pause|resume|stop|stop-item|continue|close|claim|status|wait> ..." >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
