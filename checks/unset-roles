@@ -228,11 +228,11 @@ try:
     r_terminal = run([MODEL], cwd=meta_project, env=base_env)
     unusable_ok = (r_unusable.returncode == 0
                    and line_with(r_unusable.stdout, "worker:")
-                       == "worker:      codex    not usable under this orchestrator (claude)"
+                       == "worker:      codex  not usable under this orchestrator (claude)"
                    and "Location:" not in r_unusable.stdout
                    and r_terminal.returncode == 0
                    and line_with(r_terminal.stdout, "worker:")
-                       == "worker:      codex    codex-test"
+                       == "worker:      codex  codex-test"
                    and f"Location: {os.path.join(haring, 'models')}" in r_terminal.stdout.splitlines())
     check("haring-model prints not set, model-not-set, the named orchestrator's unusable note and plain saved setup",
           model_fresh_ok and model_ok and unusable_ok,
