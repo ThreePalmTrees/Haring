@@ -4,7 +4,7 @@
 #     checks/model-driver
 #
 # It copies this checkout (without .git, .haring, models and drivers) to a temporary folder, uses temporary HOME, CODEX_HOME and COPILOT_HOME, and runs the copy's bin/haring-model from temporary directories, so neither the real homes nor the worktree's models and drivers files are touched.
-# Eight cases, one line each — ok, or FAIL and why:
+# Fourteen cases, one line each — ok, or FAIL and why:
 #   1. write: --worker saves `worker copilot-cli` in the copy's drivers file, keeps its other lines, and writes the models line.
 #   2. list: haring-model shows worker on copilot-cli with test-model with no session variable, with COPILOT_AGENT_SESSION_ID set, and from a second directory, while qa with a saved driver and no model says model not set.
 #   3. clear-refused: --clear is an unknown option, exits 2, and changes neither file.
@@ -12,7 +12,13 @@
 #   5. no-worker: --kind qa without --worker uses Haring's saved claude driver, writes only claude qa's models line, reinstalls claude's qa agent, and notes the project override naming its file.
 #   6. no-worker-unset: --kind challenger without --worker is refused with exit 2 when Haring's drivers file names no challenger driver, even when the project names one.
 #   7. project: a --worker write whose project settles another driver prints the note naming that file.
-#   8. failure: a failing driver write exits 1 with the driver-was-not-saved message.
+#   8. failure: a failing driver write exits 1 with the all-settings message naming the kind and the untried later drivers.
+#   9. multi-worker: two kinds with different workers in one call write both model and driver lines and reinstall each worker once.
+#   10. shuffled: a one-kind call with options in a shuffled order works.
+#   11. bad-second: a valid first setting and a bad second setting exit 2 and change neither file.
+#   12. duplicate-kind: naming the same kind in two settings exits 2 and changes neither file.
+#   13. duplicate-option: naming --model twice in one setting exits 2 and changes neither file.
+#   14. stray-worker: --worker away from its --kind in a multi-kind call exits 2 and changes neither file.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
 set -u
 
@@ -195,10 +201,134 @@ chmod +x "$copy/bin/haring-agent-driver"
 model "$project" "$scratch/fail.out" "$scratch/fail.err" \
   --worker copilot-cli --kind worker --model failing-model
 fail_rc=$?
-if [ "$fail_rc" -eq 1 ] && grep -Fq 'driver was not saved' "$scratch/fail.err"; then
-  echo "ok failure: a failing driver write exits 1 and says the driver was not saved"
+fail_message='the models file was written for all settings, but the driver for worker was not saved; drivers after it were not tried.'
+if [ "$fail_rc" -eq 1 ] && grep -Fq "$fail_message" "$scratch/fail.err"; then
+  echo "ok failure: a failing driver write exits 1 and says the models file was written for all settings and the driver for worker was not saved"
 else
   echo "FAIL failure: rc=$fail_rc stderr=$(show "$scratch/fail.err")"
+  failed=1
+fi
+
+# Restore the copy's haring-agent-driver for the multi-setting cases.
+cp "$root/bin/haring-agent-driver" "$copy/bin/haring-agent-driver" || exit 1
+chmod +x "$copy/bin/haring-agent-driver"
+
+# 9. two kinds with different workers in one call
+: > "$copy/reinstall.log"
+for wrap_worker in copilot-cli claude; do
+  mv "$copy/workers/$wrap_worker/agents-config" "$copy/workers/$wrap_worker/agents-config.real"
+  cat > "$copy/workers/$wrap_worker/agents-config" <<EOF
+#!/bin/sh
+echo "$wrap_worker \$*" >> "\$(dirname "\$0")/../../reinstall.log"
+exec "\$(dirname "\$0")/agents-config.real" "\$@"
+EOF
+  chmod +x "$copy/workers/$wrap_worker/agents-config"
+done
+model "$project" "$scratch/multi-worker.out" "$scratch/multi-worker.err" \
+  --model multi-worker --worker copilot-cli --kind worker \
+  --kind qa --worker claude --model multi-qa
+multi_worker_rc=$?
+for wrap_worker in copilot-cli claude; do
+  mv "$copy/workers/$wrap_worker/agents-config.real" "$copy/workers/$wrap_worker/agents-config"
+done
+if [ "$multi_worker_rc" -eq 0 ] \
+   && grep -qx 'copilot-cli worker multi-worker' "$copy/models" \
+   && grep -qx 'claude qa multi-qa' "$copy/models" \
+   && grep -qx 'worker copilot-cli' "$copy/drivers" \
+   && grep -qx 'qa claude' "$copy/drivers" \
+   && grep -Fqx "copilot-cli worker: multi-worker -> $copy/models" "$scratch/multi-worker.out" \
+   && grep -Fqx "claude qa: multi-qa -> $copy/models" "$scratch/multi-worker.out" \
+   && grep -Fqx "worker runs on copilot-cli -> $copy/drivers" "$scratch/multi-worker.out" \
+   && grep -Fqx "qa runs on claude -> $copy/drivers" "$scratch/multi-worker.out" \
+   && [ "$(grep -c '^copilot-cli install$' "$copy/reinstall.log")" = 1 ] \
+   && [ "$(grep -c '^claude install$' "$copy/reinstall.log")" = 1 ] \
+   && [ "$(grep -c . "$copy/reinstall.log")" = 2 ]; then
+  echo "ok multi-worker: two kinds with different workers wrote both lines and reinstalled each worker once"
+else
+  echo "FAIL multi-worker: rc=$multi_worker_rc out=$(show "$scratch/multi-worker.out") stderr=$(show "$scratch/multi-worker.err") models=$(show "$copy/models") drivers=$(show "$copy/drivers") reinstall=$(show "$copy/reinstall.log")"
+  failed=1
+fi
+
+# 10. one kind with options shuffled still works
+model "$project" "$scratch/shuffled.out" "$scratch/shuffled.err" \
+  --model shuffled-model --worker copilot-cli --kind chief --effort high
+shuffled_rc=$?
+if [ "$shuffled_rc" -eq 0 ] \
+   && grep -qx 'copilot-cli chief shuffled-model high' "$copy/models" \
+   && grep -qx 'copilot-cli worker multi-worker' "$copy/models" \
+   && grep -qx 'chief copilot-cli' "$copy/drivers" \
+   && grep -Fqx "copilot-cli chief: shuffled-model effort high -> $copy/models" "$scratch/shuffled.out" \
+   && grep -Fqx "chief runs on copilot-cli -> $copy/drivers" "$scratch/shuffled.out"; then
+  echo "ok shuffled: a one-kind call with shuffled options still works"
+else
+  echo "FAIL shuffled: rc=$shuffled_rc out=$(show "$scratch/shuffled.out") stderr=$(show "$scratch/shuffled.err") models=$(show "$copy/models") drivers=$(show "$copy/drivers")"
+  failed=1
+fi
+
+# 11. a bad second setting writes nothing
+cp "$copy/drivers" "$scratch/drivers.before-bad-second"
+cp "$copy/models" "$scratch/models.before-bad-second"
+model "$project" "$scratch/bad-second.out" "$scratch/bad-second.err" \
+  --worker copilot-cli --kind qa --model good-qa \
+  --worker claude --kind chief --model bad-chief --effort bogus
+bad_second_rc=$?
+if [ "$bad_second_rc" -eq 2 ] \
+   && grep -Fq 'unknown effort level for bad-chief: bogus' "$scratch/bad-second.err" \
+   && cmp -s "$scratch/drivers.before-bad-second" "$copy/drivers" \
+   && cmp -s "$scratch/models.before-bad-second" "$copy/models"; then
+  echo "ok bad-second: a bad second setting exits 2 and changes neither file"
+else
+  echo "FAIL bad-second: rc=$bad_second_rc stderr=$(show "$scratch/bad-second.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  failed=1
+fi
+
+# 12. the same kind twice is refused
+cp "$copy/drivers" "$scratch/drivers.before-duplicate-kind"
+cp "$copy/models" "$scratch/models.before-duplicate-kind"
+model "$project" "$scratch/duplicate-kind.out" "$scratch/duplicate-kind.err" \
+  --worker copilot-cli --kind qa --model first-qa \
+  --worker copilot-cli --kind qa --model second-qa
+duplicate_kind_rc=$?
+if [ "$duplicate_kind_rc" -eq 2 ] \
+   && grep -Fq -- '--kind qa is named twice' "$scratch/duplicate-kind.err" \
+   && cmp -s "$scratch/drivers.before-duplicate-kind" "$copy/drivers" \
+   && cmp -s "$scratch/models.before-duplicate-kind" "$copy/models"; then
+  echo "ok duplicate-kind: naming the same kind twice exits 2 and changes neither file"
+else
+  echo "FAIL duplicate-kind: rc=$duplicate_kind_rc stderr=$(show "$scratch/duplicate-kind.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  failed=1
+fi
+
+# 13. an option twice in one setting is refused
+cp "$copy/drivers" "$scratch/drivers.before-duplicate-option"
+cp "$copy/models" "$scratch/models.before-duplicate-option"
+model "$project" "$scratch/duplicate-option.out" "$scratch/duplicate-option.err" \
+  --worker copilot-cli --kind qa --model first-model --model second-model
+duplicate_option_rc=$?
+if [ "$duplicate_option_rc" -eq 2 ] \
+   && grep -Fq -- '--model is named twice in one setting' "$scratch/duplicate-option.err" \
+   && cmp -s "$scratch/drivers.before-duplicate-option" "$copy/drivers" \
+   && cmp -s "$scratch/models.before-duplicate-option" "$copy/models"; then
+  echo "ok duplicate-option: naming --model twice in one setting exits 2 and changes neither file"
+else
+  echo "FAIL duplicate-option: rc=$duplicate_option_rc stderr=$(show "$scratch/duplicate-option.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  failed=1
+fi
+
+# 14. a stray --worker in a multi-kind call is refused
+cp "$copy/drivers" "$scratch/drivers.before-stray-worker"
+cp "$copy/models" "$scratch/models.before-stray-worker"
+model "$project" "$scratch/stray-worker.out" "$scratch/stray-worker.err" \
+  --kind qa --model qa-model --worker copilot-cli --effort high \
+  --kind chief --model chief-model
+stray_worker_rc=$?
+if [ "$stray_worker_rc" -eq 2 ] \
+   && grep -Fq -- '--worker must sit right before or after its --kind' "$scratch/stray-worker.err" \
+   && cmp -s "$scratch/drivers.before-stray-worker" "$copy/drivers" \
+   && cmp -s "$scratch/models.before-stray-worker" "$copy/models"; then
+  echo "ok stray-worker: a stray --worker in a multi-kind call exits 2 and changes neither file"
+else
+  echo "FAIL stray-worker: rc=$stray_worker_rc stderr=$(show "$scratch/stray-worker.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
   failed=1
 fi
 

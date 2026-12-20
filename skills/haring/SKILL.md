@@ -193,7 +193,7 @@ Then follow "When the job is done, hand over one summary".
 
 The client never has to name files, kinds or flags.
 "Set the default driver for haring to <driver>" saves every role's driver with `haring-agent-driver --driver <driver>`, then asks for any role whose model for that driver is not saved.
-"Set haring <role> model to <name> on <level>" keeps the role's Haring driver and runs `haring-model --kind <role> --model <id> --effort <level>`, turning the spoken name into the driver's model id and asking only when two ids fit or none does.
+"Set haring <role> model to <name> on <level>" keeps the role's Haring driver and runs `haring-model --kind <role> --model <id> --effort <level>`, turning the spoken name into the driver's model id and asking only when two ids fit or none does; several roles in one request run one `haring-model` with a setting per role.
 "Don't run <role>" or "run <role> only when I ask" saves `on-demand` with `haring-agent-driver --<role>-pass on-demand`.
 These changes are Haring-wide unless the client says "for this project" (then add `--project` to a driver or run-setting command) or "for this task" (then use a job-only `haring-agent --pass <kind>=<value>` for the run setting).
 A saved model is always Haring-wide; a model change for one run or session is passed at launch.
