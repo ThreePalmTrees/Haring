@@ -8,7 +8,7 @@ It proves:
 
 - fresh haring-meta prints not set for every role, prints the setup block only in the orchestrator form, and keeps only the orchestrator guide section;
 - partial and complete saved settings update the Drivers and models line, the setup block and the guide sections;
-- haring-model with no argument prints <kind>: not set with no driver, <kind>: <driver>, model not set with a driver but no model, and the not-usable note for a saved native driver under a named orchestrator;
+- haring-model with no argument prints aligned rows in the order supervisor, worker, challenger, chief and qa, with not set in the driver column when no driver is saved, model not set after a saved driver with no model, the not-usable note for a saved native driver under a named orchestrator, and a Location line after the rows when one shows a model;
 - haring-agent-driver with no argument prints each unset kind as not set;
 - haring-agent --job, --step, --phase and --pass succeed with no saved roles;
 - a refused fresh launch of an unset role exits 2, says the orchestrator asks the client for its driver and model, and writes no file;
@@ -202,29 +202,38 @@ try:
     r = run([MODEL], cwd=meta_project, env=base_env)
     model_lines = r.stdout.splitlines()
     model_fresh_ok = (r.returncode == 0
-                      and [l for l in model_lines if l.startswith(tuple(k + ":" for k in KINDS))]
-                      == [f"{kind}: not set" for kind in KINDS])
+                      and model_lines == [
+                          "supervisor:  not set",
+                          "worker:      not set",
+                          "challenger:  not set",
+                          "chief:       not set",
+                          "qa:          not set",
+                      ])
     write_lines(os.path.join(haring, "drivers"), ["worker opencode"])
     r_driver = run([MODEL], cwd=meta_project, env=base_env)
     r_model = None
     write_lines(os.path.join(haring, "models"), ["opencode worker test-model"])
     r_model = run([MODEL], cwd=meta_project, env=base_env)
     model_ok = (r_driver.returncode == 0
-                and line_with(r_driver.stdout, "worker:") == "worker: opencode, model not set"
-                and line_with(r_driver.stdout, "qa:") == "qa: not set"
+                and line_with(r_driver.stdout, "worker:")
+                    == "worker:      opencode  model not set"
+                and line_with(r_driver.stdout, "qa:") == "qa:          not set"
                 and r_model.returncode == 0
                 and line_with(r_model.stdout, "worker:")
-                    == f"worker: opencode test-model ({os.path.join(haring, 'models')})")
+                    == "worker:      opencode  test-model"
+                and f"Location: {os.path.join(haring, 'models')}" in r_model.stdout.splitlines())
     write_lines(os.path.join(haring, "drivers"), ["worker codex"])
     write_lines(os.path.join(haring, "models"), ["codex worker codex-test"])
     r_unusable = run([MODEL], cwd=meta_project, env=env_for(orchestrator="claude"))
     r_terminal = run([MODEL], cwd=meta_project, env=base_env)
     unusable_ok = (r_unusable.returncode == 0
                    and line_with(r_unusable.stdout, "worker:")
-                       == "worker: codex, not usable under this orchestrator (claude)"
+                       == "worker:      codex    not usable under this orchestrator (claude)"
+                   and "Location:" not in r_unusable.stdout
                    and r_terminal.returncode == 0
                    and line_with(r_terminal.stdout, "worker:")
-                       == f"worker: codex codex-test ({os.path.join(haring, 'models')})")
+                       == "worker:      codex    codex-test"
+                   and f"Location: {os.path.join(haring, 'models')}" in r_terminal.stdout.splitlines())
     check("haring-model prints not set, model-not-set, the named orchestrator's unusable note and plain saved setup",
           model_fresh_ok and model_ok and unusable_ok,
           f"fresh {r.stdout!r}, driver-only {r_driver.stdout!r}, model {r_model.stdout!r}, "

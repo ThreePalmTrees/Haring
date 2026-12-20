@@ -231,7 +231,7 @@ Record or widen a supervisor's allowed child tools with `haring-agent supervisor
   A challenge asked for by hand can still target either side under every choice.
 - `haring-agent --pass <kind>=<always|orchestrator-decides|on-demand>` sets QA, challenger, chief or supervisor for this job only.
 - `--max-parallel <n>` saves the most `haring-agent` runs at once in a project (default: 4); `MAX_PARALLEL_WORKERS=<n>` overrides it for one launch, and `--project` writes for this project only.
-- `haring-meta` prints a setup block when any role has no driver or model; `haring-model` prints each kind's driver and model, `not set`, or `model not set`, and where the model comes from.
+- `haring-meta` prints a setup block when any role has no driver or model; `haring-model` prints each kind's aligned driver, short model id and saved effort, `not set` or `model not set`, and a Location line naming the models file.
   `--kind <kind> --model <model>` writes only the kind's model line in `<haring-root>/models` using the kind's driver from `<haring-root>/drivers`, and reinstalls that worker's agents.
   `--worker <name> --kind <kind> --model <model>` also saves that worker as the kind's driver in `<haring-root>/drivers`.
   `--effort <level>` saves a level, or `orchestrator-decides` for a level chosen at every launch; writing the model again without `--effort` removes the effort.

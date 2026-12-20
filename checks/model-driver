@@ -4,9 +4,9 @@
 #     checks/model-driver
 #
 # It copies this checkout (without .git, .haring, models and drivers) to a temporary folder, uses temporary HOME, CODEX_HOME and COPILOT_HOME, and runs the copy's bin/haring-model from temporary directories, so neither the real homes nor the worktree's models and drivers files are touched.
-# Fourteen cases, one line each — ok, or FAIL and why:
+# Sixteen cases, one line each — ok, or FAIL and why:
 #   1. write: --worker saves `worker copilot-cli` in the copy's drivers file, keeps its other lines, and writes the models line.
-#   2. list: haring-model shows worker on copilot-cli with test-model with no session variable, with COPILOT_AGENT_SESSION_ID set, and from a second directory, while qa with a saved driver and no model says model not set.
+#   2. list: haring-model shows aligned rows in the order supervisor, worker, challenger, chief and qa, with worker on copilot-cli and test-model in every session case, qa's driver with model not set, and the Location line.
 #   3. clear-refused: --clear is an unknown option, exits 2, and changes neither file.
 #   4. change: a second model write replaces the old model line and keeps the rest.
 #   5. no-worker: --kind qa without --worker uses Haring's saved claude driver, writes only claude qa's models line, reinstalls claude's qa agent, and notes the project override naming its file.
@@ -20,6 +20,7 @@
 #   13. duplicate-option: naming --model twice in one setting exits 2 and changes neither file.
 #   14. stray-worker: --worker away from its --kind in a multi-kind call exits 2 and changes neither file.
 #   15. worker-between: a --worker between two --kind options belongs to the --kind after it.
+#   16. five-models: the listing prints the client's five saved models as aligned rows in client order, a blank line and one Location line.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
 set -u
 
@@ -100,14 +101,16 @@ model_copilot "$project" "$scratch/copilot.out" "$scratch/copilot.err"
 copilot_rc=$?
 model "$other" "$scratch/other.out" "$scratch/other.err"
 other_rc=$?
-worker_line="worker: copilot-cli test-model ($copy/models)"
+worker_line="worker:      copilot-cli  test-model"
+location_line="Location: $copy/models"
 if [ "$plain_rc" -eq 0 ] && [ "$copilot_rc" -eq 0 ] && [ "$other_rc" -eq 0 ] \
    && grep -Fqx "$worker_line" "$scratch/plain.out" \
    && grep -Fqx "$worker_line" "$scratch/copilot.out" \
    && grep -Fqx "$worker_line" "$scratch/other.out" \
-   && grep -Fqx 'qa: claude, model not set' "$scratch/plain.out" \
-   && grep -Fqx 'supervisor: not set' "$scratch/plain.out"; then
-  echo "ok list: worker shows copilot-cli test-model in every session case, qa shows driver with model not set, and supervisor is listed"
+   && grep -Fqx 'qa:          claude       model not set' "$scratch/plain.out" \
+   && grep -Fqx 'supervisor:  not set' "$scratch/plain.out" \
+   && grep -Fqx "$location_line" "$scratch/plain.out"; then
+  echo "ok list: worker shows copilot-cli test-model in every session case, qa shows driver with model not set, supervisor is listed, and Location names the models file"
 else
   echo "FAIL list: plain rc=$plain_rc out=$(show "$scratch/plain.out") copilot rc=$copilot_rc out=$(show "$scratch/copilot.out") other rc=$other_rc out=$(show "$scratch/other.out")"
   failed=1
@@ -345,6 +348,33 @@ if [ "$between_rc" -eq 0 ] \
   echo "ok worker-between: a --worker between two --kind options belongs to the --kind after it"
 else
   echo "FAIL worker-between: rc=$between_rc stderr=$(show "$scratch/between.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  failed=1
+fi
+
+# 16. the five saved models list aligned in the client's order with one Location line.
+printf 'supervisor opencode\nworker opencode\nchallenger opencode\nchief codex-cli\nqa opencode\n' > "$copy/drivers"
+printf '%s\n' \
+  'opencode supervisor opencode-go/deepseek-v4.1-flash high' \
+  'opencode worker opencode-go/deepseek-v4.1-flash high' \
+  'opencode challenger opencode-go/glm-5.3-flash max' \
+  'codex-cli chief gpt-6.3-astra high' \
+  'opencode qa opencode-go/deepseek-v4.1-flash high' \
+  > "$copy/models"
+model "$project" "$scratch/five-list.out" "$scratch/five-list.err"
+five_list_rc=$?
+printf '%s\n' \
+  'supervisor:  opencode   deepseek-v4.1-flash  high' \
+  'worker:      opencode   deepseek-v4.1-flash  high' \
+  'challenger:  opencode   glm-5.3-flash        max' \
+  'chief:       codex-cli  gpt-6.3-astra        high' \
+  'qa:          opencode   deepseek-v4.1-flash  high' \
+  '' \
+  "Location: $copy/models" > "$scratch/five-list.expected"
+if [ "$five_list_rc" -eq 0 ] \
+   && cmp -s "$scratch/five-list.expected" "$scratch/five-list.out"; then
+  echo "ok five-models: the listing prints five aligned rows in client order and one Location line"
+else
+  echo "FAIL five-models: rc=$five_list_rc expected=$(show "$scratch/five-list.expected") out=$(show "$scratch/five-list.out") stderr=$(show "$scratch/five-list.err") models=$(show "$copy/models")"
   failed=1
 fi
 
