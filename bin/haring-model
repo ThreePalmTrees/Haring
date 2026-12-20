@@ -285,7 +285,7 @@ if [ -z "$records" ]; then
     {
       line[NR] = $0
       n = split($0, cell, tab)
-      for (i = 1; i <= n; i++)
+      for (i = 1; i < n; i++)
         if (length(cell[i]) > widest[i]) widest[i] = length(cell[i])
     }
     END {
