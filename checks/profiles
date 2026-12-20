@@ -1,0 +1,639 @@
+#!/usr/bin/env python3
+"""checks/profiles — prove named profiles read, seed, edit and rename without touching live files wrongly.
+
+    checks/profiles
+
+It copies the haring tree into a temporary folder and uses temporary HOME, Codex home, Copilot home and session roots, so no real preferences or agent homes are read or written.
+It proves:
+
+- seeding: --profiles lists Current and the eight suggested profiles sorted by name, --profiles and --show write nothing, and live models and drivers stay byte for byte the same;
+- show: every kind is listed in plain haring-model order, a missing kind shows not set, a live driver with no model shows model not set, a native driver under another orchestrator shows its stored model with the usability note in a separate column, and an unknown profile is refused;
+- a hand edit of models shows in the active profile;
+- create: copying the active profile and copying another profile work, live files stay unchanged, duplicate names in another case are refused, invalid names are refused, and nothing is written on any refusal;
+- edits: a --profile edit of the active profile equals a plain write, an edit of an inactive profile leaves live files unchanged and keeps its driver without --worker, and a profile without that kind's driver is refused;
+- rename: an inactive profile renames, renaming the active profile changes only active, renaming away from a suggested name loses its suggested setup, and duplicate, invalid and unknown names are refused;
+- remove: an inactive profile removes, the active profile is refused with the switch message, the only profile is refused as the main profile, and unknown names are refused;
+- malformed catalog: unreadable or unparseable catalogs are refused with exit 1 naming the file and left untouched;
+- mixed actions: combining actions, settings or misplaced --from and --to exits 2 and writes nothing.
+
+It prints one line per case, ok or FAIL and why.
+It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
+Nothing outside the temporary folder is written.
+"""
+import glob, os, shutil, subprocess, sys, tempfile
+
+if len(sys.argv) != 1:
+    print("usage: checks/profiles", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = tempfile.mkdtemp(prefix="haring-profiles.")
+haring = os.path.join(scratch, "haring")
+for name in ("bin", "lib", "workers", "kinds", "skills"):
+    shutil.copytree(os.path.join(ROOT, name), os.path.join(haring, name),
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+shutil.copy2(os.path.join(ROOT, "suggested-profiles"),
+             os.path.join(haring, "suggested-profiles"))
+MODEL = os.path.join(haring, "bin", "haring-model")
+failed = []
+
+home = os.path.join(scratch, "home")
+paths = {
+    "CODEX_HOME": os.path.join(scratch, "codex-home"),
+    "COPILOT_HOME": os.path.join(scratch, "copilot-home"),
+    "HARING_CLAUDE_PROJECTS": os.path.join(scratch, "claude-projects"),
+    "HARING_CODEX_SESSIONS": os.path.join(scratch, "codex-sessions"),
+    "HARING_COPILOT_STATE": os.path.join(scratch, "copilot-state"),
+    "XDG_DATA_HOME": os.path.join(scratch, "xdg-data"),
+}
+for path in (home, *paths.values()):
+    os.makedirs(path, exist_ok=True)
+
+base_env = {k: v for k, v in os.environ.items()
+            if k not in ("HARING_NESTED", "MAX_PARALLEL_WORKERS",
+                         "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                         "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID",
+                         "OPENCODE_SESSION_ID")}
+base_env.update(paths)
+base_env.update({
+    "HOME": home,
+    "CLAUDE_CODE_SESSION_ID": "",
+    "CODEX_SESSION_ID": "",
+    "COPILOT_AGENT_SESSION_ID": "",
+    "OPENCODE_SESSION_ID": "",
+})
+
+project = os.path.join(scratch, "project")
+os.makedirs(project)
+subprocess.run(["git", "init", "-q", project], check=True)
+
+
+def env_for(orchestrator=None):
+    env = dict(base_env)
+    if orchestrator == "codex":
+        env["CODEX_SESSION_ID"] = "check-profiles-codex"
+    elif orchestrator == "copilot-cli":
+        env["COPILOT_AGENT_SESSION_ID"] = "check-profiles-copilot"
+    elif orchestrator == "claude":
+        env["CLAUDE_CODE_SESSION_ID"] = "check-profiles-claude"
+    return env
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def write_lines(path, lines):
+    with open(path, "w") as f:
+        f.write("".join(line + "\n" for line in lines))
+
+
+def run(args, env=None):
+    return subprocess.run([MODEL, *args], cwd=project, env=env or base_env,
+                          capture_output=True, text=True)
+
+
+def prefs():
+    out = {}
+    for name in ("models", "drivers", "profiles", "suggested-profiles", "profiles.lock"):
+        path = os.path.join(haring, name)
+        out[name] = open(path, "rb").read() if os.path.exists(path) else None
+    out["tmp"] = sorted(glob.glob(os.path.join(haring, "profiles.tmp.*")))
+    return out
+
+
+def restore_prefs(saved):
+    for name in ("models", "drivers", "profiles", "profiles.lock"):
+        path = os.path.join(haring, name)
+        data = saved[name]
+        if data is None:
+            if os.path.exists(path):
+                os.remove(path)
+        else:
+            with open(path, "wb") as f:
+                f.write(data)
+
+
+def live_bytes():
+    return tuple(open(os.path.join(haring, name), "rb").read()
+                 if os.path.exists(os.path.join(haring, name)) else None
+                 for name in ("models", "drivers"))
+
+
+def catalog_text():
+    path = os.path.join(haring, "profiles")
+    return open(path).read() if os.path.exists(path) else ""
+
+
+def profile_rows(name):
+    rows = {}
+    current = None
+    for line in catalog_text().splitlines():
+        if line.startswith("["):
+            current = line[1:-1]
+        elif current == name:
+            fields = line.split()
+            rows[fields[0]] = tuple(fields[1:])
+    return rows
+
+
+def section_text(name):
+    lines = catalog_text().splitlines()
+    out = []
+    inside = False
+    for line in lines:
+        if line.startswith("["):
+            if inside:
+                break
+            inside = line == f"[{name}]"
+            if inside:
+                out.append(line)
+        elif inside:
+            out.append(line)
+    return out
+
+
+def row_tokens(stdout):
+    return [line.split() for line in stdout.splitlines() if line.strip()]
+
+
+def clear_prefs():
+    for name in ("models", "drivers", "profiles", "profiles.lock"):
+        path = os.path.join(haring, name)
+        if os.path.exists(path):
+            os.remove(path)
+    for path in glob.glob(os.path.join(haring, "profiles.tmp.*")):
+        os.remove(path)
+
+
+LIVE_DRIVERS = [
+    "supervisor opencode",
+    "worker opencode",
+    "challenger opencode",
+    "chief codex-cli",
+    "qa opencode",
+    "challenge orchestrator-only",
+    "qa-pass on-demand",
+    "max-parallel 2",
+]
+LIVE_MODELS = [
+    "opencode supervisor opencode-go/deepseek-v4.1-flash high",
+    "opencode worker opencode-go/deepseek-v4.1-flash high",
+    "opencode challenger opencode-go/glm-5.3-flash max",
+    "codex-cli chief gpt-6.3-astra high",
+    "opencode qa opencode-go/kimi-k3.1-pro high",
+]
+SUGGESTED = [
+    "Balanced", "Codex + OpenCode", "Claude + OpenCode", "Claude + Codex",
+    "Copilot Quality", "Claude Only", "Codex Only", "OpenCode Only",
+]
+EXPECTED_LIST = [
+    "Balanced (suggested)",
+    "Claude + Codex (suggested)",
+    "Claude + OpenCode (suggested)",
+    "Claude Only (suggested)",
+    "Codex + OpenCode (suggested)",
+    "Codex Only (suggested)",
+    "Copilot Quality (suggested)",
+    "* Current (Haring-wide)",
+    "OpenCode Only (suggested)",
+]
+
+try:
+    # Case 1: seeding, list, show Current, reads write nothing, refused seeding writes nothing.
+    clear_prefs()
+    write_lines(os.path.join(haring, "drivers"), LIVE_DRIVERS)
+    write_lines(os.path.join(haring, "models"), LIVE_MODELS)
+    live_before = live_bytes()
+    r_list = run(["--profiles"])
+    r_show = run(["--show", "Current"])
+    r_plain = run([])
+    after_reads = prefs()
+    show_expected = [
+        ["supervisor:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
+        ["worker:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
+        ["challenger:", "opencode", "opencode-go/glm-5.3-flash", "max"],
+        ["chief:", "codex-cli", "gpt-6.3-astra", "high"],
+        ["qa:", "opencode", "opencode-go/kimi-k3.1-pro", "high"],
+    ]
+    plain_lines = r_plain.stdout.splitlines()
+    seeding_ok = (
+        r_list.returncode == 0 and r_list.stdout.splitlines() == EXPECTED_LIST
+        and r_show.returncode == 0 and row_tokens(r_show.stdout) == show_expected
+        and "Location:" not in r_show.stdout
+        and r_plain.returncode == 0 and plain_lines
+        and not plain_lines[0].startswith("Profile:")
+        and plain_lines[0].startswith("supervisor:")
+        and live_bytes() == live_before
+        and after_reads["profiles"] is None
+        and after_reads["profiles.lock"] is None
+        and not after_reads["tmp"]
+    )
+    refused_dup = run(["--create", "Balanced"])
+    refused_bad = run(["--create", "bad[name]"])
+    refused_ok = (
+        refused_dup.returncode == 2 and "already exists" in refused_dup.stderr
+        and refused_bad.returncode == 2 and "invalid profile name" in refused_bad.stderr
+        and prefs() == after_reads
+    )
+    saved_seed_live = prefs()
+    r_plain_seed = run(["--worker", "claude", "--kind", "worker",
+                        "--model", "no-seed-model", "--effort", "high"])
+    plain_seed_ok = (
+        r_plain_seed.returncode == 0 and prefs()["profiles"] is None
+        and prefs()["profiles.lock"] is None
+    )
+    restore_prefs(saved_seed_live)
+    r_active_seed = run(["--profile", "Current", "--worker", "claude", "--kind", "worker",
+                         "--model", "no-seed-model", "--effort", "high"])
+    active_seed_ok = (
+        r_active_seed.returncode == 0 and prefs()["profiles"] is None
+        and prefs()["profiles.lock"] is None
+    )
+    restore_prefs(saved_seed_live)
+    check("seeding: --profiles lists Current and eight suggested, reads and plain writes write nothing, live files stay unchanged, and refused seeding writes nothing",
+          seeding_ok and refused_ok and plain_seed_ok and active_seed_ok,
+          f"list {r_list.returncode} {r_list.stdout!r} {r_list.stderr!r}, show {r_show.returncode} {r_show.stdout!r} {r_show.stderr!r}, "
+          f"plain {r_plain.returncode} {r_plain.stdout!r}, profiles={after_reads['profiles']!r}, "
+          f"dup {refused_dup.returncode} {refused_dup.stderr!r}, bad {refused_bad.returncode} {refused_bad.stderr!r}, "
+          f"plain-seed {r_plain_seed.returncode} {r_plain_seed.stderr!r}, active-seed {r_active_seed.returncode} {r_active_seed.stderr!r}")
+
+    # Case 2: create seeds the catalog and copies live settings; create --from copies another profile.
+    r_create = run(["--create", "Mine"])
+    create_ok = (
+        r_create.returncode == 0 and "Mine" in r_create.stdout and "created" in r_create.stdout
+        and catalog_text().splitlines()[0] == "active Current"
+        and all(f"[{name}]" in catalog_text() for name in SUGGESTED + ["Mine"])
+        and profile_rows("Mine") == {
+            "worker": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
+            "qa": ("opencode", "opencode-go/kimi-k3.1-pro", "high"),
+            "challenger": ("opencode", "opencode-go/glm-5.3-flash", "max"),
+            "chief": ("codex-cli", "gpt-6.3-astra", "high"),
+            "supervisor": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
+        }
+        and live_bytes() == live_before
+    )
+    r_from = run(["--create", "Copy", "--from", "Balanced"])
+    r_from_case = run(["--create", "Copy Case", "--from", "claude only"])
+    from_ok = (
+        r_from.returncode == 0 and "Copy" in r_from.stdout and "Balanced" in r_from.stdout
+        and profile_rows("Copy") == profile_rows("Balanced")
+        and r_from_case.returncode == 0
+        and profile_rows("Copy Case") == profile_rows("Claude Only")
+        and live_bytes() == live_before
+    )
+    before_bad_from = prefs()
+    r_bad_from = run(["--create", "New", "--from", "Missing"])
+    from_refuse_ok = (
+        r_bad_from.returncode == 2 and "unknown profile" in r_bad_from.stderr
+        and prefs() == before_bad_from
+    )
+    check("create: copies the active profile and --from copies another profile while live files stay unchanged",
+          create_ok and from_ok and from_refuse_ok,
+          f"create {r_create.returncode} {r_create.stdout!r} {r_create.stderr!r}, "
+          f"from {r_from.returncode} {r_from.stdout!r} {r_from.stderr!r}, "
+          f"from-case {r_from_case.returncode} {r_from_case.stderr!r}, "
+          f"bad-from {r_bad_from.returncode} {r_bad_from.stderr!r}")
+
+    # Case 3: duplicate names in another case, invalid names, and valid spaces/+.
+    before_names = prefs()
+    dup_results = [
+        run(["--create", "balanced"]),
+        run(["--create", "mine"]),
+        run(["--create", "Current"]),
+        run(["--create", "  mine  "]),
+    ]
+    dup_ok = all(r.returncode == 2 and "already exists" in r.stderr for r in dup_results)
+    invalid_names = ["", "   ", "a[b]", "a]b", "-dash", "x" * 41, "a\nb"]
+    invalid_results = [run(["--create", name]) for name in invalid_names]
+    invalid_ok = (
+        all(r.returncode == 2 for r in invalid_results)
+        and "invalid profile name" in invalid_results[1].stderr
+        and all("invalid profile name" in r.stderr for r in invalid_results[2:])
+    )
+    unchanged_names = prefs() == before_names
+    r_space = run(["--create", "  Space + Plus  "])
+    space_ok = (
+        r_space.returncode == 0 and "[Space + Plus]" in catalog_text()
+        and "Space + Plus" in r_space.stdout
+    )
+    check("names: duplicates in another case and invalid names are refused with nothing written, and spaces and + are allowed",
+          dup_ok and invalid_ok and unchanged_names and space_ok,
+          f"dup {[(r.returncode, r.stderr) for r in dup_results]!r}, "
+          f"invalid {[(r.returncode, r.stderr) for r in invalid_results]!r}, "
+          f"unchanged {unchanged_names}, space {r_space.returncode} {r_space.stdout!r} {r_space.stderr!r}")
+
+    # Case 4: show details, native driver under another orchestrator, not set, model not set.
+    r_show_bal = run(["--show", "Balanced"])
+    r_show_claude = run(["--show", "Claude Only"], env_for("codex"))
+    claude_tokens = row_tokens(r_show_claude.stdout)
+    claude_ok = (
+        r_show_claude.returncode == 0 and len(claude_tokens) == 5
+        and claude_tokens[3] == ["chief:", "claude", "claude-opus-5-5", "high",
+                                 "not", "usable", "under", "this", "orchestrator", "(codex)"]
+        and all("not usable under this orchestrator (codex)" in line
+                for line in r_show_claude.stdout.splitlines())
+        and all("claude-" in line for line in r_show_claude.stdout.splitlines())
+    )
+    r_show_codex = run(["--show", "Codex Only"])
+    codex_tokens = row_tokens(r_show_codex.stdout)
+    codex_ok = (
+        r_show_codex.returncode == 0 and len(codex_tokens) == 5
+        and codex_tokens[0] == ["supervisor:", "not", "set"]
+        and codex_tokens[1] == ["worker:", "codex-cli", "gpt-6-luna", "xhigh"]
+    )
+    r_show_bal_ok = (
+        r_show_bal.returncode == 0
+        and row_tokens(r_show_bal.stdout)[0] ==
+            ["supervisor:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"]
+        and "not usable" not in r_show_bal.stdout
+    )
+    saved_live = prefs()
+    write_lines(os.path.join(haring, "drivers"),
+                [line if not line.startswith("worker ") else "worker claude"
+                 for line in LIVE_DRIVERS])
+    write_lines(os.path.join(haring, "models"), [line for line in LIVE_MODELS if " worker " not in line])
+    r_show_no_model = run(["--show", "Current"])
+    no_model_ok = (
+        r_show_no_model.returncode == 0
+        and row_tokens(r_show_no_model.stdout)[1] == ["worker:", "claude", "model", "not", "set"]
+    )
+    restore_prefs(saved_live)
+    r_show_unknown = run(["--show", "Nope"])
+    unknown_ok = (
+        r_show_unknown.returncode == 2 and "unknown profile" in r_show_unknown.stderr
+        and prefs() == saved_live
+    )
+    check("show: full stored rows, not set, model not set for live, native driver note in a separate column, and unknown refused",
+          r_show_bal_ok and claude_ok and codex_ok and no_model_ok and unknown_ok,
+          f"bal {r_show_bal.returncode} {r_show_bal.stdout!r}, claude {r_show_claude.returncode} {r_show_claude.stdout!r} {r_show_claude.stderr!r}, "
+          f"codex {r_show_codex.returncode} {r_show_codex.stdout!r}, no-model {r_show_no_model.returncode} {r_show_no_model.stdout!r}, "
+          f"unknown {r_show_unknown.returncode} {r_show_unknown.stderr!r}")
+
+    # Case 5: a hand edit of models shows in the active profile.
+    saved_live = prefs()
+    edited_models = [line.replace("opencode worker opencode-go/deepseek-v4.1-flash high",
+                                  "opencode worker hand-edited high")
+                     for line in LIVE_MODELS]
+    write_lines(os.path.join(haring, "models"), edited_models)
+    r_hand_show = run(["--show", "Current"])
+    r_hand_list = run(["--profiles"])
+    hand_ok = (
+        r_hand_show.returncode == 0
+        and row_tokens(r_hand_show.stdout)[1] == ["worker:", "opencode", "hand-edited", "high"]
+        and r_hand_list.returncode == 0 and "* Current (Haring-wide)" in r_hand_list.stdout.splitlines()
+        and prefs()["profiles"] == saved_live["profiles"]
+    )
+    restore_prefs(saved_live)
+    check("hand edit: a changed models line shows in the active profile", hand_ok,
+          f"show {r_hand_show.returncode} {r_hand_show.stdout!r} {r_hand_show.stderr!r}, "
+          f"list {r_hand_list.returncode} {r_hand_list.stderr!r}")
+
+    # Case 6: edits of active and inactive profiles.
+    saved_edit = prefs()
+    worker_agent = os.path.join(home, ".claude", "agents", "haring-worker.md")
+    if os.path.exists(worker_agent):
+        os.remove(worker_agent)
+    r_profile_edit = run(["--profile", "current", "--worker", "claude", "--kind", "worker",
+                          "--model", "active-model", "--effort", "high"])
+    after_profile_edit = prefs()
+    restore_prefs(saved_edit)
+    if os.path.exists(worker_agent):
+        os.remove(worker_agent)
+    r_plain_edit = run(["--worker", "claude", "--kind", "worker",
+                        "--model", "active-model", "--effort", "high"])
+    after_plain_edit = prefs()
+    active_edit_ok = (
+        r_profile_edit.returncode == 0 and r_plain_edit.returncode == 0
+        and r_profile_edit.stdout == r_plain_edit.stdout
+        and r_profile_edit.stderr == r_plain_edit.stderr
+        and after_profile_edit == after_plain_edit
+        and after_profile_edit["profiles"] == saved_edit["profiles"]
+        and b"claude worker active-model high\n" in after_profile_edit["models"]
+        and b"worker claude\n" in after_profile_edit["drivers"]
+        and "Profile:" not in r_profile_edit.stdout
+    )
+    restore_prefs(saved_edit)
+    live_before_inactive = live_bytes()
+    r_inactive = run(["--profile", "mine", "--kind", "worker", "--model", "inactive-model"])
+    r_inactive_driver = run(["--profile", "Mine", "--worker", "copilot-cli",
+                             "--kind", "qa", "--model", "qa-model", "--effort", "high"])
+    r_inactive_multi = run(["--profile", "Mine", "--kind", "chief", "--model", "chief-model",
+                            "--effort", "high", "--kind", "qa", "--model", "qa-model-2",
+                            "--effort", "medium"])
+    inactive_ok = (
+        r_inactive.returncode == 0 and r_inactive_driver.returncode == 0
+        and r_inactive_multi.returncode == 0
+        and profile_rows("Mine")["worker"] == ("opencode", "inactive-model")
+        and profile_rows("Mine")["chief"] == ("codex-cli", "chief-model", "high")
+        and profile_rows("Mine")["qa"] == ("copilot-cli", "qa-model-2", "medium")
+        and live_bytes() == live_before_inactive
+        and "profiles (profile Mine)" in r_inactive.stdout
+    )
+    before_missing_driver = prefs()
+    r_missing_driver = run(["--profile", "Claude + Codex", "--kind", "supervisor",
+                            "--model", "super-model"])
+    r_bad_effort = run(["--profile", "Mine", "--kind", "qa", "--model", "bad-model",
+                        "--effort", "bogus"])
+    r_unknown_edit = run(["--profile", "Nope", "--kind", "worker", "--model", "x"])
+    inactive_refusals_ok = (
+        r_missing_driver.returncode == 2
+        and "driver is not set in profile Claude + Codex" in r_missing_driver.stderr
+        and r_bad_effort.returncode == 2
+        and "unknown effort level" in r_bad_effort.stderr
+        and r_unknown_edit.returncode == 2
+        and "unknown profile" in r_unknown_edit.stderr
+        and prefs() == before_missing_driver
+    )
+    check("edits: active edit equals a plain write, inactive edit keeps live unchanged, and missing driver or bad effort is refused",
+          active_edit_ok and inactive_ok and inactive_refusals_ok,
+          f"active {active_edit_ok} profile={r_profile_edit.returncode} {r_profile_edit.stdout!r} {r_profile_edit.stderr!r} "
+          f"plain={r_plain_edit.returncode} {r_plain_edit.stdout!r} {r_plain_edit.stderr!r}, "
+          f"inactive {inactive_ok} {r_inactive.returncode} {r_inactive.stdout!r} {r_inactive.stderr!r} "
+          f"{r_inactive_driver.returncode} {r_inactive_driver.stderr!r} "
+          f"{r_inactive_multi.returncode} {r_inactive_multi.stderr!r}, "
+          f"missing {r_missing_driver.returncode} {r_missing_driver.stderr!r}, "
+          f"effort {r_bad_effort.returncode} {r_bad_effort.stderr!r}, unknown {r_unknown_edit.returncode} {r_unknown_edit.stderr!r}")
+
+    # Case 7: rename inactive, active, away from a suggested name, and refusals.
+    live_before_rename = live_bytes()
+    r_rename = run(["--rename", "Space + Plus", "--to", "Renamed Space"])
+    rename_ok = (
+        r_rename.returncode == 0 and "[Renamed Space]" in catalog_text()
+        and "[Space + Plus]" not in catalog_text()
+        and live_bytes() == live_before_rename
+    )
+    inactive_before_active_rename = catalog_text().splitlines()[1:]
+    r_rename_active = run(["--rename", "Current", "--to", "Main"])
+    after_active_rename = catalog_text()
+    r_list_main_active = run(["--profiles"])
+    r_plain_main_active = run([])
+    r_rename_back = run(["--rename", "Main", "--to", "Current"])
+    active_rename_ok = (
+        r_rename_active.returncode == 0
+        and after_active_rename.splitlines()[0] == "active Main"
+        and after_active_rename.splitlines()[1:] == inactive_before_active_rename
+        and "* Main (Haring-wide)" in r_list_main_active.stdout.splitlines()
+        and r_plain_main_active.returncode == 0
+        and r_plain_main_active.stdout.splitlines()[0] == "Profile: Main (Haring-wide)"
+        and r_rename_back.returncode == 0
+        and catalog_text().splitlines()[0] == "active Current"
+        and live_bytes() == live_before_rename
+    )
+    r_list_main = run(["--profiles"])
+    r_plain_after = run([])
+    profile_line_ok = (
+        r_list_main.returncode == 0 and "* Current (Haring-wide)" in r_list_main.stdout.splitlines()
+        and r_plain_after.returncode == 0
+        and r_plain_after.stdout.splitlines()[0] == "Profile: Current (Haring-wide)"
+    )
+    balanced_before = profile_rows("Balanced")
+    r_rename_away = run(["--rename", "Balanced", "--to", "My Balanced"])
+    r_list_away = run(["--profiles"])
+    away_ok = (
+        r_rename_away.returncode == 0 and "suggested" in r_rename_away.stdout
+        and "lost" in r_rename_away.stdout
+        and "[My Balanced]" in catalog_text() and "[Balanced]" not in catalog_text()
+        and profile_rows("My Balanced") == balanced_before
+        and "My Balanced" in r_list_away.stdout.splitlines()
+        and "My Balanced (suggested)" not in r_list_away.stdout
+    )
+    r_create_balanced = run(["--create", "balanced", "--from", "Current"])
+    r_list_balanced = run(["--profiles"])
+    suggested_case_ok = (
+        r_create_balanced.returncode == 0
+        and "balanced (suggested)" in r_list_balanced.stdout.splitlines()
+    )
+    r_remove_balanced = run(["--remove", "balanced"])
+    r_rename_back_balanced = run(["--rename", "My Balanced", "--to", "Balanced"])
+    rename_back_suggested_ok = (
+        r_remove_balanced.returncode == 0 and r_rename_back_balanced.returncode == 0
+        and "Balanced (suggested)" in run(["--profiles"]).stdout.splitlines()
+        and profile_rows("Balanced") == balanced_before
+    )
+    before_rename_refusals = prefs()
+    rename_refusals = [
+        run(["--rename", "Mine", "--to", "balanced"]),
+        run(["--rename", "Mine", "--to", "bad[name]"]),
+        run(["--rename", "Mine", "--to", "  "]),
+        run(["--rename", "Mine", "--to", "Current"]),
+        run(["--rename", "Nope", "--to", "New"]),
+        run(["--rename", "Mine"]),
+    ]
+    rename_refusals_ok = (
+        all(r.returncode == 2 for r in rename_refusals)
+        and "already exists" in rename_refusals[0].stderr
+        and "invalid profile name" in rename_refusals[1].stderr
+        and "already exists" in rename_refusals[3].stderr
+        and "unknown profile" in rename_refusals[4].stderr
+        and prefs() == before_rename_refusals
+    )
+    check("rename: inactive and active rename, away from a suggested name loses it, suggested matching ignores case, and refusals write nothing",
+          rename_ok and active_rename_ok and profile_line_ok and away_ok and suggested_case_ok
+          and rename_back_suggested_ok and rename_refusals_ok,
+          f"rename {r_rename.returncode} {r_rename.stderr!r}, active {r_rename_active.returncode} {r_rename_active.stderr!r} "
+          f"back {r_rename_back.returncode} {r_rename_back.stderr!r}, profile-line {r_plain_after.returncode} {r_plain_after.stdout!r}, "
+          f"away {r_rename_away.returncode} {r_rename_away.stdout!r} {r_rename_away.stderr!r}, "
+          f"case {r_create_balanced.returncode} {r_list_balanced.stdout!r}, "
+          f"back-suggested {r_rename_back_balanced.returncode} {r_rename_back_balanced.stderr!r}, "
+          f"refusals {[(r.returncode, r.stderr) for r in rename_refusals]!r}")
+
+    # Case 8: remove inactive, active, only profile, unknown.
+    live_before_remove = live_bytes()
+    r_remove = run(["--remove", "Copy Case"])
+    remove_ok = (
+        r_remove.returncode == 0 and "[Copy Case]" not in catalog_text()
+        and "removed" in r_remove.stdout and live_bytes() == live_before_remove
+    )
+    before_remove_refusals = prefs()
+    r_remove_active = run(["--remove", "Current"])
+    r_remove_unknown = run(["--remove", "Nope"])
+    remove_refusals_ok = (
+        r_remove_active.returncode == 2
+        and 'switch to another profile with haring-model --use "<other>" before removing the active profile'
+            in r_remove_active.stderr
+        and r_remove_unknown.returncode == 2
+        and "unknown profile" in r_remove_unknown.stderr
+        and prefs() == before_remove_refusals
+    )
+    saved_catalog = prefs()
+    write_lines(os.path.join(haring, "profiles"), ["active Solo"])
+    solo_before = prefs()
+    r_remove_only = run(["--remove", "Solo"])
+    only_ok = (
+        r_remove_only.returncode == 2
+        and "the main profile cannot be removed" in r_remove_only.stderr
+        and prefs() == solo_before
+    )
+    restore_prefs(saved_catalog)
+    r_remove_case = run(["--remove", "mine"])
+    remove_case_ok = r_remove_case.returncode == 0 and "[Mine]" not in catalog_text()
+    check("remove: inactive removes, active refuses with the switch message, the only profile refuses as main, and unknown refuses",
+          remove_ok and remove_refusals_ok and only_ok and remove_case_ok,
+          f"remove {r_remove.returncode} {r_remove.stdout!r} {r_remove.stderr!r}, "
+          f"active {r_remove_active.returncode} {r_remove_active.stderr!r}, unknown {r_remove_unknown.returncode} {r_remove_unknown.stderr!r}, "
+          f"only {r_remove_only.returncode} {r_remove_only.stderr!r}, case {r_remove_case.returncode} {r_remove_case.stderr!r}")
+
+    # Case 9: malformed catalogs are refused with exit 1 naming the file and left untouched.
+    saved_catalog = prefs()
+    malformed_cases = [
+        "garbage\n",
+        "active Current\n[Bad\n",
+        "active Current\n[One]\nnotakind opencode model\n",
+        "active Current\n[One]\nworker opencode model\n[one]\nqa opencode model\n",
+    ]
+    malformed_ok = True
+    malformed_detail = []
+    for index, text in enumerate(malformed_cases):
+        write_lines(os.path.join(haring, "profiles"), [text.rstrip("\n")])
+        before_malformed = prefs()
+        commands = [
+            ["--profiles"], ["--show", "Current"], ["--create", "New"], [],
+            ["--worker", "claude", "--kind", "worker", "--model", "x"],
+            ["--profile", "Mine", "--kind", "worker", "--model", "x"],
+        ] if index == 0 else [["--profiles"], ["--create", "New"]]
+        for args in commands:
+            r = run(args)
+            if not (r.returncode == 1 and os.path.join(haring, "profiles") in r.stderr
+                    and prefs() == before_malformed):
+                malformed_ok = False
+                malformed_detail.append(
+                    f"{args}: rc={r.returncode} stderr={r.stderr!r} changed={prefs() != before_malformed}")
+    restore_prefs(saved_catalog)
+    check("malformed: an unreadable or unparseable catalog is refused with exit 1 naming the file and left untouched",
+          malformed_ok, "; ".join(malformed_detail))
+
+    # Case 10: mixed actions exit 2 and write nothing.
+    before_mixed = prefs()
+    mixed_cases = [
+        ["--profiles", "--show", "Balanced"],
+        ["--show", "Balanced", "--create", "New"],
+        ["--profiles", "--kind", "worker", "--model", "x"],
+        ["--create", "New", "--kind", "worker", "--model", "x"],
+        ["--from", "Balanced"],
+        ["--create", "New", "--to", "Other"],
+        ["--rename", "Current", "--to", "New", "--from", "Balanced"],
+        ["--profile", "Current", "--create", "New"],
+        ["--rename", "Current"],
+        ["--profiles", "--remove", "Balanced"],
+        ["--create", "New", "--from"],
+        ["--show"],
+        ["--profile", "Current"],
+        ["--profiles", "--worker", "claude"],
+        ["--remove", "Balanced", "--to", "X"],
+        ["--show", "Balanced", "--show", "Current"],
+    ]
+    mixed_results = [run(args) for args in mixed_cases]
+    mixed_ok = (
+        all(r.returncode == 2 for r in mixed_results)
+        and prefs() == before_mixed
+    )
+    check("mixed actions: combining actions, settings or misplaced --from and --to exits 2 and writes nothing",
+          mixed_ok,
+          f"results {[(r.returncode, r.stderr.splitlines()[:1]) for r in mixed_results]!r}")
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)

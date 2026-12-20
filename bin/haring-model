@@ -4,8 +4,15 @@
 #   haring-model
 #   haring-model [--worker <name>] --kind <kind> --model <model> [--effort <level>]
 #   haring-model [--worker <name>] --kind <kind> --model <model> [--effort <level>] [[--worker <name>] --kind <kind> --model <model> [--effort <level>]]...
+#   haring-model [--profile "<profile>"] [--worker <name>] --kind <kind> --model <model> [--effort <level>] ...
+#   haring-model --profiles
+#   haring-model --show "<profile>"
+#   haring-model --create "<profile>" [--from "<other>"]
+#   haring-model --remove "<profile>"
+#   haring-model --rename "<old>" --to "<new>"
 #
 # With no argument, prints one aligned row per kind, in the order supervisor, worker, challenger, chief and qa.
+# Once <haring-root>/profiles exists, a first line Profile: <active> (Haring-wide) names the active profile.
 # Each row has columns for the kind with its colon, the driver, the model and the saved effort, padded to the widest value plus two spaces, and the last printed cell has no trailing spaces.
 # A kind with no saved driver shows not set in the driver column.
 # A kind with a saved driver but no saved model shows the driver and model not set.
@@ -42,10 +49,23 @@
 # A model write needs at least one kind and a model, and an effort only beside a model.
 # A --worker flag needs a worker name.
 #
+# The live Haring-wide settings are the active profile, read from <haring-root>/drivers and <haring-root>/models only.
+# A named profile in <haring-root>/profiles holds the driver, model and effort per kind for inactive profiles.
+# When that catalog is missing, profile commands seed it in memory with active Current and the eight suggested profiles from <haring-root>/suggested-profiles.
+# --profiles lists every profile, sorted by name, with * before the active one and (suggested) after a suggested name.
+# --show "<profile>" prints the stored rows of that profile in the plain table layout, with the full model id and a separate usability note column.
+# --create "<profile>" [--from "<other>"] copies the active profile or <other> into a new inactive profile without switching.
+# --remove "<profile>" deletes an inactive profile; the active profile and the only remaining profile are refused.
+# --rename "<old>" --to "<new>" renames a profile, changing only active when the old profile is active.
+# With --profile naming an inactive profile, a setting writes only that profile's entry; without --worker it keeps the profile's driver for the kind.
+# With --profile naming the active profile, a setting is exactly a plain write.
+# --profiles and --show write nothing.
+# Only one of --profiles, --show, --create, --remove and --rename can be given, and none can be combined with a --kind setting; --from works only with --create and --to only with --rename.
+#
 # project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
-# Exits 2 when called wrongly: an unknown option or kind, a bare word, --worker without a name, --effort without --model, a level the worker's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a name with no worker folder, a repeated option or kind, a stray --worker in a multi-kind call, a kind whose Haring driver is not set, or a supervisor write whose driver has no supervisor agent file.
-# Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, or the worker's agents could not be reinstalled.
+# Exits 2 when called wrongly: an unknown option or kind, a bare word, --worker without a name, --effort without --model, a level the worker's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a name with no worker folder, a repeated option or kind, a stray --worker in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a mixed action, or a refused profile removal.
+# Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, the worker's agents could not be reinstalled, or the catalog or suggested profiles file cannot be read or parsed.
 set -e
 
 # The kinds in the order validation and messages name them.
@@ -57,6 +77,12 @@ usage() {
   echo "usage: haring-model" >&2
   echo "       haring-model [--worker <name>] --kind <kind> --model <model> [--effort <level>]" >&2
   echo "       haring-model [--worker <name>] --kind <kind> --model <model> [--effort <level>] [[--worker <name>] --kind <kind> --model <model> [--effort <level>]]..." >&2
+  echo "       haring-model [--profile \"<profile>\"] [--worker <name>] --kind <kind> --model <model> [--effort <level>] ..." >&2
+  echo "       haring-model --profiles" >&2
+  echo "       haring-model --show \"<profile>\"" >&2
+  echo "       haring-model --create \"<profile>\" [--from \"<other>\"]" >&2
+  echo "       haring-model --remove \"<profile>\"" >&2
+  echo "       haring-model --rename \"<old>\" --to \"<new>\"" >&2
   exit 2
 }
 
@@ -226,9 +252,111 @@ require_effort() {  # require_effort <worker> <model> <level>
   usage
 }
 
+# Print tab-separated rows in aligned columns, padded to the widest value plus two spaces,
+# with the last printed cell of each row left without trailing spaces.
+align_table() {
+  awk -v tab="$tab" '
+    {
+      line[NR] = $0
+      n = split($0, cell, tab)
+      for (i = 1; i < n; i++)
+        if (length(cell[i]) > widest[i]) widest[i] = length(cell[i])
+    }
+    END {
+      for (r = 1; r <= NR; r++) {
+        n = split(line[r], cell, tab)
+        out = ""
+        for (i = 1; i <= n; i++) {
+          if (i < n)
+            out = out sprintf("%-*s  ", widest[i], cell[i])
+          else
+            out = out cell[i]
+        }
+        print out
+      }
+    }'
+}
+
+# Name one action in a call, refusing a second action.
+set_action() {  # set_action <action> <value>
+  if [ -n "$action" ]; then
+    echo "haring-model: only one action may be given in a call" >&2
+    usage
+  fi
+  action=$1
+  action_value=$2
+}
+
+action=""
+action_value=""
+from_profile=""
+from_set=0
+to_profile=""
+to_set=0
+profile_name=""
+profile_set=0
+profile_is_active=0
+profile_canonical=""
+
 records=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --profiles)
+          set_action profiles ""; shift ;;
+    --show)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --show needs a profile name" >&2; usage ;;
+            *) set_action show "$1"; shift ;;
+          esac ;;
+    --create)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --create needs a profile name" >&2; usage ;;
+            *) set_action create "$1"; shift ;;
+          esac ;;
+    --from)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --from needs a profile name" >&2; usage ;;
+            *)
+              [ "$from_set" -eq 0 ] || { echo "haring-model: --from is named twice" >&2; usage; }
+              from_profile=$1
+              from_set=1
+              shift ;;
+          esac ;;
+    --remove)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --remove needs a profile name" >&2; usage ;;
+            *) set_action remove "$1"; shift ;;
+          esac ;;
+    --rename)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --rename needs an old profile name" >&2; usage ;;
+            *) set_action rename "$1"; shift ;;
+          esac ;;
+    --to)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --to needs a new profile name" >&2; usage ;;
+            *)
+              [ "$to_set" -eq 0 ] || { echo "haring-model: --to is named twice" >&2; usage; }
+              to_profile=$1
+              to_set=1
+              shift ;;
+          esac ;;
+    --profile)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --profile needs a profile name" >&2; usage ;;
+            *)
+              [ "$profile_set" -eq 0 ] || { echo "haring-model: --profile is named twice" >&2; usage; }
+              profile_name=$1
+              profile_set=1
+              shift ;;
+          esac ;;
     --worker)
           shift
           # The name is required: a following flag, or nothing, leaves it unset and
@@ -254,7 +382,69 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ -n "$action" ]; then
+  if [ -n "$records" ] || [ "$profile_set" -eq 1 ]; then
+    echo "haring-model: an action cannot be combined with a setting" >&2
+    usage
+  fi
+  if [ "$from_set" -eq 1 ] && [ "$action" != "create" ]; then
+    echo "haring-model: --from works only with --create" >&2
+    usage
+  fi
+  if [ "$to_set" -eq 1 ] && [ "$action" != "rename" ]; then
+    echo "haring-model: --to works only with --rename" >&2
+    usage
+  fi
+  if [ "$action" = "rename" ] && [ "$to_set" -eq 0 ]; then
+    echo "haring-model: --rename needs --to <new>" >&2
+    usage
+  fi
+else
+  if [ "$from_set" -eq 1 ]; then
+    echo "haring-model: --from works only with --create" >&2
+    usage
+  fi
+  if [ "$to_set" -eq 1 ]; then
+    echo "haring-model: --to works only with --rename" >&2
+    usage
+  fi
+fi
+
+if [ "$action" = "profiles" ]; then
+  python3 "$HARING/lib/haring_profiles.py" list
+  exit 0
+fi
+if [ "$action" = "show" ]; then
+  show_rows=$(python3 "$HARING/lib/haring_profiles.py" show-rows "$action_value") || exit $?
+  printf '%s\n' "$show_rows" | align_table
+  exit 0
+fi
+if [ "$action" = "create" ]; then
+  if [ "$from_set" -eq 1 ]; then
+    python3 "$HARING/lib/haring_profiles.py" create "$action_value" --from "$from_profile"
+  else
+    python3 "$HARING/lib/haring_profiles.py" create "$action_value"
+  fi
+  exit 0
+fi
+if [ "$action" = "remove" ]; then
+  python3 "$HARING/lib/haring_profiles.py" remove "$action_value"
+  exit 0
+fi
+if [ "$action" = "rename" ]; then
+  python3 "$HARING/lib/haring_profiles.py" rename "$action_value" "$to_profile"
+  exit 0
+fi
+
 if [ -z "$records" ]; then
+  if [ "$profile_set" -eq 1 ]; then
+    echo "haring-model: --profile needs a --kind setting" >&2
+    usage
+  fi
+  catalog_active=$(python3 "$HARING/lib/haring_profiles.py" active-if-exists) || exit $?
+  if [ -n "$catalog_active" ]; then
+    printf 'Profile: %s (Haring-wide)\n' "$catalog_active"
+  fi
   rows=""
   show_location=0
   for kind in $LIST_KINDS; do
@@ -281,30 +471,26 @@ if [ -z "$records" ]; then
     fi
     show_location=1
   done
-  printf '%s\n' "$rows" | awk -v tab="$tab" '
-    {
-      line[NR] = $0
-      n = split($0, cell, tab)
-      for (i = 1; i < n; i++)
-        if (length(cell[i]) > widest[i]) widest[i] = length(cell[i])
-    }
-    END {
-      for (r = 1; r <= NR; r++) {
-        n = split(line[r], cell, tab)
-        out = ""
-        for (i = 1; i <= n; i++) {
-          if (i < n)
-            out = out sprintf("%-*s  ", widest[i], cell[i])
-          else
-            out = out cell[i]
-        }
-        print out
-      }
-    }'
+  printf '%s\n' "$rows" | align_table
   if [ "$show_location" -eq 1 ]; then
     printf '\nLocation: %s\n' "$HARING/models"
   fi
   exit 0
+fi
+
+# Resolve the named profile, or check that an existing catalog parses for a plain write.
+if [ "$profile_set" -eq 1 ]; then
+  status_output=$(python3 "$HARING/lib/haring_profiles.py" status "$profile_name") || exit $?
+  IFS=$(printf '\t') read -r profile_kind profile_canonical <<EOF
+$status_output
+EOF
+  if [ "$profile_kind" = "active" ]; then
+    profile_is_active=1
+  else
+    profile_is_active=0
+  fi
+else
+  catalog_active=$(python3 "$HARING/lib/haring_profiles.py" active-if-exists) || exit $?
 fi
 
 # Count the kinds first: one kind accepts every option in any order, while several
@@ -452,6 +638,8 @@ EOF
   if [ "$cnt_worker" -eq 1 ]; then
     save_driver=1
     worker_write=$s_worker
+  elif [ "$profile_set" -eq 1 ] && [ "$profile_is_active" -eq 0 ]; then
+    worker_write=$(python3 "$HARING/lib/haring_profiles.py" driver "$profile_name" "$s_kind") || exit $?
   else
     saved_driver_of "$s_kind"
     if [ -z "$saved_driver" ] || [ "$saved_driver" = "not set" ]; then
@@ -476,6 +664,28 @@ EOF
   settings="${settings:+$settings$nl}$s_kind$tab$s_model$tab$effort_field$tab$worker_write$tab$save_driver"
   si=$((si + 1))
 done
+
+if [ "$profile_set" -eq 1 ] && [ "$profile_is_active" -eq 0 ]; then
+  printf '%s\n' "$settings" | python3 "$HARING/lib/haring_profiles.py" set-kinds "$profile_name"
+  while IFS= read -r setting_line; do
+    [ -n "$setting_line" ] || continue
+    setting_rest=$setting_line
+    setting_kind=${setting_rest%%"$tab"*}; setting_rest=${setting_rest#*"$tab"}
+    setting_model=${setting_rest%%"$tab"*}; setting_rest=${setting_rest#*"$tab"}
+    setting_effort=${setting_rest%%"$tab"*}; setting_rest=${setting_rest#*"$tab"}
+    setting_worker=${setting_rest%%"$tab"*}; setting_rest=${setting_rest#*"$tab"}
+    setting_save=${setting_rest%%"$tab"*}
+    effort_suffix=""
+    [ "$setting_effort" = "-" ] || effort_suffix=" effort $setting_effort"
+    echo "$setting_worker $setting_kind: $setting_model$effort_suffix -> $HARING/profiles (profile $profile_canonical)"
+    if [ "$setting_save" = "1" ]; then
+      echo "$setting_kind runs on $setting_worker in profile $profile_canonical"
+    fi
+  done <<EOF
+$settings
+EOF
+  exit 0
+fi
 
 write_models
 

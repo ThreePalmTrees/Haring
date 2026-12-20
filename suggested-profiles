@@ -1,0 +1,46 @@
+[Balanced]
+chief codex-cli gpt-6.3-astra high
+challenger opencode opencode-go/glm-5.3-flash max
+worker opencode opencode-go/deepseek-v4.1-flash high
+supervisor opencode opencode-go/deepseek-v4.1-flash high
+qa opencode opencode-go/kimi-k3.1-pro high
+[Codex + OpenCode]
+chief codex-cli gpt-6.3-astra high
+challenger opencode opencode-go/glm-5.3-flash max
+worker opencode opencode-go/deepseek-v4.1-flash high
+supervisor opencode opencode-go/deepseek-v4.1-flash high
+qa opencode opencode-go/kimi-k3.1-pro high
+[Claude + OpenCode]
+chief claude claude-opus-5-5 high
+challenger opencode opencode-go/glm-5.3-flash max
+worker opencode opencode-go/deepseek-v4.1-flash high
+supervisor opencode opencode-go/deepseek-v4.1-flash high
+qa opencode opencode-go/kimi-k3.1-pro high
+[Claude + Codex]
+worker codex-cli gpt-6-luna xhigh
+challenger codex-cli gpt-6.2-sol medium
+chief codex-cli gpt-6.3-astra high
+qa codex-cli gpt-6.2-sol medium
+[Copilot Quality]
+supervisor copilot-cli gpt-6.2-sol high
+worker copilot-cli gemini-4-neon high
+challenger copilot-cli claude-opus-5.5 high
+chief copilot-cli gpt-6.3-astra max
+qa copilot-cli gpt-6.3-astra medium
+[Claude Only]
+chief claude claude-opus-5-5 high
+challenger claude claude-sonnet-5-5 high
+worker claude claude-sonnet-5-5 high
+supervisor claude claude-sonnet-5-5 medium
+qa claude claude-opus-5-5 medium
+[Codex Only]
+chief codex-cli gpt-6.3-astra high
+challenger codex-cli gpt-6.2-sol medium
+worker codex-cli gpt-6-luna xhigh
+qa codex-cli gpt-6.2-sol medium
+[OpenCode Only]
+chief opencode-go/kimi-k3.1-pro max
+challenger opencode-go/glm-5.3-flash max
+worker opencode-go/deepseek-v4.1-flash high
+supervisor opencode-go/deepseek-v4.1-flash high
+qa opencode-go/glm-5.3-flash max

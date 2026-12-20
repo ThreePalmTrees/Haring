@@ -3,6 +3,8 @@
 contrails
 /drivers
 /models
+/profiles
+/profiles.lock
 /installed-links
 /installed-flavor
 __pycache__/
