@@ -44,7 +44,7 @@ WAIT_POLL_INTERVAL = 0.5
 KNOWN_TOOLS = ("read", "glob", "grep", "shell", "edit")
 SUPERVISOR_OPERATIONS = ("start", "add", "continue", "result", "stop-item",
                          "pause", "resume", "stop", "wait", "status", "close", "claim")
-USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]
+USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]
        haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]
        haring-agent queue remove <queue> <item>
        haring-agent queue move <queue> <item> --to <pos>
@@ -461,10 +461,12 @@ def queue_job(project, info=None):
     return haring_runs.parent_for(project)
 
 
-def settle_launch(kind, workdir, task_file, model, effort, tools, data,
+def settle_launch(kind, workdir, task_file, driver, model, effort, tools, data,
                   untrusted_instructions, cwd):
     """Run haring-agent's launch checks once and return its settled settings."""
     command = [os.path.join(HARING, "bin", "haring-agent"), kind, workdir, task_file]
+    if driver is not None:
+        command += ["--driver", driver]
     if model is not None:
         command += ["--model", model]
     if effort is not None:
@@ -514,7 +516,7 @@ def live_headless_supervisor_count(project):
     return count
 
 
-def valid_continuation_source(source, kind, project, job):
+def valid_continuation_source(source, kind, project, job, driver):
     """Validate one post-review continuation source run and return its meta."""
     meta = haring_identity.read_meta(source)
     if meta.get("kind") != kind:
@@ -535,19 +537,23 @@ def valid_continuation_source(source, kind, project, job):
     if not isinstance(report, dict) or report.get("is_error") is True \
             or report.get("structured_output") is None:
         raise QueueError(f"continuation source {source} has no successful structured report")
+    source_driver = meta.get("worker") or "opencode"
+    if source_driver != driver:
+        raise QueueError(f"continuation source {source} uses driver {source_driver}, "
+                         f"but the queue uses driver {driver}")
     return meta
 
 
 def parse_start(args):
     """Parse start arguments and its launch options."""
-    options = {"model": None, "effort": None, "tools": None, "data": False,
+    options = {"driver": None, "model": None, "effort": None, "tools": None, "data": False,
                "untrusted_instructions": False, "parallel": None,
                "continuations": None}
     positional = []
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in ("--model", "--effort", "--tools", "--parallel", "--continuations"):
+        if arg in ("--driver", "--model", "--effort", "--tools", "--parallel", "--continuations"):
             if index + 1 >= len(args):
                 raise QueueError(f"{arg} needs a value")
             value = args[index + 1]
@@ -555,6 +561,8 @@ def parse_start(args):
                 if not (value.isascii() and value.isdigit() and 1 <= int(value) < 2**63):
                     raise QueueError("--parallel must be a whole number of 1 or more")
                 options["parallel"] = int(value)
+            elif arg == "--driver":
+                options["driver"] = value
             elif arg == "--model":
                 options["model"] = value
             elif arg == "--effort":
@@ -630,7 +638,7 @@ def cmd_start(args):
     for source in sources:
         if not os.path.isfile(source):
             raise QueueError(f"no such task file: {source}")
-    result = settle_launch(kind, workdir, task_files[0], options["model"],
+    result = settle_launch(kind, workdir, task_files[0], options["driver"], options["model"],
                            options["effort"], options["tools"], options["data"],
                            options["untrusted_instructions"], cwd)
     if result.stderr:
@@ -671,7 +679,8 @@ def cmd_start(args):
                 source_run = haring_runs.resolve_run(value, cwd)
             except haring_runs.RunError as exc:
                 raise QueueError(f"bad continuation source for {source}: {exc}")
-            meta = valid_continuation_source(source_run, kind, project, job)
+            meta = valid_continuation_source(source_run, kind, project, job,
+                                             settled["driver"])
             inherited = meta.get("tools") or ""
             if supervisor:
                 if not inherited:

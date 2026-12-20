@@ -111,6 +111,20 @@ def summary(rows, base=None):
             "last": time.time(), "reason": "end"}
 """)
 
+fake_b_worker = os.path.join(tree, "workers", "fake-b")
+shutil.copytree(fake_worker, fake_b_worker)
+fake_b_start = os.path.join(fake_b_worker, "start")
+with open(fake_b_start) as f:
+    fake_b_start_text = f.read()
+fake_b_start_text = fake_b_start_text.replace(
+    "run = os.path.dirname(os.path.abspath(message))\n",
+    "run = os.path.dirname(os.path.abspath(message))\n"
+    "with open(os.path.join(run, 'started-by-fake-b'), 'w') as f:\n"
+    "    f.write('fake-b\\n')\n", 1)
+with open(fake_b_start, "w") as f:
+    f.write(fake_b_start_text)
+os.chmod(fake_b_start, 0o755)
+
 failed = []
 
 
@@ -550,7 +564,97 @@ try:
           and "starting" in state_events and "running" in state_events and "done" in state_events,
           f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}, rec {rec!r}")
 
-    # 1b. Reconcile report outcomes: report done, failed report and crashed run.
+    # 1a. --driver overrides the saved driver for the queue and every item.
+    project_driver = make_project("queue-driver-override", cap=1)
+    saved_driver_file = open(os.path.join(tree, "drivers")).read()
+    fixture_models(DEFAULT_MODELS + "fake-b worker fake-b-model high\n")
+    saved_models_for_driver = open(os.path.join(tree, "models")).read()
+    driver_task = make_task("driver-b.md", "report")
+    r_driver, q_driver = start_queue(project_driver, [driver_task], extra=("--driver", "fake-b"))
+    driver_closed = bool(q_driver) and wait_until(
+        lambda: queue_record(q_driver).get("state") == "closed", timeout=10)
+    driver_record = queue_record(q_driver) if q_driver else {}
+    driver_attempt = (driver_record.get("items", [{}])[0].get("attempts", [{}])[0]
+                      if driver_record.get("items") else {})
+    driver_run = driver_attempt.get("run")
+    driver_meta = {}
+    if driver_run and os.path.isfile(os.path.join(driver_run, "meta")):
+        for line in open(os.path.join(driver_run, "meta")):
+            key, sep, value = line.rstrip("\n").partition("=")
+            if sep:
+                driver_meta[key] = value.strip("'")
+    driver_b_started = (bool(driver_run)
+                        and os.path.isfile(os.path.join(driver_run, "started-by-fake-b")))
+    driver_settings_unchanged = (saved_driver_file == DEFAULT_DRIVERS
+                                 and open(os.path.join(tree, "drivers")).read() == saved_driver_file
+                                 and open(os.path.join(tree, "models")).read()
+                                 == saved_models_for_driver)
+    check("start-pins-one-run-driver-for-queue-items-without-saving-settings",
+          r_driver.returncode == 0 and driver_closed
+          and driver_record.get("settings", {}).get("driver") == "fake-b"
+          and driver_record.get("settings", {}).get("model") == "fake-b-model"
+          and driver_meta.get("worker") == "fake-b" and driver_b_started
+          and driver_settings_unchanged,
+          f"start={r_driver.returncode}:{r_driver.stderr!r} closed={driver_closed} "
+          f"settings={driver_record.get('settings')!r} meta={driver_meta!r} "
+          f"fake-b-start={driver_b_started} unchanged={driver_settings_unchanged}")
+    # 1b. Continuation sources must use the settled queue driver, including legacy opencode.
+    project_cont_driver = make_project("queue-continuation-driver", cap=1)
+    r_job = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); import haring_runs; "
+         "print(haring_runs.parent_for(sys.argv[2]))",
+         os.path.join(tree, "lib"), project_cont_driver],
+        cwd=project_cont_driver, env=env_for(), capture_output=True, text=True, timeout=10)
+    driver_job = r_job.stdout.strip()
+    driver_job_name = os.path.basename(driver_job)
+    source_b = make_run_folder(project_cont_driver, driver_job_name, "source-b", report=True)
+    with open(os.path.join(source_b, "meta")) as f:
+        source_b_meta = f.read().replace("worker=fake\n", "worker=fake-b\n", 1)
+    with open(os.path.join(source_b, "meta"), "w") as f:
+        f.write(source_b_meta)
+    source_a = make_run_folder(project_cont_driver, driver_job_name, "source-a", report=True)
+    legacy_source = make_run_folder(project_cont_driver, driver_job_name, "source-legacy", report=True)
+    with open(os.path.join(legacy_source, "meta")) as f:
+        legacy_meta_text = "".join(line for line in f if not line.startswith("worker="))
+    with open(os.path.join(legacy_source, "meta"), "w") as f:
+        f.write(legacy_meta_text)
+
+    def continuation_mismatch(task_name, source_run, extra=()):
+        task = make_task(task_name, "report")
+        mapping = task_file(task_name + ".json", json.dumps({task: source_run}))
+        before = count_queues(project_cont_driver)
+        result, queue = start_queue(
+            project_cont_driver, [task], extra=(*extra, "--continuations", mapping))
+        return result, queue, before == count_queues(project_cont_driver)
+
+    r_source_b, q_source_b, no_queue_source_b = continuation_mismatch(
+        "continue-from-b.md", source_b)
+    source_b_refused = (r_source_b.returncode == 2 and not q_source_b
+                        and "uses driver fake-b" in r_source_b.stderr
+                        and "queue uses driver fake" in r_source_b.stderr
+                        and no_queue_source_b)
+    r_source_a, q_source_a, no_queue_source_a = continuation_mismatch(
+        "continue-from-a.md", source_a, ("--driver", "fake-b"))
+    source_a_refused = (r_source_a.returncode == 2 and not q_source_a
+                        and "uses driver fake" in r_source_a.stderr
+                        and "queue uses driver fake-b" in r_source_a.stderr
+                        and no_queue_source_a)
+    r_legacy_source, q_legacy_source, no_queue_legacy = continuation_mismatch(
+        "continue-from-legacy.md", legacy_source)
+    legacy_source_refused = (r_legacy_source.returncode == 2 and not q_legacy_source
+                             and "uses driver opencode" in r_legacy_source.stderr
+                             and "queue uses driver fake" in r_legacy_source.stderr
+                             and no_queue_legacy)
+    check("start-refuses-continuations-from-another-or-legacy-driver-before-queue-create",
+          r_job.returncode == 0 and bool(driver_job)
+          and source_b_refused and source_a_refused and legacy_source_refused,
+          f"job={r_job.returncode}:{driver_job!r} saved={source_b_refused}:"
+          f"{r_source_b.stderr!r} override={source_a_refused}:{r_source_a.stderr!r} "
+          f"legacy={legacy_source_refused}:{r_legacy_source.stderr!r}")
+    fixture_models(DEFAULT_MODELS)
+
+    # 1c. Reconcile report outcomes: report done, failed report and crashed run.
     project = make_project("outcomes", cap=3)
     rr, q_out = start_queue(project, [make_task("out-report.md", "report"),
                                       make_task("out-fail.md", "fail"),

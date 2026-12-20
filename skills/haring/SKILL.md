@@ -379,7 +379,7 @@ Do not use a queue for tasks where each answer should shape the next.
 Let items edit files in parallel only when the items touch different files; otherwise use `--parallel 1`.
 A queue takes the `worker` and `qa` kinds only, on a driver with a start program such as `opencode` or `codex-cli`; a native subagent driver (`claude`, `codex`, `copilot-cli`) is refused.
 
-- `haring-agent queue start <kind> <workdir> <task-file>... [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
+- `haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
 - `haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]` adds task files as new waiting items.
 - `haring-agent queue remove <queue> <item>` removes one waiting item.
 - `haring-agent queue move <queue> <item> --to <pos>` moves one waiting item.
