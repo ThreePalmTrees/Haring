@@ -95,11 +95,11 @@ Do not guess a job folder from the ticket identifier.
 Before selecting or continuing that candidate job, read its local `orchestrator` file and verify that it records the requested ticket identifier as `label`, as `/haring-refine` sets it, and the exact folder name as `id`.
 Treat a wrong, missing or ambiguous identity as normal Planning without reusing that job or its reviews.
 When the candidate exists and is verified for the ticket, select it with `haring-agent --job <folder name>` before creating a new job for the ticket identifier, then run `haring-meta` and reread the selected job's `Job:` lines.
-Treat the selected job as a refinement handoff only when its readable `plan.md` is for the verified job and ticket, and its readable raw `workflow-state.json` shows `planning.finalization` as `completed` and `planning.taskCreation` as `pending`.
+Treat the selected job as a refinement handoff only when its readable `plan.md` is for the verified job and ticket, and its readable `workflow-state.json` shows phase `planning`, `planning.finalization` as `completed` and `planning.taskCreation` as `pending`.
 Verify `workflow-state.json` directly for those statuses because `haring-meta` omits pending steps.
 A missing `workflow-state.json` is not a completed handoff.
 
-If the verified job has started work, including any worker run or implementation, validation or completed phase, keep it selected and follow the existing continuation rules.
+If the verified job has a worker or supervisor run or is in validation or completed phase, keep it selected and follow the existing continuation rules.
 Never launch another initial worker when the job already has started work.
 When preparation is complete with `planning.finalization` and `planning.taskCreation` set to `completed`, a readable `plan.md` for the verified job and ticket, and no worker has started, keep the verified job selected and resume implementation from the exact task path written in `first-worker-task` in that job folder.
 Accept that path only if it resolves to an existing task file under the project's `.haring/tasks/`.
@@ -124,7 +124,9 @@ Keep related review evaluation and `planning.finalization` statuses consistent w
 Honor a fresh explicit client request for another review under the existing review rules.
 If those reviews change the plan, follow the existing challenge after Chief advice when the changed plan calls for it.
 Fold any accepted plan changes into the consolidated plan and save `plan.md` before writing or launching tasks.
-Then follow `Writing the task` for a handoff, or launch the prepared task in the verified job.
+Follow `Writing the task` for a handoff.
+For a prepared task, launch it only if it still matches the final plan.
+If a review changed what the prepared task must do, reopen `planning.taskCreation` and use `Writing the task` to replace it before launch.
 
 With a material difference, explain to the client why the saved plan no longer holds and record the reason in the updated plan.
 Reopen only the affected planning and review steps with `haring-agent --step`, retaining unaffected completed or deliberately skipped decisions, and apply the effective `Challenge:` and `Chief:` settings to the changed part under the existing challenge and Chief rules.
