@@ -273,8 +273,8 @@ def build(root, with_job=False):
     try:
         active_profile = haring_profiles.active_if_exists(haring)
     except haring_profiles.CatalogError as exc:
-        print(f"haring-meta: {exc}", file=sys.stderr)
-        sys.exit(1)
+        print(f"haring-meta: {exc}; the profile name is left out", file=sys.stderr)
+        active_profile = ""
     profile_suffix = f" (profile {active_profile})" if active_profile else ""
     L.append("Drivers and models: " + ", ".join(entries) + profile_suffix)
     parallel_count, _ = haring_driver.settle_max_parallel(root, haring)

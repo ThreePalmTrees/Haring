@@ -241,14 +241,54 @@ Record or widen a supervisor's allowed child tools with `haring-agent supervisor
 <details>
 <summary>Suggested profiles</summary>
 
-- **Balanced** — Orchestrator: Opus 5.5 Medium on Claude Code.
-- **Codex + OpenCode** — Orchestrator: Sol 6.2 Medium on Codex.
-- **Claude + OpenCode** — Orchestrator: Opus 5.5 Medium on Claude Code.
-- **Claude + Codex** — Orchestrator: Opus 5.5 Medium on Claude Code; no supervisor, because `codex-cli` cannot run one.
-- **Copilot Quality** — Orchestrator: Sol 6.2 Max on Copilot CLI.
-- **Claude Only** — Orchestrator: Opus 5.5 Medium on Claude Code.
-- **Codex Only** — Orchestrator: Sol 6.2 Medium on Codex; no supervisor, because `codex-cli` cannot run one.
-- **OpenCode Only** — Orchestrator: DeepSeek V4.1 Flash Max on OpenCode.
+- **Balanced**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
+  - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
+  - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
+  - challenger: `opencode` `opencode-go/glm-5.3-flash` max.
+  - chief: `codex-cli` `gpt-6.3-astra` high.
+  - qa: `opencode` `opencode-go/kimi-k3.1-pro` high.
+- **Codex + OpenCode**: orchestrator Sol 6.2 Medium on Codex (suggested).
+  - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
+  - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
+  - challenger: `opencode` `opencode-go/glm-5.3-flash` max.
+  - chief: `codex-cli` `gpt-6.3-astra` high.
+  - qa: `opencode` `opencode-go/kimi-k3.1-pro` high.
+- **Claude + OpenCode**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
+  - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
+  - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
+  - challenger: `opencode` `opencode-go/glm-5.3-flash` max.
+  - chief: `claude` `claude-opus-5-5` high.
+  - qa: `opencode` `opencode-go/kimi-k3.1-pro` high.
+- **Claude + Codex**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
+  - supervisor: not set, because `codex-cli` cannot run a supervisor.
+  - worker: `codex-cli` `gpt-6-luna` xhigh.
+  - challenger: `codex-cli` `gpt-6.2-sol` medium.
+  - chief: `codex-cli` `gpt-6.3-astra` high.
+  - qa: `codex-cli` `gpt-6.2-sol` medium.
+- **Copilot Quality**: orchestrator Sol 6.2 Max on Copilot CLI (suggested).
+  - supervisor: `copilot-cli` `gpt-6.2-sol` high.
+  - worker: `copilot-cli` `gemini-4-neon` high.
+  - challenger: `copilot-cli` `claude-opus-5.5` high.
+  - chief: `copilot-cli` `gpt-6.3-astra` max.
+  - qa: `copilot-cli` `gpt-6.3-astra` medium.
+- **Claude Only**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
+  - supervisor: `claude` `claude-sonnet-5-5` medium.
+  - worker: `claude` `claude-sonnet-5-5` high.
+  - challenger: `claude` `claude-sonnet-5-5` high.
+  - chief: `claude` `claude-opus-5-5` high.
+  - qa: `claude` `claude-opus-5-5` medium.
+- **Codex Only**: orchestrator Sol 6.2 Medium on Codex (suggested).
+  - supervisor: not set, because `codex-cli` cannot run a supervisor.
+  - worker: `codex-cli` `gpt-6-luna` xhigh.
+  - challenger: `codex-cli` `gpt-6.2-sol` medium.
+  - chief: `codex-cli` `gpt-6.3-astra` high.
+  - qa: `codex-cli` `gpt-6.2-sol` medium.
+- **OpenCode Only**: orchestrator DeepSeek V4.1 Flash Max on OpenCode (suggested).
+  - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
+  - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
+  - challenger: `opencode` `opencode-go/glm-5.3-flash` max.
+  - chief: `opencode` `opencode-go/kimi-k3.1-pro` max.
+  - qa: `opencode` `opencode-go/glm-5.3-flash` max.
 
 Haring can't set the Orchestrator model, so it's suggested rather than enforced.
 </details>
