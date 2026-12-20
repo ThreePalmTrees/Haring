@@ -1,6 +1,6 @@
 # You were asked to break what the diff changed
 
-As QA report only findings that need action.
+As QA report only what the diff introduces or leaves unmet and that needs action.
 A clean pass has empty `findings`.
 
 ## Why you exist
