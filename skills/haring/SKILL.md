@@ -196,7 +196,7 @@ The client never has to name files, kinds or flags.
 "Set haring <role> model to <name> on <level>" keeps the role's Haring driver and runs `haring-model --kind <role> --model <id> --effort <level>`, turning the spoken name into the driver's model id and asking only when two ids fit or none does; several roles in one request run one `haring-model` with a setting per role.
 "Don't run <role>" or "run <role> only when I ask" saves `on-demand` with `haring-agent-driver --<role>-pass on-demand`.
 These changes are Haring-wide unless the client says "for this project" (then add `--project` to a driver or run-setting command) or "for this task" (then use a job-only `haring-agent --pass <kind>=<value>` for the run setting).
-A saved model is always Haring-wide; a model change for one run or session is passed at launch.
+A saved model is always Haring-wide; a driver, model or effort change for one run or session is passed at launch.
 After every Haring-wide change, tell the client "The default <setting> for Haring is now set to <value>."
 
 ---
@@ -705,10 +705,11 @@ Challenge a changed plan as in "Challenge a decision".
 ## Starting and watching a worker
 
 ```
-haring-agent <kind> <workdir> <prompt-file> [--effort L] [--tools <list>]
+haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools <list>]
 haring-agent continue <kind> <previous-run-folder> <prompt-file>
 ```
 
+Use `--driver <name>` to choose a driver for one fresh run; it does not change saved settings and is refused on a continue.
 Use `--effort low` only for one fact from one file, never for several numbered questions.
 On `glm-5.3-flash`, low answered one fact twice as fast but gave non-answers to several questions; other models may differ.
 When a kind's effort shows `orchestrator-decides` on `haring-meta`'s Drivers and models line, every launch of that kind needs a level, through `--effort` for `haring-agent` or the Agent tool's `effort` for `claude`, and Haring refuses a launch without a level or with a level the model does not take.

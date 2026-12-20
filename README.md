@@ -251,7 +251,7 @@ There is no built-in default model.
 A model write with `--worker` also saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
 `haring-model` reinstalls the worker's agents as generated copies carrying the saved model; the installer installs a role only when its model is saved.
 
-A model for one run, or for the rest of the session, is passed at launch, with the Agent tool's `model` parameter for the `claude` driver, `spawn_agent`'s for `codex`, your `task` tool's for `copilot-cli`, and `--model` on `haring-agent` otherwise; it is not a settings change, and a session request holds for every launch in that session.
+A driver, model or effort for one run, or for the rest of the session, is passed at launch, with the Agent tool's `model` parameter for the `claude` driver, `spawn_agent`'s for `codex`, your `task` tool's for `copilot-cli`, and `--driver`, `--model` or `--effort` on `haring-agent` otherwise; it is not a settings change, and a session request holds for every launch in that session.
 A fresh run settles each kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, and is not set when neither names it.
 A continue keeps the driver, model and effort recorded in the run's `meta`, and reads a legacy run with no worker line as `opencode`.
 A QA pass follows the qa-pass setting (`--qa-pass` above).

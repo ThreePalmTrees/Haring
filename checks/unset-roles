@@ -16,6 +16,8 @@ It proves:
 - a plain terminal names no orchestrator, so a saved native driver shows the saved setup without the not-usable note;
 - a continue uses its recorded worker, model and effort although saved settings changed;
 - a legacy run whose meta has no worker line continues as opencode with its recorded model and effort.
+- a one-run --driver supplies an unset role, selects that driver's model and effort, records the chosen driver, refuses use on a continue, and leaves saved settings unchanged;
+- a one-run driver override uses the existing unknown-driver, no-start, native-driver, supervisor, --data, --untrusted-instructions and --tools refusals.
 
 It prints one line per case, ok or FAIL and why.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
@@ -479,6 +481,180 @@ try:
           legacy_ok,
           f"exit {r_legacy.returncode} {r_legacy.stdout!r} {r_legacy.stderr!r}, "
           f"meta {legacy_meta!r}, args {legacy_args!r}")
+
+    # Case 9: a fresh --driver override supplies the worker and its saved model.
+    clear_prefs()
+    override_project = project_at("driver-override-project")
+    write_lines(os.path.join(haring, "drivers"), ["worker opencode"])
+    write_lines(os.path.join(haring, "models"),
+                ["opencode qa saved-opencode-model high", "stub qa saved-stub-model low"])
+    saved_settings_before = tuple(open(os.path.join(haring, name), "rb").read()
+                                  for name in ("drivers", "models"))
+    override_log = os.path.join(scratch, "driver-override.args")
+    env = env_for(session="check-driver-override")
+    env["STUB_ARGS"] = override_log
+    r_override = run([AGENT, "qa", override_project, prompt, "--driver", "stub", "--no-pulse"],
+                     cwd=override_project, env=env)
+    override_run = r_override.stdout.strip()
+    override_started = bool(override_run) and wait_done(override_run, override_log)
+    if override_started:
+        override_meta = open(os.path.join(override_run, "meta")).read().splitlines()
+        override_args = open(override_log).read()
+        override_ok = (r_override.returncode == 0
+                       and "worker=stub" in override_meta
+                       and "model=saved-stub-model" in override_meta
+                       and "effort=low" in override_meta
+                       and "--model saved-stub-model" in override_args
+                       and "--effort low" in override_args
+                       and "saved-opencode-model" not in override_args
+                       and "driver overridden to 'stub'" in r_override.stderr)
+    else:
+        override_meta = []
+        override_args = ""
+        override_ok = False
+    saved_settings_ok = tuple(open(os.path.join(haring, name), "rb").read()
+                              for name in ("drivers", "models")) == saved_settings_before
+
+    if override_started:
+        with open(os.path.join(override_run, "report.json"), "w") as f:
+            json.dump({"session_id": "ses_driver_continue_fixture"}, f)
+        before_driver_continue = snapshot(override_project)
+        settings_before_driver_continue = tuple(open(os.path.join(haring, name), "rb").read()
+                                                for name in ("drivers", "models"))
+        r_driver_continue = run([AGENT, "continue", "qa", override_run, prompt,
+                                 "--driver", "opencode", "--no-pulse"],
+                                cwd=override_project, env=env_for(session="check-driver-override"))
+        driver_continue_ok = (r_driver_continue.returncode == 2
+                              and "--driver is only for a fresh run" in r_driver_continue.stderr
+                              and snapshot(override_project) == before_driver_continue
+                              and tuple(open(os.path.join(haring, name), "rb").read()
+                                         for name in ("drivers", "models"))
+                                  == settings_before_driver_continue)
+    else:
+        r_driver_continue = r_override
+        driver_continue_ok = False
+
+    continue_log = os.path.join(scratch, "driver-continue.args")
+    env_continue = env_for(session="check-driver-override")
+    env_continue["STUB_ARGS"] = continue_log
+    if override_started:
+        r_driver_recorded_continue = run([AGENT, "continue", "qa", override_run, prompt, "--no-pulse"],
+                                         cwd=override_project, env=env_continue)
+        recorded_continue_run = r_driver_recorded_continue.stdout.strip()
+        recorded_continue_started = bool(recorded_continue_run) and wait_done(
+            recorded_continue_run, continue_log)
+    else:
+        r_driver_recorded_continue = r_override
+        recorded_continue_run = ""
+        recorded_continue_started = False
+    if recorded_continue_started:
+        recorded_continue_meta = open(os.path.join(recorded_continue_run, "meta")).read().splitlines()
+        recorded_continue_args = open(continue_log).read()
+        recorded_continue_ok = (r_driver_recorded_continue.returncode == 0
+                                and "worker=stub" in recorded_continue_meta
+                                and "model=saved-stub-model" in recorded_continue_meta
+                                and "effort=low" in recorded_continue_meta
+                                and "--model saved-stub-model" in recorded_continue_args
+                                and "--effort low" in recorded_continue_args)
+    else:
+        recorded_continue_meta = []
+        recorded_continue_args = ""
+        recorded_continue_ok = False
+
+    explicit_log = os.path.join(scratch, "driver-model-override.args")
+    env_explicit = env_for(session="check-driver-override")
+    env_explicit["STUB_ARGS"] = explicit_log
+    r_explicit = run([AGENT, "qa", override_project, prompt, "--driver", "stub",
+                      "--model", "explicit-model", "--effort", "high", "--no-pulse"],
+                     cwd=override_project, env=env_explicit)
+    explicit_run = r_explicit.stdout.strip()
+    explicit_started = bool(explicit_run) and wait_done(explicit_run, explicit_log)
+    if explicit_started:
+        explicit_meta = open(os.path.join(explicit_run, "meta")).read().splitlines()
+        explicit_args = open(explicit_log).read()
+        explicit_ok = (r_explicit.returncode == 0
+                       and "worker=stub" in explicit_meta
+                       and "model=explicit-model" in explicit_meta
+                       and "effort=high" in explicit_meta
+                       and "effort_policy=launch" in explicit_meta
+                       and "--model explicit-model" in explicit_args
+                       and "--effort high" in explicit_args)
+    else:
+        explicit_meta = []
+        explicit_args = ""
+        explicit_ok = False
+    explicit_settings_ok = tuple(open(os.path.join(haring, name), "rb").read()
+                                 for name in ("drivers", "models")) == saved_settings_before
+
+    # Without a model line for the chosen driver, the exact saved-model refusal still applies.
+    write_lines(os.path.join(haring, "models"), ["opencode qa saved-opencode-model high"])
+    no_model_before = snapshot(override_project)
+    no_model_settings = tuple(open(os.path.join(haring, name), "rb").read()
+                              for name in ("drivers", "models"))
+    r_driver_no_model = run([AGENT, "qa", override_project, prompt,
+                             "--driver", "stub", "--no-pulse"],
+                            cwd=override_project, env=env_for(session="check-driver-override"))
+    no_model_override_ok = (r_driver_no_model.returncode == 2
+                            and "no model is saved for stub." in r_driver_no_model.stderr
+                            and snapshot(override_project) == no_model_before
+                            and tuple(open(os.path.join(haring, name), "rb").read()
+                                       for name in ("drivers", "models")) == no_model_settings)
+
+    # The chosen driver is the one every existing launch check inspects.
+    write_lines(os.path.join(haring, "models"), ["stub qa saved-stub-model low"])
+    def override_refusal(args, phrase, launch_env=None, kind="qa"):
+        before = snapshot(override_project)
+        settings_before = tuple(open(os.path.join(haring, name), "rb").read()
+                                for name in ("drivers", "models"))
+        result = run([AGENT, kind, override_project, prompt, *args, "--no-pulse"],
+                     cwd=override_project, env=launch_env or env_for(session="check-driver-override"))
+        return result, (result.returncode == 2 and phrase in result.stderr
+                        and snapshot(override_project) == before
+                        and tuple(open(os.path.join(haring, name), "rb").read()
+                                   for name in ("drivers", "models")) == settings_before)
+
+    r_data, data_ok = override_refusal(["--driver", "stub", "--model", "chosen", "--data"],
+                                       "--data needs the opencode driver.")
+    r_untrusted, untrusted_ok = override_refusal(
+        ["--driver", "stub", "--model", "chosen", "--untrusted-instructions"],
+        "--untrusted-instructions needs the opencode driver.")
+    r_tools, tools_ok = override_refusal(["--driver", "stub", "--tools", "read"],
+                                         "the stub driver does not support --tools.")
+    r_unknown, unknown_ok = override_refusal(["--driver", "driver-does-not-exist", "--model", "chosen"],
+                                             "unknown worker: driver-does-not-exist")
+
+    no_start = os.path.join(haring, "workers", "driver-no-start")
+    os.makedirs(no_start, exist_ok=True)
+    r_no_start, no_start_ok = override_refusal(["--driver", "driver-no-start", "--model", "chosen"],
+                                               "driver-no-start worker has no start program")
+    r_native_override, native_override_ok = override_refusal(
+        ["--driver", "codex", "--model", "chosen"],
+        "not usable under this orchestrator (claude)",
+        env_for(session="check-driver-override", orchestrator="claude"))
+    r_supervisor_override, supervisor_override_ok = override_refusal(
+        ["--driver", "stub", "--model", "chosen"],
+        "supervisor is not supported by stub", kind="supervisor")
+
+    driver_cases_ok = (override_ok and saved_settings_ok and driver_continue_ok
+                       and recorded_continue_ok and explicit_ok and explicit_settings_ok
+                       and no_model_override_ok and data_ok and untrusted_ok and tools_ok
+                       and unknown_ok and no_start_ok and native_override_ok
+                       and supervisor_override_ok)
+    check("--driver launches an unset role on its chosen worker and preserves saved settings and driver checks",
+          driver_cases_ok,
+          f"saved-model {override_ok} meta {override_meta!r} args {override_args!r}, "
+          f"settings {saved_settings_ok}, continue {driver_continue_ok} "
+          f"{r_driver_continue.returncode} {r_driver_continue.stderr!r}, "
+          f"recorded-continue {recorded_continue_ok} meta {recorded_continue_meta!r} "
+          f"args {recorded_continue_args!r}, "
+          f"explicit-model {explicit_ok} meta {explicit_meta!r} args {explicit_args!r}, "
+          f"explicit-settings {explicit_settings_ok}, "
+          f"no-model {no_model_override_ok} {r_driver_no_model.stderr!r}, "
+          f"data {data_ok} {r_data.stderr!r}, untrusted {untrusted_ok} {r_untrusted.stderr!r}, "
+          f"tools {tools_ok} {r_tools.stderr!r}, unknown {unknown_ok} {r_unknown.stderr!r}, "
+          f"no-start {no_start_ok} {r_no_start.stderr!r}, native {native_override_ok} "
+          f"{r_native_override.stderr!r}, supervisor {supervisor_override_ok} "
+          f"{r_supervisor_override.stderr!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

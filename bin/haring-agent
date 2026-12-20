@@ -3,7 +3,7 @@
 # Always in the background; prints the run folder, and on standard error the pulse
 # that follows it.
 #
-#   haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L]
+#   haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L]
 #                [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]
 #   haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
@@ -29,12 +29,13 @@
 # kind is one of: worker qa challenger chief supervisor
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn.
-# A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers; a role with no saved driver is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
+# A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers, unless --driver supplies a one-run choice; a queue item's pinned driver wins. If none of these supplies a driver, the role is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
 # A saved native driver (claude, codex or copilot-cli) is refused when its orchestrator is not the running one.
 # A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists; a supervisor launch on any other driver is refused before any file is written.
 # A continue keeps the worker, model and effort recorded in the run it continues, whatever is saved now; a legacy run whose meta has no worker line is read as opencode.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models, <worker> <kind> <model> [<effort>]; an agent file supplies no default.
-# A fresh role with no saved model is refused with exit 2 before any further check or file write, and the orchestrator asks the client for its driver and model.
+# A fresh role with no saved model is refused only when --model is absent, with exit 2 before any further check or file write, and the orchestrator asks the client for its driver and model.
+# --driver is a one-run override, is recorded as the run's worker, and exists only when the person who asked for the work asks for it.
 # --model is a one-run override and is passed through unchecked; it exists only when the person who asked for the work asks for it.
 # A continue keeps the model of the run it continues, recorded in that run's meta.
 # A fresh run's effort is --effort when given, else the effort saved on the models line that gave the model; with neither it is none, and the model runs at its own default.
@@ -300,7 +301,7 @@ if [ -n "${MAX_PARALLEL_WORKERS+x}" ]; then
 fi
 
 usage() {
-  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]" >&2
+  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]" >&2
   echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]" >&2
   echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
@@ -330,6 +331,7 @@ resume_id=""
 effort=""
 effort_policy=""
 model_effort=""
+worker_override=""
 model_override=""
 effort_override=""
 tools=""
@@ -412,6 +414,12 @@ fi
 no_pulse=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --driver) [ $# -ge 2 ] && [ -n "$2" ] || usage; worker_override=$2; shift 2
+              if [ -z "${HARING_QUEUE_ITEM-}" ]; then
+                echo "haring-agent: WARNING — driver overridden to '$worker_override'." >&2
+                echo "  The orchestrator must not do this on its own. Only do it when the person" >&2
+                echo "  who asked for the work asked for it." >&2
+              fi ;;
     --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; model_override=1; shift 2
              if [ -z "${HARING_QUEUE_ITEM-}" ]; then
                echo "haring-agent: WARNING — model overridden to '$model'." >&2
@@ -429,6 +437,11 @@ done
 
 if [ -n "$resume_id" ] && [ -z "$data" ] && [ "$prev_data" = "1" ] && [ "$kind" = "$prev_kind" ]; then
   data=1
+fi
+
+if [ -n "$worker_override" ] && [ -n "$resume_id" ]; then
+  echo "haring-agent: --driver is only for a fresh run; a continue keeps the run it continues." >&2
+  exit 2
 fi
 
 if [ -n "$tools_set" ] && [ -n "$resume_id" ]; then
@@ -457,8 +470,8 @@ EOF
   max_parallel_source=${max_parallel_source:-default}
 fi
 
-# A fresh run's driver is settled by lib/haring_driver.py: the project's drivers file, then haring's, or not set.
-# A fresh role with no saved driver is refused before any driver check or file write.
+# A fresh run's driver is settled by lib/haring_driver.py: the project's drivers file, then haring's, or not set; --driver replaces that choice for one run.
+# A fresh role with no saved driver is refused only when --driver and a queue pin are both absent, before any driver check or file write.
 # A continue keeps the worker recorded in the run it continues; a legacy meta with no worker line is read as opencode.
 if [ -z "$resume_id" ]; then
   worker_settled=$(python3 "$HARING/lib/haring_driver.py" settle "$project" "$kind")
@@ -468,6 +481,9 @@ EOF
   if [ -n "${HARING_QUEUE_ITEM-}" ] && [ -n "${HARING_QUEUE_DRIVER-}" ]; then
     worker=$HARING_QUEUE_DRIVER
     worker_source="queue pinned"
+  elif [ -n "$worker_override" ]; then
+    worker=$worker_override
+    worker_source="--driver"
   elif [ -z "$worker" ] || [ "$worker" = "not set" ]; then
     echo "haring-agent: the $kind role is not set: no driver is saved for it." >&2
     echo "  The orchestrator asks the client for its driver and model." >&2
