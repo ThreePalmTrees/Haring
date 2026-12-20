@@ -13,7 +13,7 @@ it under the profiles lock only after its checks pass.
 
 bin/haring-model runs this file for the profile commands.
 """
-import contextlib, fcntl, os, subprocess, sys
+import contextlib, fcntl, os, subprocess, sys, unicodedata
 
 import haring_driver
 
@@ -54,6 +54,10 @@ def normalize_name(raw):
         raise ProfileError(f"invalid profile name: {raw!r}: the name contains [ or ]")
     if "\n" in name or "\r" in name:
         raise ProfileError(f"invalid profile name: {raw!r}: the name contains a newline")
+    if '"' in name:
+        raise ProfileError(f"invalid profile name: {raw!r}: the name contains a double quote")
+    if any(unicodedata.category(ch) == "Cc" for ch in name):
+        raise ProfileError(f"invalid profile name: {raw!r}: the name contains a control character")
     if name.startswith("-"):
         raise ProfileError(f"invalid profile name: {raw!r}: the name starts with -")
     return name
@@ -65,9 +69,9 @@ def same_name(a, b):
 
 def _read_text(path):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return f.read()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise CatalogError(f"cannot read {path}: {exc}")
 
 
@@ -239,12 +243,12 @@ class Catalog:
 def load_catalog(haring):
     path = profiles_path(haring)
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             text = f.read()
     except FileNotFoundError:
         suggested = read_suggested(haring)
         return Catalog(ACTIVE_NAME, [(name, dict(rows)) for name, rows in suggested], False)
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise CatalogError(f"cannot read {path}: {exc}")
     active, profiles, switching = _parse_catalog_text(text, path)
     return Catalog(active, profiles, True, switching)
@@ -269,7 +273,7 @@ def format_catalog(catalog):
 def _write_file(path, text):
     tmp = f"{path}.tmp.{os.getpid()}"
     try:
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             f.write(text)
         os.replace(tmp, path)
     except OSError as exc:
@@ -309,11 +313,11 @@ def run_locked(haring, command):
 def active_if_exists(haring):
     path = profiles_path(haring)
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             text = f.read()
     except FileNotFoundError:
         return ""
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise CatalogError(f"cannot read {path}: {exc}")
     active, _, _ = _parse_catalog_text(text, path)
     return active
@@ -516,11 +520,11 @@ def rows_for(haring, raw_name):
 
 def _read_lines(path):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return f.read().splitlines()
     except FileNotFoundError:
         return []
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise CatalogError(f"cannot read {path}: {exc}")
 
 

@@ -773,6 +773,13 @@ EOF
   fi
 fi
 
+# Take the profiles lock before checking settings for a plain or active-profile write,
+# so every setting is checked once.
+if [ "${HARING_PROFILES_LOCK_HELD-}" != "1" ] && { [ "$profile_set" -eq 0 ] || [ "$profile_is_active" -eq 1 ]; }; then
+  need_lock=1
+  return 0
+fi
+
 # Check every setting before writing anything; a refusal exits 2.
 settings=""
 seen_kinds=" "
@@ -884,11 +891,6 @@ if [ "$profile_set" -eq 1 ] && [ "$profile_is_active" -eq 0 ]; then
 $settings
 EOF
   exit 0
-fi
-
-if [ "${HARING_PROFILES_LOCK_HELD-}" != "1" ]; then
-  need_lock=1
-  return 0
 fi
 
 write_models

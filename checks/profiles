@@ -20,7 +20,10 @@ It proves:
 - haring-meta: the Drivers and models line ends with the active profile name once a catalog exists and has no suffix without one;
 - failed reinstall: exits 1 saying the switch was saved and which worker did not reinstall;
 - recovery: a switch interrupted after step (a) or step (b) is finished by the next call, which then runs its own command;
-- restore-defaults: restores an inactive profile without switching, refuses names without a suggested setup, writes the active profile live in place with the supervisor rule, and a repeat leaves files byte-for-byte the same.
+- restore-defaults: restores an inactive profile without switching, refuses names without a suggested setup, writes the active profile live in place with the supervisor rule, and a repeat leaves files byte-for-byte the same;
+- names: control characters including tab and double quotes are refused;
+- catalog decoding: invalid UTF-8 in profiles or suggested-profiles exits 1 cleanly in haring-model and warns and continues in haring-meta;
+- plain write: the lock is taken before validation, so variants and the effort warning run once.
 
 It prints one line per case, ok or FAIL and why.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
@@ -1088,6 +1091,100 @@ try:
           f"no-sup {r_restore_active_no_sup.returncode} {r_restore_active_no_sup.stdout!r} {r_restore_active_no_sup.stderr!r}, "
           f"again {r_restore_active_again.returncode} bytes-same {restore_again_bytes == restore_no_sup_bytes}, "
           f"settings {live_settings()}")
+
+    # Case 18: profile names refuse control characters and double quotes.
+    before_bad_chars = prefs()
+    bad_char_names = ["a\tb", 'a"b', "a\x01b", "a\x7fb"]
+    bad_char_results = [run(["--create", name]) for name in bad_char_names]
+    bad_chars_ok = (
+        all(r.returncode == 2 and "invalid profile name" in r.stderr for r in bad_char_results)
+        and prefs() == before_bad_chars
+    )
+    check("names: control characters including tab and double quotes are refused without writing",
+          bad_chars_ok,
+          f"results {[(r.returncode, r.stderr) for r in bad_char_results]!r}")
+
+    # Case 19: invalid UTF-8 in profiles or suggested-profiles fails cleanly.
+    saved_utf8 = prefs()
+    profiles_file = os.path.join(haring, "profiles")
+    suggested_file = os.path.join(haring, "suggested-profiles")
+    suggested_original = open(suggested_file, "rb").read()
+    with open(profiles_file, "wb") as f:
+        f.write(b"active Current\n\xff\xfe\n")
+    before_utf8 = prefs()
+    utf8_commands = [
+        ["--profiles"], ["--show", "Current"], ["--create", "New"], [],
+        ["--worker", "claude", "--kind", "worker", "--model", "x"],
+    ]
+    utf8_results = [run(args) for args in utf8_commands]
+    meta_utf8 = run_meta()
+    utf8_catalog_ok = (
+        all(r.returncode == 1 and "Traceback" not in r.stderr and profiles_file in r.stderr
+            and r.stderr.startswith("haring-model:") for r in utf8_results)
+        and prefs() == before_utf8
+        and meta_utf8.returncode == 0
+        and "(profile " not in line_with(meta_utf8.stdout, "Drivers and models:")
+        and profiles_file in meta_utf8.stderr
+        and "Traceback" not in meta_utf8.stderr
+    )
+    if os.path.exists(profiles_file):
+        os.remove(profiles_file)
+    with open(suggested_file, "wb") as f:
+        f.write(b"[Bad]\n\xff\xfe\n")
+    before_utf8_suggested = prefs()
+    utf8_suggested_results = [
+        run(["--profiles"]), run(["--create", "New"]), run(["--show", "Current"]),
+    ]
+    utf8_suggested_ok = (
+        all(r.returncode == 1 and "Traceback" not in r.stderr and suggested_file in r.stderr
+            and r.stderr.startswith("haring-model:") for r in utf8_suggested_results)
+        and prefs() == before_utf8_suggested
+    )
+    with open(suggested_file, "wb") as f:
+        f.write(suggested_original)
+    restore_prefs(saved_utf8)
+    check("catalog decoding: invalid UTF-8 in profiles or suggested-profiles exits 1 cleanly in haring-model, warns and continues in haring-meta, and leaves files untouched",
+          utf8_catalog_ok and utf8_suggested_ok,
+          f"catalog {[(r.returncode, r.stderr) for r in utf8_results]!r}, meta rc={meta_utf8.returncode} "
+          f"err={meta_utf8.stderr!r}, suggested {[(r.returncode, r.stderr) for r in utf8_suggested_results]!r}")
+
+    # Case 20: a plain write takes the lock before validation, so it checks each setting once.
+    saved_single = prefs()
+    claude_variants = os.path.join(haring, "workers", "claude", "variants")
+    variants_existed = os.path.exists(claude_variants)
+    variants_original = open(claude_variants, "rb").read() if variants_existed else None
+    variants_mode = os.stat(claude_variants).st_mode if variants_existed else None
+    variants_log = os.path.join(scratch, "single-variants.log")
+    write_lines(claude_variants, [
+        "#!/bin/sh",
+        'printf "call\\n" >> "$VARIANTS_LOG"',
+        'printf "variants: failed for %s\\n" "$1" >&2',
+        "exit 1",
+    ])
+    os.chmod(claude_variants, 0o755)
+    try:
+        single_env = dict(base_env)
+        single_env["VARIANTS_LOG"] = variants_log
+        r_single = run(["--worker", "claude", "--kind", "worker",
+                        "--model", "single-check", "--effort", "high"], env=single_env)
+    finally:
+        if variants_existed:
+            with open(claude_variants, "wb") as f:
+                f.write(variants_original)
+            os.chmod(claude_variants, variants_mode)
+        else:
+            os.remove(claude_variants)
+    variant_calls = open(variants_log).read().splitlines() if os.path.exists(variants_log) else []
+    single_ok = (
+        r_single.returncode == 0
+        and len(variant_calls) == 1
+        and r_single.stderr.count("could not get effort levels for single-check") == 1
+        and r_single.stdout.count("claude worker: single-check effort high") == 1
+    )
+    restore_prefs(saved_single)
+    check("plain write: the lock is taken before validation, so variants and the effort warning run once",
+          single_ok,
+          f"rc={r_single.returncode} variants={variant_calls!r} stdout={r_single.stdout!r} stderr={r_single.stderr!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 
