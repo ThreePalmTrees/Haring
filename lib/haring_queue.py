@@ -618,7 +618,10 @@ def cmd_start(args):
             raise QueueError("--continuations needs a JSON object mapping task files to source runs")
         resolved_map = {}
         for key, value in raw_map.items():
-            resolved_map[canonical(os.path.join(cwd, key) if not os.path.isabs(key) else key)] = value
+            resolved_key = canonical(os.path.join(cwd, key) if not os.path.isabs(key) else key)
+            if resolved_key in resolved_map:
+                raise QueueError(f"continuation map names one task file twice: {key}")
+            resolved_map[resolved_key] = value
         if task_files:
             for task_file in task_files:
                 key = canonical(task_file)
