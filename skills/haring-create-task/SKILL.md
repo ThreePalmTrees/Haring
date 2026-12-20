@@ -18,12 +18,10 @@ Limit investigation to a few quick reads identifying files or areas.
 
 ## Where the task goes
 
-Find the task board in project instructions, global user instructions and harness memories.
-Use the specified tool and follow the board's rules for new items.
+Follow [Ticket board routing](ticket-board-routing.md), relative to this skill's directory.
+Follow the board's format for new items while preserving this skill's description rules.
 Unless the user asks for an estimate, points or refinement, omit estimates and story points even if the board requires them.
 A missing estimate can signal unfinished refinement.
-If the tool fails, follow the user's failure instructions.
-If it fails without such instructions or the board is absent or unclear, tell the user and give the task text in chat.
 
 ## The task's description
 

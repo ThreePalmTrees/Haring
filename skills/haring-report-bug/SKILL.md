@@ -16,18 +16,20 @@ Select no job and leave running jobs and pulses alone.
 Use the user's description or, if absent, the conversation.
 Gather only enough context to describe the reported problem.
 Do not reproduce, verify, diagnose, suggest a fix or spend extra time.
-Include this exact line on its own.
+Open an ordinary bug report with this exact sentence on its own line.
+
+This is not refined yet.
+
+Include this separate exact sentence on its own line.
 
 This is not a diagnosis nor does it suggest the fix.
 
 ## Where the report goes
 
-Find the task board in project instructions, global user instructions and harness memories.
-Use the specified tool and follow the board's bug format and rules for new items.
+Follow [Ticket board routing](../haring-create-task/ticket-board-routing.md), relative to this skill's directory in the installed skills directory or source checkout.
+Follow the board's bug format while preserving this skill's opening sentences.
 Unless the user requests an estimate or points, omit both even if the board requires them.
 A missing estimate can signal unfinished refinement.
-If the tool fails, follow the user's failure instructions.
-If it fails without such instructions or the board is absent or unclear, tell the user and give the report text in chat.
 
 ## End
 
