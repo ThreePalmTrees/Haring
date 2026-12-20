@@ -27,7 +27,7 @@ Then read `$(haring-root)/skills/haring/SKILL.md` and act as its orchestrator.
 
 ## Planning only
 
-Follow `Planning` and its linked sections in `skills/haring/SKILL.md` up to but excluding task writing and the implementation handoff; refinement never writes worker tasks.
+Follow `Planning` and its linked sections in `skills/haring/SKILL.md` up to but excluding task writing and the implementation handoff.
 Name the job with `haring-agent --job <ticket identifier>` or use a short name without a ticket.
 Follow the `Chief:` setting: `always` consults, `orchestrator-decides` lets you decide, and `on-demand` skips consultation unless the user asks.
 If the chief role is not set, say so from the Setup block and skip consultation.
@@ -38,7 +38,6 @@ Leave `planning.taskCreation` pending and the phase at `planning`.
 ## Stop rule
 
 Write no worker task and never start implementation, even with a ready plan.
-Never run the implementation handoff from `skills/haring/SKILL.md`; that branch belongs only to requests to implement a ticket.
 Launch only the challenger and chief called for in planning.
 Change project files only under `.haring/`, where the challenger plan, saved final plan and board inputs go.
 

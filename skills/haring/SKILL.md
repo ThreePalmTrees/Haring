@@ -86,28 +86,42 @@ Small jobs may have short plans but need every check.
 
 ### Resume a refined ticket for implementation
 
-This branch applies only to a request to implement a ticket; `/haring-refine` never runs it and ends with `planning.taskCreation` pending.
-Read the exact refinement job folder named by the ticket's refinement comment or the user under `.haring/runs/`.
-When an exact folder is named, select it with `haring-agent --job <folder name>` before creating a new job for the ticket identifier, then run `haring-meta` and reread the selected job's `Job:` lines.
-Do not guess a job folder from the ticket identifier, and do not pass a missing or ambiguous folder name to `haring-agent --job`.
-Treat the selected job as a refinement handoff only when it holds a readable `plan.md` that matches the ticket and job, its `planning.finalization` is `completed`, and its `planning.taskCreation` is `pending`.
-If `planning.taskCreation` is `completed` or the job is in implementation, validation or completed phase, keep following the existing continuation rules for that started work instead of this handoff or normal planning.
-If the folder, record or plan is missing, unreadable, ambiguous or fails the other conditions, use normal Planning with the available ticket context without claiming completed review credit.
+This branch applies only to a request to implement a ticket.
+If the user already gave an exact refinement job folder, use that folder.
+Otherwise read the ticket's current refinement comment using the task board configured in project or user instructions.
+Take the exact job folder and plan path that the comment or user names under `.haring/runs/`.
+Check that the named local job folder exists before calling `haring-agent --job`, because that command treats a missing name as a fresh label.
+Do not guess a job folder from the ticket identifier.
+When the named folder exists, select it with `haring-agent --job <folder name>` before creating a new job for the ticket identifier, then run `haring-meta` and reread the selected job's `Job:` lines.
+A job selected from that exact existing folder is a verified same-ticket job.
+Treat the selected job as a refinement handoff only when it holds a readable `plan.md` that matches the ticket and job, and its raw `workflow-state.json` shows `planning.finalization` as `completed` and `planning.taskCreation` as `pending`.
+Verify `workflow-state.json` directly for those statuses because `haring-meta` omits pending steps.
+If `planning.taskCreation` is `completed` or the job is in implementation, validation or completed phase, keep the selected verified same-ticket job and follow the existing continuation rules for that started work instead of this handoff or normal planning.
+If the plan, record or other handoff condition is missing, unreadable or ambiguous, use normal Planning with the available ticket context without claiming completed review credit.
+Keep an already selected and verified same-ticket job selected during that fallback planning instead of a fresh job for the ticket identifier.
+A missing or ambiguous job can start normal planning in a fresh job.
 
 For a recognized handoff, compare current ticket decisions, relevant code and dependencies with the saved `plan.md`.
-A difference is material when it changes scope, design, task division or verification; wording alone does not count.
-With no material difference, keep the saved plan and retain completed or skipped review decisions.
-Complete any review that the effective settings require and is not completed, and honor an explicit client request for another review under the existing review rules.
-Then follow `Writing the task` and record `planning.taskCreation=completed` after the worker tasks are written; keep it pending until then.
+A difference is material when it changes scope, design, task division or verification.
+Wording alone does not count.
+With no material difference, keep the saved plan and retain completed or deliberately skipped review decisions.
+Complete any review that the effective settings require and the workflow record leaves pending or in_progress.
+Honor a fresh explicit client request for another review under the existing review rules.
+If those reviews change the plan, follow the existing challenge after Chief advice when the changed plan calls for it.
+Fold any accepted plan changes into the consolidated plan and save `plan.md` before writing tasks.
+Then follow `Writing the task`.
 
 With a material difference, explain to the client why the saved plan no longer holds and record the reason in the updated plan.
-Reopen only the affected planning and review steps with `haring-agent --step`, retaining unaffected completed or skipped decisions, and apply the effective `Challenge:` and `Chief:` settings to the changed part under the existing challenge and Chief rules.
-Save the updated consolidated plan as `plan.md` in the same job folder before recording `planning.finalization=completed` again, then write the tasks and record `planning.taskCreation=completed`.
+Reopen only the affected planning and review steps with `haring-agent --step`, retaining unaffected completed or deliberately skipped decisions, and apply the effective `Challenge:` and `Chief:` settings to the changed part under the existing challenge and Chief rules.
+Save the updated consolidated plan as `plan.md` in the same job folder before recording `planning.finalization=completed` again.
+Then follow `Writing the task`.
 
 ### Planning
 
-Use this section for a new job and for fallback planning when no recognized refinement handoff applies; a recognized handoff skips to `Writing the task` unless a material change reopens affected steps.
-First run `haring-agent --job <ticket or short name>` to group all runs, including native subagents; adding `--step`, `--phase` or `--pass` selects the job and writes in one call.
+Use this section for a new job and for fallback planning when no recognized refinement handoff applies.
+Unless fallback planning or continuation keeps an already selected and verified same-ticket job, first run `haring-agent --job <ticket or short name>` to group all runs, including native subagents.
+A recognized handoff skips to `Writing the task` unless a material change reopens affected steps.
+Adding `--step`, `--phase` or `--pass` selects the job and writes in one call.
 Without a job name, the folder and record cover the session.
 Start with the client's request and read until you can name files, functions and lines.
 
@@ -231,7 +245,9 @@ Ask only if that fails and say what you tried.
 
 ## Writing the task
 
-Keep `planning.taskCreation` pending until the worker tasks are written, then record `planning.taskCreation=completed`.
+Keep `planning.taskCreation` pending until the initial worker task is written.
+Record `planning.taskCreation=completed` once the initial worker task is written and before entering implementation.
+Haring delegates later tasks in sequence.
 
 ### Open every task with one sentence that says what it is
 
