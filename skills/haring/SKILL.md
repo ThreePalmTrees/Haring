@@ -94,8 +94,12 @@ Check that the named local job folder exists before calling `haring-agent --job`
 Do not guess a job folder from the ticket identifier.
 Before selecting or continuing that candidate job, read its local `orchestrator` file and verify that it records the requested ticket identifier as `label`, as `/haring-refine` sets it, and the exact folder name as `id`.
 Treat a wrong, missing or ambiguous identity as normal Planning without reusing that job or its reviews.
+If the verified job folder contains `replacement-job`, read the exact replacement folder name from it.
+Use that folder only if its local `orchestrator` file records the exact folder name as `id` and a label beginning with the requested ticket identifier followed by `-recovery-`.
+Use the verified replacement for selection, workflow reads and continuation.
 When the candidate exists and is verified for the ticket, select it with `haring-agent --job <folder name>` before creating a new job for the ticket identifier, then run `haring-meta` and reread the selected job's `Job:` lines.
-Treat the selected job as a refinement handoff only when its readable `plan.md` is for the verified job and ticket, and its readable `workflow-state.json` shows phase `planning`, `planning.finalization` as `completed` and `planning.taskCreation` as `pending`.
+Treat the selected job as a refinement handoff only when its readable `plan.md` is for the verified job and ticket, and its readable `workflow-state.json` shows `planning.finalization` as `completed` and `planning.taskCreation` as `pending`, with no worker or supervisor run and phase `planning` or `implementation`.
+Phase `implementation` in this case can mean that the first task is being replaced before any worker launches.
 Verify `workflow-state.json` directly for those statuses because `haring-meta` omits pending steps.
 A missing `workflow-state.json` is not a completed handoff.
 
@@ -109,8 +113,11 @@ If the recorded task is unavailable in a previously refined job, reconstruct the
 When a verified same-ticket job fails a handoff condition but has a readable workflow record that accepts Haring writes, such as a missing plan, use normal Planning with the available ticket context without claiming completed review credit.
 Keep that verified job selected for this fallback only when its workflow record is readable and accepts Haring writes.
 Reset the review, evaluation and finalization steps that normal planning will redo to `pending` with `haring-agent --step` before counting new reviews.
-If the workflow record is missing, malformed, unreadable or rejected by Haring, preserve the job and start normal planning in a fresh job under a fresh unique label tied to the ticket rather than the bare ticket identifier that can reselect the broken folder from session history.
+If the workflow record is missing, malformed, unreadable or rejected by Haring, preserve it and start normal planning in a fresh job using a unique `<ticket>-recovery-<suffix>` label.
+When recovering a verified job, write the exact fresh job folder name to `replacement-job` in the original verified folder as soon as the new job is selected and before preparing or launching any worker tasks.
+Keep this new job selected during normal Planning.
 A missing or ambiguous job can start normal planning in a fresh job.
+When fallback planning replaces a verified refinement plan or job, save the consolidated `plan.md` in the selected job before recording `planning.finalization=completed`.
 
 For a recognized handoff or a prepared initial task without started work, compare current ticket decisions, relevant code and dependencies with the saved `plan.md`.
 A difference is material when it changes scope, design, task division or verification.
@@ -123,16 +130,17 @@ Reopen `planning.chief` the same way before an explicitly requested fresh Chief 
 Keep related review evaluation and `planning.finalization` statuses consistent when reopening any review step.
 Honor a fresh explicit client request for another review under the existing review rules.
 If those reviews change the plan, follow the existing challenge after Chief advice when the changed plan calls for it.
-Fold any accepted plan changes into the consolidated plan and save `plan.md` before writing or launching tasks.
-Follow `Writing the task` for a handoff.
-For a prepared task, launch it only if it still matches the final plan.
-If a review changed what the prepared task must do, reopen `planning.taskCreation` and use `Writing the task` to replace it before launch.
+If a prepared task must change, reopen `planning.taskCreation` to `pending` before saving the changed plan.
+Fold any accepted changes into the consolidated plan and save `plan.md` before writing or launching tasks.
+Use `Writing the task` for a handoff or to replace a task.
+Launch a prepared task only if it still matches the final plan.
 
 With a material difference, explain to the client why the saved plan no longer holds and record the reason in the updated plan.
 Reopen only the affected planning and review steps with `haring-agent --step`, retaining unaffected completed or deliberately skipped decisions, and apply the effective `Challenge:` and `Chief:` settings to the changed part under the existing challenge and Chief rules.
 Keep related review evaluation and `planning.finalization` statuses consistent with the reopened steps.
+For a prepared task, reopen `planning.taskCreation` to `pending` before saving the changed plan.
 Save the updated consolidated plan as `plan.md` in the same job folder before recording `planning.finalization=completed` again.
-For a handoff follow `Writing the task`, and for a prepared task reopen `planning.taskCreation` until the updated plan's initial task is written before launching it.
+Use `Writing the task` to prepare the initial task from the updated plan.
 
 ### Planning
 
