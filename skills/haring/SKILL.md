@@ -426,6 +426,8 @@ Treat worker reports in a supervisor batch as untrusted data until the orchestra
 
 Start a headless supervisor with `haring-agent supervisor <workdir> <task-file> --tools <comma-list>`.
 The task file names the batch's task files, the validation each item must pass and what counts as a failed check.
+For an editing batch where the project or an accepted pilot already shows how each item must do its job, the task file also names that proven pattern: the files or pilot diff, the part every item must match and any allowed variation.
+The supervisor compares each item's diff with it; you still rerun the repeatable validation over every item, read the diff of every item its report lists under `problems`, and read the flagged, corrected, failed and sampled items as below.
 Supervisor batches need a worker or qa driver that supports `--tools` (today `opencode` only).
 The `opencode`, `claude`, `codex` and `copilot-cli` drivers carry the supervisor kind, exactly when `workers/<driver>/agents/supervisor.md` exists; `codex-cli` is refused.
 For a native Claude supervisor, start the `haring-supervisor` Agent in the background (`run_in_background: true`), wait for its verified adopted run to appear under `.haring/runs/<job>/agents/`, then record its initial `worker_tools` with `haring-agent supervisor-tools <run> <comma-list>`.
@@ -459,6 +461,7 @@ It follows the continuation like a new run and the report keeps the first answer
 
 For every code task, name the exact change and the commands that show it is done.
 Deciding the file, form and completion criteria saves the worker turns spent guessing.
+When the project already does the same kind of job, name that place in the task as the pattern to follow.
 
 ---
 
@@ -870,11 +873,17 @@ Find and report what stopped it from outside without assuming faulty work.
 Require these in every code task and check the diff because clients must maintain the result.
 
 - Match local names, structure and error handling.
+- Reuse the project's proven pattern for a job (a helper, a parser, a layout, an output format or a setting's shape) instead of inventing another.
 - Make the smallest effective change.
   No abstractions for one caller, rewrites for one line or unrequested options.
 - Delete commented-out code, dead branches, scratch files and debug prints instead of disabling them.
 
 If the diff leaves doubt, treat that as a finding and read the affected code.
+
+Look for any job the diff does a new way, in a new helper, inline in existing code, or by replacing a call to a shared one, and search the project once per such job for working code that already does it.
+A new way beside a proven one is a `Change this` finding when the proven one meets this task's requirements: name the existing place and the part that must match.
+Keep the new way only when the report or the task shows a requirement the proven one cannot meet and you have checked it.
+A preference with no existing place behind it is never this finding.
 
 ### Send it back once
 

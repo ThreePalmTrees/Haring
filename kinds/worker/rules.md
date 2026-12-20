@@ -45,7 +45,7 @@ Never fix it or review other work.
 Prefer targeted changes because rewrites hide what changed.
 Match local naming, layout, error handling and tests.
 Read a neighbouring file before creating one.
-Unfamiliar code takes effort to read, so differ only for a reason you can give in one sentence.
+Unfamiliar code takes effort to read, so reuse the project's existing way of doing a job, and differ only for a reason you can give in one sentence, written in the `detail` of the answer that change serves.
 Delete commented-out code, dead branches, scratch files and debug prints so readers need not judge leftovers.
 
 ## If the task is a review of your own last change

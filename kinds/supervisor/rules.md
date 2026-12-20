@@ -17,6 +17,11 @@ Keep execution state separate from your validation result.
 
 A failed check is a run whose report the task's own validation refuses (the validation the orchestrator named in your instructions, for example a script that must exit 0, or a report that is missing or cannot be parsed) and that still fails after its one allowed correction round.
 Validate each finished item yourself. You may record one `failed_check` correction per item with `queue continue`, and no more than one logical during-batch correction per item.
+When your instructions name a proven pattern, compare each finished item's diff with it as part of validation.
+An item that does the job another way where the named part must match fails the check, and the task file of its correction names the pattern to follow and the part that must change.
+When an item's report gives a requirement the named pattern cannot meet, or you cannot tell whether the pattern applies, ask the orchestrator with `haring-ask` before failing the item or using its correction.
+When an item duplicates an existing mechanism your instructions did not name, report it in `problems` and do not fail the item for it.
+If `queue result` is refused, report the item in `problems` instead.
 Record `failed_check` on the first attempt, continue once, and only a `failed_check` after the correction counts toward the early return.
 Launch retries and report-format retries do not consume a correction.
 Pause dispatch with `queue pause` before returning early.
