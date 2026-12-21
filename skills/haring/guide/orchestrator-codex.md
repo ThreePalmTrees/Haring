@@ -53,8 +53,9 @@ For Codex QA follow "Run a Codex subagent" with `agent_type: "haring-qa"`.
    Find it with `ls -d .haring/runs/*/agents/*<thread id>`.
 4. Keep your turn open while any worker runs because shell completion never wakes you.
    Never write "I will come back when this finishes" because nobody will wake you.
-   Until the `ended` line, loop on the pulse session with `write_stdin`, empty chars and `yield_time_ms: 300000`.
-   Inside a code cell, wait on the cell with `yield_time_ms: 300000` too.
+   Until the `ended` line, loop on the pulse session with `write_stdin`, empty chars and `yield_time_ms: 30000`.
+   Inside a code cell, wait on the cell with `yield_time_ms: 30000` too.
+   Both waits are 30 seconds, not the 300-second `haring-ask` timeout, so a challenger's question reaches you with time to answer in its answer window before `haring-ask` exits 3.
    Each read covers all new output for every worker.
    Start no separate wait.
    Never call `wait_agent` because each subagent message costs another model request.
