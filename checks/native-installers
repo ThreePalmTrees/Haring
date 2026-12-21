@@ -9,6 +9,7 @@ It proves, for the claude, codex and copilot-cli installers:
 - with no saved models, install prints a skip line for every role, installs no agent file, and keeps the Codex profile and the OpenCode respondent;
 - with partial saved models, including an explicit saved auto, install installs only the roles with a saved model and keeps Copilot's auto plus effort handling;
 - removing the model lines removes the generated copies, removes Claude's own source link, and leaves foreign files and foreign links alone;
+- installing again keeps the lines and writable folders the user added to the Codex profile and restores Haring's own settings;
 - with a saved model, a foreign file or foreign link at the destination is skipped and left alone.
 
 It prints one line per case, ok or FAIL and why.
@@ -271,6 +272,57 @@ try:
                            f"stderr {r.stderr!r}")
     check("a foreign file or link blocks a saved-model install and is left alone",
           foreign_ok, "; ".join(details))
+
+    # Case 5: installing again keeps what the user added to the Codex profile.
+    reset()
+    os.remove(profile)
+    run_install("codex")
+    fresh = open(profile).read()
+    source = fresh.splitlines()[0]
+    roots = [f"{home}/{d}/opencode" for d in (".local/share", ".local/state", ".cache", ".config")]
+    root_list = ", ".join(f'"{root}"' for root in roots)
+    fresh_wanted = (f'{source}\n\nsandbox_mode = "workspace-write"\n\n[sandbox_workspace_write]\n'
+                    f'network_access = true\nwritable_roots = [{root_list}]\n')
+    with open(profile, "w") as f:
+        f.write(f'''{source}
+
+sandbox_mode = "read-only"
+model = "user-model"
+# a user comment
+
+[sandbox_workspace_write]
+network_access = false
+writable_roots = [
+  "{roots[0]}", # a ] in a comment
+  "/user/extra",
+]
+exclude_slash_tmp = true
+
+[notice]
+hide_rate_limit_model_nudge = true
+''')
+    first = run_install("codex")
+    merged = open(profile).read()
+    again = run_install("codex")
+    merged_wanted = f'''{source}
+
+sandbox_mode = "workspace-write"
+model = "user-model"
+# a user comment
+
+[sandbox_workspace_write]
+network_access = true
+writable_roots = [{root_list}, "/user/extra"]
+exclude_slash_tmp = true
+
+[notice]
+hide_rate_limit_model_nudge = true
+'''
+    check("installing again keeps the user's Codex profile lines and restores Haring's settings",
+          fresh == fresh_wanted and first.returncode == 0 and merged == merged_wanted
+          and again.returncode == 0 and f"same    {profile}" in again.stdout
+          and open(profile).read() == merged,
+          f"fresh {fresh!r}, merged {merged!r}, again {again.stdout!r} {again.stderr!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

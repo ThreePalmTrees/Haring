@@ -17,6 +17,7 @@
 # install also writes haring.config.toml in $CODEX_HOME when it is set and ~/.codex
 # otherwise. The orchestrator starts Codex with `codex -p haring` to read it, which keeps the
 # sandbox on while turning on network access and making OpenCode's own folders writable.
+# install sets only those settings and keeps every other line and writable folder already there.
 # Both generated files carry a marker naming their source, and remove deletes only
 # regular files that carry it: the agent copies whose marker points into this
 # directory's agents/, and the profile whose marker is this script. A marker whose
@@ -121,6 +122,67 @@ render() {  # render <source> <destination>
   printf "'''\n\n[features]\napps = false\n" >> "$r_dest"
 }
 
+render_profile() {  # prints the profile: Haring's settings merged into the existing file
+  python3 - "$PROFILE" "$HERE/agents-config" "$HOME" <<'PY'
+import json, os, re, sys
+path, source, home = sys.argv[1:]
+SECTION = "sandbox_workspace_write"
+roots = [f"{home}/{d}/opencode" for d in (".local/share", ".local/state", ".cache", ".config")]
+try:
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+except FileNotFoundError:
+    lines = []
+
+top, tables = [], []          # tables: [header line, its lines]
+current = top
+i = 0
+while i < len(lines):
+    line = lines[i]
+    i += 1
+    if line.startswith("# haring source: "):
+        continue
+    header = re.match(r"\s*\[\s*([^\[\]]+?)\s*\]\s*(#.*)?$", line)
+    if header or re.match(r"\s*\[\[", line):
+        current = []
+        tables.append([header.group(1) if header else "", line, current])
+        continue
+    if current is top and re.match(r"\s*sandbox_mode\s*=", line):
+        continue
+    if tables and tables[-1][0] == SECTION:
+        if re.match(r"\s*network_access\s*=", line):
+            continue
+        if re.match(r"\s*writable_roots\s*=", line):
+            # The array may span lines; keep the folders the user added.
+            value = line.split("=", 1)[1]
+            strings = r'"(?:[^"\\]|\\.)*"|\'[^\']*\''
+            while "]" not in re.sub(strings + r"|#.*", "", value) and i < len(lines):
+                value += "\n" + lines[i]
+                i += 1
+            for text in re.findall(strings + r"|#.*", value):
+                if text[0] == "#":
+                    continue
+                root = json.loads(text) if text[0] == '"' else text[1:-1]
+                if root not in roots:
+                    roots.append(root)
+            continue
+    current.append(line)
+
+while top and not top[0].strip():
+    top.pop(0)
+out = [f"# haring source: {source}", "", 'sandbox_mode = "workspace-write"'] + top
+own = ["network_access = true",
+       "writable_roots = [" + ", ".join(json.dumps(r, ensure_ascii=False) for r in roots) + "]"]
+if not any(name == SECTION for name, _, _ in tables):
+    if out[-1].strip():
+        out.append("")
+    tables.insert(0, [SECTION, f"[{SECTION}]", [""] if tables else []])
+for name, line, body in tables:
+    out += [line] + (own if name == SECTION else []) + body
+print("\n".join(out))
+PY
+}
+
 do_install_profile() {
   mkdir -p "$CODEX_DIR"
   if [ -L "$PROFILE" ]; then rm -f "$PROFILE"; fi
@@ -141,14 +203,10 @@ do_install_profile() {
     fi
   fi
   tmp=$(mktemp "${TMPDIR:-/tmp}/haring-codex.XXXXXX")
-  {
-    printf '# haring source: %s\n\n' "$HERE/agents-config"
-    printf 'sandbox_mode = "workspace-write"\n\n'
-    printf '[sandbox_workspace_write]\n'
-    printf 'network_access = true\n'
-    printf 'writable_roots = ["%s/.local/share/opencode", "%s/.local/state/opencode", "%s/.cache/opencode", "%s/.config/opencode"]\n' \
-      "$HOME" "$HOME" "$HOME" "$HOME"
-  } > "$tmp"
+  if ! render_profile > "$tmp"; then
+    printf '  FAILED  %s could not be merged and was left as it was.\n' "$PROFILE" >&2
+    return 1
+  fi
   if [ -n "$stale" ]; then
     cp "$tmp" "$PROFILE"
     printf '  replaced %s (stale copy from %s)\n' "$PROFILE" "$stale"

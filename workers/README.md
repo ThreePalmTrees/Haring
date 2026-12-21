@@ -94,7 +94,7 @@ The orchestrator starts it with Codex CLI's `spawn_agent`, and haring reads the 
 - `workers/codex/events.py` reads a rollout file under `HARING_CODEX_SESSIONS`, or `<codex home>/sessions`; `lib/haring_homes.py` gives that home as `CODEX_HOME` or `~/.codex`.
   It turns the file into haring's entries and summary.
 - `workers/codex/agents-config` writes `agents/<kind>.md` into `<codex home>/agents` as generated `haring-<kind>.toml` copies carrying the rules and schema.
-  It also writes `haring.config.toml` in that home, the profile the orchestrator starts Codex with.
+  It also writes `haring.config.toml` in that home, the profile the orchestrator starts Codex with, and keeps the lines you add to it.
 - `workers/codex/agents/worker.md`, `qa.md` and `challenger.md` are the Codex agents, one for each kind.
 - It has no `start`, `steer` or `stop`.
   The orchestrator starts the subagent with `spawn_agent`, steers it with `send_message`, continues it with `followup_task` and stops its current turn with `interrupt_agent`.
