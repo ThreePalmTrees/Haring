@@ -629,6 +629,7 @@ Its only channel, `haring-ask --to`, waits for each answer.
   Reply immediately with `haring-say <conversation> "<answer>"` in at most three sentences from existing knowledge.
   You can concede or say `I do not know`.
   Note what to check without investigating between questions.
+  Then send the client the `A:` line from "Every mid-run line carries something".
 
 **Brief it with everything.**
 Comparing sources reveals errors.
@@ -1001,6 +1002,7 @@ Report your decisions when the job returns.
 
 Useful updates include starts with purpose, results with decisions, blocks and kills.
 Name the worker's subject or your decision in every line.
+After you answer any question from an `ask` line (a challenger's, a worker's or a supervisor's), by whatever channel your guide names, send the client exactly one line, `A: <the exact answer you sent>`, and nothing else, because the client already sees the question.
 The rule concerns content, not frequency.
 
 ### Check a problem before you raise it
