@@ -2926,10 +2926,9 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           and "not clean:" in audit_result.stdout,
           f"rc={audit_result.returncode} out={audit_text!r} err={audit_result.stderr!r}")
 
-    # 29. Under challenger-pass always, a pending or missing challenge on a finished
-    #     worker attempt blocks result and close; explicit terminal unavailable or
-    #     completed outcomes satisfy the guard, and target or on-demand exclusions keep
-    #     ordinary queue semantics.
+    # 29. Under challenger-pass always or orchestrator-decides, a pending or missing
+    #     challenge decision on a finished worker attempt blocks result and close.
+    #     Terminal outcomes satisfy the guard; on-demand keeps ordinary semantics.
     project = make_project("challenge-mandatory-result")
     challenge_drivers(project, "worker-only", "always")
     job = fixture_job(project, "mandatory-job")
@@ -2992,7 +2991,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
     r_close_ok = run_agent(["queue", "close", q_dir], project, nested=sup_run)
     rec_closed = read_queue(q_dir)
     project_exempt = make_project("challenge-mandatory-exempt")
-    challenge_drivers(project_exempt, "worker-only", "on-demand")
+    challenge_drivers(project_exempt, "worker-only", "orchestrator-decides")
     job_exempt = fixture_job(project_exempt, "mandatory-exempt-job")
     sup_exempt = fixture_supervisor(project_exempt, job_exempt,
                                     name="2026-01-01-000000-supervisor-exempt")
@@ -3004,6 +3003,12 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
         "attempts": [{"id": 1, "state": "done", "run": w_exempt, "result": "done",
                       "tools": "read,glob", "correction": False}]}],
         state="drained", settings_tools="read,glob")
+    r_decide_result = run_agent(["queue", "result", q_exempt, "item-1", "done",
+                                 "--detail", "decision was omitted"],
+                                project_exempt, nested=sup_exempt)
+    r_decide_close = run_agent(["queue", "close", q_exempt], project_exempt,
+                               nested=sup_exempt)
+    challenge_drivers(project_exempt, "worker-only", "on-demand")
     r_exempt_result = run_agent(["queue", "result", q_exempt, "item-1", "done",
                                  "--detail", "on-demand needs no challenge"],
                                 project_exempt, nested=sup_exempt)
@@ -3040,6 +3045,10 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           and rec_after_valid["items"][2].get("validation_result") == "done"
           and r_res_resolved.returncode == 0
           and r_close_ok.returncode == 0 and rec_closed.get("state") == "closed"
+          and r_decide_result.returncode == 2
+          and "required challenge is missing" in r_decide_result.stderr
+          and r_decide_close.returncode == 2
+          and "required challenges are missing" in r_decide_close.stderr
           and r_exempt_result.returncode == 0
           and r_exempt_close.returncode == 0
           and rec_exempt_closed.get("state") == "closed"

@@ -1263,17 +1263,17 @@ def record_pending_challenges(record):
 
 
 def challenge_required_for_record(record):
-    """Whether a supervisor-bound worker queue requires every finished attempt to be challenged."""
+    """Whether a supervisor-bound worker queue requires a decision for each finished attempt."""
     if not isinstance(record.get("supervisor_binding"), dict):
         return False
     if record.get("kind") != "worker":
         return False
     when, choice = challenge_policy(record)
-    return when in ("worker-only", "both") and choice == "always"
+    return when in ("worker-only", "both") and choice in ("always", "orchestrator-decides")
 
 
 def item_missing_required_challenges(record, item):
-    """Labels of finished attempts lacking a terminal challenge when always applies."""
+    """Labels of finished attempts lacking a terminal challenge decision."""
     if not challenge_required_for_record(record):
         return []
     missing = []
@@ -1291,7 +1291,7 @@ def item_missing_required_challenges(record, item):
 
 
 def record_missing_required_challenges(record):
-    """Labels of every finished attempt lacking a mandatory challenge under always."""
+    """Labels of every finished attempt lacking a required challenge decision."""
     missing = []
     for item in record.get("items") or []:
         missing.extend(item_missing_required_challenges(record, item))
