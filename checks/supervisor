@@ -18,7 +18,7 @@ workflow isolation.
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
 """
-import datetime, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
+import datetime, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
 
 if len(sys.argv) != 1:
     print("usage: checks/supervisor", file=sys.stderr)
@@ -88,6 +88,11 @@ def meta_value(key):
 project = pathlib.Path(meta_value("workdir"))
 (run / (kind + "-env.txt")).write_text(
     "MAX_PARALLEL_WORKERS=" + os.environ.get("MAX_PARALLEL_WORKERS", "<unset>") + "\n")
+(run / "safety-env.txt").write_text(
+    "HARING_QUEUE_ITEM=" + os.environ.get("HARING_QUEUE_ITEM", "<unset>") + "\n"
+    "HARING_CHALLENGE_LAUNCH=" + os.environ.get("HARING_CHALLENGE_LAUNCH", "<unset>") + "\n"
+    "HARING_SUPERVISOR_SESSION=" + os.environ.get("HARING_SUPERVISOR_SESSION", "<unset>") + "\n"
+    "HARING_SUPERVISOR_AGENT=" + os.environ.get("HARING_SUPERVISOR_AGENT", "<unset>") + "\n")
 if "--session-file" in args:
     pathlib.Path(args[args.index("--session-file") + 1]).write_text("ses_stub\n")
 def emit(value):
@@ -111,6 +116,23 @@ if kind == "qa":
           "one_true_thing": "stub qa", "environment": {"ok": True, "what_failed": ""},
           "redacted": False,
           "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []}})
+    sys.exit(0)
+if kind == "challenger":
+    import re
+    match = re.search(r"STUB_CHALLENGE_SLEEP=([0-9.]+)", text)
+    if match:
+        time.sleep(float(match.group(1)))
+    if "STUB_CHALLENGE_FAIL=1" in text:
+        sys.exit(1)
+    emit({"task_as_i_read_it": "Question the stub worker about its finished work.",
+          "conversations": [],
+          "observations": ["stub observation"],
+          "topics": [],
+          "emerged": [],
+          "uncertain": [],
+          "worth_checking": [{"conversation": "stub", "question": 1,
+                              "statement": "stub worth checking"}],
+          "outcome": "stub outcome from the challenger"})
     sys.exit(0)
 if kind != "supervisor":
     sys.exit(2)
@@ -231,9 +253,10 @@ emit({
 os.chmod(stub_start, 0o755)
 
 with open(os.path.join(tree, "drivers"), "w") as f:
-    f.write("supervisor stub\nworker stub\nqa stub\n")
+    f.write("supervisor stub\nworker stub\nqa stub\nchallenger stub\n")
 with open(os.path.join(tree, "models"), "w") as f:
-    f.write("stub supervisor stub-model high\nstub worker stub-model high\nstub qa stub-model high\n")
+    f.write("stub supervisor stub-model high\nstub worker stub-model high\n"
+            "stub qa stub-model high\nstub challenger stub-model high\n")
 
 failed = []
 
@@ -357,7 +380,7 @@ def fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-sup",
 
 def fixture_queue(project, job, queue_id, sup_run, items, state="paused",
                   owner=None, settings_tools="read,glob", parallel=2, cap=4,
-                  binding=None):
+                  binding=None, kind="worker"):
     queue_dir = os.path.join(job, "queues", queue_id)
     os.makedirs(queue_dir, exist_ok=True)
     record_items = []
@@ -382,7 +405,7 @@ def fixture_queue(project, job, queue_id, sup_run, items, state="paused",
                    "supervisor_root": sup_run}
     record = {
         "id": queue_id, "revision": 1, "owner": owner or sup_run, "state": state,
-        "kind": "worker", "workdir": project, "project": project, "job": job,
+        "kind": kind, "workdir": project, "project": project, "job": job,
         "settings": {"driver": "stub", "model": "stub-model", "effort": "high",
                      "effort_policy": "high", "tools": settings_tools, "data": False,
                      "untrusted_instructions": False},
@@ -418,6 +441,81 @@ def fixture_report_run(project, job, name):
     return run
 
 
+def challenge_drivers(project, challenge="worker-only", challenger_pass="always",
+                      challenger_driver=None):
+    lines = ["max-parallel 4", f"challenge {challenge}",
+             f"challenger-pass {challenger_pass}"]
+    if challenger_driver:
+        lines.append(f"challenger {challenger_driver}")
+    with open(os.path.join(project, ".haring", "drivers"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def challenge_worker_run(project, job, queue_id, item_id, attempt_id, name,
+                         worker_kind="opencode"):
+    run = os.path.join(job, "agents", name)
+    fields = [("kind", "worker"), ("workdir", f"'{project}'"),
+              ("model", "stub-model"), ("worker", worker_kind),
+              ("parent_run_id", os.path.basename(job)),
+              ("queue", queue_id), ("queue_item", item_id),
+              ("queue_attempt", str(attempt_id)),
+              ("tools", "read,glob"), ("pid", "999979")]
+    write_meta(run, fields)
+    report = {"is_error": False, "session_id": "ses_stub",
+              "structured_output": {
+                  "task_as_i_read_it": "Complete the stub worker item.",
+                  "answers": [], "files_changed": [], "verification": [],
+                  "one_true_thing": "stub item",
+                  "environment": {"ok": True, "what_failed": ""},
+                  "commit": "",
+                  "doubts": {"needs_the_client": [], "did_not_check": [],
+                             "weak_evidence": []},
+                  "redacted": False}}
+    with open(os.path.join(run, "report.json"), "w") as f:
+        json.dump(report, f)
+    return run
+
+
+def challenge_meta(project, job, queue_id, item_id, attempt_id, launch_id, name):
+    run = os.path.join(job, "agents", name)
+    write_meta(run, [("kind", "challenger"), ("workdir", f"'{project}'"),
+                     ("model", "stub-model"), ("worker", "stub"),
+                     ("parent_run_id", os.path.basename(job)),
+                     ("challenge_launch", launch_id),
+                     ("challenge_queue", queue_id),
+                     ("challenge_item", item_id),
+                     ("challenge_attempt", str(attempt_id)),
+                     ("challenge_target", f"'{project}'"),
+                     ("pid", "999978")])
+    return run
+
+
+def fixture_challenge(target, launch_id, state, **extra):
+    now = time.time()
+    value = {"state": state, "decision": "challenge", "reason": "",
+             "target": target, "launch_id": launch_id, "challenger": None,
+             "findings": None, "created_at": now, "updated_at": now}
+    value.update(extra)
+    return value
+
+
+def job_challenger_runs(job):
+    found = []
+    for meta_path in glob.glob(os.path.join(job, "agents", "*", "meta")):
+        fields = {}
+        try:
+            with open(meta_path) as f:
+                for line in f:
+                    key, sep, value = line.rstrip("\n").partition("=")
+                    if sep:
+                        fields[key] = value.strip().strip("'")
+        except OSError:
+            continue
+        if fields.get("kind") == "challenger":
+            found.append((os.path.dirname(meta_path), fields))
+    return found
+
+
 def run_bin(name, args, cwd, nested=None, extra=None, session="check-supervisor"):
     env = env_for()
     if session is None:
@@ -434,6 +532,13 @@ def run_bin(name, args, cwd, nested=None, extra=None, session="check-supervisor"
 
 def run_agent(args, cwd, nested=None, extra=None, session="check-supervisor"):
     return run_bin("haring-agent", args, cwd, nested=nested, extra=extra, session=session)
+
+
+def queue_status_json(queue_dir, project):
+    result = run_agent(["queue", "status", queue_dir, "--json"], project)
+    if result.returncode == 0 and result.stdout.strip().startswith("{"):
+        return json.loads(result.stdout)
+    return {}
 
 
 def task_file(name, content="Stub task.\n"):
@@ -934,10 +1039,10 @@ try:
     check("agent-supervisor-refuses-unsupported-driver-before-run-folder",
           all(launch_refusals), "; ".join(details))
     with open(os.path.join(tree, "drivers"), "w") as f:
-        f.write("supervisor stub\nworker stub\nqa stub\n")
+        f.write("supervisor stub\nworker stub\nqa stub\nchallenger stub\n")
     with open(os.path.join(tree, "models"), "w") as f:
         f.write("stub supervisor stub-model high\nstub worker stub-model high\n"
-                "stub qa stub-model high\n")
+                "stub qa stub-model high\nstub challenger stub-model high\n")
 
     # 6. Supervisor queue start needs an explicit tool list inside worker_tools, and a
     #    permitted subset on queue add is pinned on the new item.
@@ -1717,6 +1822,433 @@ try:
           f"schema_problems={schema_problems!r} states={[i.get('state') for i in items]!r} "
           f"queue={rec.get('state')!r} supervisor_env={sup_env!r} "
           f"child_envs={child_envs!r} compact={len(compact_text)}")
+
+    # 19. Challenge authorization accepts only the live, verified, exact-owner supervisor
+    #     of the bound queue; orchestrator, foreign and stale callers are refused without
+    #     changing the queue or creating a challenger run.
+    project = make_project("challenge-auth")
+    challenge_drivers(project)
+    job = fixture_job(project, "auth-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-auth")
+    worker_run = challenge_worker_run(project, job, "q-auth", "item-1", 1,
+                                      "2026-01-01-000001-worker-auth")
+    q_dir = fixture_queue(project, job, "q-auth", sup_run, [{
+        "id": "item-1", "state": "done", "correction_used": False,
+        "attempts": [{"id": 1, "state": "done", "run": worker_run, "result": "done",
+                      "tools": "read,glob", "correction": False}]}], state="drained")
+    before_text = open(os.path.join(q_dir, "queue.json")).read()
+    r_orch = run_agent(["queue", "challenge", q_dir, "item-1", "1"], project)
+    sup_foreign = fixture_supervisor(project, job,
+                                     name="2026-01-01-000002-supervisor-foreign")
+    r_foreign = run_agent(["queue", "challenge", q_dir, "item-1", "1"], project,
+                          nested=sup_foreign)
+    stale_path = os.path.join(sup_run, "alive")
+    touch(stale_path)
+    old = time.time() - 100
+    os.utime(stale_path, (old, old))
+    r_stale = run_agent(["queue", "challenge", q_dir, "item-1", "1"], project,
+                        nested=sup_run)
+    after_text = open(os.path.join(q_dir, "queue.json")).read()
+    check("supervisor-challenge-authorization-refuses-non-owner-orchestrator-stale",
+          r_orch.returncode == 2 and "supervisor-only" in r_orch.stderr
+          and r_foreign.returncode == 2
+          and ("not the bound root" in r_foreign.stderr
+               or "only the exact queue owner" in r_foreign.stderr)
+          and r_stale.returncode == 2
+          and "not live and verified" in r_stale.stderr
+          and "stale" in r_stale.stderr
+          and after_text == before_text
+          and not job_challenger_runs(job),
+          f"orch=({r_orch.returncode},{r_orch.stderr!r}) "
+          f"foreign=({r_foreign.returncode},{r_foreign.stderr!r}) "
+          f"stale=({r_stale.returncode},{r_stale.stderr!r}) "
+          f"changed={after_text != before_text} runs={job_challenger_runs(job)!r}")
+
+    # 20. One drained last worker is challenged once; duplicate calls return the same
+    #     bound launch and challenger, findings are recorded, and the child inherits no
+    #     supervisor or challenge control markers.
+    project = make_project("challenge-launch")
+    challenge_drivers(project)
+    job = fixture_job(project, "launch-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-launch")
+    worker_run = challenge_worker_run(project, job, "q-launch", "item-1", 1,
+                                      "2026-01-01-000001-worker-launch")
+    q_dir = fixture_queue(project, job, "q-launch", sup_run, [{
+        "id": "item-1", "state": "done", "correction_used": False,
+        "attempts": [{"id": 1, "state": "done", "run": worker_run, "result": "done",
+                      "tools": "read,glob", "correction": False,
+                      "validation_result": "done"}]}], state="drained")
+    touch(os.path.join(sup_run, "alive"))
+    r_first = run_agent(["queue", "challenge", q_dir, "item-1", "1",
+                         "--brief", "STUB_CHALLENGE_SLEEP=0.4 focus on validation"],
+                        project, nested=sup_run)
+    first = json.loads(r_first.stdout) if r_first.returncode == 0 \
+        and r_first.stdout.strip().startswith("{") else {}
+    launch_id = first.get("launch_id")
+    wait_until(lambda: (queue_status_json(q_dir, project)
+                        .get("items", [{}])[0].get("attempts", [{}])[0]
+                        .get("challenge", {}).get("state") == "completed"), timeout=15)
+    rec = read_queue(q_dir)
+    item = rec.get("items", [{}])[0]
+    attempt = item.get("attempts", [{}])[0]
+    challenge = attempt.get("challenge", {})
+    challenger_runs = job_challenger_runs(job)
+    challenger_run = challenge.get("challenger") or ""
+    meta_text = open(os.path.join(challenger_run, "meta")).read() \
+        if challenger_run and os.path.isfile(os.path.join(challenger_run, "meta")) else ""
+    safety_path = os.path.join(challenger_run, "safety-env.txt")
+    safety = open(safety_path).read() if os.path.isfile(safety_path) else ""
+    touch(os.path.join(sup_run, "alive"))
+    r_second = run_agent(["queue", "challenge", q_dir, "item-1", "1"], project,
+                         nested=sup_run)
+    second = json.loads(r_second.stdout) if r_second.returncode == 0 \
+        and r_second.stdout.strip().startswith("{") else {}
+    check("supervisor-challenge-drained-launch-duplicate-and-findings",
+          r_first.returncode == 0 and first.get("state") in ("running", "completed")
+          and bool(launch_id)
+          and challenge.get("state") == "completed"
+          and challenge.get("decision") == "challenge"
+          and challenge.get("launch_id") == launch_id
+          and challenge.get("challenger") == challenger_run
+          and "stub outcome from the challenger" in (challenge.get("findings") or "")
+          and "stub worth checking" in (challenge.get("findings") or "")
+          and len(challenger_runs) == 1
+          and f"challenge_launch={launch_id}" in meta_text
+          and "challenge_queue=q-launch" in meta_text
+          and "challenge_item=item-1" in meta_text
+          and "challenge_attempt=1" in meta_text
+          and "HARING_QUEUE_ITEM=<unset>" in safety
+          and "HARING_CHALLENGE_LAUNCH=<unset>" in safety
+          and "HARING_SUPERVISOR_SESSION=<unset>" in safety
+          and "HARING_SUPERVISOR_AGENT=<unset>" in safety
+          and r_second.returncode == 0
+          and second.get("launch_id") == launch_id
+          and second.get("challenger") == challenger_run
+          and second.get("state") == "completed"
+          and len(job_challenger_runs(job)) == 1
+          and attempt.get("state") == "done"
+          and attempt.get("result") == "done"
+          and attempt.get("validation_result") == "done"
+          and item.get("correction_used") is False
+          and rec.get("validation_streak") is None,
+          f"first=({r_first.returncode},{r_first.stderr!r},{r_first.stdout!r}) "
+          f"challenge={challenge!r} runs={len(challenger_runs)} meta={meta_text!r} "
+          f"safety={safety!r} second=({r_second.returncode},{r_second.stderr!r},"
+          f"{r_second.stdout!r}) item={item!r}")
+
+    # 21. Admission busy is retryable without spending, and admission rechecks that the
+    #     owner supervisor is still live before launching.
+    project = make_project("challenge-admission")
+    challenge_drivers(project)
+    job = fixture_job(project, "admission-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-admit")
+    worker_run = challenge_worker_run(project, job, "q-admit", "item-1", 1,
+                                      "2026-01-01-000001-worker-admit")
+    q_dir = fixture_queue(project, job, "q-admit", sup_run, [{
+        "id": "item-1", "state": "done", "correction_used": False,
+        "attempts": [{"id": 1, "state": "done", "run": worker_run, "result": "done",
+                      "tools": "read,glob", "correction": False}]}], state="drained")
+    admission_path = os.path.join(project, ".haring", "admission.lock")
+    os.makedirs(os.path.dirname(admission_path), exist_ok=True)
+    admission_fd = os.open(admission_path, os.O_CREAT | os.O_RDWR, 0o644)
+    fcntl.flock(admission_fd, fcntl.LOCK_EX)
+    try:
+        r_busy = run_agent(["queue", "challenge", q_dir, "item-1", "1"], project,
+                           nested=sup_run)
+    finally:
+        fcntl.flock(admission_fd, fcntl.LOCK_UN)
+        os.close(admission_fd)
+    busy_payload = json.loads(r_busy.stdout) if r_busy.stdout.strip().startswith("{") else {}
+    busy_rec = read_queue(q_dir)
+    busy_challenge = busy_rec["items"][0]["attempts"][0].get("challenge", {})
+    busy_runs = job_challenger_runs(job)
+    touch(os.path.join(sup_run, "alive"))
+    r_retry = run_agent(["queue", "challenge", q_dir, "item-1", "1"], project,
+                        nested=sup_run)
+    retry_payload = json.loads(r_retry.stdout) if r_retry.returncode == 0 \
+        and r_retry.stdout.strip().startswith("{") else {}
+    wait_until(lambda: (queue_status_json(q_dir, project)
+                        .get("items", [{}])[0].get("attempts", [{}])[0]
+                        .get("challenge", {}).get("state") == "completed"), timeout=15)
+    retry_rec = read_queue(q_dir)
+    retry_challenge = retry_rec["items"][0]["attempts"][0].get("challenge", {})
+    race_worker = challenge_worker_run(project, job, "q-race", "item-1", 1,
+                                      "2026-01-01-000002-worker-race")
+    sup_dead = fixture_supervisor(project, job,
+                                  name="2026-01-01-000003-supervisor-race", live=False)
+    now = time.time()
+    q_race = fixture_queue(project, job, "q-race", sup_dead, [{
+        "id": "item-1", "state": "done", "correction_used": False,
+        "attempts": [{"id": 1, "state": "done", "run": race_worker, "result": "done",
+                      "tools": "read,glob", "correction": False,
+                      "challenge": fixture_challenge(
+                          race_worker, "race-death", "starting",
+                          created_at=now, updated_at=now, admission_started_at=None,
+                          settings={"driver": "stub", "model": "stub-model",
+                                    "effort": "high", "effort_policy": "high"},
+                          brief="")}]}], state="drained")
+    r_admit_dead = subprocess.run(
+        [sys.executable, os.path.join(tree, "lib", "haring_queue.py"),
+         "challenge-admit", f"{q_race}:item-1:1:race-death"],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    race_rec = read_queue(q_race)
+    race_challenge = race_rec["items"][0]["attempts"][0].get("challenge", {})
+    race_runs = job_challenger_runs(job)
+    check("supervisor-challenge-admission-busy-retry-and-dead-owner-recheck",
+          r_busy.returncode == 75
+          and busy_payload.get("state") == "starting"
+          and bool(busy_payload.get("launch_id"))
+          and busy_challenge.get("state") == "starting"
+          and not busy_runs
+          and r_retry.returncode == 0
+          and retry_payload.get("launch_id") == busy_payload.get("launch_id")
+          and retry_challenge.get("state") == "completed"
+          and retry_challenge.get("launch_id") == busy_payload.get("launch_id")
+          and len([run for run in race_runs
+                   if run[1].get("challenge_launch") == busy_payload.get("launch_id")]) == 1
+          and r_admit_dead.returncode == 0
+          and race_challenge.get("state") == "failed"
+          and "no longer live" in (race_challenge.get("reason") or "")
+          and not [run for run in race_runs
+                   if run[1].get("challenge_launch") == "race-death"],
+          f"busy=({r_busy.returncode},{r_busy.stderr!r},{r_busy.stdout!r}) "
+          f"busy_ch={busy_challenge!r} retry=({r_retry.returncode},{r_retry.stderr!r},"
+          f"{r_retry.stdout!r}) retry_ch={retry_challenge!r} runs={race_runs!r} "
+          f"dead=({r_admit_dead.returncode},{r_admit_dead.stderr!r}) "
+          f"race_ch={race_challenge!r}")
+
+    # 22. Recovery identifies missing and interrupted challenges, matches a challenger
+    #     published before or finished after supervisor death without relaunching, and
+    #     duplicate calls return the recovered result.
+    project = make_project("challenge-crash")
+    challenge_drivers(project)
+    job = fixture_job(project, "crash-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-crash",
+                                 live=False)
+    now = time.time()
+    w1 = challenge_worker_run(project, job, "q-crash", "item-1", 1,
+                              "2026-01-01-000001-worker-crash-1")
+    w2 = challenge_worker_run(project, job, "q-crash", "item-2", 2,
+                              "2026-01-01-000002-worker-crash-2")
+    w3 = challenge_worker_run(project, job, "q-crash", "item-3", 3,
+                              "2026-01-01-000003-worker-crash-3")
+    w4 = challenge_worker_run(project, job, "q-crash", "item-4", 4,
+                              "2026-01-01-000004-worker-crash-4")
+    w5 = challenge_worker_run(project, job, "q-crash", "item-5", 5,
+                              "2026-01-01-000008-worker-crash-5")
+    c3 = challenge_meta(project, job, "q-crash", "item-3", 3, "crash-runpub",
+                        "2026-01-01-000005-challenger-c3")
+    with open(os.path.join(c3, "report.json"), "w") as f:
+        json.dump({"is_error": False, "structured_output": {
+            "outcome": "recovered c3", "worth_checking": []}}, f)
+    c4 = challenge_meta(project, job, "q-crash", "item-4", 4, "crash-finish",
+                        "2026-01-01-000006-challenger-c4")
+    touch(os.path.join(c4, "alive"))
+    c5 = os.path.join(job, "agents", "2026-01-01-000007-challenger-c5")
+    write_meta(c5, [("kind", "challenger"), ("workdir", f"'{project}'"),
+                    ("model", "stub-model"), ("worker", "stub"),
+                    ("parent_run_id", os.path.basename(job)),
+                    ("challenge_launch", "crash-metapub"),
+                    ("challenge_queue", "q-crash"),
+                    ("challenge_item", "item-5"), ("challenge_attempt", "5"),
+                    ("challenge_target", f"'{w5}'")])
+    q_dir = fixture_queue(project, job, "q-crash", sup_run, [
+        {"id": "item-1", "state": "done", "correction_used": False,
+         "attempts": [{"id": 1, "state": "done", "run": w1, "result": "done",
+                       "tools": "read,glob",
+                       "challenge": fixture_challenge(
+                           w1, "crash-reserved", "starting",
+                           created_at=now - 120, updated_at=now - 120,
+                           admission_started_at=None)}]},
+        {"id": "item-2", "state": "done", "correction_used": False,
+         "attempts": [{"id": 2, "state": "done", "run": w2, "result": "done",
+                       "tools": "read,glob",
+                       "challenge": fixture_challenge(
+                           w2, "crash-admission", "starting",
+                           created_at=now - 120, updated_at=now - 120,
+                           admission_started_at=now - 60)}]},
+        {"id": "item-3", "state": "done", "correction_used": False,
+         "attempts": [{"id": 3, "state": "done", "run": w3, "result": "done",
+                       "tools": "read,glob",
+                       "challenge": fixture_challenge(
+                           w3, "crash-runpub", "starting",
+                           created_at=now, updated_at=now,
+                           admission_started_at=now)}]},
+        {"id": "item-4", "state": "done", "correction_used": False,
+         "attempts": [{"id": 4, "state": "done", "run": w4, "result": "done",
+                       "tools": "read,glob",
+                       "challenge": fixture_challenge(
+                           w4, "crash-finish", "running", challenger=c4,
+                           created_at=now, updated_at=now,
+                           admission_started_at=now, started_at=now)}]},
+        {"id": "item-5", "state": "done", "correction_used": False,
+         "attempts": [{"id": 5, "state": "done", "run": w5, "result": "done",
+                       "tools": "read,glob",
+                       "challenge": fixture_challenge(
+                           w5, "crash-metapub", "starting",
+                           created_at=now, updated_at=now,
+                           admission_started_at=now)}]},
+    ], state="drained")
+    r_recover = run_agent(["queue", "status", q_dir, "--json"], project)
+    recovered = {}
+    if r_recover.returncode == 0 and r_recover.stdout.strip().startswith("{"):
+        recovered = json.loads(r_recover.stdout)
+    recovered_items = recovered.get("items", [])
+    ch = [item.get("attempts", [{}])[0].get("challenge", {}) for item in recovered_items]
+    with open(os.path.join(c4, "report.json"), "w") as f:
+        json.dump({"is_error": False, "structured_output": {
+            "outcome": "late finish after owner death", "worth_checking": []}}, f)
+    r_finish = run_agent(["queue", "status", q_dir, "--json"], project)
+    finished = json.loads(r_finish.stdout) if r_finish.returncode == 0 \
+        and r_finish.stdout.strip().startswith("{") else {}
+    finished_items = finished.get("items", [])
+    ch_final = [item.get("attempts", [{}])[0].get("challenge", {}) for item in finished_items]
+    touch(os.path.join(sup_run, "alive"))
+    r_dup3 = run_agent(["queue", "challenge", q_dir, "item-3", "3"], project,
+                       nested=sup_run)
+    r_dup1 = run_agent(["queue", "challenge", q_dir, "item-1", "1"], project,
+                       nested=sup_run)
+    dup3 = json.loads(r_dup3.stdout) if r_dup3.returncode == 0 \
+        and r_dup3.stdout.strip().startswith("{") else {}
+    dup1 = json.loads(r_dup1.stdout) if r_dup1.returncode == 0 \
+        and r_dup1.stdout.strip().startswith("{") else {}
+    final_runs = job_challenger_runs(job)
+    check("supervisor-challenge-crash-recovery-without-relaunch",
+          r_recover.returncode == 0 and len(ch) == 5
+          and ch[0].get("state") == "failed"
+          and "reservation interrupted" in (ch[0].get("reason") or "")
+          and ch[1].get("state") == "failed"
+          and "admission interrupted" in (ch[1].get("reason") or "")
+          and ch[2].get("state") == "completed"
+          and ch[2].get("challenger") == c3
+          and "recovered c3" in (ch[2].get("findings") or "")
+          and ch[3].get("state") == "running"
+          and ch[3].get("challenger") == c4
+          and ch[4].get("state") == "failed"
+          and ch[4].get("challenger") == c5
+          and "crashed" in (ch[4].get("reason") or "")
+          and len(job_challenger_runs(job)) == 3
+          and r_finish.returncode == 0 and len(ch_final) == 5
+          and ch_final[3].get("state") == "completed"
+          and "late finish after owner death" in (ch_final[3].get("findings") or "")
+          and ch_final[4].get("state") == "failed"
+          and r_dup3.returncode == 0 and dup3.get("state") == "completed"
+          and dup3.get("launch_id") == "crash-runpub"
+          and dup3.get("challenger") == c3
+          and r_dup1.returncode == 0 and dup1.get("state") == "failed"
+          and dup1.get("launch_id") == "crash-reserved"
+          and len(final_runs) == 3,
+          f"recover=({r_recover.returncode},{r_recover.stderr!r}) ch={ch!r} "
+          f"finish=({r_finish.returncode},{r_finish.stderr!r}) final={ch_final!r} "
+          f"dup3=({r_dup3.returncode},{r_dup3.stderr!r},{r_dup3.stdout!r}) "
+          f"dup1=({r_dup1.returncode},{r_dup1.stderr!r},{r_dup1.stdout!r}) "
+          f"runs={final_runs!r}")
+
+    # 23. Policy decisions record skipped, not_applicable and unavailable statuses
+    #     without spending, and always refuses a skip decision.
+    project = make_project("challenge-policy")
+    job = fixture_job(project, "policy-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-policy")
+    touch(os.path.join(sup_run, "alive"))
+
+    def policy_queue(queue_id, state="drained", kind="worker", attempt_state="done",
+                     worker_kind="opencode"):
+        if kind == "worker" and attempt_state == "done":
+            worker = challenge_worker_run(project, job, queue_id, "item-1", 1,
+                                          f"2026-01-01-000001-worker-{queue_id}",
+                                          worker_kind=worker_kind)
+            attempt = {"id": 1, "state": "done", "run": worker, "result": "done",
+                       "tools": "read,glob", "correction": False}
+        else:
+            attempt = {"id": 1, "state": attempt_state, "run": None,
+                       "result": None, "tools": "read,glob", "correction": False}
+        return fixture_queue(project, job, queue_id, sup_run, [{
+            "id": "item-1", "state": state, "correction_used": False,
+            "attempts": [attempt]}], state="drained", kind=kind)
+
+    challenge_drivers(project, "both", "orchestrator-decides")
+    q_skip = policy_queue("q-decides")
+    r_skip = run_agent(["queue", "challenge", q_skip, "item-1", "1",
+                        "--skip", "risk already reviewed"], project, nested=sup_run)
+    skip_payload = json.loads(r_skip.stdout) if r_skip.returncode == 0 \
+        and r_skip.stdout.strip().startswith("{") else {}
+    challenge_drivers(project, "worker-only", "on-demand")
+    q_ondemand = policy_queue("q-ondemand")
+    r_ondemand = run_agent(["queue", "challenge", q_ondemand, "item-1", "1"],
+                           project, nested=sup_run)
+    ondemand_payload = json.loads(r_ondemand.stdout) if r_ondemand.returncode == 0 \
+        and r_ondemand.stdout.strip().startswith("{") else {}
+    challenge_drivers(project, "orchestrator-only", "always")
+    q_target = policy_queue("q-target")
+    r_target = run_agent(["queue", "challenge", q_target, "item-1", "1"],
+                         project, nested=sup_run)
+    target_payload = json.loads(r_target.stdout) if r_target.returncode == 0 \
+        and r_target.stdout.strip().startswith("{") else {}
+    challenge_drivers(project, "worker-only", "always")
+    q_qa = policy_queue("q-qa", kind="qa")
+    r_qa = run_agent(["queue", "challenge", q_qa, "item-1", "1"],
+                     project, nested=sup_run)
+    qa_payload = json.loads(r_qa.stdout) if r_qa.returncode == 0 \
+        and r_qa.stdout.strip().startswith("{") else {}
+    q_never = policy_queue("q-never", state="never_started", attempt_state="never_started")
+    r_never = run_agent(["queue", "challenge", q_never, "item-1", "1"],
+                        project, nested=sup_run)
+    never_payload = json.loads(r_never.stdout) if r_never.returncode == 0 \
+        and r_never.stdout.strip().startswith("{") else {}
+    q_badworker = policy_queue("q-badworker", worker_kind="stub")
+    r_badworker = run_agent(["queue", "challenge", q_badworker, "item-1", "1"],
+                            project, nested=sup_run)
+    badworker_payload = json.loads(r_badworker.stdout) if r_badworker.returncode == 0 \
+        and r_badworker.stdout.strip().startswith("{") else {}
+    q_always = policy_queue("q-always")
+    r_always_skip = run_agent(["queue", "challenge", q_always, "item-1", "1",
+                               "--skip", "not allowed"], project, nested=sup_run)
+    always_skip_challenge = read_queue(q_always)["items"][0]["attempts"][0].get("challenge")
+    models_path = os.path.join(tree, "models")
+    models_before = open(models_path).read()
+    with open(models_path, "a") as f:
+        f.write("claude challenger claude-model high\n")
+    try:
+        challenge_drivers(project, "worker-only", "always", challenger_driver="claude")
+        q_nodriver = policy_queue("q-nodriver")
+        r_nodriver = run_agent(["queue", "challenge", q_nodriver, "item-1", "1"],
+                               project, nested=sup_run)
+        nodriver_payload = json.loads(r_nodriver.stdout) if r_nodriver.returncode == 0 \
+            and r_nodriver.stdout.strip().startswith("{") else {}
+    finally:
+        with open(models_path, "w") as f:
+            f.write(models_before)
+    check("supervisor-challenge-policy-decisions-and-unavailable-statuses",
+          r_skip.returncode == 0 and skip_payload.get("state") == "skipped"
+          and skip_payload.get("decision") == "skip"
+          and skip_payload.get("reason") == "risk already reviewed"
+          and (skip_payload.get("policy") or {}).get("challenger_pass") == "orchestrator-decides"
+          and r_ondemand.returncode == 0 and ondemand_payload.get("state") == "skipped"
+          and "on-demand" in (ondemand_payload.get("reason") or "")
+          and r_target.returncode == 0 and target_payload.get("state") == "not_applicable"
+          and "does not include worker runs" in (target_payload.get("reason") or "")
+          and r_qa.returncode == 0 and qa_payload.get("state") == "not_applicable"
+          and "qa attempts" in (qa_payload.get("reason") or "")
+          and r_never.returncode == 0 and never_payload.get("state") == "not_applicable"
+          and r_badworker.returncode == 0
+          and badworker_payload.get("state") == "unavailable"
+          and "worker cannot be questioned" in (badworker_payload.get("reason") or "")
+          and r_always_skip.returncode == 2
+          and "challenger-pass always requires" in r_always_skip.stderr
+          and always_skip_challenge is None
+          and r_nodriver.returncode == 0
+          and nodriver_payload.get("state") == "unavailable"
+          and "launch checks refused" in (nodriver_payload.get("reason") or "")
+          and not job_challenger_runs(job),
+          f"skip=({r_skip.returncode},{r_skip.stderr!r},{r_skip.stdout!r}) "
+          f"ondemand=({r_ondemand.returncode},{r_ondemand.stdout!r}) "
+          f"target=({r_target.returncode},{r_target.stdout!r}) "
+          f"qa=({r_qa.returncode},{r_qa.stdout!r}) "
+          f"never=({r_never.returncode},{r_never.stdout!r}) "
+          f"badworker=({r_badworker.returncode},{r_badworker.stdout!r}) "
+          f"always_skip=({r_always_skip.returncode},{r_always_skip.stderr!r}) "
+          f"nodriver=({r_nodriver.returncode},{r_nodriver.stderr!r},{r_nodriver.stdout!r}) "
+          f"runs={job_challenger_runs(job)!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

@@ -10,6 +10,7 @@
     python3 lib/haring_queue.py stop-item <queue> <item>
     python3 lib/haring_queue.py continue <queue> <item> <task-file>
     python3 lib/haring_queue.py result <queue> <item> <done|failed_check> --detail <text>
+    python3 lib/haring_queue.py challenge <queue> <item> <attempt> [--brief <text>] [--skip <reason>] [--effort <level>]
     python3 lib/haring_queue.py close <queue>
     python3 lib/haring_queue.py claim <queue>
     python3 lib/haring_queue.py status <queue> [--json]
@@ -25,25 +26,31 @@ HARING_QUEUE_PROGRESS_SECONDS overrides that limit. When a run-owned queue loses
 owner, the dispatcher freezes dispatch and requests stops on running children after a
 grace period of 300 seconds; HARING_QUEUE_OWNER_GRACE_SECONDS overrides that grace.
 """
-import contextlib, errno, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
+import contextlib, errno, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time, uuid
 
+import haring_driver
 import haring_events
 import haring_identity
 import haring_ignore
 import haring_live
+import haring_question
 import haring_runs
+import haring_workflow
 
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 PROGRESS_LIMIT_ENV = "HARING_QUEUE_PROGRESS_SECONDS"
 PROGRESS_LIMIT_DEFAULT = 300.0
 OWNER_GRACE_ENV = "HARING_QUEUE_OWNER_GRACE_SECONDS"
 OWNER_GRACE_DEFAULT = 300.0
+CHALLENGE_START_ENV = "HARING_CHALLENGE_START_SECONDS"
+CHALLENGE_START_DEFAULT = 30.0
 DISPATCHER_INTERVAL = 0.25
 HEARTBEAT_INTERVAL = 1.0
 WAIT_POLL_INTERVAL = 0.5
 KNOWN_TOOLS = ("read", "glob", "grep", "shell", "edit")
 SUPERVISOR_OPERATIONS = ("start", "add", "continue", "result", "stop-item",
-                         "pause", "resume", "stop", "wait", "status", "close", "claim")
+                         "pause", "resume", "stop", "wait", "status", "close", "claim",
+                         "challenge")
 USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]
        haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]
        haring-agent queue remove <queue> <item>
@@ -54,6 +61,7 @@ USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--dr
        haring-agent queue stop-item <queue> <item>
        haring-agent queue continue <queue> <item> <task-file>
        haring-agent queue result <queue> <item> <done|failed_check> --detail <text>
+       haring-agent queue challenge <queue> <item> <attempt> [--brief <text>] [--skip <reason>] [--effort <level>]
        haring-agent queue close <queue>
        haring-agent queue claim <queue>
        haring-agent queue status <queue> [--json]
@@ -1299,6 +1307,484 @@ def cmd_result(args):
     return 0
 
 
+def parse_challenge(args):
+    """Parse challenge arguments: queue, item, attempt and optional options."""
+    options = {"brief": None, "skip": None, "effort": None, "reason": None}
+    positional = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("--brief", "--skip", "--effort", "--reason"):
+            if index + 1 >= len(args):
+                raise QueueError(f"{arg} needs a value")
+            value = args[index + 1]
+            if arg == "--brief":
+                options["brief"] = value
+            elif arg == "--skip":
+                options["skip"] = value
+            elif arg == "--effort":
+                options["effort"] = value
+            else:
+                options["reason"] = value
+            index += 2
+            continue
+        if arg.startswith("--"):
+            raise QueueError(f"unknown argument: {arg}")
+        positional.append(arg)
+        index += 1
+    if len(positional) != 3:
+        raise QueueError("challenge needs a queue, one item and one attempt")
+    return positional[0], positional[1], positional[2], options
+
+
+def challenge_payload(record, item, attempt, challenge):
+    """The JSON object printed by queue challenge."""
+    out = {"queue": record.get("id"), "item": item.get("id"),
+           "attempt": attempt.get("id")}
+    outcome = json.loads(json.dumps(challenge))
+    out.update(outcome)
+    return out
+
+
+def challenge_policy(record):
+    """Effective challenge target and challenger pass for one queue's bound job."""
+    project = record.get("project") or ""
+    when = haring_driver.settle_challenge(project, HARING)[0]
+    try:
+        job_passes = haring_workflow.pass_overrides(record.get("job", ""))
+    except Exception:
+        job_passes = {}
+    choice = haring_driver.settle_pass(project, HARING, "challenger", job_passes)[0]
+    return when, choice
+
+
+def record_challenge_terminal(record, item, attempt, state, decision, reason,
+                              policy, target=None):
+    """Store and announce one terminal non-launch challenge decision."""
+    now = time.time()
+    challenge = {
+        "state": state,
+        "decision": decision,
+        "reason": reason,
+        "target": target,
+        "launch_id": None,
+        "challenger": None,
+        "findings": None,
+        "policy": {"challenge": policy[0], "challenger_pass": policy[1]},
+        "created_at": now,
+        "updated_at": now,
+        "completed_at": now,
+        "error": reason if state in ("unavailable", "failed") else "",
+    }
+    attempt["challenge"] = challenge
+    challenge_event(record, item, attempt, challenge,
+                    f"{item.get('id')} attempt {attempt.get('id')} challenge {state}: {reason}")
+    return challenge
+
+
+def cmd_challenge(args):
+    """Reserve and launch one supervisor-owned challenger for a finished worker attempt."""
+    queue_arg, item_ref, attempt_ref, options = parse_challenge(args)
+    info = caller_info()
+    if info.get("kind") != "supervisor":
+        raise QueueError("queue challenge is supervisor-only; refused caller kind "
+                         f"{info.get('kind') or 'orchestrator'}")
+    identity = current_identity()
+    queue_dir = resolve_queue_arg(queue_arg)
+    launch = None
+    terminal_payload = None
+    with queue_lock(queue_dir):
+        record = load_record(queue_dir)
+        binding = check_challenge_supervisor(record, info)
+        changed = reconcile_challenges_locked(queue_dir, record)
+        item = find_item(record, item_ref)
+        attempt = next((entry for entry in item.get("attempts", [])
+                        if str(entry.get("id")) == str(attempt_ref)), None)
+        if attempt is None:
+            if changed:
+                save_record_locked(queue_dir, record)
+            raise QueueError(f"no such attempt for {item.get('id')}: {attempt_ref}")
+        policy = challenge_policy(record)
+        existing = attempt.get("challenge")
+        if isinstance(existing, dict):
+            if changed:
+                save_record_locked(queue_dir, record)
+            if existing.get("state") == "starting":
+                launch = {"queue_dir": queue_dir, "item": item.get("id"),
+                          "attempt": attempt.get("id"),
+                          "launch_id": existing.get("launch_id"),
+                          "record": record, "binding": binding,
+                          "challenge": existing}
+            else:
+                terminal_payload = challenge_payload(record, item, attempt, existing)
+        else:
+            target, meta, problem, problem_terminal = challenge_target_problem(
+                record, item, attempt)
+            if policy[0] not in ("worker-only", "both"):
+                challenge = record_challenge_terminal(
+                    record, item, attempt, "not_applicable", "not_applicable",
+                    f"challenge target {policy[0]} does not include worker runs",
+                    policy, target)
+            elif policy[1] == "on-demand":
+                challenge = record_challenge_terminal(
+                    record, item, attempt, "skipped", "skip",
+                    "challenger-pass on-demand does not launch automatically",
+                    policy, target)
+            elif problem:
+                decision = "not_applicable" if problem_terminal == "not_applicable" else "challenge"
+                challenge = record_challenge_terminal(
+                    record, item, attempt, problem_terminal or "unavailable",
+                    decision, problem, policy, target)
+            elif options["skip"] is not None:
+                if policy[1] == "always":
+                    if changed:
+                        save_record_locked(queue_dir, record)
+                    raise QueueError("challenger-pass always requires a challenge for an eligible finished worker attempt")
+                reason = (options["skip"] or "").strip()
+                if not reason:
+                    if changed:
+                        save_record_locked(queue_dir, record)
+                    raise QueueError("--skip needs a non-empty reason")
+                challenge = record_challenge_terminal(
+                    record, item, attempt, "skipped", "skip", reason, policy, target)
+            else:
+                settings, unavailable = challenge_settings(
+                    record.get("project"), record.get("workdir"), target,
+                    options["effort"])
+                if unavailable:
+                    challenge = record_challenge_terminal(
+                        record, item, attempt, "unavailable", "challenge",
+                        unavailable, policy, target)
+                else:
+                    now = time.time()
+                    launch_id = uuid.uuid4().hex
+                    challenge = {
+                        "state": "starting",
+                        "decision": "challenge",
+                        "reason": (options["reason"] or "").strip(),
+                        "target": target,
+                        "launch_id": launch_id,
+                        "challenger": None,
+                        "findings": None,
+                        "policy": {"challenge": policy[0], "challenger_pass": policy[1]},
+                        "settings": settings,
+                        "brief": (options["brief"] or "").strip(),
+                        "reserved_by": identity,
+                        "created_at": now,
+                        "updated_at": now,
+                        "started_at": None,
+                        "completed_at": None,
+                        "admission_started_at": None,
+                        "error": "",
+                    }
+                    attempt["challenge"] = challenge
+                    challenge_event(record, item, attempt, challenge,
+                                    f"{item.get('id')} attempt {attempt.get('id')} challenge reserved",
+                                    launch_id=launch_id)
+                    launch = {"queue_dir": queue_dir, "item": item.get("id"),
+                              "attempt": attempt.get("id"), "launch_id": launch_id,
+                              "record": record, "binding": binding,
+                              "challenge": challenge}
+            if terminal_payload is None and launch is None:
+                terminal_payload = challenge_payload(record, item, attempt, challenge)
+            save_record_locked(queue_dir, record)
+    if launch is not None:
+        runs_to_clear = [info.get("run"), launch["binding"].get("supervisor_run"),
+                         launch["binding"].get("supervisor_root")]
+        for run in list(dict.fromkeys(run for run in runs_to_clear if run)):
+            haring_identity.clear_markers(run)
+        pointer = (f"{queue_dir}:{launch['item']}:{launch['attempt']}:"
+                   f"{launch['launch_id']}")
+        env = clean_child_env()
+        proc = subprocess.Popen(
+            [sys.executable, os.path.join(HARING, "lib", "haring_queue.py"),
+             "challenge-admit", pointer],
+            cwd=HARING, env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, close_fds=True)
+        deadline = time.time() + challenge_start_timeout() + 5.0
+        payload = None
+        while time.time() < deadline:
+            with queue_lock(queue_dir):
+                record = load_record(queue_dir)
+                changed = reconcile_challenges_locked(queue_dir, record)
+                if changed:
+                    save_record_locked(queue_dir, record)
+                item = find_item(record, launch["item"])
+                attempt = next((entry for entry in item.get("attempts", [])
+                                if str(entry.get("id")) == str(launch["attempt"])), None)
+                challenge = attempt.get("challenge") if attempt else None
+                if isinstance(challenge, dict):
+                    payload = challenge_payload(record, item, attempt, challenge)
+            if not isinstance(challenge, dict) or challenge.get("state") != "starting":
+                break
+            if proc.poll() is not None and not challenge_reservation_busy(
+                    queue_dir, launch["launch_id"]):
+                break
+            time.sleep(0.05)
+        if payload is None:
+            with queue_lock(queue_dir):
+                record = load_record(queue_dir)
+                item = find_item(record, launch["item"])
+                attempt = next((entry for entry in item.get("attempts", [])
+                                if str(entry.get("id")) == str(launch["attempt"])), {})
+                challenge = attempt.get("challenge") or launch["challenge"]
+                payload = challenge_payload(record, item, attempt, challenge)
+        print(json.dumps(payload, indent=2))
+        return 75 if payload.get("state") == "starting" else 0
+    print(json.dumps(terminal_payload, indent=2))
+    return 0
+
+
+def cmd_challenge_admit(args):
+    """Trusted internal admission for one reserved challenge launch identifier."""
+    if len(args) != 1:
+        raise QueueError("challenge-admit needs one reservation pointer")
+    pointer = args[0]
+    queue_dir, item_id, attempt_id, launch_id = parse_challenge_pointer(pointer)
+    os.makedirs(os.path.join(queue_dir, "challenges"), exist_ok=True)
+    lock_fd = os.open(challenge_lock_path(queue_dir, launch_id), os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN):
+                return 75
+            raise
+        with queue_lock(queue_dir):
+            record = load_record(queue_dir)
+            item, attempt = find_attempt_in_record(record, item_id, attempt_id)
+            if item is None or attempt is None:
+                raise QueueError("challenge reservation names no queue attempt")
+            challenge = attempt.get("challenge")
+            if not isinstance(challenge, dict) or str(challenge.get("launch_id")) != launch_id:
+                raise QueueError("challenge reservation does not match the attempt")
+            if challenge.get("state") != "starting":
+                return 0
+            changed = reconcile_challenges_locked(queue_dir, record)
+            if changed:
+                save_record_locked(queue_dir, record)
+            if challenge.get("state") != "starting":
+                return 0
+            if challenge.get("admission_started_at") is not None:
+                reason = "admission interrupted before a challenger run was published"
+                set_challenge_state(record, item, attempt, challenge, "failed", reason,
+                                    completed_at=time.time(), error=reason)
+                save_record_locked(queue_dir, record)
+                return 0
+            problem = admission_authority_problem(record)
+            if problem:
+                reason = f"admission refused: {problem}"
+                set_challenge_state(record, item, attempt, challenge, "failed", reason,
+                                    completed_at=time.time(), error=reason)
+                save_record_locked(queue_dir, record)
+                return 0
+            target, meta, target_problem, terminal = challenge_target_problem(record, item, attempt)
+            if target_problem:
+                reason = f"admission refused: {target_problem}"
+                set_challenge_state(record, item, attempt, challenge,
+                                    terminal or "failed", reason,
+                                    completed_at=time.time(), error=reason)
+                save_record_locked(queue_dir, record)
+                return 0
+            settings = challenge.get("settings") or {}
+            if (not settings.get("driver") or not settings.get("model")
+                    or not challenge.get("target")):
+                reason = "challenge reservation has incomplete pinned settings"
+                set_challenge_state(record, item, attempt, challenge, "failed", reason,
+                                    completed_at=time.time(), error=reason)
+                save_record_locked(queue_dir, record)
+                return 0
+            challenge["admission_started_at"] = time.time()
+            save_record_locked(queue_dir, record)
+            project = record.get("project")
+            workdir = record.get("workdir")
+            queue_id = record.get("id") or os.path.basename(queue_dir)
+            brief_text = challenge.get("brief") or ""
+        cdir = challenge_dir(queue_dir, launch_id)
+        os.makedirs(cdir, exist_ok=True)
+        env = clean_child_env()
+        env.pop("HARING_CHALLENGE_LAUNCH", None)
+        briefing = subprocess.run(
+            [os.path.join(HARING, "bin", "haring-meta"), "--brief", "--target", target],
+            cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if briefing.returncode != 0:
+            text = (briefing.stderr or briefing.stdout or "").strip()
+            reason = "could not build challenger briefing: " + (" ".join(text.split())[:400] or f"exit {briefing.returncode}")
+            with queue_lock(queue_dir):
+                record = load_record(queue_dir)
+                item, attempt = find_attempt_in_record(record, item_id, attempt_id)
+                challenge = attempt.get("challenge") if attempt else None
+                if isinstance(challenge, dict) and challenge.get("launch_id") == launch_id:
+                    set_challenge_state(record, item, attempt, challenge, "failed", reason,
+                                        completed_at=time.time(), error=reason)
+                    save_record_locked(queue_dir, record)
+            return 0
+        generated = (briefing.stdout or "").strip().splitlines()
+        source_brief = generated[-1].strip() if generated else ""
+        if not source_brief or not os.path.isfile(source_brief):
+            reason = "challenger briefing was not written"
+            with queue_lock(queue_dir):
+                record = load_record(queue_dir)
+                item, attempt = find_attempt_in_record(record, item_id, attempt_id)
+                challenge = attempt.get("challenge") if attempt else None
+                if isinstance(challenge, dict) and challenge.get("launch_id") == launch_id:
+                    set_challenge_state(record, item, attempt, challenge, "failed", reason,
+                                        completed_at=time.time(), error=reason)
+                    save_record_locked(queue_dir, record)
+            return 0
+        local_brief = os.path.join(cdir, "briefing.md")
+        shutil.copyfile(source_brief, local_brief)
+        lines = [
+            "# Supervisor-owned worker challenge",
+            "",
+            f"Project: {project}",
+            f"Queue: {queue_id}, item: {item_id}, attempt: {attempt_id}",
+            f"Launch identifier: {launch_id}",
+            f"Target worker run: {target}",
+            f"Briefing: {local_brief}",
+            "",
+            "Read the briefing first, then challenge only the target worker run through "
+            f"haring-ask --to {target}. Do not question any other run.",
+        ]
+        if brief_text:
+            lines += ["", "Supervisor brief:", brief_text]
+        task_path = os.path.join(cdir, "task.md")
+        with open(task_path, "w") as f:
+            f.write("\n".join(lines) + "\n")
+        launch_env = clean_child_env()
+        launch_env["HARING_CHALLENGE_LAUNCH"] = pointer
+        launch_env["HARING_CHALLENGE_EFFORT_POLICY"] = settings.get("effort_policy") or ""
+        command = [os.path.join(HARING, "bin", "haring-agent"), "challenger",
+                   workdir, task_path, "--driver", settings.get("driver"),
+                   "--model", settings.get("model")]
+        if settings.get("effort"):
+            command += ["--effort", settings.get("effort")]
+        command.append("--no-pulse")
+        result = subprocess.run(command, cwd=project, env=launch_env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        rc = result.returncode
+        if rc == 75:
+            with queue_lock(queue_dir):
+                record = load_record(queue_dir)
+                item, attempt = find_attempt_in_record(record, item_id, attempt_id)
+                challenge = attempt.get("challenge") if attempt else None
+                if isinstance(challenge, dict) and challenge.get("launch_id") == launch_id \
+                        and challenge.get("state") == "starting":
+                    challenge["admission_started_at"] = None
+                    challenge["error"] = "project admission is busy; retry"
+                    append_event(record, "challenge_retry",
+                                 f"{item.get('id')} attempt {item_id} challenge admission busy",
+                                 item=item.get("id"), attempt=attempt.get("id"),
+                                 launch_id=launch_id, reason=challenge["error"])
+                    save_record_locked(queue_dir, record)
+            return 75
+        with queue_lock(queue_dir):
+            record = load_record(queue_dir)
+            item, attempt = find_attempt_in_record(record, item_id, attempt_id)
+            challenge = attempt.get("challenge") if attempt else None
+            if not isinstance(challenge, dict) or challenge.get("launch_id") != launch_id:
+                return 0
+            if challenge.get("state") != "starting":
+                return 0
+            run = None
+            if rc == 0:
+                outputs = (result.stdout or "").strip().splitlines()
+                candidate = outputs[-1].strip() if outputs else ""
+                if candidate and os.path.isdir(candidate):
+                    run = canonical(candidate)
+            if run is None:
+                found = find_challenge_run(record.get("job"), launch_id)
+                if found and os.path.isdir(found):
+                    run = canonical(found)
+            if run is not None:
+                challenge["challenger"] = run
+                set_challenge_state(record, item, attempt, challenge, "running", "",
+                                    started_at=time.time(), error="")
+                save_record_locked(queue_dir, record)
+            else:
+                text = (result.stderr or "").strip() or (result.stdout or "").strip()
+                reason = " ".join(text.split())[:500] or f"haring-agent exited {rc}"
+                set_challenge_state(record, item, attempt, challenge, "failed",
+                                    f"challenger launch failed: {reason}",
+                                    completed_at=time.time(),
+                                    error=f"challenger launch failed: {reason}")
+                save_record_locked(queue_dir, record)
+        return 0
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(lock_fd)
+
+
+def cmd_challenge_verify(args):
+    """Verify a trusted challenge launch pointer and print its bound queue metadata."""
+    if len(args) != 11:
+        raise QueueError("challenge-verify needs pointer, project, workdir, kind, driver, model, effort, effort_policy, tools, data and untrusted_instructions")
+    (pointer, project, workdir, kind, driver, model, effort, effort_policy,
+     tools, data, untrusted) = args
+    queue_dir, item_id, attempt_id, launch_id = parse_challenge_pointer(pointer)
+    record = load_record(queue_dir)
+    real_queue = os.path.realpath(queue_dir)
+    real_project = os.path.realpath(project)
+    if os.path.realpath(record.get("project", "")) != real_project:
+        raise QueueError("challenge launch project does not match the queue record")
+    if os.path.realpath(record.get("job", "")) != os.path.realpath(
+            os.path.dirname(os.path.dirname(real_queue))):
+        raise QueueError("challenge launch job does not match the queue record")
+    if os.path.dirname(os.path.realpath(record.get("job", ""))) != os.path.realpath(
+            os.path.join(real_project, ".haring", "runs")):
+        raise QueueError("challenge launch job is not under the queue project")
+    if record.get("id") and str(record.get("id")) != os.path.basename(real_queue):
+        raise QueueError("challenge launch queue id does not match the queue folder")
+    if os.path.realpath(record.get("workdir", "")) != os.path.realpath(workdir):
+        raise QueueError("challenge launch workdir does not match the queue record")
+    if kind != "challenger":
+        raise QueueError("challenge admission supports only the challenger kind")
+    item, attempt = find_attempt_in_record(record, item_id, attempt_id)
+    if item is None:
+        raise QueueError(f"challenge launch item does not exist: {item_id}")
+    if attempt is None:
+        raise QueueError(f"challenge launch attempt does not exist: {attempt_id}")
+    challenge = attempt.get("challenge")
+    if not isinstance(challenge, dict) or str(challenge.get("launch_id")) != launch_id:
+        raise QueueError("challenge launch reservation does not match the attempt")
+    if challenge.get("state") != "starting":
+        raise QueueError(f"challenge launch is {challenge.get('state')}, not starting")
+    problem = admission_authority_problem(record)
+    if problem:
+        code = 75 if ("live" in problem or "owner" in problem) else 2
+        raise QueueError(f"challenge admission authority refused: {problem}", code)
+    target, meta, target_problem, terminal = challenge_target_problem(record, item, attempt)
+    if target_problem:
+        raise QueueError(f"challenge admission target refused: {target_problem}")
+    pinned = challenge.get("settings") or {}
+    comparisons = (
+        ("driver", pinned.get("driver"), driver),
+        ("model", pinned.get("model"), model),
+        ("effort", pinned.get("effort") or "", effort or ""),
+        ("effort_policy", pinned.get("effort_policy"), effort_policy),
+    )
+    for name, pinned_value, settled in comparisons:
+        if (pinned_value or "") != (settled or ""):
+            raise QueueError(f"challenge launch settings differ from pinned {name}: got {settled!r}, pinned {pinned_value!r}")
+    if (tools or "").strip():
+        raise QueueError("challenge launch does not accept tools")
+    if arg_bool(data):
+        raise QueueError("challenge launch does not accept --data")
+    if arg_bool(untrusted):
+        raise QueueError("challenge launch does not accept --untrusted-instructions")
+    queue_id = record.get("id") or os.path.basename(queue_dir)
+    print(queue_id)
+    print(item_id)
+    print(attempt_id)
+    print(launch_id)
+    print(record.get("job"))
+    print(target)
+    return 0
+
+
 def cmd_close(args):
     """Close a drained queue owned by a run."""
     if len(args) != 1:
@@ -1421,6 +1907,13 @@ def item_lines(record):
                 extra += " stop=requested"
             elif attempt.get("stop_confirmed") is not None:
                 extra += " stop=confirmed"
+            challenge = attempt.get("challenge")
+            if isinstance(challenge, dict):
+                extra += f" challenge={challenge.get('state') or '-'}"
+                if challenge.get("launch_id"):
+                    extra += f" challenge_launch={challenge.get('launch_id')}"
+                if challenge.get("challenger"):
+                    extra += f" challenger={challenge.get('challenger')}"
             lines.append(
                 f"    attempt {attempt.get('id')}: {attempt.get('state')} run={run} "
                 f"tools={attempt.get('tools', '') or '-'} "
@@ -1443,8 +1936,11 @@ def cmd_status(args):
     if len(positional) != 1:
         raise QueueError("status needs one queue")
     queue_dir = resolve_queue_arg(positional[0])
-    record = load_record(queue_dir)
-    check_supervisor_binding(record, caller_info(), "status")
+    with queue_lock(queue_dir):
+        record = load_record(queue_dir)
+        check_supervisor_binding(record, caller_info(), "status")
+        if reconcile_challenges_locked(queue_dir, record):
+            save_record_locked(queue_dir, record)
     if as_json:
         output = json.loads(json.dumps(record))
         output["folder"] = queue_dir
@@ -1699,7 +2195,8 @@ def clean_child_env():
     env = dict(os.environ)
     for key in ("HARING_NESTED", "HARING_ALLOW_NESTING", "HARING_QUEUE_ITEM",
                 "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER",
-                "HARING_QUEUE_EFFORT_POLICY", "MAX_PARALLEL_WORKERS",
+                "HARING_QUEUE_EFFORT_POLICY", "HARING_CHALLENGE_LAUNCH",
+                "HARING_CHALLENGE_EFFORT_POLICY", "MAX_PARALLEL_WORKERS",
                 "HARING_SUPERVISOR_SESSION", "HARING_SUPERVISOR_AGENT"):
         env.pop(key, None)
     return env
@@ -1910,6 +2407,150 @@ def report_landed(run):
         return False
 
 
+def challenge_reservation_busy(queue_dir, launch_id):
+    """Whether an admission process currently holds this challenge's reservation lock."""
+    path = challenge_lock_path(queue_dir, launch_id)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN):
+                return True
+            return False
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
+TERMINAL_ATTEMPT_STATES = ("done", "failed", "killed", "launch_error",
+                           "never_started", "abandoned", "removed")
+
+
+def reconcile_challenges_locked(queue_dir, record, now=None):
+    """Recover lifecycle states of per-attempt challenges without relaunching any."""
+    if now is None:
+        now = time.time()
+    changed = False
+    for item in record.get("items", []):
+        for attempt in item.get("attempts", []):
+            challenge = attempt.get("challenge")
+            if not isinstance(challenge, dict):
+                state = attempt.get("state")
+                if state not in TERMINAL_ATTEMPT_STATES:
+                    continue
+                if record.get("kind") != "worker":
+                    terminal = "not_applicable"
+                    reason = f"{record.get('kind') or 'queue'} attempts are not challenge targets"
+                elif state != "done":
+                    terminal = "not_applicable"
+                    reason = f"worker attempt ended {state} without a finished run"
+                else:
+                    continue
+                challenge = {
+                    "state": terminal, "decision": "not_applicable", "reason": reason,
+                    "target": attempt.get("run"), "launch_id": None, "challenger": None,
+                    "findings": None, "created_at": now, "updated_at": now,
+                    "completed_at": now,
+                }
+                attempt["challenge"] = challenge
+                challenge_event(record, item, attempt, challenge,
+                                f"{item.get('id')} attempt {attempt.get('id')} challenge {terminal}: {reason}")
+                changed = True
+                continue
+            state = challenge.get("state")
+            if state not in ("starting", "running"):
+                continue
+            launch_id = challenge.get("launch_id")
+            if not launch_id:
+                set_challenge_state(record, item, attempt, challenge, "failed",
+                                    "challenge reservation has no launch identifier",
+                                    completed_at=now, error="missing launch_id")
+                changed = True
+                continue
+            run = find_challenge_run(record.get("job"), launch_id)
+
+            def published(folder):
+                meta = haring_identity.read_meta(folder)
+                report = os.path.join(folder, "report.json")
+                try:
+                    report_ready = os.path.exists(report) and os.path.getsize(report) > 0
+                except OSError:
+                    report_ready = False
+                return bool(str(meta.get("pid") or "").strip()
+                            or os.path.exists(os.path.join(folder, "alive"))
+                            or report_ready)
+
+            if state == "starting":
+                if run and not published(run) and challenge_reservation_busy(
+                        queue_dir, launch_id):
+                    continue
+                if run:
+                    challenge["challenger"] = run
+                    set_challenge_state(record, item, attempt, challenge, "running",
+                                        started_at=challenge.get("started_at") or now)
+                    changed = True
+                    state = "running"
+                else:
+                    if not challenge_reservation_busy(queue_dir, launch_id):
+                        if challenge.get("admission_started_at") is not None:
+                            reason = "admission interrupted before a challenger run was published"
+                            set_challenge_state(record, item, attempt, challenge, "failed",
+                                                reason, completed_at=now, error=reason)
+                            changed = True
+                        elif now - float(challenge.get("created_at") or now) > challenge_start_timeout():
+                            reason = "reservation interrupted before admission started"
+                            set_challenge_state(record, item, attempt, challenge, "failed",
+                                                reason, completed_at=now, error=reason)
+                            changed = True
+                    continue
+            if state == "running":
+                if not run:
+                    recorded = challenge.get("challenger")
+                    if recorded and os.path.isdir(recorded):
+                        run = recorded
+                    else:
+                        reason = "challenger run folder is missing"
+                        set_challenge_state(record, item, attempt, challenge, "failed",
+                                            reason, completed_at=now, error=reason)
+                        changed = True
+                        continue
+                if challenge.get("challenger") != run:
+                    challenge["challenger"] = run
+                    changed = True
+                if not published(run) and challenge_reservation_busy(
+                        queue_dir, launch_id):
+                    continue
+                new_state, result = reconcile_run_outcome(run)
+                if new_state == "running":
+                    continue
+                if new_state == "done":
+                    findings = ""
+                    try:
+                        with open(os.path.join(run, "report.json")) as f:
+                            report = json.load(f)
+                        if isinstance(report, dict):
+                            findings = concise_findings(report.get("structured_output"))
+                    except (OSError, ValueError):
+                        findings = ""
+                    set_challenge_state(record, item, attempt, challenge, "completed", "",
+                                        completed_at=now, findings=findings,
+                                        challenger_report=os.path.join(run, "report.json"),
+                                        error="")
+                    changed = True
+                else:
+                    reason = f"challenger {new_state}: {result or 'failed'}"
+                    set_challenge_state(record, item, attempt, challenge, "failed",
+                                        reason, completed_at=now, error=reason)
+                    changed = True
+    return changed
+
+
 def same_run_ref(ref, owner):
     """Whether a meta resumed_from value names the owner run."""
     ref = str(ref or "").strip().strip("'\"")
@@ -2074,6 +2715,305 @@ def tool_outside_attempt(attempt):
     return None
 
 
+def challenge_start_timeout():
+    """Seconds a starting reservation may wait for admission before recovery fails it."""
+    value = os.environ.get(CHALLENGE_START_ENV)
+    if value:
+        try:
+            timeout = float(value)
+            if timeout > 0:
+                return timeout
+        except ValueError:
+            pass
+    return CHALLENGE_START_DEFAULT
+
+
+def challenge_dir(queue_dir, launch_id):
+    """The folder holding one challenge's durable task and briefing copies."""
+    return os.path.join(queue_dir, "challenges", launch_id)
+
+
+def challenge_lock_path(queue_dir, launch_id):
+    """The reservation lock path for one challenge launch identifier."""
+    return os.path.join(queue_dir, "challenges", f"{launch_id}.lock")
+
+
+def parse_challenge_pointer(pointer):
+    """Split a challenge pointer into queue folder, item, attempt and launch id."""
+    parts = str(pointer).rsplit(":", 3)
+    if len(parts) != 4 or not all(parts):
+        raise QueueError("bad challenge pointer: expected <queue-folder>:<item>:<attempt>:<launch-id>")
+    queue_dir, item_id, attempt_id, launch_id = parts
+    queue_dir = os.path.abspath(queue_dir)
+    if not os.path.isdir(queue_dir) or not os.path.isfile(os.path.join(queue_dir, "queue.json")):
+        raise QueueError(f"challenge pointer names no queue folder: {queue_dir}")
+    for label, value in (("item", item_id), ("attempt", attempt_id), ("launch", launch_id)):
+        if "/" in value or value in (".", "..") or "\\" in value:
+            raise QueueError(f"bad challenge pointer {label} id: {value}")
+    return queue_dir, item_id, attempt_id, launch_id
+
+
+def find_challenge_run(job, launch_id):
+    """A challenger run under job whose meta names this challenge launch id, or None."""
+    matches = []
+    for meta_path in glob.glob(os.path.join(job, "agents", "*", "meta")):
+        fields = {}
+        try:
+            with open(meta_path) as f:
+                for line in f:
+                    key, sep, value = line.rstrip("\n").partition("=")
+                    if sep:
+                        fields[key] = value.strip().strip("'")
+        except OSError:
+            continue
+        if fields.get("kind") != "challenger":
+            continue
+        if fields.get("challenge_launch") != str(launch_id):
+            continue
+        try:
+            stamp = os.path.getmtime(meta_path)
+        except OSError:
+            stamp = 0
+        matches.append((stamp, os.path.dirname(meta_path)))
+    if not matches:
+        return None
+    matches.sort()
+    return matches[-1][1]
+
+
+def concise_findings(structured):
+    """A short text summary of a completed challenger report for its attempt record."""
+    if not isinstance(structured, dict):
+        return ""
+    pieces = []
+    outcome = structured.get("outcome")
+    if isinstance(outcome, str) and outcome.strip():
+        pieces.append(outcome.strip())
+    worth = structured.get("worth_checking")
+    if isinstance(worth, list):
+        statements = []
+        for entry in worth[:5]:
+            if isinstance(entry, dict) and isinstance(entry.get("statement"), str):
+                text = entry["statement"].strip()
+                if text:
+                    statements.append(text)
+        if statements:
+            pieces.append("Worth checking: " + "; ".join(statements))
+    if not pieces:
+        try:
+            pieces.append(json.dumps(structured, sort_keys=True)[:1000])
+        except (TypeError, ValueError):
+            pieces.append("")
+    return " ".join(pieces)[:2000]
+
+
+def challenge_event(record, item, attempt, challenge, message=None, **extra):
+    """Append one numbered challenge lifecycle event."""
+    fields = {"item": item.get("id"), "attempt": attempt.get("id"),
+              "launch_id": challenge.get("launch_id"),
+              "state": challenge.get("state")}
+    if challenge.get("challenger"):
+        fields["challenger"] = challenge.get("challenger")
+    if challenge.get("target"):
+        fields["target"] = challenge.get("target")
+    if challenge.get("reason"):
+        fields["reason"] = challenge.get("reason")
+    fields.update(extra)
+    if message is None:
+        message = (f"{item.get('id')} attempt {attempt.get('id')} challenge "
+                   f"{challenge.get('state')}")
+    return append_event(record, "challenge_state", message, **fields)
+
+
+def set_challenge_state(record, item, attempt, challenge, new_state, reason=None, **extra):
+    """Set one attempt challenge's lifecycle state and append an event on change."""
+    old_state = challenge.get("state")
+    now = time.time()
+    challenge["state"] = new_state
+    challenge["updated_at"] = now
+    if reason is not None:
+        challenge["reason"] = reason
+    challenge.update(extra)
+    if old_state == new_state:
+        return False
+    message = f"{item.get('id')} attempt {attempt.get('id')} challenge {new_state}"
+    if reason:
+        message += f": {reason}"
+    fields = {"previous": old_state} if old_state is not None else {}
+    challenge_event(record, item, attempt, challenge, message, **fields)
+    return True
+
+
+def challenge_target_problem(record, item, attempt):
+    """Return (worker_run, meta, problem, terminal) for one queue attempt.
+
+    A problem with terminal `not_applicable` means the queue kind or attempt state
+    never had a worker to challenge. `unavailable` means the worker run exists but
+    cannot be questioned. A mismatched record or run metadata raises QueueError.
+    """
+    run = attempt.get("run")
+    if record.get("kind") != "worker":
+        return None, None, f"{record.get('kind') or 'queue'} attempts are not challenge targets", "not_applicable"
+    if attempt.get("state") != "done":
+        return None, None, (f"worker attempt is {attempt.get('state') or 'unknown'}, "
+                            "not a finished attempt"), "not_applicable"
+    if not run or not os.path.isdir(run):
+        return None, None, "worker attempt has no run folder", "unavailable"
+    run = canonical(run)
+    job = canonical(record.get("job") or "")
+    if canonical(os.path.dirname(os.path.dirname(run))) != job:
+        raise QueueError("worker run folder is not under the queue job")
+    if not os.path.isfile(os.path.join(run, "meta")):
+        raise QueueError("worker run folder has no meta")
+    meta = haring_identity.read_meta(run)
+    if meta.get("kind") != "worker":
+        raise QueueError(f"worker run kind is {meta.get('kind') or 'unknown'}, not worker")
+    meta_workdir = meta.get("workdir") or ""
+    if not meta_workdir or canonical(haring_runs.project_of(meta_workdir)) != canonical(record.get("project") or ""):
+        raise QueueError("worker run workdir does not match the queue project")
+    for key, expected in (("queue", record.get("id")), ("queue_item", item.get("id")),
+                          ("queue_attempt", attempt.get("id"))):
+        if key in meta and str(meta.get(key)) != str(expected):
+            raise QueueError(f"worker run meta {key}={meta.get(key)!r} does not match {expected!r}")
+    ok, why = haring_question.questionable(run, meta)
+    if not ok:
+        return run, meta, f"worker cannot be questioned: {why}", "unavailable"
+    return run, meta, None, None
+
+
+def challenge_settings(project, workdir, worker_run, effort_option=None):
+    """Resolve and validate the configured challenger driver, model and effort.
+
+    Returns (settings, unavailable_reason). Uses haring-agent's own settlement
+    checks, so unsupported tools, missing headless start programs, effort levels
+    and model settings are validated before reserving a launch.
+    """
+    driver, _ = haring_driver.settle_driver(project, HARING, "challenger")
+    if not driver or driver == haring_driver.NOT_SET:
+        return None, "no challenger driver is saved for this project"
+    reason = haring_driver.driver_unusable_reason(driver)
+    if reason:
+        return None, f"challenger driver {driver} is {reason}"
+    model, saved_effort, _ = haring_driver.settle_model(HARING, driver, "challenger")
+    if not model or model == haring_driver.NOT_SET:
+        return None, f"no challenger model is saved for driver {driver}"
+    if effort_option is not None and not str(effort_option).strip():
+        return None, "--effort needs a non-empty level"
+    if effort_option is not None and effort_option == "orchestrator-decides":
+        return None, "orchestrator-decides is an effort policy, not a level"
+    effort = effort_option if effort_option is not None else saved_effort
+    if effort == "orchestrator-decides":
+        return None, (f"challenger model {model} saves effort policy orchestrator-decides; "
+                      "pass a concrete --effort")
+    effort = effort or ""
+    env = clean_child_env()
+    env.pop("HARING_CHALLENGE_LAUNCH", None)
+    env.pop("HARING_CHALLENGE_EFFORT_POLICY", None)
+    env["HARING_QUEUE_SETTLE"] = "1"
+    probe = os.path.join(worker_run, "report.json")
+    if not os.path.isfile(probe):
+        probe = os.path.join(os.path.dirname(worker_run), "meta")
+    command = [os.path.join(HARING, "bin", "haring-agent"), "challenger", workdir, probe,
+               "--driver", driver, "--model", model, "--no-pulse"]
+    if effort:
+        command += ["--effort", effort]
+    result = subprocess.run(command, cwd=project, env=env, capture_output=True, text=True)
+    if result.returncode != 0:
+        text = (result.stderr or result.stdout or "").strip()
+        reason = " ".join(text.split())[:500] or f"haring-agent exited {result.returncode}"
+        return None, f"challenger launch checks refused: {reason}"
+    try:
+        settled = json.loads(result.stdout)
+    except ValueError as exc:
+        return None, f"challenger launch checks printed no settings: {exc}"
+    if settled.get("driver") != driver or settled.get("model") != model:
+        return None, "challenger settled settings differ from the configured driver and model"
+    settings = {
+        "driver": settled.get("driver") or driver,
+        "model": settled.get("model") or model,
+        "effort": settled.get("effort") or "",
+        "effort_policy": settled.get("effort_policy") or "none",
+    }
+    return settings, None
+
+
+def supervisor_live_for_challenge(run, info=None):
+    """Whether a supervisor run is verified and fresh enough to launch one challenger."""
+    meta = haring_identity.read_meta(run)
+    if meta.get("kind") != "supervisor":
+        return False, "caller run is not a supervisor"
+    if info and info.get("native"):
+        if not haring_identity.native_sidecar_live(run, meta):
+            return False, "native supervisor sidecar is not live"
+        try:
+            haring_identity.verify_native_turn(run, info.get("session"))
+        except haring_identity.IdentityError as exc:
+            return False, str(exc)
+        return True, ""
+    if not haring_live.fresh(os.path.join(run, "alive")):
+        return False, "supervisor liveness heartbeat is stale or missing"
+    if report_landed(run):
+        return False, "supervisor has already reported"
+    return True, ""
+
+
+def check_challenge_supervisor(record, info):
+    """Verify the caller is the live, verified, exact-owner supervisor of this queue."""
+    if info.get("kind") != "supervisor" or not info.get("run"):
+        raise QueueError("queue challenge is supervisor-only; refused caller kind "
+                         f"{info.get('kind') or 'orchestrator'}")
+    check_supervisor_binding(record, info, "challenge")
+    run = canonical(info.get("run"))
+    binding = validate_supervisor_binding(record)
+    owner = record.get("owner")
+    if not owner or not owner_matches(owner, run):
+        raise QueueError(f"only the exact queue owner can run challenge; this queue is owned by {owner or 'nobody'}")
+    if canonical(haring_runs.project_of_run(run) or "") != binding["project"]:
+        raise QueueError("supervisor run is not under the queue project")
+    if canonical(haring_identity.job_of_run(run) or "") != binding["job"]:
+        raise QueueError("supervisor run is not under the queue job")
+    meta = haring_identity.read_meta(run)
+    meta_workdir = meta.get("workdir") or ""
+    if not meta_workdir or canonical(haring_runs.project_of(meta_workdir)) != binding["project"]:
+        raise QueueError("supervisor run workdir does not match the queue project")
+    live, why = supervisor_live_for_challenge(run, info)
+    if not live:
+        raise QueueError(f"supervisor is not live and verified: {why}")
+    if record.get("owner_lost_at") is not None:
+        raise QueueError("queue owner loss is recorded; challenge is unavailable until the queue is claimed")
+    if record.get("state") in ("stopping", "closed"):
+        raise QueueError(f"queue state {record.get('state')} does not allow challenge")
+    if not supervisor_bound_owner_live(record):
+        raise QueueError("queue does not have a live entitled supervisor owner")
+    return binding
+
+
+def admission_authority_problem(record):
+    """A reason admission must refuse a reserved challenge, or None when authority still holds."""
+    binding = record.get("supervisor_binding")
+    if not isinstance(binding, dict):
+        return "queue has no supervisor binding"
+    try:
+        binding = validate_supervisor_binding(record)
+    except QueueError as exc:
+        return str(exc)
+    if record.get("owner_lost_at") is not None:
+        return "queue owner loss is recorded"
+    if record.get("state") in ("stopping", "closed"):
+        return f"queue state {record.get('state')} does not allow challenge"
+    owner = record.get("owner")
+    if not owner or owner == "orchestrator" or not owner_entitled(record, owner):
+        return "queue has no entitled supervisor owner"
+    if owner_is_lost(record.get("project"), owner):
+        return "supervisor owner is no longer live"
+    if not canonical(owner).startswith(binding["job"].rstrip(os.sep) + os.sep + "agents" + os.sep):
+        return "supervisor owner is not under the bound job"
+    meta = haring_identity.read_meta(owner)
+    if meta.get("kind") != "supervisor":
+        return "queue owner is not a supervisor run"
+    return None
+
+
 def owner_cleanup_locked(record, now, grace):
     """Request stops on running children after the owner-loss grace period."""
     lost_at = record.get("owner_lost_at")
@@ -2145,6 +3085,8 @@ class Dispatcher:
         with queue_lock(self.queue_dir):
             record = load_record(self.queue_dir)
             changed = False
+            if reconcile_challenges_locked(self.queue_dir, record):
+                changed = True
             if scan_questions_locked(self.queue_dir, record):
                 changed = True
             if record.get("supervisor_binding"):
@@ -2799,6 +3741,7 @@ def main(argv):
         "stop-item": cmd_stop_item,
         "continue": cmd_continue,
         "result": cmd_result,
+        "challenge": cmd_challenge,
         "close": cmd_close,
         "claim": cmd_claim,
         "status": cmd_status,
@@ -2807,6 +3750,8 @@ def main(argv):
         "queued-lock": cmd_queued_lock,
         "queued-verify": cmd_queued_verify,
         "queued-started": cmd_queued_started,
+        "challenge-admit": cmd_challenge_admit,
+        "challenge-verify": cmd_challenge_verify,
     }
     handler = handlers.get(command)
     if handler is None:

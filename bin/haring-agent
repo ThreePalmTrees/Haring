@@ -307,7 +307,7 @@ usage() {
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief|supervisor>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
   echo "       haring-agent supervisor-tools <run> <comma-list>" >&2
-  echo "       haring-agent queue <start|add|result|remove|move|pause|resume|stop|stop-item|continue|close|claim|status|wait> ..." >&2
+  echo "       haring-agent queue <start|add|result|remove|move|pause|resume|stop|stop-item|continue|challenge|close|claim|status|wait> ..." >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
 }
@@ -415,13 +415,13 @@ no_pulse=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --driver) [ $# -ge 2 ] && [ -n "$2" ] || usage; worker_override=$2; shift 2
-              if [ -z "${HARING_QUEUE_ITEM-}" ]; then
+              if [ -z "${HARING_QUEUE_ITEM-}" ] && [ -z "${HARING_CHALLENGE_LAUNCH-}" ]; then
                 echo "haring-agent: WARNING — driver overridden to '$worker_override'." >&2
                 echo "  The orchestrator must not do this on its own. Only do it when the person" >&2
                 echo "  who asked for the work asked for it." >&2
               fi ;;
     --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; model_override=1; shift 2
-             if [ -z "${HARING_QUEUE_ITEM-}" ]; then
+             if [ -z "${HARING_QUEUE_ITEM-}" ] && [ -z "${HARING_CHALLENGE_LAUNCH-}" ]; then
                echo "haring-agent: WARNING — model overridden to '$model'." >&2
                echo "  The orchestrator must not do this on its own. Only do it when the person" >&2
                echo "  who asked for the work asked for it." >&2
@@ -762,6 +762,8 @@ else
 fi
 if [ -n "${HARING_QUEUE_ITEM-}" ] && [ -n "${HARING_QUEUE_EFFORT_POLICY-}" ]; then
   effort_policy=$HARING_QUEUE_EFFORT_POLICY
+elif [ -n "${HARING_CHALLENGE_LAUNCH-}" ] && [ -n "${HARING_CHALLENGE_EFFORT_POLICY-}" ]; then
+  effort_policy=$HARING_CHALLENGE_EFFORT_POLICY
 fi
 
 # A worker and model's levels come from the driver's variants program when it exists and
@@ -829,7 +831,7 @@ tools_arg=""
 # HEARTBEAT_LIMIT seconds and is not a pulse, and the refusal says so rather than taking
 # the file as the guarantee. --no-pulse lifts the check for one launch; it is consumed
 # here and never reaches the worker or its environment.
-if [ -z "$no_pulse" ] && [ -z "${HARING_QUEUE_ITEM-}" ]; then
+if [ -z "$no_pulse" ] && [ -z "${HARING_QUEUE_ITEM-}" ] && [ -z "${HARING_CHALLENGE_LAUNCH-}" ]; then
   pulse_file="$project/.haring/pulse"
   why=""
   if ! python3 "$HARING/lib/haring_live.py" fresh "$pulse_file"; then
@@ -890,7 +892,7 @@ lock="$project/.haring/admission.lock"
   exit 1
 }
 exec 9>>"$lock"
-if [ -n "${HARING_QUEUE_ITEM-}" ]; then
+if [ -n "${HARING_QUEUE_ITEM-}" ] || [ -n "${HARING_CHALLENGE_LAUNCH-}" ]; then
   if python3 -c '
 import errno, fcntl, sys
 try:
@@ -947,6 +949,11 @@ queue_id=""
 queue_item_id=""
 queue_attempt_id=""
 queue_job=""
+challenge_launch_id=""
+challenge_queue_id=""
+challenge_item_id=""
+challenge_attempt_id=""
+challenge_target_path=""
 if [ -n "${HARING_QUEUE_ITEM-}" ]; then
   if queued_info=$(python3 "$HARING/lib/haring_queue.py" queued-verify \
       "$HARING_QUEUE_ITEM" "$project" "$workdir" "$kind" "$worker" "$model" \
@@ -963,6 +970,26 @@ if [ -n "${HARING_QUEUE_ITEM-}" ]; then
     IFS= read -r queue_job
   } <<EOF
 $queued_info
+EOF
+fi
+if [ -n "${HARING_CHALLENGE_LAUNCH-}" ]; then
+  if challenge_info=$(python3 "$HARING/lib/haring_queue.py" challenge-verify \
+      "$HARING_CHALLENGE_LAUNCH" "$project" "$workdir" "$kind" "$worker" "$model" \
+      "$effort" "$effort_policy" "$tools" "$data" "$untrusted_instructions"); then
+    :
+  else
+    challenge_rc=$?
+    exit "$challenge_rc"
+  fi
+  {
+    IFS= read -r challenge_queue_id
+    IFS= read -r challenge_item_id
+    IFS= read -r challenge_attempt_id
+    IFS= read -r challenge_launch_id
+    IFS= read -r queue_job
+    IFS= read -r challenge_target_path
+  } <<EOF
+$challenge_info
 EOF
 fi
 
@@ -986,7 +1013,7 @@ for meta in "$project"/.haring/runs/*/agents/*/meta; do
 $run_dir"
 done
 if [ "$live_count" -ge "$MAX_PARALLEL_WORKERS" ]; then
-  if [ -n "${HARING_QUEUE_ITEM-}" ]; then
+  if [ -n "${HARING_QUEUE_ITEM-}" ] || [ -n "${HARING_CHALLENGE_LAUNCH-}" ]; then
     echo "haring-agent: queue admission cap is full: $live_count workers at cap $MAX_PARALLEL_WORKERS" >&2
     exit 75
   fi
@@ -1071,6 +1098,13 @@ if [ -n "$queue_id" ]; then
   echo "queue_item=$queue_item_id" >> "$run/meta"
   echo "queue_attempt=$queue_attempt_id" >> "$run/meta"
   echo "started_by=queue:$queue_id" >> "$run/meta"
+elif [ -n "$challenge_launch_id" ]; then
+  echo "challenge_launch=$challenge_launch_id" >> "$run/meta"
+  echo "challenge_queue=$challenge_queue_id" >> "$run/meta"
+  echo "challenge_item=$challenge_item_id" >> "$run/meta"
+  echo "challenge_attempt=$challenge_attempt_id" >> "$run/meta"
+  echo "challenge_target='$challenge_target_path'" >> "$run/meta"
+  echo "started_by=queue:$challenge_queue_id" >> "$run/meta"
 elif [ -n "$HARING_NESTED" ]; then
   echo "started_by='$HARING_NESTED'" >> "$run/meta"
 fi
@@ -1169,6 +1203,7 @@ if [ "$kind" = "supervisor" ]; then
 fi
 unset HARING_QUEUE_ITEM HARING_ALLOW_NESTING HARING_QUEUE_DRIVER \
   HARING_QUEUE_EFFORT_POLICY HARING_QUEUE_SETTLE \
+  HARING_CHALLENGE_LAUNCH HARING_CHALLENGE_EFFORT_POLICY \
   HARING_SUPERVISOR_SESSION HARING_SUPERVISOR_AGENT
 
 # Every run this script starts is marked, so that haring-agent and haring-kill refuse if

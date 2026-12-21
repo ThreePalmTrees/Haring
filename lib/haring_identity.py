@@ -25,6 +25,7 @@ SUPERVISOR_AGENT_TYPE = "haring-supervisor"
 KNOWN_TOOLS = ("read", "glob", "grep", "shell", "edit")
 NATIVE_TURN = "native-turn.json"
 NATIVE_TURNS = "native-turns.jsonl"
+NATIVE_TURN_LIMIT = 120.0
 TOOLS_HISTORY = "worker-tools.jsonl"
 
 
@@ -419,6 +420,48 @@ def clear_markers(run):
         os.unlink(os.path.join(run, NATIVE_TURN))
     except OSError:
         pass
+
+
+def verify_native_turn(run, session=None):
+    """Verify the current native Claude supervisor turn marker before clearing it."""
+    run = canonical(run)
+    meta = read_meta(run)
+    if meta.get("kind") != "supervisor":
+        raise IdentityError(f"{run} is not a supervisor run")
+    if meta.get("worker") != "claude" or not meta.get("agent_id"):
+        raise IdentityError("run is not a native Claude supervisor")
+    try:
+        with open(os.path.join(run, NATIVE_TURN)) as f:
+            marker = json.load(f)
+    except (OSError, ValueError):
+        raise IdentityError("native supervisor turn marker is missing or unreadable")
+    if not isinstance(marker, dict):
+        raise IdentityError("native supervisor turn marker is not an object")
+    transcript = meta.get("transcript")
+    if not transcript or marker.get("transcript") != transcript:
+        raise IdentityError("native supervisor turn marker does not match the run transcript")
+    if marker.get("agent_id") != meta.get("agent_id"):
+        raise IdentityError("native supervisor turn marker does not match the run agent id")
+    if session is not None and marker.get("session") != session:
+        raise IdentityError("native supervisor turn marker does not match the caller session")
+    try:
+        when = float(marker.get("time"))
+    except (TypeError, ValueError):
+        raise IdentityError("native supervisor turn marker has no time")
+    age = time.time() - when
+    if age < 0 or age > NATIVE_TURN_LIMIT:
+        raise IdentityError("native supervisor turn marker is stale")
+    try:
+        size = os.path.getsize(transcript)
+    except OSError:
+        raise IdentityError("native supervisor transcript is missing")
+    try:
+        position = int(marker.get("transcript_pos"))
+    except (TypeError, ValueError):
+        raise IdentityError("native supervisor turn marker has no transcript position")
+    if position < 0 or position > size:
+        raise IdentityError("native supervisor turn marker is beyond the transcript")
+    return marker
 
 
 def native_sidecar_live(run, meta=None):
