@@ -629,11 +629,6 @@ Its only channel, `haring-ask --to`, waits for each answer.
   Reply immediately with `haring-say <conversation> "<answer>"` in at most three sentences from existing knowledge.
   You can concede or say `I do not know`.
   Note what to check without investigating between questions.
-- Send the client nothing about each question or answer.
-  When the challenger run ends (the pulse's `ended` line for a headless challenger, or the subagent result for a native one) and at least one question was answered, send the client exactly one line: `Finished answering challenger questions. Questions and answers available here: <project>/.haring/questions/<conversation>/transcript.md`.
-  The run's end is the trigger because only then is the last answer known, and challengers never run together, so the ended run's conversation is the one just answered (its report names it).
-  With no question answered there is no closing line.
-  The silence covers only per-answer lines, so the start of a challenge, a possibly stuck challenger and the closing line still reach the client, and plan changes that come out of the answers still go in the plan and the job summary.
 
 **Brief it with everything.**
 Comparing sources reveals errors.
@@ -1006,7 +1001,6 @@ Report your decisions when the job returns.
 
 Useful updates include starts with purpose, results with decisions, blocks and kills.
 Name the worker's subject or your decision in every line.
-A challenger's questions get no line to the client; follow "Challenge a decision".
 The rule concerns content, not frequency.
 
 ### Check a problem before you raise it
