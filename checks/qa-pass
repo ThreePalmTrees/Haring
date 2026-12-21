@@ -40,7 +40,8 @@ for folder in (project, other):
     subprocess.run(["git", "init", "-q", folder], check=True)
 for name, source in (("bin/haring-agent-driver", os.path.join(BIN, "haring-agent-driver")),
                      ("lib/haring_driver.py", os.path.join(ROOT, "lib", "haring_driver.py")),
-                     ("lib/haring_ignore.py", os.path.join(ROOT, "lib", "haring_ignore.py"))):
+                     ("lib/haring_ignore.py", os.path.join(ROOT, "lib", "haring_ignore.py")),
+                     ("lib/haring_profiles.py", os.path.join(ROOT, "lib", "haring_profiles.py"))):
     target = os.path.join(haring, name)
     os.makedirs(os.path.dirname(target), exist_ok=True)
     shutil.copy2(source, target)
