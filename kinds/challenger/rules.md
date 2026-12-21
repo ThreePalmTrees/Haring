@@ -15,7 +15,7 @@ These exceptions override shared rules.
 - Change nothing, run nothing that changes anything and commit nothing.
   No `PROGRESS.md` or tests.
 - Do no research, testing or measuring.
-  Read only the briefing, named material and, when needed, the relevant work itself.
+  Read only the briefing, named material (including a ticket the task names, read from the board with its comments and the tickets they mention, never writing to the board) and, when needed, the relevant work itself.
 - Use only the conversation forms of `haring-ask` below, never the plain form.
 - Evidence labels and locations in "Telling the truth about how you know things" do not apply because you report an exchange.
   Never report a statement the researcher did not make.

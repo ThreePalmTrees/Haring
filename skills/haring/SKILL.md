@@ -166,7 +166,9 @@ Record these steps by section.
 Haring records `planning.chief` and `validation.qa`.
 
 Follow "Challenge a decision" on the draft when its effective setting calls for a challenger at the planning challenge place.
-Evaluate the findings and revise as needed without another challenge.
+After the challenger ends, weigh each point.
+A change that widens or narrows what the client asked for needs support in the client's whole thread (earlier messages and related tickets); a gap in how the plan meets the request is yours to fix.
+Revise without another challenge.
 Then follow "Consult the Chief" when its effective setting calls for it.
 Challenge any plan changed after that advice.
 Before writing the first worker task, confirm any required planning challenge is done.
@@ -626,8 +628,9 @@ Its only channel, `haring-ask --to`, waits for each answer.
   Take no part and never relay questions even if you can continue the original run.
   Otherwise you see both sides and the worker retains the questions.
 - For you, the pulse prints `<conversation> ask Q<n>: <question>`.
-  Reply immediately with `haring-say <conversation> "<answer>"` in at most three sentences from existing knowledge.
-  You can concede or say `I do not know`.
+  A question is curiosity, not a finding.
+  Reply immediately and faithfully with `haring-say <conversation> "<answer>"` in at most three sentences from existing knowledge and what was decided.
+  You can concede a fact or say `I do not know`, but never announce or make a plan change while the challenger runs.
   Note what to check without investigating between questions.
   Then send the client the `A:` line from "Every mid-run line carries something".
 
@@ -640,8 +643,9 @@ Run this and name its output in the task.
 It includes `.haring/FACTS.md`, project and global instructions and Claude Code project memories.
 Each target contributes its task, final answer and rules.
 Use `--include` for a file with the whole visible client conversation verbatim, any other applicable instructions and the system's design documents and README.
-When the job has a ticket, read it from the board just before each brief, write its current description and every comment verbatim to a file in the job folder under `.haring/runs/`, and `--include` that file, because a challenger cannot read the board.
-Before each brief, compare every summary of yours in the conversation file and the other included files with that fresh ticket text and the client's later messages, and correct or delete any summary that disagrees.
+When the job has a ticket, name it in the challenger task and tell the challenger to read it from the board with its comments and any ticket they mention, because the board holds the current text and the thread around it.
+If you cannot tell that the challenger can reach the board, also read the ticket just before the brief, write its description and every comment verbatim to a file in the job folder under `.haring/runs/`, and `--include` that file.
+Before each brief, compare every summary of yours in the conversation file and the other included files with the ticket's current text and the client's later messages, and correct or delete any summary that disagrees.
 Name the project on the first task line so the pulse finds conversations there.
 Never withhold material to test the challenger.
 Only the target's thinking and tool calls stay private.
