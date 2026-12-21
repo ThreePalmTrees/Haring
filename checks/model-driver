@@ -356,7 +356,7 @@ printf 'supervisor opencode\nworker opencode\nchallenger opencode\nchief codex-c
 printf '%s\n' \
   'opencode supervisor opencode-go/deepseek-v4.1-flash high' \
   'opencode worker opencode-go/deepseek-v4.1-flash high' \
-  'opencode challenger opencode-go/glm-5.3-flash max' \
+  'opencode challenger opencode-go/deepseek-v4.1-flash high' \
   'codex-cli chief gpt-6.3-astra high' \
   'opencode qa opencode-go/deepseek-v4.1-flash high' \
   > "$copy/models"
@@ -365,7 +365,7 @@ five_list_rc=$?
 printf '%s\n' \
   'supervisor:  opencode   deepseek-v4.1-flash  high' \
   'worker:      opencode   deepseek-v4.1-flash  high' \
-  'challenger:  opencode   glm-5.3-flash        max' \
+  'challenger:  opencode   deepseek-v4.1-flash  high' \
   'chief:       codex-cli  gpt-6.3-astra        high' \
   'qa:          opencode   deepseek-v4.1-flash  high' \
   '' \

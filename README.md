@@ -249,19 +249,19 @@ Record or widen a supervisor's allowed child tools with `haring-agent supervisor
 - **Balanced**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
   - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
   - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - challenger: `opencode` `opencode-go/glm-5.3-flash` max.
+  - challenger: `opencode` `opencode-go/deepseek-v4.1-flash` high.
   - chief: `codex-cli` `gpt-6.3-astra` high.
   - qa: `opencode` `opencode-go/kimi-k3.1-pro` high.
 - **Codex + OpenCode**: orchestrator Sol 6.2 Medium on Codex (suggested).
   - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
   - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - challenger: `opencode` `opencode-go/glm-5.3-flash` max.
+  - challenger: `opencode` `opencode-go/deepseek-v4.1-flash` high.
   - chief: `codex-cli` `gpt-6.3-astra` high.
   - qa: `opencode` `opencode-go/kimi-k3.1-pro` high.
 - **Claude + OpenCode**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
   - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
   - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - challenger: `opencode` `opencode-go/glm-5.3-flash` max.
+  - challenger: `opencode` `opencode-go/deepseek-v4.1-flash` high.
   - chief: `claude` `claude-opus-5-5` high.
   - qa: `opencode` `opencode-go/kimi-k3.1-pro` high.
 - **Claude + Codex**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
@@ -291,9 +291,9 @@ Record or widen a supervisor's allowed child tools with `haring-agent supervisor
 - **OpenCode Only**: orchestrator DeepSeek V4.1 Flash Max on OpenCode (suggested).
   - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
   - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - challenger: `opencode` `opencode-go/glm-5.3-flash` max.
+  - challenger: `opencode` `opencode-go/deepseek-v4.1-flash` high.
   - chief: `opencode` `opencode-go/kimi-k3.1-pro` max.
-  - qa: `opencode` `opencode-go/glm-5.3-flash` max.
+  - qa: `opencode` `opencode-go/deepseek-v4.1-flash` high.
 
 Haring can't set the Orchestrator model, so it's suggested rather than enforced.
 </details>

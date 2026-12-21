@@ -1,18 +1,18 @@
 [Balanced]
 chief codex-cli gpt-6.3-astra high
-challenger opencode opencode-go/glm-5.3-flash max
+challenger opencode opencode-go/deepseek-v4.1-flash high
 worker opencode opencode-go/deepseek-v4.1-flash high
 supervisor opencode opencode-go/deepseek-v4.1-flash high
 qa opencode opencode-go/kimi-k3.1-pro high
 [Codex + OpenCode]
 chief codex-cli gpt-6.3-astra high
-challenger opencode opencode-go/glm-5.3-flash max
+challenger opencode opencode-go/deepseek-v4.1-flash high
 worker opencode opencode-go/deepseek-v4.1-flash high
 supervisor opencode opencode-go/deepseek-v4.1-flash high
 qa opencode opencode-go/kimi-k3.1-pro high
 [Claude + OpenCode]
 chief claude claude-opus-5-5 high
-challenger opencode opencode-go/glm-5.3-flash max
+challenger opencode opencode-go/deepseek-v4.1-flash high
 worker opencode opencode-go/deepseek-v4.1-flash high
 supervisor opencode opencode-go/deepseek-v4.1-flash high
 qa opencode opencode-go/kimi-k3.1-pro high
@@ -40,7 +40,7 @@ worker codex-cli gpt-6-luna xhigh
 qa codex-cli gpt-6.2-sol medium
 [OpenCode Only]
 chief opencode opencode-go/kimi-k3.1-pro max
-challenger opencode opencode-go/glm-5.3-flash max
+challenger opencode opencode-go/deepseek-v4.1-flash high
 worker opencode opencode-go/deepseek-v4.1-flash high
 supervisor opencode opencode-go/deepseek-v4.1-flash high
-qa opencode opencode-go/glm-5.3-flash max
+qa opencode opencode-go/deepseek-v4.1-flash high

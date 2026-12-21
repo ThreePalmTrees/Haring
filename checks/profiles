@@ -287,7 +287,7 @@ LIVE_DRIVERS = [
 LIVE_MODELS = [
     "opencode supervisor opencode-go/deepseek-v4.1-flash high",
     "opencode worker opencode-go/deepseek-v4.1-flash high",
-    "opencode challenger opencode-go/glm-5.3-flash max",
+    "opencode challenger opencode-go/deepseek-v4.1-flash high",
     "codex-cli chief gpt-6.3-astra high",
     "opencode qa opencode-go/kimi-k3.1-pro high",
 ]
@@ -372,7 +372,7 @@ try:
     show_expected = [
         ["supervisor:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
         ["worker:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
-        ["challenger:", "opencode", "opencode-go/glm-5.3-flash", "max"],
+        ["challenger:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
         ["chief:", "codex-cli", "gpt-6.3-astra", "high"],
         ["qa:", "opencode", "opencode-go/kimi-k3.1-pro", "high"],
     ]
@@ -423,7 +423,7 @@ try:
         and profile_rows("Mine") == {
             "worker": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
             "qa": ("opencode", "opencode-go/kimi-k3.1-pro", "high"),
-            "challenger": ("opencode", "opencode-go/glm-5.3-flash", "max"),
+            "challenger": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
             "chief": ("codex-cli", "gpt-6.3-astra", "high"),
             "supervisor": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
         }
