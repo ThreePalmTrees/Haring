@@ -117,12 +117,17 @@ flowchart TD
     end
 
     subgraph E["02 — IMPLEMENTATION"]
+        D0{Apply planned change directly?}
+        F0["Orchestrator<br/>Apply planned change"]
         W1["Worker<br/>Implement task"]
         M5["Orchestrator<br/>Review implementation"]
         D3{Changes needed?}
         D4{Cheaper to fix directly?}
         F1["Orchestrator applies corrections"]
 
+        D0 -->|No| W1
+        D0 -->|Yes| F0
+        F0 --> M5
         W1 --> M5 --> D3
         D3 -->|Yes| D4
         D4 -.->|No| W1
@@ -148,7 +153,7 @@ flowchart TD
     end
 
     U --> M1
-    M4 --> W1
+    M4 --> D0
     D3 -->|No| Q
     F1 --> Q
     D5 -->|No| END[Done]
@@ -160,15 +165,15 @@ flowchart TD
     classDef worker fill:#3b82f618,stroke:#3b82f6,color:#3b82f6
     classDef consultant fill:#05966918,stroke:#059669,color:#059669
     classDef decision fill:#88888810,stroke:#888888,stroke-dasharray:5 4
-    class M1,M2,M3,M4,M5,M6,M7,F1,F2 orchestrator
+    class M1,M2,M3,M4,M5,M6,M7,F0,F1,F2 orchestrator
     class I1,I2,Q challenger
     class W1,W2 worker
     class C consultant
-    class D1,D2,D3,D4,D5,D6,D7 decision
+    class D0,D1,D2,D3,D4,D5,D6,D7 decision
 
     %% Yes is green and No is red; a dashed line goes back up to an earlier step.
-    linkStyle 3,7,12,14,17,18,22 stroke:#16a34a,color:#16a34a
-    linkStyle 4,8,13,19,25,27,28 stroke:#dc2626,color:#dc2626
+    linkStyle 3,7,11,15,17,20,21,25 stroke:#16a34a,color:#16a34a
+    linkStyle 4,8,10,16,22,28,30,31 stroke:#dc2626,color:#dc2626
 ```
 
 The challenger, chief and QA steps run where the chart shows them, as their run settings say (challenger always, chief and QA orchestrator-decides by default); the challenge setting says whom the challenger questions.

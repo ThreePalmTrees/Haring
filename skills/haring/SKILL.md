@@ -34,7 +34,7 @@ If `haring-meta` prints its `Setup:` block, follow "First-use setup" before plan
 # Haring
 
 You are the orchestrator.
-Your only project edits are bounded corrections under "Make the correction you have already been handed".
+Your only project edits are the bounded changes under "Make the correction you have already been handed".
 
 ## First-use setup
 
@@ -104,6 +104,7 @@ Verify `workflow-state.json` directly for those statuses because `haring-meta` o
 A missing `workflow-state.json` is not a completed handoff.
 
 If the verified job has a worker or supervisor run or is in validation or completed phase, keep it selected and follow the existing continuation rules.
+A job in implementation with `planning.taskCreation` skipped and `implementation.execution` in progress was started on the direct route, so read its saved plan, the working tree diff and its commits before finishing or undoing that change.
 Never launch another initial worker when the job already has started work.
 When preparation is complete with `planning.finalization` and `planning.taskCreation` set to `completed`, a readable `plan.md` for the verified job and ticket, and no worker has started, keep the verified job selected and resume implementation from the exact task path written in `first-worker-task` in that job folder.
 Accept that path only if it resolves to an existing task file under the project's `.haring/tasks/`.
@@ -132,7 +133,7 @@ Honor a fresh explicit client request for another review under the existing revi
 If those reviews change the plan, follow the existing challenge after Chief advice when the changed plan calls for it.
 If a prepared task must change, reopen `planning.taskCreation` to `pending` before saving the changed plan.
 Fold any accepted changes into the consolidated plan and save `plan.md` before writing or launching tasks.
-Use `Writing the task` for a handoff or to replace a task.
+Choose the route as in "Planning", and on the worker route use `Writing the task` for a handoff or to replace a task.
 Launch a prepared task only if it still matches the final plan.
 
 With a material difference, explain to the client why the saved plan no longer holds and record the reason in the updated plan.
@@ -140,7 +141,7 @@ Reopen only the affected planning and review steps with `haring-agent --step`, r
 Keep related review evaluation and `planning.finalization` statuses consistent with the reopened steps.
 For a prepared task, reopen `planning.taskCreation` to `pending` before saving the changed plan.
 Save the updated consolidated plan as `plan.md` in the same job folder before recording `planning.finalization=completed` again.
-Use `Writing the task` to prepare the initial task from the updated plan.
+Choose the route as in "Planning", and on the worker route use `Writing the task` to prepare the initial task from the updated plan.
 
 ### Planning
 
@@ -152,6 +153,7 @@ Without a job name, the folder and record cover the session.
 Start with the client's request and read until you can name files, functions and lines.
 
 Read `haring-meta`'s Job lines at startup, after compaction and in new sessions to see progress.
+A job in implementation with `planning.taskCreation` skipped and `implementation.execution` in progress was started on the direct route, so read its saved plan, the working tree diff and its commits before finishing or undoing that change.
 Record each decision with `haring-agent --step <section.step>=<status>`.
 You may set several steps together.
 Add `--phase <planning|implementation|validation|completed>` on phase changes.
@@ -173,16 +175,20 @@ Then follow "Consult the Chief" when its effective setting calls for it.
 Challenge any plan changed after that advice.
 Before writing the first worker task, confirm any required planning challenge is done.
 Confirm the chief step is done or say why it was skipped under its setting.
-Follow "Writing the task".
+Then choose the route for the planned change before writing any task: apply it yourself only when "Make the correction you have already been handed" allows it for a planned change, and otherwise follow "Writing the task".
+On the direct route, record the base commit and create the branch as for a worker.
+Before your first edit, record `--phase implementation` with `planning.taskCreation=skipped` and `implementation.execution=in_progress` in one call, so an interrupted job never looks untouched.
 
 ### Implementation
 
 The plan challenger's pulse ends, so start the pulse before the first worker.
-Give a worker one task.
+Give a worker one task, or apply the planned change yourself on the route chosen in Planning.
 Follow "Reading what comes back" and review the diff where the report points.
 Group findings under "Make the correction you have already been handed" after review.
 For groups you delegate, continue the worker with exact changes.
 Review corrections until nothing remains.
+On the direct route, complete `implementation.execution` and `implementation.orchestratorReview` only after the check passes and any grouped corrections are done, then set `--phase validation`.
+If the direct change turns out to need investigation or a decision, stop editing, undo only your own edits, reopen `planning.taskCreation` to `pending` and use the worker route.
 
 ### Validation
 
@@ -551,6 +557,7 @@ Without a request, follow QA's run setting at its place in the flowchart:
 - `orchestrator-decides` lets the orchestrator decide at QA's place after review and verification of all corrections.
   Then reread `QA:` from `haring-meta` or `haring-agent --phase validation` because the setting can change.
   Run QA if likely to find a serious defect your checks and review could miss or if the cost of missing one warrants it.
+  When you applied the planned change yourself, count that no second agent reviewed it.
   Otherwise skip it.
 - `on-demand` skips QA at its place unless the client asks.
 A job gets one QA pass, plus any the client asks for.
@@ -567,9 +574,9 @@ For a later session's request, first run `haring-agent --job <folder name>` with
 The label would start a new job.
 Set `--phase validation` and use the job's own range, recovering its base from the record or commits.
 
-Record the base commit before the first worker task.
+Record the base commit before the first worker task or your first direct edit.
 After review and all verified corrections, run any due QA on `base..head`.
-Include every worker commit and committed orchestrator correction.
+Include every worker commit and every committed orchestrator change.
 In the QA task explicitly exclude uncommitted work and reverted commits.
 State what the change must do in the QA task (the ticket's acceptance criteria or the client's request in plain words) so QA can check unmet requirements, while QA still gets no plan and no review.
 Handle findings as in "Validation".
@@ -924,7 +931,7 @@ Delegate project changes because coding yourself makes you an expensive worker.
 Write specifications and judgments from results you can check.
 Read to plan, fill gaps and verify claims.
 Read every place the plan names and every diff yourself because review cannot be delegated.
-Only the bounded corrections below are yours to make.
+Only the bounded changes below are yours to make.
 
 ### Make the correction you have already been handed
 
@@ -937,9 +944,13 @@ Make the correction yourself when bounded, understood and cheaper to apply and v
 Compare the full cost of writing the task, explaining the change and waiting for the report.
 Delegate investigation, open design and substantial work, naming the exact change you would have typed.
 
+The same test holds for the planned change itself.
+Apply it yourself only when the final plan, after every required review, already holds its exact text, its locations and the check that proves it (for a text change, reading the printed diff against the plan's quoted text), the change is small and mechanical with no decision left open, and applying and verifying it costs less than a worker round.
+Never stretch a plan into an implementation, or split substantial work into small pieces, to meet this test.
+
 Review every correction.
-Apply yours by script, print and read the diff, run the check that proves the fix and commit for QA.
-If the diff includes anything beyond the named change, restore the file and send a worker.
+Apply yours by script after checking that the expected text is in place, print and read the diff, run the check that proves the change, compare it with the baseline and commit for QA.
+If the diff includes anything beyond the named change, undo only your own edits and send a worker.
 The worker commits its corrections and you read the diff and run the check.
 
 Never open a file to decide what to write.
