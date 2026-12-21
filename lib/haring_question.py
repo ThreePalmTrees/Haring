@@ -608,9 +608,9 @@ def conversation_problems(run, name):
             f"and send {{\"conversation\": \"{name}\"}} again")
     if not history(conv):
         problems.append(
-            f"conversation {name} has no answered question; ask one with haring-ask --in "
-            f"{name} \"<question>\", then run haring-ask --end {name} \"<why>\" and send "
-            f"{{\"conversation\": \"{name}\"}} again")
+            f"conversation {name} has no answered question; start one with haring-ask --to "
+            f"<target> \"<question>\", end it with haring-ask --end <printed name> \"<why>\", "
+            f"and send the name haring-ask printed")
     return problems
 
 

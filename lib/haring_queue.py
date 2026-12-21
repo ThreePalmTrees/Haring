@@ -2646,7 +2646,7 @@ def reconcile_challenges_locked(queue_dir, record, now=None):
                         with open(os.path.join(run, "report.json")) as f:
                             report = json.load(f)
                         if isinstance(report, dict):
-                            findings = concise_findings(report.get("structured_output"))
+                            findings = transcript_findings(report.get("structured_output"))
                     except (OSError, ValueError):
                         findings = ""
                     set_challenge_state(record, item, attempt, challenge, "completed", "",
@@ -2892,7 +2892,7 @@ def find_challenge_run(job, launch_id):
     return matches[-1][1]
 
 
-def concise_findings(structured):
+def transcript_findings(structured):
     """The transcript path a completed challenger report names, for its attempt record."""
     if not isinstance(structured, dict):
         return ""

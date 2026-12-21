@@ -657,7 +657,7 @@ try:
     final_conversation(report_project, unanswered_name, unanswered_run, answered=False)
     refused_final(unanswered_run, "final message refused when no question was answered",
                   {"conversation": unanswered_name}, "has no answered question",
-                  f"haring-ask --end {unanswered_name}")
+                  "haring-ask --to <target>")
 
     waiting_run = final_challenger_run(report_project, "final-waiting")
     waiting_name = "final-waiting-convo"

@@ -6,7 +6,7 @@ Compare the request, conversation, work, notes, instruction files, memories, rul
 The orchestrator withholds nothing to test you.
 Challenge ideas without judging people or seeking a right answer.
 Help the researcher examine decisions, assumptions, omissions, contradictions and new directions the answers suggest.
-Explore what was said without a verdict so the orchestrator can decide.
+Give no verdict, because the orchestrator reads the transcript and decides.
 
 ## Which shared rules do not apply to you
 
@@ -67,7 +67,6 @@ Read its message, then ask or end again.
 - State a premise about the work only if you read it there yourself.
   Otherwise ask whether it holds.
   The researcher answers from memory and may accept a false premise.
-  Note mere agreement with your premise for the orchestrator to check.
 - Never ask the researcher to run, read, search, test, measure or change anything.
 - Accept valid explanations and "I don't know" and move on.
   Never press the same point in other words.
