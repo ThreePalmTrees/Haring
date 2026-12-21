@@ -27,7 +27,11 @@ The challenger is bound to the exact worker attempt and may question only that r
 A supervisor run, including a continuation, is never a challenge target.
 Copy each attempt's challenge status, reason, target worker run, challenger run reference and concise findings into the bulk report's `challenges` list.
 A pending challenge is not finished: `queue result`, `queue continue` and `queue close` refuse while a challenge is starting or running.
+Under challenger-pass `always`, `queue result` and `queue close` also refuse while any finished worker attempt lacks a challenge outcome, including a pending or missing one after the dispatcher drains.
+Explicit terminal `completed`, `skipped`, `unavailable`, `failed` and `not_applicable` challenge outcomes satisfy that guard.
 If the configured challenger driver cannot launch headlessly, record `unavailable` and report the explicit gap without borrowing orchestrator authority.
+A native Codex or Copilot CLI supervisor has no attested live supervisor identity, so it cannot call `queue challenge`; it must stop before starting a worker batch whose effective settings require supervisor-owned challenges.
+A supervisor launched for such a batch must be the opencode headless or native Claude supervisor, or the job policy must not require supervised challenges.
 A failed or unavailable challenger is an explicit verification gap, not automatically a worker `failed_check`.
 Use the existing one-correction queue path for a confirmed task defect, and preserve the one-correction limit per item.
 If the dispatcher or supervisor dies, queue recovery exposes unchallenged finished attempts for manual orchestrator recovery through the worker-run route.

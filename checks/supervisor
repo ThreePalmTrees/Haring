@@ -2925,6 +2925,204 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           and "ORDINARY_AUDIT_VISIBLE_COMMAND_TEXT" in audit_result.stdout
           and "not clean:" in audit_result.stdout,
           f"rc={audit_result.returncode} out={audit_text!r} err={audit_result.stderr!r}")
+
+    # 29. Under challenger-pass always, a pending or missing challenge on a finished
+    #     worker attempt blocks result and close; explicit terminal unavailable or
+    #     completed outcomes satisfy the guard, and target or on-demand exclusions keep
+    #     ordinary queue semantics.
+    project = make_project("challenge-mandatory-result")
+    challenge_drivers(project, "worker-only", "always")
+    job = fixture_job(project, "mandatory-job")
+    sup_run = fixture_supervisor(project, job,
+                                 name="2026-01-01-000000-supervisor-mandatory")
+    touch(os.path.join(sup_run, "alive"))
+    queue_id = "q-mandatory"
+    w1 = challenge_worker_run(project, job, queue_id, "item-1", 1,
+                              "2026-01-01-000001-worker-mandatory-1")
+    w2 = challenge_worker_run(project, job, queue_id, "item-2", 2,
+                              "2026-01-01-000002-worker-mandatory-2")
+    w3 = challenge_worker_run(project, job, queue_id, "item-3", 3,
+                              "2026-01-01-000003-worker-mandatory-3")
+    q_dir = fixture_queue(project, job, queue_id, sup_run, [
+        {"id": "item-1", "state": "done", "correction_used": False,
+         "task_content": "First.\n",
+         "attempts": [{"id": 1, "state": "done", "run": w1, "result": "done",
+                       "tools": "read,glob", "correction": False}]},
+        {"id": "item-2", "state": "done", "correction_used": False,
+         "task_content": "Second.\n",
+         "attempts": [{"id": 2, "state": "done", "run": w2, "result": "done",
+                       "tools": "read,glob", "correction": False,
+                       "challenge": {"state": "unavailable",
+                                     "decision": "challenge",
+                                     "reason": "challenger driver cannot launch headlessly",
+                                     "target": w2, "launch_id": None,
+                                     "challenger": None, "findings": None}}]},
+        {"id": "item-3", "state": "done", "correction_used": False,
+         "task_content": "Third.\n",
+         "attempts": [{"id": 3, "state": "done", "run": w3, "result": "done",
+                       "tools": "read,glob", "correction": False,
+                       "challenge": {"state": "completed",
+                                     "decision": "challenge", "reason": "",
+                                     "target": w3, "launch_id": "mandatory-launch",
+                                     "challenger": None,
+                                     "findings": "done finding"}}]},
+    ], state="drained", settings_tools="read,glob")
+    r_res_missing = run_agent(["queue", "result", q_dir, "item-1", "done",
+                               "--detail", "accepted too early"],
+                              project, nested=sup_run)
+    rec_missing = read_queue(q_dir)
+    r_close_missing = run_agent(["queue", "close", q_dir], project, nested=sup_run)
+    rec_close_missing = read_queue(q_dir)
+    r_res_unavailable = run_agent(["queue", "result", q_dir, "item-2", "done",
+                                   "--detail", "accepted with explicit unavailable challenge"],
+                                  project, nested=sup_run)
+    r_res_completed = run_agent(["queue", "result", q_dir, "item-3", "done",
+                                 "--detail", "accepted with completed challenge"],
+                                project, nested=sup_run)
+    rec_after_valid = read_queue(q_dir)
+    rec_resolved = read_queue(q_dir)
+    rec_resolved["items"][0]["attempts"][0]["challenge"] = {
+        "state": "unavailable", "decision": "challenge",
+        "reason": "explicit unavailable outcome", "target": w1,
+        "launch_id": None, "challenger": None, "findings": None}
+    write_queue(q_dir, rec_resolved)
+    r_res_resolved = run_agent(["queue", "result", q_dir, "item-1", "done",
+                                "--detail", "accepted after explicit unavailable outcome"],
+                               project, nested=sup_run)
+    r_close_ok = run_agent(["queue", "close", q_dir], project, nested=sup_run)
+    rec_closed = read_queue(q_dir)
+    project_exempt = make_project("challenge-mandatory-exempt")
+    challenge_drivers(project_exempt, "worker-only", "on-demand")
+    job_exempt = fixture_job(project_exempt, "mandatory-exempt-job")
+    sup_exempt = fixture_supervisor(project_exempt, job_exempt,
+                                    name="2026-01-01-000000-supervisor-exempt")
+    touch(os.path.join(sup_exempt, "alive"))
+    w_exempt = challenge_worker_run(project_exempt, job_exempt, "q-exempt", "item-1", 1,
+                                    "2026-01-01-000001-worker-exempt")
+    q_exempt = fixture_queue(project_exempt, job_exempt, "q-exempt", sup_exempt, [{
+        "id": "item-1", "state": "done", "correction_used": False,
+        "attempts": [{"id": 1, "state": "done", "run": w_exempt, "result": "done",
+                      "tools": "read,glob", "correction": False}]}],
+        state="drained", settings_tools="read,glob")
+    r_exempt_result = run_agent(["queue", "result", q_exempt, "item-1", "done",
+                                 "--detail", "on-demand needs no challenge"],
+                                project_exempt, nested=sup_exempt)
+    r_exempt_close = run_agent(["queue", "close", q_exempt], project_exempt,
+                               nested=sup_exempt)
+    rec_exempt_closed = read_queue(q_exempt)
+    project_qa = make_project("challenge-mandatory-qa")
+    challenge_drivers(project_qa, "worker-only", "always")
+    job_qa = fixture_job(project_qa, "mandatory-qa-job")
+    sup_qa = fixture_supervisor(project_qa, job_qa,
+                                name="2026-01-01-000000-supervisor-qa")
+    touch(os.path.join(sup_qa, "alive"))
+    q_qa = fixture_queue(project_qa, job_qa, "q-qa-exempt", sup_qa, [{
+        "id": "item-1", "state": "done", "correction_used": False,
+        "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
+                      "tools": "read,glob", "correction": False}]}],
+        state="drained", kind="qa", settings_tools="read,glob")
+    r_qa_close = run_agent(["queue", "close", q_qa], project_qa, nested=sup_qa)
+    rec_qa_closed = read_queue(q_qa)
+    check("supervisor-challenge-missing-mandatory-blocks-result-close-and-allows-terminal",
+          r_res_missing.returncode == 2
+          and "required challenge is missing" in r_res_missing.stderr
+          and "item-1 attempt 1 (missing)" in r_res_missing.stderr
+          and rec_missing["items"][0].get("validation_result") is None
+          and rec_missing.get("state") == "drained"
+          and r_close_missing.returncode == 2
+          and "required challenges are missing" in r_close_missing.stderr
+          and "item-1 attempt 1 (missing)" in r_close_missing.stderr
+          and "item-2" not in r_close_missing.stderr
+          and rec_close_missing.get("state") == "drained"
+          and r_res_unavailable.returncode == 0
+          and r_res_completed.returncode == 0
+          and rec_after_valid["items"][1].get("validation_result") == "done"
+          and rec_after_valid["items"][2].get("validation_result") == "done"
+          and r_res_resolved.returncode == 0
+          and r_close_ok.returncode == 0 and rec_closed.get("state") == "closed"
+          and r_exempt_result.returncode == 0
+          and r_exempt_close.returncode == 0
+          and rec_exempt_closed.get("state") == "closed"
+          and r_qa_close.returncode == 0 and rec_qa_closed.get("state") == "closed",
+          f"result_missing=({r_res_missing.returncode},{r_res_missing.stderr!r}) "
+          f"rec={rec_missing!r} close_missing=({r_close_missing.returncode},"
+          f"{r_close_missing.stderr!r}) rec={rec_close_missing!r} "
+          f"unavailable=({r_res_unavailable.returncode},{r_res_unavailable.stderr!r}) "
+          f"completed=({r_res_completed.returncode},{r_res_completed.stderr!r}) "
+          f"resolved=({r_res_resolved.returncode},{r_res_resolved.stderr!r}) "
+          f"close_ok=({r_close_ok.returncode},{r_close_ok.stderr!r}) "
+          f"exempt=({r_exempt_result.returncode},{r_exempt_close.returncode},"
+          f"{rec_exempt_closed.get('state')!r}) "
+          f"qa=({r_qa_close.returncode},{r_qa_close.stderr!r},"
+          f"{rec_qa_closed.get('state')!r})")
+
+    # 30. Native Codex and Copilot supervisors have no attested live identity: early
+    #     supervisor launch refusal is explicit and actionable while OpenCode and native
+    #     Claude remain enabled, and their prompts state the limitation and stop rule.
+    project = make_project("challenge-native-launch")
+    challenge_drivers(project, "worker-only", "always")
+    prompt = task_file("native-supervisor-task.md", "Run a worker batch.\n")
+    native_reasons = {}
+    for driver in ("codex", "copilot-cli"):
+        r_native = run_agent(["supervisor", project, prompt,
+                              "--driver", driver, "--tools", "read,glob", "--no-pulse"],
+                             project)
+        metas = glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta"))
+        native_reasons[driver] = (r_native.returncode, r_native.stderr, len(metas))
+    policy_reasons = {}
+    for driver in ("codex", "copilot-cli", "opencode", "claude"):
+        r_policy = subprocess.run(
+            [sys.executable, os.path.join(tree, "lib", "haring_driver.py"),
+             "supervisor-challenge-reason", project, driver],
+            cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+        policy_reasons[driver] = (r_policy.returncode, r_policy.stdout.strip(),
+                                  r_policy.stderr.strip())
+    challenge_drivers(project, "orchestrator-only", "always")
+    exempt_reason = subprocess.run(
+        [sys.executable, os.path.join(tree, "lib", "haring_driver.py"),
+         "supervisor-challenge-reason", project, "codex"],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    challenge_drivers(project, "worker-only", "on-demand")
+    ondemand_reason = subprocess.run(
+        [sys.executable, os.path.join(tree, "lib", "haring_driver.py"),
+         "supervisor-challenge-reason", project, "copilot-cli"],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    native_texts = {}
+    for driver in ("codex", "copilot-cli"):
+        native_texts[driver] = open(
+            os.path.join(tree, "workers", driver, "agents", "supervisor.md")).read()
+    skill_text = open(os.path.join(tree, "skills", "haring", "SKILL.md")).read()
+    rules_text = open(os.path.join(tree, "kinds", "supervisor", "rules.md")).read()
+    check("supervisor-native-challenge-launch-refused-and-instructions-explicit",
+          all(native_reasons[d][0] == 2
+              and "no attested live supervisor identity" in native_reasons[d][1]
+              and "queue challenge refuses it" in native_reasons[d][1]
+              and "worker-only" in native_reasons[d][1]
+              and "always" in native_reasons[d][1]
+              and "opencode headless supervisor or a native Claude supervisor" in native_reasons[d][1]
+              and native_reasons[d][2] == 0
+              for d in ("codex", "copilot-cli"))
+          and policy_reasons["codex"][0] == 0
+          and "no attested live supervisor identity" in policy_reasons["codex"][1]
+          and policy_reasons["copilot-cli"][0] == 0
+          and "no attested live supervisor identity" in policy_reasons["copilot-cli"][1]
+          and policy_reasons["opencode"] == (0, "", "")
+          and policy_reasons["claude"] == (0, "", "")
+          and exempt_reason.returncode == 0 and exempt_reason.stdout.strip() == ""
+          and ondemand_reason.returncode == 0 and ondemand_reason.stdout.strip() == ""
+          and all("no attested live supervisor identity" in native_texts[d]
+                  and "do not start workers" in native_texts[d]
+                  and "Never silently finish a worker batch" in native_texts[d]
+                  and "Use `haring-agent queue challenge" not in native_texts[d]
+                  for d in ("codex", "copilot-cli"))
+          and "Do not start a native Codex or Copilot CLI supervisor for a worker batch" in skill_text
+          and "`haring-agent supervisor` refuses an early launch" in skill_text
+          and "A native Codex or Copilot CLI supervisor has no attested live supervisor identity" in rules_text
+          and "required challenges are missing" in open(
+              os.path.join(tree, "lib", "haring_queue.py")).read(),
+          f"native={native_reasons!r} policy={policy_reasons!r} "
+          f"exempt={exempt_reason.returncode!r}/{exempt_reason.stdout!r} "
+          f"ondemand={ondemand_reason.returncode!r}/{ondemand_reason.stdout!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

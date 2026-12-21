@@ -69,6 +69,40 @@ def supervisor_unsupported_reason(haring, driver):
             f"(drivers that support supervisor: {supported})")
 
 
+def supervisor_challenge_required(root, haring):
+    """Effective challenge target and challenger-pass when a supervisor challenge is required."""
+    when, _ = settle_challenge(root, haring)
+    if when not in ("worker-only", "both"):
+        return None
+    passes = {}
+    try:
+        import haring_runs, haring_workflow
+        job = haring_runs.current_orchestrator(root)
+        if job:
+            passes = haring_workflow.pass_overrides(job)
+    except Exception:
+        passes = {}
+    choice, _ = settle_pass(root, haring, "challenger", passes)
+    if choice == "on-demand":
+        return None
+    return when, choice
+
+
+def supervisor_challenge_unsupported_reason(root, haring, driver):
+    """Why a native driver without attested identity cannot run a challenge-required batch."""
+    if driver not in ("codex", "copilot-cli"):
+        return None
+    required = supervisor_challenge_required(root, haring)
+    if not required:
+        return None
+    when, choice = required
+    return (f"{driver} native supervisor has no attested live supervisor identity, so "
+            f"haring-agent queue challenge refuses it and it cannot satisfy effective "
+            f"challenge target {when} with challenger-pass {choice}; use the opencode "
+            f"headless supervisor or a native Claude supervisor, or set challenger-pass "
+            f"on-demand or challenge to orchestrator-only/none for this job")
+
+
 def driver_from_file(path, kind):
     """The last driver line for a kind in one drivers file, or None."""
     driver = None
@@ -378,6 +412,9 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3 and sys.argv[1] == "supervisor-reason":
         haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         print(supervisor_unsupported_reason(haring, sys.argv[2]) or "")
+    elif len(sys.argv) == 4 and sys.argv[1] == "supervisor-challenge-reason":
+        haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        print(supervisor_challenge_unsupported_reason(sys.argv[2], haring, sys.argv[3]) or "")
     elif len(sys.argv) == 4 and sys.argv[1] == "levels":
         haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         levels, source, warning = effort_levels(haring, sys.argv[2], sys.argv[3])
@@ -394,4 +431,5 @@ if __name__ == "__main__":
         print("       haring_driver.py effort-policy <worker>", file=sys.stderr)
         print("       haring_driver.py levels <worker> <model>", file=sys.stderr)
         print("       haring_driver.py supervisor-reason <driver>", file=sys.stderr)
+        print("       haring_driver.py supervisor-challenge-reason <project> <driver>", file=sys.stderr)
         sys.exit(2)

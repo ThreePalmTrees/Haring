@@ -96,6 +96,11 @@ supervisor_reason() {  # supervisor_reason <driver>
   python3 "$HARING/lib/haring_driver.py" supervisor-reason "$1"
 }
 
+# Why a native supervisor driver cannot cover required supervised challenges, or nothing.
+supervisor_challenge_reason() {  # supervisor_challenge_reason <project> <driver>
+  python3 "$HARING/lib/haring_driver.py" supervisor-challenge-reason "$1" "$2"
+}
+
 # The most haring-agent runs that may be live at once in one project. It is a choice, not
 # a measured provider limit: more in flight means more steering when one report changes
 # what the others were told. It settles from the drivers files, 4 by default, and the
@@ -507,6 +512,11 @@ if [ "$kind" = "supervisor" ] && [ -n "$worker" ] && [ "$worker" != "not set" ] 
   supervisor_reason_output=$(supervisor_reason "$worker")
   if [ -n "$supervisor_reason_output" ]; then
     echo "haring-agent: refused — $supervisor_reason_output" >&2
+    exit 2
+  fi
+  supervisor_challenge_output=$(supervisor_challenge_reason "$project" "$worker")
+  if [ -n "$supervisor_challenge_output" ]; then
+    echo "haring-agent: refused — $supervisor_challenge_output" >&2
     exit 2
   fi
 fi

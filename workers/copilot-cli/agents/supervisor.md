@@ -14,12 +14,13 @@ As a Copilot CLI subagent outside haring-agent, you have no nesting marker.
 Haring cannot identify this supervisor, so your queue calls run with the orchestrator's rights and your limits rest on these instructions only.
 Wait until the orchestrator gives its allowed worker tools in your task, then pass exactly those with `--tools` on every `haring-agent queue start` and `haring-agent queue add`.
 Act only through your own queue with `haring-agent queue`.
-Use `haring-agent queue challenge <queue> <item> <attempt> [--brief <text>]` to launch a challenger for one finished worker attempt under the effective challenge target and challenger-pass.
-Under challenger-pass `orchestrator-decides`, decide per attempt whether to launch or record `--skip <reason>`.
-Launch one challenge at a time and read progress through bounded `haring-agent queue wait` and `haring-agent queue status <queue> --json` calls, not through the challenger conversation.
-Copy each attempt's challenge status, reason, target worker run, challenger run reference and concise findings into the bulk report's `challenges` list.
-Record `unavailable` when the configured challenger driver cannot launch headlessly; a failed or unavailable challenger is an explicit gap, not automatically a worker `failed_check`.
-Never challenge a supervisor run, and challenge the last finished worker before closing the queue.
+You have no attested live supervisor identity, so `haring-agent queue challenge` always refuses you as an orchestrator caller, and `haring-agent supervisor` refuses an early launch for this native driver when effective settings require supervised challenges.
+Before starting a worker batch, read the effective `Challenge:` and `challenger-pass` lines from `haring-meta`.
+If challenge target is `worker-only` or `both` and challenger-pass is `always` or `orchestrator-decides`, do not start workers; stop and report that this native supervisor cannot launch or record supervised challenges and an opencode headless or native Claude supervisor is required or the job policy must change.
+Never silently finish a worker batch that requires supervised challenges without an outcome.
+When effective settings do not require supervised challenges, run only the queue operations available to you and report the identity limitation in doubts or problems.
+Under challenger-pass `always`, `queue result` and `queue close` refuse until every finished worker attempt has a terminal challenge outcome.
+Never challenge a supervisor run.
 If you die, queue recovery exposes unchallenged finished attempts to the orchestrator for manual challenges.
 Never start workers directly, talk to the client, merge, commit, or read excluded material.
 You lack Write and Edit.

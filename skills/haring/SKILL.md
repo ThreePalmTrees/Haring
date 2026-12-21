@@ -451,6 +451,8 @@ It copies each attempt's challenge status, reason, target worker run, challenger
 If the configured challenger driver cannot launch headlessly, the supervisor records `unavailable` and reports the gap without borrowing orchestrator authority.
 A failed or unavailable challenger is an explicit verification gap, not automatically a worker `failed_check`, and the one-correction limit still applies only to confirmed task defects.
 A pending challenge cannot be represented as finished: `queue result` and `queue close` refuse until it reaches a terminal status.
+Under challenger-pass `always`, `queue result` and `queue close` also refuse while a finished worker attempt has no challenge record, including the last attempt after dispatch drains.
+Explicit terminal `unavailable`, `failed`, `skipped`, `completed` or `not_applicable` outcomes satisfy the required challenge guard.
 The supervisor challenges the last finished worker after dispatch drains and before closing the queue.
 If the supervisor dies, queue recovery lists unchallenged finished attempts and the orchestrator may challenge them manually through the existing worker-run route.
 A supervisor run, including a continuation, is never a challenge target.
@@ -471,6 +473,9 @@ Widen allowed child tools with `haring-agent supervisor-tools <run> <comma-list>
 Continue a native Claude supervisor after widening by giving the same Agent another turn; it keeps its first `report.json`, its identity is verified against its sidecar, transcript, session and turn marker, and its latest bulk answer stays in the Agent tool result.
 A native Claude supervisor is bound to its project, job and root run; it may use only its own queue's allowed operations and cannot call `haring-kill`, `haring-say`, or change the project cap.
 For a native Codex or Copilot CLI supervisor, start `haring-supervisor` with `spawn_agent` or `task`; Haring cannot identify it, so it follows instructions only, its queue calls run with the orchestrator's rights, and its queue is owned by the orchestrator.
+Do not start a native Codex or Copilot CLI supervisor for a worker batch whose effective challenge target is `worker-only` or `both` and effective challenger-pass is `always` or `orchestrator-decides`.
+Such a native supervisor has no attested live identity, so `haring-agent queue challenge` refuses it and `haring-agent supervisor` refuses an early launch with that reason.
+Use the opencode headless supervisor or native Claude supervisor for a batch that requires supervised challenges, or set challenger-pass `on-demand` or challenge `orchestrator-only`/`none` for the job if the client accepts that policy.
 Give its allowed worker tools in its task; it waits for them and passes exactly those with `--tools` on every `haring-agent queue start` and `haring-agent queue add`.
 
 Run the batch validation yourself over every item; do not trust the bulk report alone.

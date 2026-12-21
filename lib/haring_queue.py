@@ -1239,6 +1239,8 @@ def cmd_continue(args):
 
 
 PENDING_CHALLENGE_STATES = ("starting", "running")
+TERMINAL_CHALLENGE_STATES = ("completed", "skipped", "unavailable",
+                             "failed", "not_applicable")
 
 
 def item_pending_challenges(item):
@@ -1258,6 +1260,42 @@ def record_pending_challenges(record):
     for item in record.get("items") or []:
         pending.extend(item_pending_challenges(item))
     return pending
+
+
+def challenge_required_for_record(record):
+    """Whether a supervisor-bound worker queue requires every finished attempt to be challenged."""
+    if not isinstance(record.get("supervisor_binding"), dict):
+        return False
+    if record.get("kind") != "worker":
+        return False
+    when, choice = challenge_policy(record)
+    return when in ("worker-only", "both") and choice == "always"
+
+
+def item_missing_required_challenges(record, item):
+    """Labels of finished attempts lacking a terminal challenge when always applies."""
+    if not challenge_required_for_record(record):
+        return []
+    missing = []
+    for attempt in item.get("attempts") or []:
+        if attempt.get("state") != "done":
+            continue
+        challenge = attempt.get("challenge")
+        if isinstance(challenge, dict) and challenge.get("state") in TERMINAL_CHALLENGE_STATES:
+            continue
+        if isinstance(challenge, dict) and challenge.get("state") in PENDING_CHALLENGE_STATES:
+            continue
+        state = (challenge.get("state") if isinstance(challenge, dict) else None) or "missing"
+        missing.append(f"{item.get('id')} attempt {attempt.get('id')} ({state})")
+    return missing
+
+
+def record_missing_required_challenges(record):
+    """Labels of every finished attempt lacking a mandatory challenge under always."""
+    missing = []
+    for item in record.get("items") or []:
+        missing.extend(item_missing_required_challenges(record, item))
+    return missing
 
 
 def parse_result(args):
@@ -1312,6 +1350,12 @@ def cmd_result(args):
                 save_record_locked(queue_dir, record)
             raise QueueError("cannot record a result while a challenge is pending: "
                              + ", ".join(pending))
+        missing = item_missing_required_challenges(record, item)
+        if missing:
+            if changed:
+                save_record_locked(queue_dir, record)
+            raise QueueError("cannot record a result while a required challenge is missing: "
+                             + ", ".join(missing))
         attempt = attempts[-1]
         now = time.time()
         attempt["validation_result"] = outcome
@@ -1424,7 +1468,10 @@ def cmd_challenge(args):
     info = caller_info()
     if info.get("kind") != "supervisor":
         raise QueueError("queue challenge is supervisor-only; refused caller kind "
-                         f"{info.get('kind') or 'orchestrator'}")
+                         f"{info.get('kind') or 'orchestrator'} without an attested live "
+                         "supervisor identity (native Codex and Copilot CLI supervisors "
+                         "cannot launch or record supervised challenges; use an opencode "
+                         "headless or native Claude supervisor)")
     identity = current_identity()
     queue_dir = resolve_queue_arg(queue_arg)
     launch = None
@@ -1860,6 +1907,12 @@ def cmd_close(args):
                 save_record_locked(queue_dir, record)
             raise QueueError("cannot close queue while challenges are pending: "
                              + ", ".join(pending))
+        missing = record_missing_required_challenges(record)
+        if missing:
+            if changed:
+                save_record_locked(queue_dir, record)
+            raise QueueError("cannot close queue while required challenges are missing: "
+                             + ", ".join(missing))
         record["state"] = "closed"
         append_event(record, "closed", "queue closed")
         save_record_locked(queue_dir, record)
