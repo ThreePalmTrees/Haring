@@ -644,6 +644,8 @@ Run this and name its output in the task.
 It includes `.haring/FACTS.md`, project and global instructions and Claude Code project memories.
 Each target contributes its task, final answer and rules.
 Use `--include` for a file with the whole visible client conversation verbatim, any other applicable instructions and the system's design documents and README.
+When the job has a ticket, read it from the board just before each brief, write its current description and every comment verbatim to a file in the job folder under `.haring/runs/`, and `--include` that file, because a challenger cannot read the board.
+Before each brief, compare every summary of yours in the conversation file and the other included files with that fresh ticket text and the client's later messages, and correct or delete any summary that disagrees.
 Name the project on the first task line so the pulse finds conversations there.
 Never withhold material to test the challenger.
 Only the target's thinking and tool calls stay private.
@@ -651,14 +653,14 @@ Only the target's thinking and tool calls stay private.
 **In planning, write the plan to a file before you brief it.**
 Name `haring-ask --to orchestrator` in the task and include both files.
 
-    haring-meta --brief --include <plan file> --include <conversation file>
+    haring-meta --brief --include <plan file> --include <conversation file> [--include <ticket file>]
 
 Follow "Planning" for evaluation and revision.
 Only a plan change after Chief advice calls for a second challenge.
 Scope, design, task division or verification changes count.
 Wording alone does not.
 
-For a worker challenge use `haring-meta --brief --target <run>` and name `haring-ask --to <run>`.
+For a worker challenge use `haring-meta --brief --target <run> [--include <ticket file>]` and name `haring-ask --to <run>`.
 Include any desired question limit in the task (`--max`, default 15).
 The report names each conversation.
 When acting on one, quote the exact exchange from `.haring/questions/<conversation>/transcript.md`, not the report.
@@ -684,7 +686,7 @@ A Haring-wide change is saved with `haring-agent-driver --chief-pass <value>`, a
 Write one self-contained task file in this order.
 
 1. Decision and stakes.
-2. Relevant client messages verbatim in order, including corrections.
+2. Relevant client messages verbatim in order, including corrections, and the ticket's current description and comments verbatim when the job has a ticket.
 3. Final client decisions to keep closed.
 4. Findings with file, line and limits for each.
 5. Draft plan, reasons and alternatives considered.
