@@ -28,6 +28,7 @@ workdir in N runs" only when every run's evidence is complete, permitted and cle
 otherwise names the runs that prevent it.
 
 For a supervisor run, haring-report reads its bound queue record.
+A supervisor-launched challenger's audit block keeps its run, tool counts, violations and artifact references while hiding shell command text and challenge dialogue.
 With no report it lists every item and attempt with state, validation outcome, run folders, correction use, unfinished, killed and never-started flags before the no-report refusal.
 Each attempt recovery output is followed by its challenge status, reason, target worker run, challenger run reference and concise findings.
 With a report it warns when the bulk report disagrees with the queue's settled revision on missing items, states, run folders, attempts, correction counts or challenge entries.
@@ -605,6 +606,10 @@ def audit_block(run):
         lines.append(f"  --tools {fields['tools']}")
     if fields.get("untrusted_instructions") == "1":
         lines.append("  untrusted_instructions=1")
+    supervised_challenge = (kind == "challenger"
+                            and bool(fields.get("challenge_launch")))
+    if supervised_challenge:
+        lines.append(f"  artifact: haring-transcript {name}")
 
     def finish(unknown_reason=None, calls=None, outside=None, haring=None,
                calls_flagged=None, denied=None, permission_checked=False):
@@ -684,18 +689,22 @@ def audit_block(run):
         for entry in str(fields.get("tools") or "").split(","):
             if entry.strip():
                 allowed.add(normalize_tool(entry.strip()))
+    hidden = ("supervisor-launched challenger call details hidden; "
+              f"artifact haring-transcript {name}")
     for call in calls:
         tool = call["name"]
         note = failed_note(call)
-        if tool.lower() in SHELL_TOOLS:
-            summary = call_summary(call, workdir)
-            calls_flagged.append(f"shell: {tool} {summary}{note}".rstrip())
+        safe_note = (" — failed" if call["failed"] else "") if supervised_challenge else note
+        summary = call_summary(call, workdir)
+        shell_text = tool.lower() in SHELL_TOOLS
+        suppressed = supervised_challenge and shell_text
+        if shell_text:
+            calls_flagged.append(f"shell: {tool} "
+                                 f"{hidden if suppressed else summary}{safe_note}".rstrip())
         elif tool.lower() in WRITE_TOOLS:
-            summary = call_summary(call, workdir)
             calls_flagged.append(f"edit: {tool} {summary}{note}".rstrip())
         if permission_checked and normalize_tool(tool) not in allowed:
-            summary = call_summary(call, workdir)
-            denied.append(f"{tool} {summary}{note}".rstrip())
+            denied.append(f"{tool} {hidden if suppressed else summary}{safe_note}".rstrip())
         for value in path_arguments(call["args"]):
             resolved = resolve_argument(value, workdir)
             if not inside_workdir(resolved, workdir):

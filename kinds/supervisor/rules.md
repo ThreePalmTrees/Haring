@@ -19,12 +19,18 @@ Under challenge target `worker-only` or `both`, challenge each finished worker a
 Under challenger-pass `always`, challenge every eligible finished worker attempt.
 Under challenger-pass `orchestrator-decides`, decide per attempt whether to challenge or record `--skip <reason>`.
 Under challenger-pass `on-demand`, do not launch an automatic challenge.
+Follow the effective challenge target and challenger-pass for the job your queue is bound to.
+When the queue drains, still challenge the last finished worker attempt before closing the queue.
 Run one challenge at a time and wait for its bound challenger to finish before starting the next.
+Read challenge progress with short bounded `queue wait` calls and `queue status <queue> --json`; never wait through a challenger conversation.
 The challenger is bound to the exact worker attempt and may question only that run; read its report and verify its findings before accepting the item.
+A supervisor run, including a continuation, is never a challenge target.
 Copy each attempt's challenge status, reason, target worker run, challenger run reference and concise findings into the bulk report's `challenges` list.
-A pending challenge is not finished: `queue result` and `queue close` refuse while a challenge is starting or running.
+A pending challenge is not finished: `queue result`, `queue continue` and `queue close` refuse while a challenge is starting or running.
+If the configured challenger driver cannot launch headlessly, record `unavailable` and report the explicit gap without borrowing orchestrator authority.
 A failed or unavailable challenger is an explicit verification gap, not automatically a worker `failed_check`.
 Use the existing one-correction queue path for a confirmed task defect, and preserve the one-correction limit per item.
+If the dispatcher or supervisor dies, queue recovery exposes unchallenged finished attempts for manual orchestrator recovery through the worker-run route.
 
 ## Corrections and early return
 

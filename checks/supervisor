@@ -2692,6 +2692,239 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           f"after=({r_after.returncode},{r_after.stderr!r}) settled={attempt_settled!r} "
           f"closed=({r_closed.returncode},{r_closed.stderr!r}) "
           f"final={rec_closed.get('state')!r}")
+
+    # 27. Supervisor-launched challenger live steps, ending line, questions and shell
+    #     text stay out of pulse stdout and stderr; ordinary worker asks and ordinary
+    #     challenger visibility stay; a live supervisor suppresses the post-queue
+    #     challenge prompt, and supervisor death exposes unchallenged attempts.
+    project = make_project("challenge-pulse-audit")
+    job = fixture_job(project, "pulse-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-pulse",
+                                 live=True)
+    now = int(time.time())
+    done_worker = challenge_worker_run(project, job, "q-sup-pulse", "item-1", 1,
+                                       "2026-01-01-000001-worker-done-pulse")
+    supch = os.path.join(job, "agents", "2026-01-01-000002-challenger-sup")
+    write_meta(supch, [
+        ("kind", "challenger"), ("workdir", f"'{project}'"), ("model", "stub-model"),
+        ("worker", "opencode"), ("effort", "high"), ("pid", "999990"),
+        ("started", f"{now}"), ("challenge_launch", "sup-pulse-launch"),
+        ("challenge_queue", "q-sup-pulse"), ("challenge_item", "item-1"),
+        ("challenge_attempt", "1"), ("challenge_target", f"'{done_worker}'")])
+    supch_events = [
+        {"type": "text", "timestamp": int(time.time() * 1000),
+         "sessionID": "ses_sup_pulse",
+         "part": {"id": "sup-text-1", "text": "SUPERVISED_DISTINCTIVE_STEP_TEXT",
+                  "messageID": "sup-msg"}},
+        {"type": "tool_use", "timestamp": int(time.time() * 1000),
+         "sessionID": "ses_sup_pulse",
+         "part": {"id": "sup-shell-1", "tool": "shell",
+                  "state": {"status": "completed",
+                            "input": {"command": "haring-ask --to worker "
+                                                 "\"SUPERVISED_DISTINCTIVE_SHELL_QUESTION\""}}}},
+    ]
+    with open(os.path.join(supch, "events.jsonl"), "w") as f:
+        for event in supch_events:
+            f.write(json.dumps(event) + "\n")
+    with open(os.path.join(supch, "ask.jsonl"), "w") as f:
+        f.write(json.dumps({"content": "SUPERVISED_DISTINCTIVE_ASK_TEXT"}) + "\n")
+    touch(os.path.join(supch, "alive"))
+    sup_conv = os.path.join(project, ".haring", "questions", "sup-conv")
+    os.makedirs(sup_conv, exist_ok=True)
+    with open(os.path.join(sup_conv, "meta"), "w") as f:
+        f.write(f"target={done_worker}\nproject={project}\nasker={supch}\n"
+                f"limit=15\nstarted={now}\nchallenge_launch=sup-pulse-launch\n"
+                f"challenge_queue=q-sup-pulse\nchallenge_item=item-1\n"
+                f"challenge_attempt=1\nchallenge_target={done_worker}\n")
+    open(os.path.join(sup_conv, "transcript.jsonl"), "w").close()
+    with open(os.path.join(sup_conv, "pending"), "w") as f:
+        json.dump({"n": 1, "question": "SUPERVISED_DISTINCTIVE_CONVERSATION_QUESTION"}, f)
+    visible_worker = os.path.join(job, "agents", "2026-01-01-000003-worker-visible")
+    write_meta(visible_worker, [
+        ("kind", "worker"), ("workdir", f"'{project}'"), ("model", "stub-model"),
+        ("worker", "opencode"), ("effort", "high"), ("pid", "999991"),
+        ("started", f"{now}")])
+    with open(os.path.join(visible_worker, "events.jsonl"), "w") as f:
+        f.write(json.dumps({"type": "text", "timestamp": int(time.time() * 1000),
+                            "sessionID": "ses_visible",
+                            "part": {"id": "vis-1", "text": "WORKER_VISIBLE_STEP",
+                                     "messageID": "vis-msg"}}) + "\n")
+    with open(os.path.join(visible_worker, "ask.jsonl"), "w") as f:
+        f.write(json.dumps({"content": "WORKER_VISIBLE_QUESTION_TEXT"}) + "\n")
+    touch(os.path.join(visible_worker, "alive"))
+    ordinary_ch = os.path.join(job, "agents", "2026-01-01-000004-challenger-ordinary")
+    write_meta(ordinary_ch, [
+        ("kind", "challenger"), ("workdir", f"'{project}'"), ("model", "stub-model"),
+        ("worker", "opencode"), ("effort", "high"), ("pid", "999992"),
+        ("started", f"{now}")])
+    with open(os.path.join(ordinary_ch, "events.jsonl"), "w") as f:
+        f.write(json.dumps({"type": "text", "timestamp": int(time.time() * 1000),
+                            "sessionID": "ses_ordinary",
+                            "part": {"id": "ord-1", "text": "ORDINARY_CHALLENGER_VISIBLE_STEP",
+                                     "messageID": "ord-msg"}}) + "\n")
+    with open(os.path.join(ordinary_ch, "ask.jsonl"), "w") as f:
+        f.write(json.dumps({"content": "ORDINARY_CHALLENGER_VISIBLE_ASK_TEXT"}) + "\n")
+    touch(os.path.join(ordinary_ch, "alive"))
+    q_dir = fixture_queue(project, job, "q-sup-pulse", sup_run, [{
+        "id": "item-1", "state": "done", "correction_used": False,
+        "attempts": [{"id": 1, "state": "done", "run": done_worker,
+                      "result": "done", "tools": "read,glob", "correction": False}]}],
+        state="drained", settings_tools="read,glob")
+    live_set = {sup_run, supch, visible_worker, ordinary_ch}
+    stop_beat = threading.Event()
+
+    def beat_pulse_runs():
+        while not stop_beat.is_set():
+            for run in list(live_set):
+                try:
+                    touch(os.path.join(run, "alive"))
+                except OSError:
+                    pass
+            stop_beat.wait(0.1)
+
+    beater = threading.Thread(target=beat_pulse_runs, daemon=True)
+    beater.start()
+    pulse_out = os.path.join(scratch, "challenge-pulse.out")
+    pulse_err = os.path.join(scratch, "challenge-pulse.err")
+    pulse_env = env_for()
+    pulse_env.update({"CLAUDE_CODE_SESSION_ID": "", "OPENCODE_SESSION_ID": "",
+                      "CODEX_SESSION_ID": "", "COPILOT_AGENT_SESSION_ID": ""})
+    try:
+        with open(pulse_out, "w") as out_file, open(pulse_err, "w") as err_file:
+            pulse_proc = subprocess.Popen(
+                [os.path.join(tree, "bin", "haring-pulse"), project,
+                 "--first", "1", "--every", "1"],
+                cwd=project, env=pulse_env, stdout=out_file, stderr=err_file)
+            try:
+                wait_until(lambda: "WORKER_VISIBLE_QUESTION_TEXT" in open(pulse_out).read()
+                           and "ORDINARY_CHALLENGER_VISIBLE_STEP" in open(pulse_out).read(),
+                           timeout=8)
+                time.sleep(1.2)
+                live_out = open(pulse_out).read()
+                live_err = open(pulse_err).read()
+                live_set.discard(supch)
+                with open(os.path.join(supch, "report.json"), "w") as f:
+                    json.dump({"is_error": False, "structured_output": {}}, f)
+                time.sleep(1.5)
+                after_challenger = open(pulse_out).read()
+                after_challenger_err = open(pulse_err).read()
+                live_set.discard(sup_run)
+                with open(os.path.join(sup_run, "report.json"), "w") as f:
+                    json.dump({"type": "result", "subtype": "success", "is_error": False,
+                               "structured_output": {"queue": "q-sup-pulse", "items": []}}, f)
+                wait_until(lambda: "supervisor is not live" in open(pulse_out).read()
+                           and "ended, reported" in open(pulse_out).read(), timeout=8)
+                time.sleep(0.5)
+                final_out = open(pulse_out).read()
+                final_err = open(pulse_err).read()
+            finally:
+                pulse_proc.terminate()
+                try:
+                    pulse_proc.wait(timeout=5)
+                except Exception:
+                    pulse_proc.kill()
+    finally:
+        stop_beat.set()
+        beater.join(timeout=2)
+    supervised_tokens = ("SUPERVISED_DISTINCTIVE_STEP_TEXT",
+                         "SUPERVISED_DISTINCTIVE_SHELL_QUESTION",
+                         "SUPERVISED_DISTINCTIVE_ASK_TEXT",
+                         "SUPERVISED_DISTINCTIVE_CONVERSATION_QUESTION")
+    sup_name = os.path.basename(supch)
+    final_lines = final_out.splitlines()
+    ended_supervisor = [line for line in final_lines
+                        if os.path.basename(sup_run) in line and "ended, reported" in line]
+    recovery = [line for line in final_lines
+                if "supervisor is not live" in line and "item-1 attempt 1 (missing)" in line]
+    check("supervisor-challenge-pulse-suppression-and-queue-recovery",
+          all(token not in live_out for token in supervised_tokens)
+          and all(token not in live_err for token in supervised_tokens)
+          and all(token not in after_challenger for token in supervised_tokens)
+          and all(token not in after_challenger_err for token in supervised_tokens)
+          and all(token not in final_out for token in supervised_tokens)
+          and all(token not in final_err for token in supervised_tokens)
+          and sup_name not in live_out and sup_name not in after_challenger
+          and sup_name not in final_out
+          and "WORKER_VISIBLE_QUESTION_TEXT" in live_out
+          and "WORKER_VISIBLE_STEP" in live_out
+          and "ORDINARY_CHALLENGER_VISIBLE_STEP" in live_out
+          and "ORDINARY_CHALLENGER_VISIBLE_ASK_TEXT" in live_out
+          and "queue q-sup-pulse ended:" in live_out
+          and "queue q-sup-pulse challenge" not in live_out
+          and "supervisor is not live" not in live_out
+          and bool(ended_supervisor)
+          and bool(recovery)
+          and done_worker in recovery[0]
+          and "haring-agent queue status q-sup-pulse" in recovery[0]
+          and "queue q-sup-pulse challenge now:" not in final_out,
+          f"live_out={live_out!r} live_err={live_err!r} "
+          f"after_challenger={after_challenger!r} after_err={after_challenger_err!r} "
+          f"final_out={final_out!r} final_err={final_err!r}")
+
+    # 28. Supervisor-launched challenger audit keeps counts, violations and artifact
+    #     references while hiding shell text; ordinary challenger shell text remains.
+    project = make_project("challenge-audit-filter")
+    job = fixture_job(project, "audit-filter-job")
+    target_worker = challenge_worker_run(project, job, "q-audit", "item-1", 1,
+                                         "2026-01-01-000001-worker-audit")
+    supch = os.path.join(job, "agents", "2026-01-01-000002-challenger-audit-sup")
+    write_meta(supch, [
+        ("kind", "challenger"), ("workdir", f"'{project}'"), ("model", "stub-model"),
+        ("worker", "opencode"), ("tools", "read"),
+        ("challenge_launch", "audit-launch"), ("challenge_queue", "q-audit"),
+        ("challenge_item", "item-1"), ("challenge_attempt", "1"),
+        ("challenge_target", f"'{target_worker}'")])
+    transcript = os.path.join(project, ".haring", "questions", "audit-conv", "transcript.md")
+    os.makedirs(os.path.dirname(transcript), exist_ok=True)
+    with open(transcript, "w") as f:
+        f.write("AUDIT_SUPERVISED_DISTINCTIVE_ANSWER_TEXT\n")
+    audit_events = [
+        {"type": "tool_use", "timestamp": 1797000000000, "sessionID": "ses_audit_sup",
+         "part": {"id": "audit-read-1", "tool": "read",
+                  "state": {"status": "completed", "input": {"filePath": transcript}}}},
+        {"type": "tool_use", "timestamp": 1797000000001, "sessionID": "ses_audit_sup",
+         "part": {"id": "audit-shell-1", "tool": "shell",
+                  "state": {"status": "completed",
+                            "input": {"command": "haring-ask --to worker "
+                                                 "\"AUDIT_SUPERVISED_DISTINCTIVE_QUESTION_TEXT\""}}}},
+    ]
+    with open(os.path.join(supch, "events.jsonl"), "w") as f:
+        for event in audit_events:
+            f.write(json.dumps(event) + "\n")
+    ordinary = os.path.join(job, "agents", "2026-01-01-000003-challenger-audit-ordinary")
+    write_meta(ordinary, [("kind", "challenger"), ("workdir", f"'{project}'"),
+                          ("model", "stub-model"), ("worker", "opencode"),
+                          ("tools", "read")])
+    with open(os.path.join(ordinary, "events.jsonl"), "w") as f:
+        event = {"type": "tool_use", "timestamp": 1797000000002,
+                 "sessionID": "ses_audit_ord",
+                 "part": {"id": "audit-shell-ord", "tool": "shell",
+                          "state": {"status": "completed",
+                                    "input": {"command": "ORDINARY_AUDIT_VISIBLE_COMMAND_TEXT"}}}}
+        f.write(json.dumps(event) + "\n")
+    audit_result = subprocess.run(
+        [os.path.join(tree, "bin", "haring-report"), "--audit", job],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    audit_text = audit_result.stdout
+    sup_block = audit_text.split("run " + os.path.basename(supch), 1)[-1]
+    sup_block = sup_block.split("\nrun ", 1)[0]
+    hidden_text = "supervisor-launched challenger call details hidden"
+    check("supervisor-challenge-audit-hides-text-keeps-evidence-and-artifacts",
+          audit_result.returncode == 0
+          and "AUDIT_SUPERVISED_DISTINCTIVE_QUESTION_TEXT" not in audit_result.stdout
+          and "AUDIT_SUPERVISED_DISTINCTIVE_ANSWER_TEXT" not in audit_result.stdout
+          and "AUDIT_SUPERVISED_DISTINCTIVE_QUESTION_TEXT" not in audit_result.stderr
+          and "run " + os.path.basename(supch) in audit_result.stdout
+          and "tool counts: Bash=1 Read=1" in sup_block
+          and "status: violations" in sup_block
+          and f"artifact: haring-transcript {os.path.basename(supch)}" in sup_block
+          and hidden_text in sup_block
+          and "shell: Bash " + hidden_text in sup_block
+          and f"denied: Bash {hidden_text}" in sup_block
+          and ".haring/questions/audit-conv/transcript.md" in sup_block
+          and "ORDINARY_AUDIT_VISIBLE_COMMAND_TEXT" in audit_result.stdout
+          and "not clean:" in audit_result.stdout,
+          f"rc={audit_result.returncode} out={audit_text!r} err={audit_result.stderr!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 
