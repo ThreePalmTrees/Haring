@@ -27,11 +27,12 @@ write warnings. The last line says "clean: no shell, no write, no read outside t
 workdir in N runs" only when every run's evidence is complete, permitted and clean, and
 otherwise names the runs that prevent it.
 
-For a supervisor run, haring-report reads its bound queue record. With no report it
-lists every item and attempt with state, validation outcome, run folders, correction
-use, unfinished, killed and never-started flags before the no-report refusal. With a
-report it warns when the bulk report disagrees with the queue's settled revision on
-missing items, states, run folders, attempts or correction counts. A continued native
+For a supervisor run, haring-report reads its bound queue record.
+With no report it lists every item and attempt with state, validation outcome, run folders, correction use, unfinished, killed and never-started flags before the no-report refusal.
+Each attempt recovery output is followed by its challenge status, reason, target worker run, challenger run reference and concise findings.
+With a report it warns when the bulk report disagrees with the queue's settled revision on missing items, states, run folders, attempts, correction counts or challenge entries.
+It warns when the challenges list misses an attempt or disagrees on status, reason, target worker, challenger run reference or findings.
+A continued native
 supervisor keeps its first report, so haring-report always shows the current queue
 recovery summary and points to the orchestrator's Agent tool result for the latest bulk
 answer. It never rewrites report.json.
@@ -256,6 +257,20 @@ def canonical_path(path):
     return os.path.realpath(os.path.abspath(path))
 
 
+def recovery_text(value, limit=500):
+    """One compact line for a recovery field."""
+    text = " ".join(str(value or "").split())
+    if not text:
+        return "-"
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def challenge_pending(attempt):
+    """Whether an attempt challenge is still starting or running."""
+    challenge = attempt.get("challenge") if isinstance(attempt, dict) else None
+    return isinstance(challenge, dict) and challenge.get("state") in ("starting", "running")
+
+
 def supervisor_queue_records(run, meta):
     """(queue folder, record) pairs for queues bound to this supervisor run."""
     run_canon = canonical_path(run)
@@ -312,6 +327,7 @@ def item_recovery_line(queue_id, item):
         bool(attempt.get("correction")) for attempt in attempts)
     unfinished = (item.get("state") not in TERMINAL_ITEM_STATES
                   or any(attempt.get("state") not in TERMINAL_ATTEMPT_STATES
+                         or challenge_pending(attempt)
                          for attempt in attempts))
     killed = (item.get("state") == "killed" or any(
         attempt.get("state") == "killed" or attempt.get("stop_confirmed") is not None
@@ -330,7 +346,8 @@ def item_recovery_line(queue_id, item):
 def attempt_recovery_line(queue_id, item, attempt):
     """One queue attempt's recovery state, keyed by queue, item and attempt."""
     validation = attempt.get("validation_result") or "none"
-    unfinished = attempt.get("state") not in TERMINAL_ATTEMPT_STATES
+    unfinished = (attempt.get("state") not in TERMINAL_ATTEMPT_STATES
+                  or challenge_pending(attempt))
     killed = (attempt.get("state") == "killed"
               or attempt.get("stop_confirmed") is not None)
     never_started = (attempt.get("state") in ("waiting", "never_started")
@@ -342,6 +359,21 @@ def attempt_recovery_line(queue_id, item, attempt):
             f"unfinished={'yes' if unfinished else 'no'} "
             f"killed={'yes' if killed else 'no'} "
             f"never_started={'yes' if never_started else 'no'}")
+
+
+def challenge_recovery_line(queue_id, item, attempt):
+    """One queue attempt's challenge status, reason, target, challenger and findings."""
+    challenge = attempt.get("challenge")
+    if not isinstance(challenge, dict):
+        return (f"      queue {queue_id} item {item.get('id')} attempt {attempt.get('id')} "
+                f"challenge: status=missing reason=no challenge recorded "
+                f"worker={attempt.get('run') or '-'} challenger=- findings=-")
+    return (f"      queue {queue_id} item {item.get('id')} attempt {attempt.get('id')} "
+            f"challenge: status={challenge.get('state') or 'missing'} "
+            f"reason={recovery_text(challenge.get('reason'))} "
+            f"worker={challenge.get('target') or attempt.get('run') or '-'} "
+            f"challenger={challenge.get('challenger') or '-'} "
+            f"findings={recovery_text(challenge.get('findings'))}")
 
 
 def queue_recovery_lines(queue_dir, record):
@@ -357,6 +389,7 @@ def queue_recovery_lines(queue_dir, record):
         attempts = item.get("attempts") or []
         for attempt in attempts:
             lines.append(attempt_recovery_line(queue_id, item, attempt))
+            lines.append(challenge_recovery_line(queue_id, item, attempt))
         if not attempts:
             lines.append(attempt_recovery_line(queue_id, item, {
                 "id": "none", "state": item.get("state"), "validation_result": None,
@@ -455,6 +488,103 @@ def report_queue_mismatches(structured, record, queue_dir):
     extra = sorted(set(by_item) - known_items)
     for item_id in extra:
         problems.append(f"queue {queue_id}: report has item {item_id} not in the queue")
+    challenges = structured.get("challenges")
+    if not isinstance(challenges, list):
+        problems.append(f"queue {queue_id}: report challenges is not a list")
+        return problems
+    expected = []
+    for item in record.get("items") or []:
+        for attempt in item.get("attempts") or []:
+            expected.append((item, attempt))
+    by_attempt = {}
+    for entry in challenges:
+        if not isinstance(entry, dict):
+            problems.append(f"queue {queue_id}: report has a non-object challenge entry")
+            continue
+        item_id = entry.get("item")
+        attempt_id = entry.get("attempt")
+        key = (str(item_id), str(attempt_id))
+        report_queue_name = entry.get("queue")
+        if isinstance(report_queue_name, str) and report_queue_name:
+            ref = os.path.basename(report_queue_name.rstrip(os.sep))
+            if ref != queue_id and canonical_path(report_queue_name) != canonical_path(queue_dir):
+                problems.append(f"queue {queue_id}: challenge for item {item_id} attempt "
+                                f"{attempt_id} names queue {report_queue_name!r}")
+        if key in by_attempt:
+            problems.append(f"queue {queue_id}: duplicate challenge for item {item_id} "
+                            f"attempt {attempt_id}")
+            continue
+        by_attempt[key] = entry
+    expected_keys = set()
+    result_by_key = {}
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("item") is not None:
+            result_by_key[(str(entry.get("item")), str(entry.get("attempt")))] = entry.get("result")
+    for item, attempt in expected:
+        item_id = item.get("id")
+        attempt_id = attempt.get("id")
+        key = (str(item_id), str(attempt_id))
+        expected_keys.add(key)
+        entry = by_attempt.get(key)
+        if entry is None:
+            problems.append(f"queue {queue_id}: missing challenge for item {item_id} "
+                            f"attempt {attempt_id}")
+            continue
+        challenge = attempt.get("challenge")
+        if isinstance(challenge, dict):
+            expected_status = challenge.get("state") or "missing"
+            expected_reason = challenge.get("reason") or ""
+            expected_worker = challenge.get("target") or attempt.get("run")
+            expected_challenger = challenge.get("challenger")
+            expected_findings = challenge.get("findings") or ""
+        else:
+            expected_status = "missing"
+            expected_reason = "no challenge recorded"
+            expected_worker = attempt.get("run")
+            expected_challenger = None
+            expected_findings = ""
+        got_status = entry.get("status")
+        if got_status != expected_status:
+            problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
+                            f"wrong challenge status {got_status!r}, queue status is "
+                            f"{expected_status!r}")
+        if expected_status in ("starting", "running") and result_by_key.get(key) in ("done", "failed_check"):
+            problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} "
+                            f"challenge is {expected_status} and cannot be reported "
+                            f"finished as result {result_by_key.get(key)!r}")
+        if (entry.get("reason") or "") != expected_reason:
+            problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
+                            f"wrong challenge reason {entry.get('reason')!r}, queue reason "
+                            f"is {expected_reason!r}")
+        got_worker = entry.get("worker")
+        same_worker = False
+        if expected_worker in (None, "") and got_worker in (None, ""):
+            same_worker = True
+        elif isinstance(expected_worker, str) and isinstance(got_worker, str) \
+                and expected_worker and got_worker:
+            same_worker = canonical_path(expected_worker) == canonical_path(got_worker)
+        if not same_worker:
+            problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
+                            f"wrong challenge worker {got_worker!r}, queue worker is "
+                            f"{expected_worker!r}")
+        got_challenger = entry.get("challenger")
+        same_challenger = False
+        if expected_challenger in (None, "") and got_challenger in (None, ""):
+            same_challenger = True
+        elif isinstance(expected_challenger, str) and isinstance(got_challenger, str) \
+                and expected_challenger and got_challenger:
+            same_challenger = canonical_path(expected_challenger) == canonical_path(got_challenger)
+        if not same_challenger:
+            problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
+                            f"wrong challenger run {got_challenger!r}, queue challenger is "
+                            f"{expected_challenger!r}")
+        if (entry.get("findings") or "") != expected_findings:
+            problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
+                            f"wrong challenge findings {entry.get('findings')!r}, queue "
+                            f"findings are {expected_findings!r}")
+    for key in sorted(set(by_attempt) - expected_keys):
+        problems.append(f"queue {queue_id}: report has challenge for item {key[0]} attempt "
+                        f"{key[1]} not in the queue")
     return problems
 
 

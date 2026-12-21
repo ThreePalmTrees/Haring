@@ -1165,6 +1165,13 @@ def cmd_continue(args):
             if state in ("running", "drained"):
                 require_fresh_pulse(record["project"])
             item = find_item(record, args[1])
+            if reconcile_challenges_locked(queue_dir, record):
+                pass
+            pending = item_pending_challenges(item)
+            if pending:
+                save_record_locked(queue_dir, record)
+                raise QueueError("cannot continue while a challenge is pending: "
+                                 + ", ".join(pending))
             attempts = item.get("attempts", [])
             for existing in attempts:
                 if existing.get("state") in ("waiting", "starting"):
@@ -1231,6 +1238,28 @@ def cmd_continue(args):
     return 0
 
 
+PENDING_CHALLENGE_STATES = ("starting", "running")
+
+
+def item_pending_challenges(item):
+    """Labels of every attempt challenge still starting or running on one item."""
+    pending = []
+    for attempt in item.get("attempts") or []:
+        challenge = attempt.get("challenge")
+        if isinstance(challenge, dict) and challenge.get("state") in PENDING_CHALLENGE_STATES:
+            pending.append(f"{item.get('id')} attempt {attempt.get('id')} "
+                           f"({challenge.get('state')})")
+    return pending
+
+
+def record_pending_challenges(record):
+    """Labels of every pending attempt challenge in a queue record."""
+    pending = []
+    for item in record.get("items") or []:
+        pending.extend(item_pending_challenges(item))
+    return pending
+
+
 def parse_result(args):
     outcome = None
     detail = None
@@ -1272,10 +1301,17 @@ def cmd_result(args):
         check_owner(record, "result", identity)
         if record.get("state") == "closed":
             raise QueueError("queue is closed; cannot record a result")
+        changed = reconcile_challenges_locked(queue_dir, record)
         item = find_item(record, item_ref)
         attempts = item.get("attempts") or []
         if not attempts:
             raise QueueError(f"item {item.get('id')} has no attempt to record a result for")
+        pending = item_pending_challenges(item)
+        if pending:
+            if changed:
+                save_record_locked(queue_dir, record)
+            raise QueueError("cannot record a result while a challenge is pending: "
+                             + ", ".join(pending))
         attempt = attempts[-1]
         now = time.time()
         attempt["validation_result"] = outcome
@@ -1448,6 +1484,21 @@ def cmd_challenge(args):
                 challenge = record_challenge_terminal(
                     record, item, attempt, "skipped", "skip", reason, policy, target)
             else:
+                others = []
+                for other_item in record.get("items") or []:
+                    for other_attempt in other_item.get("attempts") or []:
+                        if other_item is item and other_attempt is attempt:
+                            continue
+                        other_challenge = other_attempt.get("challenge")
+                        if isinstance(other_challenge, dict) and other_challenge.get("state") in PENDING_CHALLENGE_STATES:
+                            others.append(f"{other_item.get('id')} attempt "
+                                          f"{other_attempt.get('id')} "
+                                          f"({other_challenge.get('state')})")
+                if others:
+                    if changed:
+                        save_record_locked(queue_dir, record)
+                    raise QueueError("another challenge is pending; run one challenge "
+                                     "at a time: " + ", ".join(others))
                 settings, unavailable = challenge_settings(
                     record.get("project"), record.get("workdir"), target,
                     options["effort"])
@@ -1802,6 +1853,13 @@ def cmd_close(args):
         owner = record.get("owner")
         if not owner or owner == "orchestrator":
             raise QueueError("close applies only to a run-owned drained queue; an orchestrator-owned queue closes itself when drained")
+        changed = reconcile_challenges_locked(queue_dir, record)
+        pending = record_pending_challenges(record)
+        if pending:
+            if changed:
+                save_record_locked(queue_dir, record)
+            raise QueueError("cannot close queue while challenges are pending: "
+                             + ", ".join(pending))
         record["state"] = "closed"
         append_event(record, "closed", "queue closed")
         save_record_locked(queue_dir, record)

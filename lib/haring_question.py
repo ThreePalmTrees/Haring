@@ -21,6 +21,7 @@ boundary in workers/README.md requires.
 """
 import glob, json, os, subprocess, sys, tempfile, time
 from haring_ignore import ignore_folder
+import haring_identity
 import haring_respondent
 import haring_runs
 
@@ -195,6 +196,90 @@ def read_run_meta(run):
                 (l.rstrip("\n").split("=", 1) for l in f if "=" in l)}
 
 
+def canonical_path(path):
+    """A canonical absolute path for run and conversation comparisons."""
+    return os.path.realpath(os.path.abspath(path))
+
+
+def read_meta_optional(run):
+    try:
+        return read_run_meta(run)
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def supervisor_target_reason(run, meta=None):
+    """Why a run is a supervisor or continuation of one that may not be challenged, or None."""
+    if not run or not os.path.isdir(run):
+        return None
+    current = canonical_path(run)
+    project = haring_runs.project_of_run(current)
+    seen = set()
+    first = True
+    while current and current not in seen:
+        seen.add(current)
+        fields = meta if first and meta is not None else read_meta_optional(current)
+        first = False
+        if (fields.get("kind") or "worker") == "supervisor":
+            if canonical_path(run) == current:
+                return "the target is a supervisor run and is never challenged"
+            return "the target is a continuation of a supervisor run and is never challenged"
+        previous = haring_identity.resolve_run_ref(fields.get("resumed_from"), project)
+        if not previous:
+            break
+        current = canonical_path(previous)
+    return None
+
+
+def supervised_binding(run):
+    """The queue challenge binding recorded on a supervised challenger run, or None."""
+    if not run:
+        return None
+    meta = read_meta_optional(run)
+    if not meta.get("challenge_launch") or not meta.get("challenge_target"):
+        return None
+    return {
+        "run": canonical_path(run),
+        "launch_id": meta.get("challenge_launch"),
+        "queue": meta.get("challenge_queue", ""),
+        "item": meta.get("challenge_item", ""),
+        "attempt": meta.get("challenge_attempt", ""),
+        "target": canonical_path(meta["challenge_target"]),
+    }
+
+
+def check_conversation_access(conv, nested, binding):
+    """Refuse foreign conversations, target mismatches and supervisor target conversations."""
+    meta = read_meta(conv)
+    target = meta.get("target", "")
+    if target and target != "orchestrator":
+        reason = supervisor_target_reason(target)
+        if reason:
+            die(f"refused conversation {os.path.basename(conv)}: {reason}", 1)
+    if binding:
+        asker = meta.get("asker", "")
+        if not asker or asker == "subagent" or canonical_path(asker) != canonical_path(nested):
+            die(f"foreign conversation {os.path.basename(conv)}: asker is "
+                f"{asker or 'unknown'}, not this supervised challenger {nested}", 1)
+        if not target or canonical_path(target) != binding["target"]:
+            die(f"foreign conversation {os.path.basename(conv)}: target is "
+                f"{target or 'unknown'}, not the bound worker run {binding['target']}", 1)
+        for key, expected in (
+                ("challenge_launch", binding["launch_id"]),
+                ("challenge_queue", binding["queue"]),
+                ("challenge_item", binding["item"]),
+                ("challenge_attempt", binding["attempt"])):
+            value = meta.get(key)
+            if value and str(value) != str(expected):
+                die(f"foreign conversation {os.path.basename(conv)}: {key} is {value}, "
+                    f"not the bound {expected}", 1)
+    elif nested:
+        asker = meta.get("asker", "")
+        if not asker or not os.path.isabs(asker) or canonical_path(asker) != canonical_path(nested):
+            die(f"foreign conversation {os.path.basename(conv)}: asker is "
+                f"{asker or 'unknown'}, not this challenger {nested}", 1)
+
+
 def find_run(name):
     """A run folder from a path or a bare name under the current project."""
     try:
@@ -222,6 +307,9 @@ def questionable(run, meta):
     session, so its report must name one. A replayable run (claude, codex, copilot-cli) is
     questioned from a replay of its events.jsonl, so it needs no session of its own.
     """
+    supervisor_reason = supervisor_target_reason(run, meta)
+    if supervisor_reason:
+        return False, supervisor_reason
     worker = (meta or {}).get("worker") or "opencode"
     if worker not in haring_respondent.FORKABLE and worker not in haring_respondent.REPLAYABLE:
         return False, (f"the target is a {worker} subagent, and only a run made by "
@@ -243,13 +331,31 @@ def questionable(run, meta):
 # ------------------------------------------------------------------ starting one
 def start(args):
     nested = os.environ.get("HARING_NESTED") or ""
+    binding = supervised_binding(nested) if nested else None
     if args["target"] == "orchestrator":
+        if binding:
+            die(f"this supervised challenger is bound to worker run {binding['target']} "
+                f"and may not question the orchestrator", 1)
         project = haring_runs.project_of_run(nested) if nested else project_of(os.getcwd())
         meta = {"target": "orchestrator"}
         tag = "orchestrator"
     else:
         run = find_run(args["target"])
+        if binding and canonical_path(run) != binding["target"]:
+            die(f"this supervised challenger is bound to worker run {binding['target']} "
+                f"({binding['queue']} {binding['item']} attempt {binding['attempt']}); "
+                f"refused target {run}", 1)
         rmeta = read_run_meta(run)
+        if binding:
+            for key, expected in (("queue", binding["queue"]),
+                                  ("queue_item", binding["item"]),
+                                  ("queue_attempt", binding["attempt"])):
+                if rmeta.get(key) is not None and str(rmeta.get(key)) != str(expected):
+                    die(f"assigned worker run {run} meta {key}={rmeta.get(key)!r} does not "
+                        f"match the bound {expected!r}", 1)
+        reason = supervisor_target_reason(run, rmeta)
+        if reason:
+            die(reason, 1)
         worker = rmeta.get("worker", "opencode")
         ok, why = questionable(run, rmeta)
         if not ok:
@@ -258,6 +364,12 @@ def start(args):
         meta = {"target": run, "target_worker": worker,
                 "target_model": rmeta.get("model", ""),
                 "workdir": rmeta.get("workdir") or project}
+        if binding:
+            meta.update({"challenge_launch": binding["launch_id"],
+                         "challenge_queue": binding["queue"],
+                         "challenge_item": binding["item"],
+                         "challenge_attempt": binding["attempt"],
+                         "challenge_target": binding["target"]})
         if worker in haring_respondent.REPLAYABLE:
             meta["respondent"] = "replay"
         else:
@@ -268,10 +380,14 @@ def start(args):
         # One challenger run questions one target, so two threads never mix. Known for a
         # run haring-agent started; a subagent carries no marker, and keeps it by its rules.
         for other in owned(project, nested):
-            if read_meta(other).get("target") != meta["target"]:
-                die(f"this challenger run already questions {read_meta(other).get('target')} "
+            other_meta = read_meta(other)
+            if other_meta.get("target") != meta["target"]:
+                die(f"this challenger run already questions {other_meta.get('target')} "
                     f"in {os.path.basename(other)}. One run questions one target; the orchestrator "
                     f"starts another challenger for a second.", 1)
+            if binding and other_meta.get("challenge_launch") not in (None, binding["launch_id"]):
+                die(f"this supervised challenger already has a conversation for launch "
+                    f"{other_meta.get('challenge_launch')} in {os.path.basename(other)}", 1)
     ignore_folder(project)
     name = time.strftime("%Y-%m-%d-%H%M%S") + f"-{tag}-{os.getpid()}"
     conv = os.path.join(questions_dir(project), name)
@@ -353,6 +469,10 @@ def footer(conv, meta, n):
 
 def ask(conv, question, timeout):
     meta = read_meta(conv)
+    if meta.get("target") and meta.get("target") != "orchestrator":
+        reason = supervisor_target_reason(meta["target"])
+        if reason:
+            die(f"refused conversation {os.path.basename(conv)}: {reason}", 1)
     if os.path.exists(os.path.join(conv, ENDED)):
         die(f"conversation {os.path.basename(conv)} has ended", 1)
     if pending(conv):
@@ -465,13 +585,17 @@ def end(conv, why):
 def cli(argv):
     """haring-ask's conversation forms: --to, --in, --wait and --end."""
     args = parse(argv)
+    nested = os.environ.get("HARING_NESTED") or ""
+    binding = supervised_binding(nested) if nested else None
     if args["mode"] == "start":
         conv = start(args)
+        check_conversation_access(conv, nested, binding)
         print(f"[conversation {os.path.basename(conv)} started]", file=sys.stderr)
         ask(conv, args["text"], args["timeout"])
     conv = resolve(args["conversation"])
     if not conv:
         die(f"no conversation named {args['conversation']}", 1)
+    check_conversation_access(conv, nested, binding)
     if args["mode"] == "in":
         ask(conv, args["text"], args["timeout"])
     elif args["mode"] == "wait":

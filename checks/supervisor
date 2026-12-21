@@ -190,6 +190,18 @@ while time.time() < deadline:
 else:
     sys.stderr.write("stub supervisor timed out waiting for the queue\n")
     sys.exit(1)
+for item in record["items"]:
+    for attempt in item.get("attempts") or []:
+        if attempt.get("state") in ("done", "failed", "killed"):
+            made = queue("challenge", queue_dir, item["id"], str(attempt["id"]))
+            if made.returncode not in (0,):
+                sys.stderr.write(made.stderr + made.stdout)
+                sys.exit(made.returncode)
+status = queue("status", queue_dir, "--json")
+if status.returncode:
+    sys.stderr.write(status.stderr)
+    sys.exit(status.returncode)
+record = json.loads(status.stdout)
 if die_case:
     paused = queue("pause", queue_dir)
     if paused.returncode:
@@ -240,11 +252,26 @@ for item in record["items"]:
         "correction_used": bool(item.get("correction_used")),
         "untrusted": False,
     })
+challenges = []
+for item in record["items"]:
+    for entry_attempt in item.get("attempts") or []:
+        challenge = entry_attempt.get("challenge") or {}
+        challenges.append({
+            "queue": record["id"],
+            "item": item["id"],
+            "attempt": entry_attempt["id"],
+            "status": challenge.get("state") or "missing",
+            "reason": challenge.get("reason") or "",
+            "worker": challenge.get("target") or entry_attempt.get("run"),
+            "challenger": challenge.get("challenger"),
+            "findings": challenge.get("findings") or "",
+        })
 emit({
     "queue": record["id"],
     "task_as_i_read_it": "Run three stub workers through one supervisor queue and return a bulk report." if not die_case
                          else "Run three stub workers through one supervisor queue and return early when one dies.",
     "items": items,
+    "challenges": challenges,
     "stopped_early": "run_died" if die_case else "none",
     "stop_detail": (record.get("stop_detail") or "a child died without a report") if die_case else "",
     "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
@@ -2249,6 +2276,422 @@ try:
           f"always_skip=({r_always_skip.returncode},{r_always_skip.stderr!r}) "
           f"nodriver=({r_nodriver.returncode},{r_nodriver.stderr!r},{r_nodriver.stdout!r}) "
           f"runs={job_challenger_runs(job)!r}")
+
+    # 24. A supervised challenger questions only its bound worker attempt; foreign
+    #     conversations and every supervisor target, including continuations, are
+    #     refused; ordinary challenger and worker questions still work.
+    project = make_project("challenge-questions")
+    job = fixture_job(project, "question-job")
+    sup_run = fixture_supervisor(project, job,
+                                 name="2026-01-01-000000-supervisor-question", live=False)
+    queue_id = "q-question"
+    assigned = os.path.join(job, "agents", "2026-01-01-000001-worker-assigned")
+    write_meta(assigned, [("kind", "worker"), ("workdir", f"'{project}'"),
+                          ("model", "claude-model"), ("worker", "claude"),
+                          ("queue", queue_id), ("queue_item", "item-1"),
+                          ("queue_attempt", "2"), ("pid", "999970")])
+    with open(os.path.join(assigned, "events.jsonl"), "w") as f:
+        f.write(json.dumps({"type": "user", "timestamp": "2026-01-01T00:00:00Z",
+                            "message": {"role": "user", "content": "Assigned task"}}) + "\n")
+    with open(os.path.join(assigned, "report.json"), "w") as f:
+        json.dump({"subtype": "success"}, f)
+    other_worker = challenge_worker_run(project, job, queue_id, "item-2", 1,
+                                        "2026-01-01-000002-worker-other")
+    bound_run = os.path.join(job, "agents", "2026-01-01-000003-challenger-bound")
+    write_meta(bound_run, [
+        ("kind", "challenger"), ("workdir", f"'{project}'"), ("model", "stub-model"),
+        ("worker", "opencode"), ("challenge_launch", "launch-q"),
+        ("challenge_queue", queue_id), ("challenge_item", "item-1"),
+        ("challenge_attempt", "2"), ("challenge_target", f"'{assigned}'"),
+        ("pid", "999971")])
+    ordinary_run = os.path.join(job, "agents", "2026-01-01-000004-challenger-ordinary")
+    write_meta(ordinary_run, [("kind", "challenger"), ("workdir", f"'{project}'"),
+                              ("model", "stub-model"), ("worker", "opencode"),
+                              ("pid", "999972")])
+    fake_bin = os.path.join(scratch, "challenge-fakebin")
+    os.makedirs(fake_bin, exist_ok=True)
+    fake_claude = os.path.join(fake_bin, "claude")
+    with open(fake_claude, "w") as f:
+        f.write("""#!/usr/bin/env python3
+import json, os, re, sys
+cwd = os.getcwd()
+args = sys.argv[1:]
+sys.stdin.read()
+sid = "11111111-2222-3333-4444-555555555555"
+projects = os.environ["HARING_CLAUDE_PROJECTS"]
+entry = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(cwd))
+os.makedirs(os.path.join(projects, entry), exist_ok=True)
+with open(os.path.join(projects, entry, sid + ".jsonl"), "w") as f:
+    f.write("{}\\n")
+print(json.dumps({"result": "bound replay answer", "is_error": False,
+                  "session_id": sid}))
+""")
+    os.chmod(fake_claude, 0o755)
+    question_env = env_for()
+    question_env["PATH"] = fake_bin + os.pathsep + question_env.get("PATH", "")
+    question_env["HARING_CLAUDE_PROJECTS"] = os.path.join(scratch, "challenge-claude")
+
+    def bound_ask(nested, args, extra=None):
+        env = dict(question_env)
+        env["HARING_NESTED"] = nested
+        if extra:
+            env.update(extra)
+        return subprocess.run(
+            [os.path.join(tree, "bin", "haring-ask"), *args], cwd=project, env=env,
+            capture_output=True, text=True, timeout=30)
+
+    questions_root = os.path.join(project, ".haring", "questions")
+    before_convs = set(os.listdir(questions_root)) if os.path.isdir(questions_root) else set()
+    r_bound = bound_ask(bound_run, ["--to", assigned, "Why this choice?"])
+    conv_names = sorted(set(os.listdir(questions_root)) - before_convs) \
+        if os.path.isdir(questions_root) else []
+    conv = conv_names[-1] if conv_names else ""
+    conv_meta = {}
+    if conv:
+        conv_meta = dict(line.rstrip("\n").split("=", 1)
+                         for line in open(os.path.join(questions_root, conv, "meta"))
+                         if "=" in line)
+    r_in = bound_ask(bound_run, ["--in", conv, "What follows from it?"])
+    before_bad = set(os.listdir(questions_root)) if os.path.isdir(questions_root) else set()
+    r_other = bound_ask(bound_run, ["--to", other_worker, "Wrong target?"])
+    r_orch = bound_ask(bound_run, ["--to", "orchestrator", "Wrong orchestrator?"])
+    after_bad = set(os.listdir(questions_root)) if os.path.isdir(questions_root) else set()
+    r_sup_target = bound_ask(ordinary_run, ["--to", sup_run, "Why supervise?"])
+    continuation = os.path.join(job, "agents", "2026-01-01-000005-worker-cont")
+    write_meta(continuation, [("kind", "worker"), ("workdir", f"'{project}'"),
+                              ("model", "stub-model"), ("worker", "opencode"),
+                              ("resumed_from", f"'{sup_run}'"), ("pid", "999973")])
+    with open(os.path.join(continuation, "report.json"), "w") as f:
+        json.dump({"is_error": False, "session_id": "ses_cont",
+                   "structured_output": {}}, f)
+    r_cont_target = bound_ask(ordinary_run, ["--to", continuation, "Why continue?"])
+    foreign_conv = os.path.join(questions_root, "foreign-conv")
+    os.makedirs(foreign_conv, exist_ok=True)
+    with open(os.path.join(foreign_conv, "meta"), "w") as f:
+        f.write(f"target=orchestrator\nproject={project}\nasker={ordinary_run}\n"
+                f"limit=15\nstarted=2026-01-01T00:00:00Z\n")
+    open(os.path.join(foreign_conv, "transcript.jsonl"), "w").close()
+    r_foreign_in = bound_ask(bound_run, ["--in", "foreign-conv", "Foreign question?"])
+    r_foreign_wait = bound_ask(bound_run, ["--wait", "foreign-conv", "--timeout", "1"])
+    r_foreign_end = bound_ask(bound_run, ["--end", "foreign-conv", "Foreign end"])
+    r_own_foreign = bound_ask(ordinary_run, ["--in", conv, "Not my conversation?"])
+    wrong_target_conv = os.path.join(questions_root, "wrong-target-conv")
+    os.makedirs(wrong_target_conv, exist_ok=True)
+    with open(os.path.join(wrong_target_conv, "meta"), "w") as f:
+        f.write(f"target={other_worker}\nproject={project}\nasker={bound_run}\n"
+                f"limit=15\nstarted=2026-01-01T00:00:00Z\n"
+                f"challenge_launch=launch-q\nchallenge_queue={queue_id}\n"
+                f"challenge_item=item-1\nchallenge_attempt=2\n"
+                f"challenge_target={assigned}\n")
+    open(os.path.join(wrong_target_conv, "transcript.jsonl"), "w").close()
+    r_wrong_target = bound_ask(bound_run, ["--in", "wrong-target-conv", "Wrong target?"])
+    plain_worker = os.path.join(job, "agents", "2026-01-01-000006-worker-plain")
+    write_meta(plain_worker, [("kind", "worker"), ("workdir", f"'{project}'"),
+                              ("worker", "stub"), ("pid", "999974")])
+    r_plain = bound_ask(plain_worker, ["Worker question to orchestrator?"])
+    ask_text = ""
+    ask_path = os.path.join(plain_worker, "ask.jsonl")
+    if os.path.isfile(ask_path):
+        ask_text = open(ask_path).read()
+    check("supervisor-challenge-question-binding-foreign-and-supervisor-refusal",
+          r_bound.returncode == 0 and "bound replay answer" in r_bound.stdout
+          and bool(conv) and conv_meta.get("target") == assigned
+          and conv_meta.get("asker") == bound_run
+          and conv_meta.get("challenge_launch") == "launch-q"
+          and conv_meta.get("challenge_queue") == queue_id
+          and conv_meta.get("challenge_item") == "item-1"
+          and conv_meta.get("challenge_attempt") == "2"
+          and conv_meta.get("challenge_target") == assigned
+          and r_in.returncode == 0 and "bound replay answer" in r_in.stdout
+          and r_other.returncode == 1 and "bound to worker run" in r_other.stderr
+          and r_orch.returncode == 1 and "may not question the orchestrator" in r_orch.stderr
+          and before_bad == after_bad
+          and r_sup_target.returncode == 1 and "supervisor run" in r_sup_target.stderr
+          and r_cont_target.returncode == 1
+          and "continuation of a supervisor run" in r_cont_target.stderr
+          and r_foreign_in.returncode == 1 and "foreign conversation" in r_foreign_in.stderr
+          and r_foreign_wait.returncode == 1 and "foreign conversation" in r_foreign_wait.stderr
+          and r_foreign_end.returncode == 1 and "foreign conversation" in r_foreign_end.stderr
+          and r_own_foreign.returncode == 1 and "foreign conversation" in r_own_foreign.stderr
+          and r_wrong_target.returncode == 1 and "foreign conversation" in r_wrong_target.stderr
+          and r_plain.returncode == 0 and "Worker question to orchestrator?" in ask_text,
+          f"bound=({r_bound.returncode},{r_bound.stderr!r},{r_bound.stdout!r}) "
+          f"conv={conv!r} meta={conv_meta!r} in=({r_in.returncode},{r_in.stderr!r}) "
+          f"other=({r_other.returncode},{r_other.stderr!r}) "
+          f"orch=({r_orch.returncode},{r_orch.stderr!r}) "
+          f"sup=({r_sup_target.returncode},{r_sup_target.stderr!r}) "
+          f"cont=({r_cont_target.returncode},{r_cont_target.stderr!r}) "
+          f"foreign=({r_foreign_in.returncode},{r_foreign_in.stderr!r},"
+          f"{r_foreign_wait.returncode},{r_foreign_end.returncode}) "
+          f"own_foreign=({r_own_foreign.returncode},{r_own_foreign.stderr!r}) "
+          f"wrong_target=({r_wrong_target.returncode},{r_wrong_target.stderr!r}) "
+          f"plain=({r_plain.returncode},{r_plain.stderr!r},ask={ask_text!r})")
+
+    # 25. Supervisor recovery and bulk report show one challenge status per attempt
+    #     with reason, target worker, challenger run and concise findings; mismatches
+    #     cover missing, duplicate, extra and wrong challenge entries.
+    project = make_project("challenge-status-report")
+    job = fixture_job(project, "status-job")
+    sup_run = fixture_supervisor(project, job,
+                                 name="2026-01-01-000000-supervisor-status", live=False)
+    queue_id = "q-status"
+    w1 = challenge_worker_run(project, job, queue_id, "item-1", 1,
+                              "2026-01-01-000001-worker-status-1")
+    w2 = challenge_worker_run(project, job, queue_id, "item-1", 2,
+                              "2026-01-01-000002-worker-status-2")
+    w3 = challenge_worker_run(project, job, queue_id, "item-2", 3,
+                              "2026-01-01-000003-worker-status-3")
+    w4 = challenge_worker_run(project, job, queue_id, "item-3", 4,
+                              "2026-01-01-000004-worker-status-4")
+    w5 = challenge_worker_run(project, job, queue_id, "item-4", 5,
+                              "2026-01-01-000005-worker-status-5")
+    c1 = challenge_meta(project, job, queue_id, "item-1", 1, "status-launch-1",
+                        "2026-01-01-000006-challenger-status-1")
+    c2 = challenge_meta(project, job, queue_id, "item-1", 2, "status-launch-2",
+                        "2026-01-01-000007-challenger-status-2")
+    q_dir = fixture_queue(project, job, queue_id, sup_run, [
+        {"id": "item-1", "state": "done", "correction_used": True,
+         "validation_result": "done", "task_content": "Item one.\n",
+         "attempts": [
+             {"id": 1, "state": "done", "run": w1, "result": "done",
+              "tools": "read,glob", "correction": False,
+              "validation_result": "failed_check",
+              "challenge": {"state": "completed", "decision": "challenge", "reason": "",
+                            "target": w1, "launch_id": "status-launch-1",
+                            "challenger": c1, "findings": "concise finding one"}},
+             {"id": 2, "state": "done", "run": w2, "result": "done",
+              "tools": "read,glob", "correction": True,
+              "validation_result": "done",
+              "challenge": {"state": "failed", "decision": "challenge",
+                            "reason": "challenger launch failed: boom",
+                            "target": w2, "launch_id": "status-launch-2",
+                            "challenger": c2, "findings": None}}]},
+        {"id": "item-2", "state": "done", "correction_used": False,
+         "validation_result": "done", "task_content": "Item two.\n",
+         "attempts": [
+             {"id": 3, "state": "done", "run": w3, "result": "done",
+              "tools": "read,glob", "correction": False,
+              "validation_result": "done",
+              "challenge": {"state": "unavailable", "decision": "challenge",
+                            "reason": "challenger driver cannot launch headlessly",
+                            "target": w3, "launch_id": None, "challenger": None,
+                            "findings": None}}]},
+        {"id": "item-3", "state": "done", "correction_used": False,
+         "validation_result": "done", "task_content": "Item three.\n",
+         "attempts": [
+             {"id": 4, "state": "done", "run": w4, "result": "done",
+              "tools": "read,glob", "correction": False,
+              "validation_result": "done",
+              "challenge": {"state": "skipped", "decision": "skip",
+                            "reason": "challenger-pass on-demand does not launch automatically",
+                            "target": w4, "launch_id": None, "challenger": None,
+                            "findings": None}}]},
+        {"id": "item-4", "state": "done", "correction_used": False,
+         "validation_result": "done", "task_content": "Item four.\n",
+         "attempts": [
+             {"id": 5, "state": "done", "run": w5, "result": "done",
+              "tools": "read,glob", "correction": False,
+              "validation_result": "done"}]},
+    ], state="drained", settings_tools="read,glob")
+    recovery = subprocess.run(
+        [os.path.join(tree, "bin", "haring-report"), sup_run],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    recovery_lines = [line for line in recovery.stdout.splitlines()
+                      if " challenge: " in line]
+    record = read_queue(q_dir)
+    bulk = {
+        "queue": queue_id,
+        "task_as_i_read_it": "Report every attempt challenge status.",
+        "items": [
+            {"queue": queue_id, "item": "item-1", "attempt": 2,
+             "task": record["items"][0]["task"], "run": w2, "result": "done",
+             "summary": "one", "problems": [], "decisions": ["accepted"],
+             "correction_used": True, "untrusted": False},
+            {"queue": queue_id, "item": "item-2", "attempt": 3,
+             "task": record["items"][1]["task"], "run": w3, "result": "done",
+             "summary": "two", "problems": [], "decisions": ["accepted"],
+             "correction_used": False, "untrusted": False},
+            {"queue": queue_id, "item": "item-3", "attempt": 4,
+             "task": record["items"][2]["task"], "run": w4, "result": "done",
+             "summary": "three", "problems": [], "decisions": ["accepted"],
+             "correction_used": False, "untrusted": False},
+            {"queue": queue_id, "item": "item-4", "attempt": 5,
+             "task": record["items"][3]["task"], "run": w5, "result": "done",
+             "summary": "four", "problems": [], "decisions": ["accepted"],
+             "correction_used": False, "untrusted": False},
+        ],
+        "challenges": [
+            {"queue": queue_id, "item": "item-1", "attempt": 1,
+             "status": "completed", "reason": "", "worker": w1,
+             "challenger": c1, "findings": "concise finding one"},
+            {"queue": queue_id, "item": "item-1", "attempt": 2,
+             "status": "failed", "reason": "challenger launch failed: boom",
+             "worker": w2, "challenger": c2, "findings": ""},
+            {"queue": queue_id, "item": "item-2", "attempt": 3,
+             "status": "unavailable",
+             "reason": "challenger driver cannot launch headlessly",
+             "worker": w3, "challenger": None, "findings": ""},
+            {"queue": queue_id, "item": "item-3", "attempt": 4,
+             "status": "skipped",
+             "reason": "challenger-pass on-demand does not launch automatically",
+             "worker": w4, "challenger": None, "findings": ""},
+            {"queue": queue_id, "item": "item-4", "attempt": 5,
+             "status": "missing", "reason": "no challenge recorded",
+             "worker": w5, "challenger": None, "findings": ""},
+        ],
+        "stopped_early": "none", "stop_detail": "",
+        "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+    }
+    haring_report_mod, schema = supervisor_report_problems()
+    schema_problems = haring_report_mod.problems(bulk, schema)
+    report_path = os.path.join(sup_run, "report.json")
+    with open(report_path, "w") as f:
+        json.dump({"type": "result", "subtype": "success", "is_error": False,
+                   "structured_output": bulk}, f)
+    valid_report = subprocess.run(
+        [os.path.join(tree, "bin", "haring-report"), sup_run],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    bad_bulk = json.loads(json.dumps(bulk))
+    bad_bulk["challenges"] = [
+        {"queue": queue_id, "item": "item-1", "attempt": 1,
+         "status": "failed", "reason": "wrong reason", "worker": w5,
+         "challenger": c2, "findings": "wrong findings"},
+        {"queue": queue_id, "item": "item-1", "attempt": 1,
+         "status": "completed", "reason": "", "worker": w1,
+         "challenger": c1, "findings": "concise finding one"},
+        bad_bulk["challenges"][1],
+        bad_bulk["challenges"][3],
+        bad_bulk["challenges"][4],
+        {"queue": queue_id, "item": "item-9", "attempt": 1,
+         "status": "skipped", "reason": "extra", "worker": None,
+         "challenger": None, "findings": ""},
+    ]
+    with open(report_path, "w") as f:
+        json.dump({"type": "result", "subtype": "success", "is_error": False,
+                   "structured_output": bad_bulk}, f)
+    bad_report = subprocess.run(
+        [os.path.join(tree, "bin", "haring-report"), sup_run],
+        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+    bad_err = bad_report.stderr
+    check("supervisor-challenge-per-attempt-recovery-and-report-coverage",
+          recovery.returncode == 1 and len(recovery_lines) == 5
+          and "status=completed" in recovery_lines[0]
+          and f"worker={w1}" in recovery_lines[0]
+          and f"challenger={c1}" in recovery_lines[0]
+          and "findings=concise finding one" in recovery_lines[0]
+          and "status=failed" in recovery_lines[1]
+          and "reason=challenger launch failed: boom" in recovery_lines[1]
+          and "status=unavailable" in recovery_lines[2]
+          and "reason=challenger driver cannot launch headlessly" in recovery_lines[2]
+          and "status=skipped" in recovery_lines[3]
+          and "status=missing" in recovery_lines[4]
+          and "reason=no challenge recorded" in recovery_lines[4]
+          and not schema_problems
+          and valid_report.returncode == 0
+          and "WARNING: supervisor report mismatches" not in valid_report.stderr
+          and bad_report.returncode == 0
+          and "missing challenge for item item-2 attempt 3" in bad_err
+          and "duplicate challenge for item item-1 attempt 1" in bad_err
+          and "wrong challenge status" in bad_err
+          and "wrong challenge reason" in bad_err
+          and "wrong challenge worker" in bad_err
+          and "wrong challenger run" in bad_err
+          and "wrong challenge findings" in bad_err
+          and "report has challenge for item item-9 attempt 1 not in the queue" in bad_err,
+          f"recovery=({recovery.returncode},{recovery.stderr!r}) lines={recovery_lines!r} "
+          f"schema={schema_problems!r} valid=({valid_report.returncode},"
+          f"{valid_report.stderr!r}) bad=({bad_report.returncode},{bad_err!r})")
+
+    # 26. A pending challenge blocks result and close, recovery settles it, and a
+    #     failed challenge is an explicit gap that does not force failed_check or use
+    #     the one-correction allowance.
+    project = make_project("challenge-pending-result")
+    challenge_drivers(project)
+    job = fixture_job(project, "pending-job")
+    sup_run = fixture_supervisor(project, job,
+                                 name="2026-01-01-000000-supervisor-pending")
+    touch(os.path.join(sup_run, "alive"))
+    queue_id = "q-pending"
+    w_failed = challenge_worker_run(project, job, queue_id, "item-1", 1,
+                                    "2026-01-01-000001-worker-pending-1")
+    w_running = challenge_worker_run(project, job, queue_id, "item-2", 2,
+                                     "2026-01-01-000002-worker-pending-2")
+    c_running = challenge_meta(project, job, queue_id, "item-2", 2,
+                               "pending-shared-launch",
+                               "2026-01-01-000003-challenger-pending")
+    touch(os.path.join(c_running, "alive"))
+    touch(os.path.join(c_running, "run.sh"))
+    q_dir = fixture_queue(project, job, queue_id, sup_run, [
+        {"id": "item-1", "state": "done", "correction_used": False,
+         "task_content": "First.\n",
+         "attempts": [{"id": 1, "state": "done", "run": w_failed, "result": "done",
+                       "tools": "read,glob", "correction": False,
+                       "challenge": {
+                           "state": "failed", "decision": "challenge",
+                           "reason": "challenger failed: crashed",
+                           "target": w_failed, "launch_id": "failed-launch",
+                           "challenger": None, "findings": None}}]},
+        {"id": "item-2", "state": "done", "correction_used": False,
+         "task_content": "Second.\n",
+         "attempts": [{"id": 2, "state": "done", "run": w_running, "result": "done",
+                       "tools": "read,glob", "correction": False,
+                       "challenge": {
+                           "state": "running", "decision": "challenge", "reason": "",
+                           "target": w_running,
+                           "launch_id": "pending-shared-launch",
+                           "challenger": c_running, "findings": None}}]},
+    ], state="drained", settings_tools="read,glob")
+    r_failed_gap = run_agent(["queue", "result", q_dir, "item-1", "done",
+                              "--detail", "accepted with a challenger gap"],
+                             project, nested=sup_run)
+    rec_gap = read_queue(q_dir)
+    item_gap = rec_gap["items"][0]
+    attempt_gap = item_gap["attempts"][0]
+    r_pending = run_agent(["queue", "result", q_dir, "item-2", "done",
+                           "--detail", "too early"], project, nested=sup_run)
+    rec_pending = read_queue(q_dir)
+    item_pending = rec_pending["items"][1]
+    r_close_pending = run_agent(["queue", "close", q_dir], project, nested=sup_run)
+    rec_close = read_queue(q_dir)
+    with open(os.path.join(c_running, "report.json"), "w") as f:
+        json.dump({"is_error": False, "structured_output": {
+            "outcome": "settled finding from recovery", "worth_checking": []}}, f)
+    touch(os.path.join(sup_run, "alive"))
+    r_after = run_agent(["queue", "result", q_dir, "item-2", "done",
+                         "--detail", "accepted after challenge settled"],
+                        project, nested=sup_run)
+    rec_after = read_queue(q_dir)
+    attempt_settled = rec_after["items"][1]["attempts"][0]
+    r_closed = run_agent(["queue", "close", q_dir], project, nested=sup_run)
+    rec_closed = read_queue(q_dir)
+    check("supervisor-challenge-pending-blocks-result-close-and-failed-gap-separate",
+          r_failed_gap.returncode == 0
+          and item_gap.get("validation_result") == "done"
+          and item_gap.get("correction_used") is False
+          and attempt_gap.get("validation_result") == "done"
+          and attempt_gap.get("result") == "done"
+          and attempt_gap.get("challenge", {}).get("state") == "failed"
+          and rec_gap.get("validation_streak") == 0
+          and r_pending.returncode == 2
+          and "challenge is pending" in r_pending.stderr
+          and item_pending.get("validation_result") is None
+          and r_close_pending.returncode == 2
+          and "cannot close queue while challenges are pending" in r_close_pending.stderr
+          and rec_close.get("state") == "drained"
+          and r_after.returncode == 0
+          and attempt_settled.get("challenge", {}).get("state") == "completed"
+          and "settled finding from recovery" in (
+              attempt_settled.get("challenge", {}).get("findings") or "")
+          and attempt_settled.get("validation_result") == "done"
+          and r_closed.returncode == 0 and rec_closed.get("state") == "closed",
+          f"failed_gap=({r_failed_gap.returncode},{r_failed_gap.stderr!r}) "
+          f"gap={item_gap!r}/{attempt_gap!r} streak={rec_gap.get('validation_streak')!r} "
+          f"pending=({r_pending.returncode},{r_pending.stderr!r}) item={item_pending!r} "
+          f"close_pending=({r_close_pending.returncode},{r_close_pending.stderr!r}) "
+          f"state={rec_close.get('state')!r} "
+          f"after=({r_after.returncode},{r_after.stderr!r}) settled={attempt_settled!r} "
+          f"closed=({r_closed.returncode},{r_closed.stderr!r}) "
+          f"final={rec_closed.get('state')!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

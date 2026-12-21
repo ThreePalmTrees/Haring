@@ -82,6 +82,66 @@
     ]
    }
   },
+  "challenges": {
+   "type": "array",
+   "description": "one entry for every queue attempt in queue order, with its challenge outcome and concise findings",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "queue": {
+      "type": "string"
+     },
+     "item": {
+      "type": "string"
+     },
+     "attempt": {
+      "type": "integer"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "starting",
+       "running",
+       "completed",
+       "skipped",
+       "unavailable",
+       "failed",
+       "not_applicable",
+       "missing"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     },
+     "worker": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "challenger": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "findings": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "queue",
+     "item",
+     "attempt",
+     "status",
+     "reason",
+     "worker",
+     "challenger",
+     "findings"
+    ]
+   }
+  },
   "stopped_early": {
    "type": "string",
    "enum": [
@@ -129,6 +189,7 @@
   "queue",
   "task_as_i_read_it",
   "items",
+  "challenges",
   "stopped_early",
   "stop_detail",
   "doubts"
