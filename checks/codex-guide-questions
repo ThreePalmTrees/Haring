@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 """checks/codex-guide-questions — prove the Codex orchestrator guide keeps pulse waits
-short enough to answer a challenger's question before haring-ask exits 3.
+short while a challenger questions the orchestrator, and long for every other run.
 
     checks/codex-guide-questions
 
 It reads skills/haring/guide/orchestrator-codex.md and asks lib/haring_question.py for the
 default question timeout. Cases, one line each — ok, or FAIL and why:
   1. question-timeout: haring-ask's default question timeout is 300 seconds.
-  2. write-stdin-wait: the pulse loop tells Codex to call write_stdin with
-     yield_time_ms: 30000.
-  3. cell-wait: the enclosing code cell also waits with yield_time_ms: 30000.
-  4. no-full-timeout-wait: no yield_time_ms wait in the guide is as long as the question
-     timeout.
-  5. answer-window: the guide explains that the 30-second waits leave time to answer a
-     challenger's question in its answer window before haring-ask exits 3.
+  2. write-stdin-wait: the ordinary pulse loop calls write_stdin with
+     yield_time_ms: 300000, so a quiet run costs one read per pulse interval.
+  3. cell-wait: the enclosing code cell also waits with yield_time_ms: 300000.
+  4. challenger-wait: while a challenger questions the orchestrator, the guide sets both
+     waits to yield_time_ms: 30000, a tenth of the question timeout.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
 Nothing is written.
 """
@@ -54,23 +52,20 @@ check("question-timeout", timeout == 300,
 write_line = next((line for line in lines
                    if "`write_stdin`" in line and "yield_time_ms:" in line), "")
 write_wait = wait_of(write_line)
-check("write-stdin-wait", write_wait == 30000,
-      f"write_stdin wait is {write_wait}, wanted 30000")
+check("write-stdin-wait", write_wait == 300000,
+      f"write_stdin wait is {write_wait}, wanted 300000")
 
 cell_line = next((line for line in lines
                   if "Inside a code cell" in line and "yield_time_ms:" in line), "")
 cell_wait = wait_of(cell_line)
-check("cell-wait", cell_wait == 30000,
-      f"code cell wait is {cell_wait}, wanted 30000")
+check("cell-wait", cell_wait == 300000,
+      f"code cell wait is {cell_wait}, wanted 300000")
 
-waits = [int(value) for value in re.findall(r"yield_time_ms:\s*(\d+)", text)]
-check("no-full-timeout-wait", bool(waits) and all(wait < timeout * 1000 for wait in waits),
-      f"yield_time_ms waits are {waits}, timeout is {timeout * 1000} ms")
-
-reason = any("haring-ask" in line and "300" in line and "30 seconds" in line
-             and "answer window" in line and "exits 3" in line for line in lines)
-check("answer-window", reason,
-      "the guide does not explain how 30-second waits leave time to answer in the "
-      "300-second answer window before haring-ask exits 3")
+challenger_line = next((line for line in lines
+                        if "challenger that questions you" in line
+                        and "both waits" in line), "")
+challenger_wait = wait_of(challenger_line)
+check("challenger-wait", challenger_wait == 30000 and challenger_wait * 10 <= timeout * 1000,
+      f"the wait during a challenge is {challenger_wait}, wanted 30000")
 
 sys.exit(1 if failed else 0)

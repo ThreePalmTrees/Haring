@@ -104,10 +104,12 @@ Use `haring-stats` only as a check.
 Warn that the orchestrator learns of trouble only when the command ends.
 
 Without wake-ups, if shell reads can wait (Codex `write_stdin`), keep one `haring-pulse` running.
-Repeat a single 30-second read of its session and set the enclosing code cell wait to 30 seconds too.
-A challenger question needs time to reach the orchestrator and receive an answer before `haring-ask` times out after 300 seconds.
+Repeat a single 300-second read of its session per pulse interval.
 The last worker's exit ends the pulse and returns the read immediately.
-A long quiet run can cause up to ten idle reads in five minutes; measure the tool and cell waits when adapting this guide to another harness.
+This takes one Codex request per pass versus 3.3 with `wait_agent`, which also wakes on subagent messages.
+Measure the longest single shell read, and whether new output ends it early.
+Codex `exec_command` stopped at 30 seconds, but `write_stdin` held 275 seconds until completion with the code cell wait also set to 300 seconds.
+Codex `write_stdin` returns new output only when its wait ends, so use 30-second reads while a challenger questions the orchestrator, because `haring-ask` stops waiting after 300 seconds.
 
 **e. The orchestrator's session id, visible to its shell commands.**
 `lib/haring_driver.py` has `named_orchestrator()` check `CODEX_SESSION_ID`, then `COPILOT_AGENT_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`.
