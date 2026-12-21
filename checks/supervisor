@@ -124,15 +124,23 @@ if kind == "challenger":
         time.sleep(float(match.group(1)))
     if "STUB_CHALLENGE_FAIL=1" in text:
         sys.exit(1)
-    emit({"task_as_i_read_it": "Question the stub worker about its finished work.",
-          "conversations": [],
-          "observations": ["stub observation"],
-          "topics": [],
-          "emerged": [],
-          "uncertain": [],
-          "worth_checking": [{"conversation": "stub", "question": 1,
-                              "statement": "stub worth checking"}],
-          "outcome": "stub outcome from the challenger"})
+    conversation = "stub-" + run.name
+    folder = project / ".haring" / "questions" / conversation
+    folder.mkdir(parents=True, exist_ok=True)
+    now = int(time.time())
+    (folder / "meta").write_text(
+        "target=orchestrator\n" + f"project={project}\nasker={run}\n"
+        f"limit=15\nstarted={now}\n")
+    entry = {"n": 1, "question": "What is stubbed?",
+             "asked": "2026-01-01T00:00:00Z", "answer": "stub answer",
+             "answered": "2026-01-01T00:00:01Z"}
+    (folder / "transcript.jsonl").write_text(json.dumps(entry) + "\n")
+    (folder / "transcript.md").write_text(
+        f"# Challenge {conversation}\n\n**Q1.** What is stubbed?\n\n"
+        "**A1.** stub answer\n\n")
+    (folder / "ended").write_text(json.dumps(
+        {"at": "2026-01-01T00:00:02Z", "after": 1, "why": "stub ended"}) + "\n")
+    emit({"conversation": conversation})
     sys.exit(0)
 if kind != "supervisor":
     sys.exit(2)
@@ -541,6 +549,14 @@ def job_challenger_runs(job):
         if fields.get("kind") == "challenger":
             found.append((os.path.dirname(meta_path), fields))
     return found
+
+
+def write_transcript(project, name):
+    path = os.path.join(project, ".haring", "questions", name, "transcript.md")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(f"# Challenge {name}\n\n**Q1.** stub\n\n**A1.** stub\n\n")
+    return path
 
 
 def run_bin(name, args, cwd, nested=None, extra=None, session="check-supervisor"):
@@ -1925,6 +1941,10 @@ try:
         if challenger_run and os.path.isfile(os.path.join(challenger_run, "meta")) else ""
     safety_path = os.path.join(challenger_run, "safety-env.txt")
     safety = open(safety_path).read() if os.path.isfile(safety_path) else ""
+    launch_transcript = os.path.join(
+        project, ".haring", "questions", "stub-" + os.path.basename(challenger_run),
+        "transcript.md")
+    launch_findings = "Transcript: " + os.path.abspath(launch_transcript)
     touch(os.path.join(sup_run, "alive"))
     r_second = run_agent(["queue", "challenge", q_dir, "item-1", "1"], project,
                          nested=sup_run)
@@ -1937,8 +1957,8 @@ try:
           and challenge.get("decision") == "challenge"
           and challenge.get("launch_id") == launch_id
           and challenge.get("challenger") == challenger_run
-          and "stub outcome from the challenger" in (challenge.get("findings") or "")
-          and "stub worth checking" in (challenge.get("findings") or "")
+          and challenge.get("findings") == launch_findings
+          and os.path.isfile(launch_transcript)
           and len(challenger_runs) == 1
           and f"challenge_launch={launch_id}" in meta_text
           and "challenge_queue=q-launch" in meta_text
@@ -2065,11 +2085,13 @@ try:
                               "2026-01-01-000008-worker-crash-5")
     c3 = challenge_meta(project, job, "q-crash", "item-3", 3, "crash-runpub",
                         "2026-01-01-000005-challenger-c3")
+    c3_transcript = write_transcript(project, "c3")
     with open(os.path.join(c3, "report.json"), "w") as f:
         json.dump({"is_error": False, "structured_output": {
-            "outcome": "recovered c3", "worth_checking": []}}, f)
+            "conversation": "c3", "transcript": c3_transcript}}, f)
     c4 = challenge_meta(project, job, "q-crash", "item-4", 4, "crash-finish",
                         "2026-01-01-000006-challenger-c4")
+    c4_transcript = write_transcript(project, "c4")
     touch(os.path.join(c4, "alive"))
     c5 = os.path.join(job, "agents", "2026-01-01-000007-challenger-c5")
     write_meta(c5, [("kind", "challenger"), ("workdir", f"'{project}'"),
@@ -2124,7 +2146,7 @@ try:
     ch = [item.get("attempts", [{}])[0].get("challenge", {}) for item in recovered_items]
     with open(os.path.join(c4, "report.json"), "w") as f:
         json.dump({"is_error": False, "structured_output": {
-            "outcome": "late finish after owner death", "worth_checking": []}}, f)
+            "conversation": "c4", "transcript": c4_transcript}}, f)
     r_finish = run_agent(["queue", "status", q_dir, "--json"], project)
     finished = json.loads(r_finish.stdout) if r_finish.returncode == 0 \
         and r_finish.stdout.strip().startswith("{") else {}
@@ -2148,7 +2170,7 @@ try:
           and "admission interrupted" in (ch[1].get("reason") or "")
           and ch[2].get("state") == "completed"
           and ch[2].get("challenger") == c3
-          and "recovered c3" in (ch[2].get("findings") or "")
+          and ch[2].get("findings") == "Transcript: " + c3_transcript
           and ch[3].get("state") == "running"
           and ch[3].get("challenger") == c4
           and ch[4].get("state") == "failed"
@@ -2157,7 +2179,7 @@ try:
           and len(job_challenger_runs(job)) == 3
           and r_finish.returncode == 0 and len(ch_final) == 5
           and ch_final[3].get("state") == "completed"
-          and "late finish after owner death" in (ch_final[3].get("findings") or "")
+          and ch_final[3].get("findings") == "Transcript: " + c4_transcript
           and ch_final[4].get("state") == "failed"
           and r_dup3.returncode == 0 and dup3.get("state") == "completed"
           and dup3.get("launch_id") == "crash-runpub"
@@ -2428,7 +2450,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           f"plain=({r_plain.returncode},{r_plain.stderr!r},ask={ask_text!r})")
 
     # 25. Supervisor recovery and bulk report show one challenge status per attempt
-    #     with reason, target worker, challenger run and concise findings; mismatches
+    #     with reason, target worker, challenger run and transcript path; mismatches
     #     cover missing, duplicate, extra and wrong challenge entries.
     project = make_project("challenge-status-report")
     job = fixture_job(project, "status-job")
@@ -2449,6 +2471,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
                         "2026-01-01-000006-challenger-status-1")
     c2 = challenge_meta(project, job, queue_id, "item-1", 2, "status-launch-2",
                         "2026-01-01-000007-challenger-status-2")
+    status_findings = "Transcript: " + write_transcript(project, "status")
     q_dir = fixture_queue(project, job, queue_id, sup_run, [
         {"id": "item-1", "state": "done", "correction_used": True,
          "validation_result": "done", "task_content": "Item one.\n",
@@ -2458,7 +2481,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
               "validation_result": "failed_check",
               "challenge": {"state": "completed", "decision": "challenge", "reason": "",
                             "target": w1, "launch_id": "status-launch-1",
-                            "challenger": c1, "findings": "concise finding one"}},
+                            "challenger": c1, "findings": status_findings}},
              {"id": 2, "state": "done", "run": w2, "result": "done",
               "tools": "read,glob", "correction": True,
               "validation_result": "done",
@@ -2523,7 +2546,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
         "challenges": [
             {"queue": queue_id, "item": "item-1", "attempt": 1,
              "status": "completed", "reason": "", "worker": w1,
-             "challenger": c1, "findings": "concise finding one"},
+             "challenger": c1, "findings": status_findings},
             {"queue": queue_id, "item": "item-1", "attempt": 2,
              "status": "failed", "reason": "challenger launch failed: boom",
              "worker": w2, "challenger": c2, "findings": ""},
@@ -2558,7 +2581,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
          "challenger": c2, "findings": "wrong findings"},
         {"queue": queue_id, "item": "item-1", "attempt": 1,
          "status": "completed", "reason": "", "worker": w1,
-         "challenger": c1, "findings": "concise finding one"},
+         "challenger": c1, "findings": status_findings},
         bad_bulk["challenges"][1],
         bad_bulk["challenges"][3],
         bad_bulk["challenges"][4],
@@ -2578,7 +2601,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           and "status=completed" in recovery_lines[0]
           and f"worker={w1}" in recovery_lines[0]
           and f"challenger={c1}" in recovery_lines[0]
-          and "findings=concise finding one" in recovery_lines[0]
+          and f"findings={status_findings}" in recovery_lines[0]
           and "status=failed" in recovery_lines[1]
           and "reason=challenger launch failed: boom" in recovery_lines[1]
           and "status=unavailable" in recovery_lines[2]
@@ -2653,9 +2676,10 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
     item_pending = rec_pending["items"][1]
     r_close_pending = run_agent(["queue", "close", q_dir], project, nested=sup_run)
     rec_close = read_queue(q_dir)
+    settled_transcript = write_transcript(project, "settled")
     with open(os.path.join(c_running, "report.json"), "w") as f:
         json.dump({"is_error": False, "structured_output": {
-            "outcome": "settled finding from recovery", "worth_checking": []}}, f)
+            "conversation": "settled", "transcript": settled_transcript}}, f)
     touch(os.path.join(sup_run, "alive"))
     r_after = run_agent(["queue", "result", q_dir, "item-2", "done",
                          "--detail", "accepted after challenge settled"],
@@ -2680,8 +2704,8 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           and rec_close.get("state") == "drained"
           and r_after.returncode == 0
           and attempt_settled.get("challenge", {}).get("state") == "completed"
-          and "settled finding from recovery" in (
-              attempt_settled.get("challenge", {}).get("findings") or "")
+          and attempt_settled.get("challenge", {}).get("findings")
+          == "Transcript: " + settled_transcript
           and attempt_settled.get("validation_result") == "done"
           and r_closed.returncode == 0 and rec_closed.get("state") == "closed",
           f"failed_gap=({r_failed_gap.returncode},{r_failed_gap.stderr!r}) "

@@ -456,14 +456,15 @@ def footer(conv, meta, n):
         lines.append("Step back before the next question: which large area of the work "
                      "have you not asked about yet? Unless this thread is clearly the most "
                      "valuable one, go there next.")
+    name = os.path.basename(conv)
     if left > 0:
-        lines.append(f"[conversation {os.path.basename(conv)}: question {n} of at most "
-                     f"{limit}. Next: haring-ask --in {os.path.basename(conv)} "
+        lines.append(f"[conversation {name}: question {n} of at most "
+                     f"{limit}. Next: haring-ask --in {name} "
                      f"\"<question>\", or --end it.]")
     else:
-        lines.append(f"[conversation {os.path.basename(conv)}: that was the last of "
+        lines.append(f"[conversation {name}: that was the last of "
                      f"{limit} questions. End it with haring-ask --end "
-                     f"{os.path.basename(conv)} \"<why>\", then write your report.]")
+                     f"{name} \"<why>\", then send {{\"conversation\": \"{name}\"}}.]")
     return "\n".join(lines)
 
 
@@ -482,7 +483,9 @@ def ask(conv, question, timeout):
     n = len(done) + 1
     if n > int(meta.get("limit", DEFAULT_LIMIT)):
         die(f"conversation {os.path.basename(conv)} has reached its limit of "
-            f"{meta.get('limit')} questions; write your report", 1)
+            f"{meta.get('limit')} questions; end it with haring-ask --end "
+            f"{os.path.basename(conv)} \"<why>\" then send only "
+            f"{{\"conversation\": \"{os.path.basename(conv)}\"}}", 1)
     asked = stamp()
     if meta["target"] == "orchestrator":
         answer = ask_orchestrator(conv, n, question, timeout)
@@ -559,9 +562,69 @@ def owned(project, run):
     return found
 
 
+def conversation_problems(run, name):
+    """Why a challenger's final conversation cannot be accepted, as sentences telling it what to do next."""
+    run = os.path.abspath(run)
+    project = haring_runs.project_of_run(run)
+    if not project:
+        return [f"the run folder {run} is not under a project; ask and end a conversation "
+                f"with haring-ask, then send {{\"conversation\": \"<name>\"}} with the name "
+                f"haring-ask printed"]
+    root = questions_dir(project)
+    if not isinstance(name, str) or not name or name in (".", "..") \
+            or "/" in name or (os.altsep and os.altsep in name) \
+            or name != os.path.basename(name):
+        return [f"conversation name {name!r} is not a bare folder name under {root}; "
+                f"run haring-ask --end <name> \"<why>\" for the conversation, then send "
+                f"{{\"conversation\": \"<name>\"}} with the bare name haring-ask printed"]
+    conv = os.path.join(root, name)
+    if not is_conversation(conv):
+        return [f"no conversation named {name} exists under {root}; start one with "
+                f"haring-ask --to <target> \"<question>\", end it with haring-ask --end "
+                f"<printed name> \"<why>\", and send the name haring-ask printed"]
+    problems = []
+    meta = read_meta(conv)
+    asker = meta.get("asker", "").strip()
+    belongs = bool(asker) and os.path.isabs(asker) \
+        and os.path.realpath(asker) == os.path.realpath(run)
+    if not belongs and asker == "subagent" \
+            and (read_meta_optional(run).get("agent_id") or "").strip():
+        belongs = True
+    if not belongs:
+        problems.append(
+            f"conversation {name} belongs to asker {asker or 'unknown'}, not this run; "
+            f"start and end a conversation for this run with haring-ask --to <target> "
+            f"\"<question>\" and haring-ask --end <printed name> \"<why>\", then send "
+            f"{{\"conversation\": \"<printed name>\"}}")
+    waiting = pending(conv)
+    if waiting:
+        problems.append(
+            f"question {waiting['n']} is still waiting in conversation {name}; run "
+            f"haring-ask --wait {name} for its answer, then haring-ask --end {name} "
+            f"\"<why>\" and send {{\"conversation\": \"{name}\"}} again")
+    if not os.path.exists(os.path.join(conv, ENDED)):
+        problems.append(
+            f"conversation {name} has not ended; run haring-ask --end {name} \"<why>\" "
+            f"and send {{\"conversation\": \"{name}\"}} again")
+    if not history(conv):
+        problems.append(
+            f"conversation {name} has no answered question; ask one with haring-ask --in "
+            f"{name} \"<question>\", then run haring-ask --end {name} \"<why>\" and send "
+            f"{{\"conversation\": \"{name}\"}} again")
+    return problems
+
 
 def end(conv, why):
     meta = read_meta(conv)
+    name = os.path.basename(conv)
+    transcript = os.path.join(conv, "transcript.md")
+    if os.path.exists(os.path.join(conv, ENDED)):
+        print(f"conversation {name} has ended. Its transcript is {transcript}.")
+        sys.exit(0)
+    waiting = pending(conv)
+    if waiting:
+        die(f"question {waiting['n']} is still waiting for the orchestrator; "
+            f"run haring-ask --wait {name}", 1)
     n = len(history(conv))
     if n < int(meta.get("limit", DEFAULT_LIMIT)) and meta.get("end_checked") != "yes":
         # One look back before an early end: a narrow challenge reads as finished to
@@ -575,10 +638,10 @@ def end(conv, why):
     with open(os.path.join(conv, ENDED), "w") as f:
         f.write(json.dumps({"at": stamp(), "after": n, "why": why}) + "\n")
     remove_fork(conv, meta)
-    with open(os.path.join(conv, "transcript.md"), "a") as f:
+    with open(transcript, "a") as f:
         f.write(f"_Ended after {n} question{'s' if n != 1 else ''}: {why}_\n")
-    print(f"conversation {os.path.basename(conv)} ended after {n} questions. Its transcript "
-          f"is {os.path.join(conv, 'transcript.md')}. Write your report.")
+    print(f"conversation {name} ended after {n} questions. Its transcript is {transcript}. "
+          f"Send only {{\"conversation\": \"{name}\"}}.")
     sys.exit(0)
 
 

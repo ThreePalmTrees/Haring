@@ -26,6 +26,8 @@ The no-schema mode writes the same no-answer report rather than exiting 2.
 import json, os, subprocess, sys
 import haring_adopt
 import haring_events
+import haring_question
+import haring_runs
 import haring_workflow
 
 TYPES = {
@@ -227,6 +229,13 @@ def write(run, schema_path="-", final=False, no_answer=False):
             trouble = ["the final message is not a JSON object"]
     else:
         trouble = problems(found, schema)
+        if not trouble and (meta.get("kind") or "").strip().strip("'") == "challenger":
+            name = found.get("conversation")
+            trouble = haring_question.conversation_problems(run, name)
+            if not trouble:
+                project = haring_runs.project_of_run(os.path.abspath(run))
+                found["transcript"] = os.path.abspath(os.path.join(
+                    haring_question.questions_dir(project), name, "transcript.md"))
     if trouble and not final:
         return 1, trouble
 

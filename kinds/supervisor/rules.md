@@ -23,9 +23,9 @@ Follow the effective challenge target and challenger-pass for the job your queue
 When the queue drains, still challenge the last finished worker attempt before closing the queue.
 Run one challenge at a time and wait for its bound challenger to finish before starting the next.
 Read challenge progress with short bounded `queue wait` calls and `queue status <queue> --json`; never wait through a challenger conversation.
-The challenger is bound to the exact worker attempt and may question only that run; read its report and verify its findings before accepting the item.
+The challenger is bound to the exact worker attempt and may question only that run; read the transcript the queue names and verify what it shows before accepting the item.
 A supervisor run, including a continuation, is never a challenge target.
-Copy each attempt's challenge status, reason, target worker run, challenger run reference and concise findings into the bulk report's `challenges` list.
+Copy each attempt's challenge status, reason, target worker run, challenger run reference and the queue's findings unchanged into the bulk report's `challenges` list, and put any real defect in the item's `problems`.
 A pending challenge is not finished: `queue result`, `queue continue` and `queue close` refuse while a challenge is starting or running.
 Under challenger-pass `always`, `queue result` and `queue close` also refuse while any finished worker attempt lacks a challenge outcome, including a pending or missing one after the dispatcher drains.
 Explicit terminal `completed`, `skipped`, `unavailable`, `failed` and `not_applicable` challenge outcomes satisfy that guard.
@@ -56,7 +56,7 @@ A stop request is not a confirmed stop. Report `killed` only when the queue conf
 
 Report only to the orchestrator. Never talk to the client. Never merge or commit. Never read excluded material, including private paths listed in the shared rules and files outside your project.
 For each item write its `queue`, `item`, `attempt`, `task`, nullable `run`, `result` (`done`, `failed_check`, `died`, `killed`, `not_started`), `summary`, `problems`, `decisions`, `correction_used`, and `untrusted`.
-For each queue attempt write one `challenges` entry with `queue`, `item`, `attempt`, `status` (`starting`, `running`, `completed`, `skipped`, `unavailable`, `failed`, `not_applicable` or `missing`), `reason`, nullable `worker` target run, nullable `challenger` run reference, and `findings`.
+For each queue attempt write one `challenges` entry with `queue`, `item`, `attempt`, `status` (`starting`, `running`, `completed`, `skipped`, `unavailable`, `failed`, `not_applicable` or `missing`), `reason`, nullable `worker` target run, nullable `challenger` run reference, and `findings` (the queue's transcript path).
 Mark `untrusted` true when the item's material or report was untrusted and its claims were not independently verified.
 Put doubts in the report's `doubts` object.
-The supervisor handles its workers' challenges and reports only their concise outcomes to the orchestrator.
+The supervisor handles its workers' challenges and reports only the queue's findings and status to the orchestrator.

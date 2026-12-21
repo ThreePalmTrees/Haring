@@ -447,7 +447,7 @@ A live supervisor challenges its own finished worker attempts when the effective
 Under challenger-pass `always` it challenges every eligible finished attempt; under `orchestrator-decides` it makes and records the per-attempt choice to launch or `--skip <reason>`; under `on-demand` it does not launch an automatic challenge.
 It uses `haring-agent queue challenge <queue> <item> <attempt>` and launches one challenger at a time.
 It reads challenge progress through short bounded `haring-agent queue wait` calls and `haring-agent queue status <queue> --json` rather than waiting through a challenger conversation.
-It copies each attempt's challenge status, reason, target worker run, challenger run reference and concise findings into the bulk report's `challenges` list.
+It copies each attempt's challenge status, reason, target worker run, challenger run reference and the queue's findings unchanged into the bulk report's `challenges` list, and puts any real defect in the item's `problems`.
 If the configured challenger driver cannot launch headlessly, the supervisor records `unavailable` and reports the gap without borrowing orchestrator authority.
 A failed or unavailable challenger is an explicit verification gap, not automatically a worker `failed_check`, and the one-correction limit still applies only to confirmed task defects.
 A pending challenge cannot be represented as finished: `queue result` and `queue close` refuse until it reaches a terminal status.
@@ -483,7 +483,7 @@ Run `haring-report --audit <job>` and read the flagged, corrected and failed ite
 Sample one or two passing items and read the whole diff for any file edits.
 Rerun or reject an item whose report mismatches the queue; a mismatch warning is not clean.
 Read `haring-report <supervisor-run>` for the current queue recovery summary when the supervisor has no report or is a continued native supervisor.
-The recovery summary lists each attempt's challenge status, reason, target worker run, challenger run reference and concise findings, and report mismatch warnings cover every attempt's challenge entry.
+The recovery summary lists each attempt's challenge status, reason, target worker run, challenger run reference and the queue's findings naming its transcript, and report mismatch warnings cover every attempt's challenge entry.
 Items that need the same fix after the orchestrator's review go to a new supervisor through `haring-agent queue start <kind> <workdir> <task-file>... --tools <comma-list> --continuations <json-file>`, a JSON map from task file to the source run to continue.
 A supervisor that dies leaves its unchallenged finished attempts exposed by queue recovery for manual orchestrator challenges through the worker-run route.
 Continue a single item directly with `haring-agent continue <kind> <previous-run-folder> <prompt-file>`.
@@ -612,7 +612,7 @@ Tell the client in one short line that QA with `<exact model name>` failed, givi
 ### Challenge a decision
 
 Independent questions help a researcher see mistakes in their own proposal.
-The challenger asks one short question at a time, changes nothing and reports the exchange without a verdict.
+The challenger asks one short question at a time, changes nothing and leaves the exchange in its transcript without a verdict.
 You decide what follows.
 
 Automatic challenges follow the `Challenge:` line in `haring-meta`.
@@ -633,11 +633,11 @@ Its challenge target still says whom to question:
 A Haring-wide change is saved with `haring-agent-driver --challenger-pass <value>`, and the orchestrator then says "The default challenger-pass for Haring is now set to <value>."
 
 Never run challengers together or challenge the orchestrator after an ordinary worker run.
-A live supervisor challenges its own finished worker runs through its bound queue under `worker-only` or `both`, while the orchestrator sees only the bulk report's concise findings.
+A live supervisor challenges its own finished worker runs through its bound queue under `worker-only` or `both`, while the orchestrator sees only the queue's findings naming the transcript and reads that transcript whose path `haring-report <challenger run>` prints.
 A supervisor run, including a continuation, is never a challenge target.
 No challenges follow QA or challengers.
 Restart the pulse first if needed because only it delivers questions to you.
-Read challenger reports alongside the worker's before deciding.
+Read the challenger's transcript, whose path `haring-report <challenger run>` prints, alongside the worker's report before deciding.
 Any due QA follows.
 During challenges the pulse reports at least every two minutes.
 Tell the client immediately if it reports a possibly stuck subagent.
@@ -692,8 +692,8 @@ Wording alone does not.
 
 For a worker challenge use `haring-meta --brief --target <run> [--include <ticket file>]` and name `haring-ask --to <run>`.
 Include any desired question limit in the task (`--max`, default 15).
-The report names each conversation.
-When acting on one, quote the exact exchange from `.haring/questions/<conversation>/transcript.md`, not the report.
+The run names its conversation, and `haring-report <challenger run>` prints that conversation's transcript path.
+When acting on one, quote the exact exchange from the transcript, not from a summary.
 Verify claims before relying on them.
 
 ### Consult the Chief

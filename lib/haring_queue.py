@@ -2893,29 +2893,13 @@ def find_challenge_run(job, launch_id):
 
 
 def concise_findings(structured):
-    """A short text summary of a completed challenger report for its attempt record."""
+    """The transcript path a completed challenger report names, for its attempt record."""
     if not isinstance(structured, dict):
         return ""
-    pieces = []
-    outcome = structured.get("outcome")
-    if isinstance(outcome, str) and outcome.strip():
-        pieces.append(outcome.strip())
-    worth = structured.get("worth_checking")
-    if isinstance(worth, list):
-        statements = []
-        for entry in worth[:5]:
-            if isinstance(entry, dict) and isinstance(entry.get("statement"), str):
-                text = entry["statement"].strip()
-                if text:
-                    statements.append(text)
-        if statements:
-            pieces.append("Worth checking: " + "; ".join(statements))
-    if not pieces:
-        try:
-            pieces.append(json.dumps(structured, sort_keys=True)[:1000])
-        except (TypeError, ValueError):
-            pieces.append("")
-    return " ".join(pieces)[:2000]
+    transcript = structured.get("transcript")
+    if not isinstance(transcript, str) or not transcript.strip():
+        return ""
+    return "Transcript: " + transcript.strip()
 
 
 def challenge_event(record, item, attempt, challenge, message=None, **extra):

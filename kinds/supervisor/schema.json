@@ -84,7 +84,7 @@
   },
   "challenges": {
    "type": "array",
-   "description": "one entry for every queue attempt in queue order, with its challenge outcome and concise findings",
+   "description": "one entry for every queue attempt in queue order, with its challenge outcome and the queue's findings naming the transcript",
    "items": {
     "type": "object",
     "additionalProperties": false,

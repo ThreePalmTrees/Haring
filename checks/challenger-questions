@@ -34,6 +34,11 @@ and plays both sides:
   the next poll does not print it again, and answering it releases haring-ask.
 - an orchestrator question is not held by a Claude hand-back still inside its settle window: the
   poll ends with the question rather than waiting for the unrelated run.
+- a final message {"conversation": "<name>"} is accepted only for a finished, answered
+  conversation owned by the run, including a native subagent asker, and accepted reports
+  carry the transcript path.
+- --end refuses while a question waits and names --wait; a repeated --end prints the
+  transcript path and changes no file.
 
 It prints one line per case, ok or FAIL and why, and stops what it started. It exits 0
 only when every case passes, 1 otherwise, and 2 when called wrongly. Nothing outside the
@@ -129,6 +134,68 @@ def conversation():
     folder = os.path.join(project, ".haring", "questions")
     names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
     return names[-1] if names else None
+
+
+def new_project(name):
+    folder = os.path.join(scratch, name)
+    os.makedirs(folder)
+    subprocess.run(["git", "init", "-q", folder], check=True)
+    return folder
+
+
+def final_challenger_run(where, name, agent_id=None):
+    run = run_folder(where, name)
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write(f"kind=challenger\nworker=opencode\nworkdir='{where}'\n"
+                f"started={int(time.time())}\n")
+        if agent_id:
+            f.write(f"agent_id={agent_id}\n")
+    return run
+
+
+def final_conversation(where, name, asker, ended=True, answered=True, waiting=False):
+    folder = os.path.join(where, ".haring", "questions", name)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "meta"), "w") as f:
+        f.write(f"target=orchestrator\nproject={where}\nasker={asker}\n"
+                f"limit=15\nstarted={int(time.time())}\n")
+    entry = {"n": 1, "question": "What is checked?", "asked": "2026-01-01T00:00:00Z",
+             "answer": "It is checked.", "answered": "2026-01-01T00:00:01Z"}
+    with open(os.path.join(folder, "transcript.jsonl"), "w") as f:
+        if answered:
+            f.write(json.dumps(entry) + "\n")
+    with open(os.path.join(folder, "transcript.md"), "w") as f:
+        f.write(f"# Challenge {name}\n\n")
+        if answered:
+            f.write("**Q1.** What is checked?\n\n**A1.** It is checked.\n\n")
+    if ended:
+        with open(os.path.join(folder, "ended"), "w") as f:
+            f.write(json.dumps({"at": "2026-01-01T00:00:02Z", "after": 1,
+                                "why": "check ended"}) + "\n")
+    if waiting:
+        with open(os.path.join(folder, "pending"), "w") as f:
+            json.dump({"n": 2, "question": "Still waiting?", "at": "2026-01-01T00:00:03Z"}, f)
+    return folder
+
+
+def final_report(where, run, message):
+    with open(os.path.join(run, "events.jsonl"), "w") as f:
+        f.write(json.dumps({"sessionID": "ses_final", "type": "text",
+                            "timestamp": int(time.time() * 1000),
+                            "part": {"id": "p1", "messageID": "m1",
+                                     "text": json.dumps(message)}}) + "\n")
+    schema = os.path.join(ROOT, "kinds", "challenger", "schema.json")
+    return subprocess.run([sys.executable, os.path.join(ROOT, "lib", "haring_report.py"),
+                           run, schema], cwd=where, env=env,
+                          capture_output=True, text=True, timeout=30)
+
+
+def read_final_report(run):
+    try:
+        with open(os.path.join(run, "report.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
 def one_shot(choice, tag, worker="opencode", report=None):
@@ -552,6 +619,161 @@ try:
           f"{getattr(hb_polled, 'stdout', 'nothing; it timed out')!r}, "
           f"answer {getattr(hb_answered, 'stderr', '')!r} "
           f"and haring-ask printed {hb_answer_text!r}")
+
+    # Case 17: the challenger's final message names its ended conversation, and
+    # haring_report accepts it only when that conversation is a finished exchange
+    # owned by the run, then records the transcript path in the accepted object.
+    report_project = new_project("report-project")
+    valid_run = final_challenger_run(report_project, "final-valid")
+    valid_name = "final-valid-convo"
+    valid_folder = final_conversation(report_project, valid_name, valid_run)
+    valid_transcript = os.path.abspath(os.path.join(valid_folder, "transcript.md"))
+    accepted = final_report(report_project, valid_run, {"conversation": valid_name})
+    accepted_output = read_final_report(valid_run).get("structured_output") or {}
+    check("final message accepted with the transcript path",
+          accepted.returncode == 0
+          and accepted_output.get("conversation") == valid_name
+          and accepted_output.get("transcript") == valid_transcript
+          and os.path.isfile(valid_transcript),
+          f"rc={accepted.returncode} out={accepted.stdout!r} err={accepted.stderr!r} "
+          f"output={accepted_output!r} path={valid_transcript!r}")
+
+    def refused_final(run, case, message, *expected):
+        result = final_report(report_project, run, message)
+        check(case, result.returncode == 1
+              and all(text in result.stdout for text in expected)
+              and not os.path.exists(os.path.join(run, "report.json")),
+              f"rc={result.returncode} out={result.stdout!r} err={result.stderr!r}")
+
+    unended_run = final_challenger_run(report_project, "final-unended")
+    unended_name = "final-unended-convo"
+    final_conversation(report_project, unended_name, unended_run, ended=False)
+    refused_final(unended_run, "final message refused for an unended conversation",
+                  {"conversation": unended_name}, "has not ended",
+                  f"haring-ask --end {unended_name}")
+
+    unanswered_run = final_challenger_run(report_project, "final-unanswered")
+    unanswered_name = "final-unanswered-convo"
+    final_conversation(report_project, unanswered_name, unanswered_run, answered=False)
+    refused_final(unanswered_run, "final message refused when no question was answered",
+                  {"conversation": unanswered_name}, "has no answered question",
+                  f"haring-ask --end {unanswered_name}")
+
+    waiting_run = final_challenger_run(report_project, "final-waiting")
+    waiting_name = "final-waiting-convo"
+    final_conversation(report_project, waiting_name, waiting_run, waiting=True)
+    refused_final(waiting_run, "final message refused for a waiting question",
+                  {"conversation": waiting_name}, "is still waiting",
+                  f"haring-ask --wait {waiting_name}")
+
+    foreign_run = final_challenger_run(report_project, "final-foreign")
+    other_run = final_challenger_run(report_project, "final-other-run")
+    foreign_name = "final-foreign-convo"
+    final_conversation(report_project, foreign_name, other_run)
+    refused_final(foreign_run, "final message refused for another run's conversation",
+                  {"conversation": foreign_name}, "belongs to asker", "not this run")
+
+    unknown_run = final_challenger_run(report_project, "final-unknown")
+    refused_final(unknown_run, "final message refused for an unknown conversation name",
+                  {"conversation": "final-missing-convo"},
+                  "no conversation named final-missing-convo exists")
+
+    slash_run = final_challenger_run(report_project, "final-slash")
+    refused_final(slash_run, "final message refused for a conversation name with a slash",
+                  {"conversation": "final/name"}, "not a bare folder name")
+
+    native_run = final_challenger_run(report_project, "final-native",
+                                      agent_id="native-final")
+    native_name = "final-native-convo"
+    native_folder = final_conversation(report_project, native_name, "subagent")
+    native_transcript = os.path.abspath(os.path.join(native_folder, "transcript.md"))
+    native_result = final_report(report_project, native_run, {"conversation": native_name})
+    native_output = read_final_report(native_run).get("structured_output") or {}
+    check("final message accepted for a native subagent conversation",
+          native_result.returncode == 0
+          and native_output.get("conversation") == native_name
+          and native_output.get("transcript") == native_transcript,
+          f"rc={native_result.returncode} out={native_result.stdout!r} "
+          f"err={native_result.stderr!r} output={native_output!r}")
+
+    headless_run = final_challenger_run(report_project, "final-headless")
+    headless_name = "final-headless-convo"
+    final_conversation(report_project, headless_name, "subagent")
+    refused_final(headless_run, "final message refused for a headless subagent asker",
+                  {"conversation": headless_name}, "belongs to asker subagent",
+                  "not this run")
+
+    # Case 18: --end refuses while a question waits and names --wait; a later --end
+    # on the ended conversation prints its transcript path and changes no file.
+    end_project = new_project("end-project")
+    pending_edge = subprocess.Popen(
+        [os.path.join(BIN, "haring-ask"), "--to", "orchestrator",
+         "Does end wait?", "--timeout", "1"],
+        cwd=end_project, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    ask_out, ask_err = pending_edge.communicate(timeout=30)
+    end_root = os.path.join(end_project, ".haring", "questions")
+    end_names = sorted(os.listdir(end_root)) if os.path.isdir(end_root) else []
+    end_name = end_names[-1] if end_names else ""
+    end_folder = os.path.join(end_root, end_name) if end_name else ""
+    meta_before = open(os.path.join(end_folder, "meta")).read() if end_name else ""
+    waiting_end = subprocess.run(
+        [os.path.join(BIN, "haring-ask"), "--end", end_name or "missing",
+         "Try while a question waits."],
+        cwd=end_project, env=env, capture_output=True, text=True, timeout=30)
+    ended_path = os.path.join(end_folder, "ended") if end_name else ""
+    check("--end refuses a waiting question and names --wait",
+          pending_edge.returncode == 3 and bool(end_name)
+          and waiting_end.returncode == 1
+          and "haring-ask --wait" in waiting_end.stderr
+          and f"--wait {end_name}" in waiting_end.stderr
+          and not os.path.exists(ended_path)
+          and open(os.path.join(end_folder, "meta")).read() == meta_before,
+          f"ask=({pending_edge.returncode},{ask_out!r},{ask_err!r}) "
+          f"end=({waiting_end.returncode},{waiting_end.stdout!r},{waiting_end.stderr!r})")
+    said_end = subprocess.run(
+        [os.path.join(BIN, "haring-say"), end_name, "Yes, --end waits."],
+        cwd=end_project, env=env, capture_output=True, text=True, timeout=30)
+    waited_end = subprocess.run(
+        [os.path.join(BIN, "haring-ask"), "--wait", end_name, "--timeout", "60"],
+        cwd=end_project, env=env, capture_output=True, text=True, timeout=30)
+    check("--wait finishes an answered question before --end",
+          said_end.returncode == 0 and waited_end.returncode == 0,
+          f"say=({said_end.returncode},{said_end.stderr!r}) "
+          f"wait=({waited_end.returncode},{waited_end.stdout!r},{waited_end.stderr!r})")
+    end_lookback = subprocess.run(
+        [os.path.join(BIN, "haring-ask"), "--end", end_name, "All areas are covered."],
+        cwd=end_project, env=env, capture_output=True, text=True, timeout=30)
+    end_finished = subprocess.run(
+        [os.path.join(BIN, "haring-ask"), "--end", end_name, "All areas are covered."],
+        cwd=end_project, env=env, capture_output=True, text=True, timeout=30)
+    transcript_path = os.path.abspath(os.path.join(end_folder, "transcript.md"))
+
+    def folder_snapshot(folder):
+        files = {}
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    files[name] = (f.read(), os.stat(path).st_mtime_ns)
+        return files
+
+    before_repeat = folder_snapshot(end_folder)
+    repeated_end = subprocess.run(
+        [os.path.join(BIN, "haring-ask"), "--end", end_name, "Again."],
+        cwd=end_project, env=env, capture_output=True, text=True, timeout=30)
+    after_repeat = folder_snapshot(end_folder)
+    check("repeated --end prints the transcript path and changes no file",
+          end_lookback.returncode == 0 and end_finished.returncode == 0
+          and "ended after 1 question" in end_finished.stdout
+          and repeated_end.returncode == 0
+          and "has ended" in repeated_end.stdout
+          and transcript_path in repeated_end.stdout
+          and before_repeat == after_repeat,
+          f"lookback=({end_lookback.returncode},{end_lookback.stdout!r}) "
+          f"finished=({end_finished.returncode},{end_finished.stdout!r},"
+          f"{end_finished.stderr!r}) repeat=({repeated_end.returncode},"
+          f"{repeated_end.stdout!r},{repeated_end.stderr!r}) "
+          f"before={sorted(before_repeat)} after={sorted(after_repeat)}")
 
 finally:
     stop.set()

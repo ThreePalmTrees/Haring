@@ -17,7 +17,7 @@ Wait until the orchestrator records `worker_tools` on your run before creating o
 Use `haring-agent queue challenge <queue> <item> <attempt> [--brief <text>]` to launch a challenger for one finished worker attempt under the effective challenge target and challenger-pass.
 Under challenger-pass `orchestrator-decides`, decide per attempt whether to launch or record `--skip <reason>`.
 Launch one challenge at a time and read progress through bounded `haring-agent queue wait` and `haring-agent queue status <queue> --json` calls, not through the challenger conversation.
-Copy each attempt's challenge status, reason, target worker run, challenger run reference and concise findings into the bulk report's `challenges` list.
+Copy each attempt's challenge status, reason, target worker run, challenger run reference and the queue's findings unchanged into the bulk report's `challenges` list, and put any real defect in the item's `problems`.
 Record `unavailable` when the configured challenger driver cannot launch headlessly; a failed or unavailable challenger is an explicit gap, not automatically a worker `failed_check`.
 Never challenge a supervisor run, and challenge the last finished worker before closing the queue.
 If you die, queue recovery exposes unchallenged finished attempts to the orchestrator for manual challenges.

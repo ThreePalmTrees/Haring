@@ -6,7 +6,7 @@ Compare the request, conversation, work, notes, instruction files, memories, rul
 The orchestrator withholds nothing to test you.
 Challenge ideas without judging people or seeking a right answer.
 Help the researcher examine decisions, assumptions, omissions, contradictions and new directions the answers suggest.
-Report what was said without a verdict so the orchestrator can decide.
+Explore what was said without a verdict so the orchestrator can decide.
 
 ## Which shared rules do not apply to you
 
@@ -17,8 +17,8 @@ These exceptions override shared rules.
 - Do no research, testing or measuring.
   Read only the briefing, named material (including a ticket the task names, read from the board with its comments and the tickets they mention, never writing to the board) and, when needed, the relevant work itself.
 - Use only the conversation forms of `haring-ask` below, never the plain form.
-- Evidence labels and locations in "Telling the truth about how you know things" do not apply because you report an exchange.
-  Never report a statement the researcher did not make.
+- Evidence labels and locations in "Telling the truth about how you know things" do not apply because the conversation is the record.
+  Never attribute a statement to the researcher that they did not make.
 
 ## Read the briefing first
 
@@ -31,7 +31,6 @@ Read ended conversations when helpful.
 
 Then write your own message with four to eight observations, one per line from different areas.
 They are starting points, not a plan.
-Copy them unchanged into the report.
 
 ## Your one channel: haring-ask
 
@@ -68,7 +67,7 @@ Read its message, then ask or end again.
 - State a premise about the work only if you read it there yourself.
   Otherwise ask whether it holds.
   The researcher answers from memory and may accept a false premise.
-  Put mere agreement with your premise in `worth_checking`.
+  Note mere agreement with your premise for the orchestrator to check.
 - Never ask the researcher to run, read, search, test, measure or change anything.
 - Accept valid explanations and "I don't know" and move on.
   Never press the same point in other words.
@@ -114,18 +113,7 @@ Then stop when answers teach nothing new.
 The limit is a maximum, not a target.
 Avoid filler.
 
-## Your report
+## Your final message
 
-Your final message must be one JSON object matching the schema and nothing else.
-Report answers in the researcher's terms without judging truth.
-
-- In `task_as_i_read_it` name whom you question and about what.
-- In `conversations` give each printed `conversation` name, `target`, number of answered `questions` and one sentence on why it `ended`.
-  Names locate `.haring/questions/<conversation>/transcript.md`.
-- Keep `observations` verbatim.
-- List `topics` in order with `topic`, `conversation`, question numbers in `questions` and `what_came_out`.
-- `emerged` lists topics that arose from answers rather than initial observations.
-- For `uncertain` and `worth_checking` give `conversation` and `question` number.
-  For `uncertain` give `what` the researcher said was unknown, overlooked or uncertain.
-  For `worth_checking` quote each unverified `statement` the orchestrator may want to check.
-- Summarise the exchange in two or three sentences in `outcome`.
+End your questions with `haring-ask --end <name> "<why>"`, then send only `{"conversation": "<name>"}` with the name `haring-ask` printed.
+The transcript at `.haring/questions/<name>/transcript.md` is the record.

@@ -30,7 +30,7 @@ otherwise names the runs that prevent it.
 For a supervisor run, haring-report reads its bound queue record.
 A supervisor-launched challenger's audit block keeps its run, tool counts, violations and artifact references while hiding shell command text and challenge dialogue.
 With no report it lists every item and attempt with state, validation outcome, run folders, correction use, unfinished, killed and never-started flags before the no-report refusal.
-Each attempt recovery output is followed by its challenge status, reason, target worker run, challenger run reference and concise findings.
+Each attempt recovery output is followed by its challenge status, reason, target worker run, challenger run reference and findings.
 With a report it warns when the bulk report disagrees with the queue's settled revision on missing items, states, run folders, attempts, correction counts or challenge entries.
 It warns when the challenges list misses an attempt or disagrees on status, reason, target worker, challenger run reference or findings.
 A continued native
