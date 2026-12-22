@@ -60,9 +60,6 @@
        "type": "string"
       }
      },
-     "correction_used": {
-      "type": "boolean"
-     },
      "untrusted": {
       "type": "boolean"
      }
@@ -77,7 +74,6 @@
      "summary",
      "problems",
      "decisions",
-     "correction_used",
      "untrusted"
     ]
    }

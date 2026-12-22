@@ -48,7 +48,7 @@ DISPATCHER_INTERVAL = 0.25
 HEARTBEAT_INTERVAL = 1.0
 WAIT_POLL_INTERVAL = 0.5
 KNOWN_TOOLS = ("read", "glob", "grep", "shell", "edit")
-SUPERVISOR_OPERATIONS = ("start", "add", "continue", "result", "stop-item",
+SUPERVISOR_OPERATIONS = ("start", "add", "remove", "continue", "result", "stop-item",
                          "pause", "resume", "stop", "wait", "status", "close", "claim",
                          "challenge")
 USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]
@@ -664,10 +664,15 @@ def cmd_start(args):
         raise QueueError(f"haring-agent did not print settled settings: {exc}", 1)
     cap = int(settled["max_parallel"])
     parallel = options["parallel"]
-    if parallel is not None and parallel > cap:
-        raise QueueError(f"--parallel {parallel} cannot exceed the project cap of {cap}")
-    if parallel is None:
-        parallel = cap
+    in_order = supervisor and parallel is None
+    if supervisor:
+        if parallel is None:
+            parallel = 1
+    else:
+        if parallel is not None and parallel > cap:
+            raise QueueError(f"--parallel {parallel} cannot exceed the project cap of {cap}")
+        if parallel is None:
+            parallel = cap
     project = settled["project"]
     workdir = settled["workdir"]
     job = queue_job(project, info)
@@ -676,12 +681,10 @@ def cmd_start(args):
             raise QueueError("supervisor queue project does not match the supervisor project")
         if canonical(job) != canonical(info.get("job") or ""):
             raise QueueError("supervisor queue job does not match the supervisor job")
-        if cap < 2:
-            raise QueueError(f"supervisor queue refused: project cap {cap} is below 2 and leaves no child slot")
         headless = live_headless_supervisor_count(project)
-        if min(parallel, cap) <= headless:
-            raise QueueError(f"supervisor queue parallel {parallel} leaves no child slot with "
-                             f"{headless} live headless supervisor(s)")
+        if cap <= headless:
+            raise QueueError(f"supervisor queue refused: project cap {cap} leaves no child slot "
+                             f"beside {headless} live headless supervisor(s)")
     continuation_sources = []
     if options["continuations"] is not None:
         for source in sources:
@@ -726,7 +729,6 @@ def cmd_start(args):
                     "created_at": now, "updated_at": now, "attempts": []}
             if supervisor:
                 item["tools"] = settled["tools"] or ""
-                item["correction_used"] = False
             if continuation_sources:
                 source_run = continuation_sources[number - 1]
                 inherited = haring_identity.read_meta(source_run).get("tools") or ""
@@ -759,6 +761,7 @@ def cmd_start(args):
                 "untrusted_instructions": bool(settled["untrusted_instructions"]),
             },
             "parallel": parallel,
+            "in_order": in_order,
             "project_cap": cap,
             "created_at": now,
             "updated_at": now,
@@ -864,8 +867,6 @@ def cmd_add(args):
                         "created_at": now, "updated_at": now, "attempts": []}
                 if supervisor or options["tools"] is not None:
                     item["tools"] = tools_value or ""
-                if supervisor:
-                    item["correction_used"] = False
                 new_items.append(item)
             index = position - 1
             record["items"] = items[:index] + new_items + items[index:]
@@ -893,9 +894,11 @@ def cmd_remove(args):
     if len(args) != 2:
         raise QueueError("remove needs a queue and one item")
     queue_dir = resolve_queue_arg(args[0])
+    info = caller_info()
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
+        check_supervisor_binding(record, info, "remove")
         check_owner(record, "remove", identity)
         ensure_not_closed(record)
         item = find_item(record, args[1])
@@ -1188,8 +1191,6 @@ def cmd_continue(args):
             report_path = os.path.join(previous, "report.json")
             if not os.path.isfile(report_path) or os.path.getsize(report_path) == 0:
                 raise QueueError(f"item {item.get('id')} last run {previous} has no report to continue from")
-            if supervisor and item.get("correction_used"):
-                raise QueueError(f"item {item.get('id')} has already used its one during-batch correction")
             number = next_queue_attempt_id(record)
             task = copy_task(queue_dir, f"{item.get('id')}-continue-{number}", source)
             copied = os.path.join(queue_dir, task)
@@ -1197,6 +1198,9 @@ def cmd_continue(args):
             item["task"] = task
             item["state"] = "waiting"
             item["updated_at"] = now
+            if isinstance(record.get("supervisor_binding"), dict):
+                item.pop("validation_result", None)
+                item.pop("validation_detail", None)
             if supervisor:
                 inherited_tools = attempts[-1].get("tools") if attempts else None
                 if inherited_tools is None:
@@ -1206,7 +1210,6 @@ def cmd_continue(args):
                 inherited_tools = check_tools_against_supervisor(info, inherited_tools or "")
                 check_child_tools(record.get("settings", {}).get("driver", ""),
                                   record.get("kind"), inherited_tools, record.get("workdir", ""))
-                item["correction_used"] = True
             else:
                 inherited_tools = meta_value(previous, "tools")
                 if inherited_tools is None:
@@ -1298,6 +1301,76 @@ def record_missing_required_challenges(record):
     return missing
 
 
+FINISHED_ITEM_STATES = ("done", "failed", "killed", "launch_error", "abandoned")
+
+
+def queue_in_order(record):
+    """Whether a supervisor-bound queue runs its items in order."""
+    return isinstance(record.get("supervisor_binding"), dict) and bool(record.get("in_order"))
+
+
+def order_block_reason(record, item):
+    """Why an in-order queue cannot start one item yet, or None when earlier items are settled."""
+    if not queue_in_order(record):
+        return None
+    for earlier in record.get("items") or []:
+        if earlier is item:
+            break
+        if earlier.get("id") == item.get("id"):
+            break
+        if earlier.get("state") in ("removed", "never_started"):
+            continue
+        attempts = earlier.get("attempts") or []
+        latest = attempts[-1] if attempts else None
+        if latest is None:
+            return f"earlier item {earlier.get('id')} has no attempt"
+        if latest.get("state") not in TERMINAL_ATTEMPT_STATES:
+            return (f"earlier item {earlier.get('id')} attempt {latest.get('id')} is "
+                    f"{latest.get('state') or 'unknown'}")
+        if latest.get("validation_result") != "done":
+            return (f"earlier item {earlier.get('id')} attempt {latest.get('id')} has "
+                    f"result {latest.get('validation_result') or 'none'}, not done")
+        pending = item_pending_challenges(earlier)
+        if pending:
+            return "earlier challenge is pending: " + ", ".join(pending)
+        missing = item_missing_required_challenges(record, earlier)
+        if missing:
+            return "earlier challenge is missing: " + ", ".join(missing)
+    return None
+
+
+def item_has_result(item):
+    """Whether a finished item has a recorded validation result on its latest attempt."""
+    attempts = item.get("attempts") or []
+    if attempts and attempts[-1].get("validation_result"):
+        return True
+    return bool(item.get("validation_result"))
+
+
+def failed_correction_count(item):
+    """Distinct correction attempts of one item whose recorded result is failed_check."""
+    seen = set()
+    for index, attempt in enumerate(item.get("attempts") or []):
+        if not attempt.get("correction"):
+            continue
+        if attempt.get("validation_result") != "failed_check":
+            continue
+        key = attempt.get("id")
+        seen.add(("index", index) if key is None else key)
+    return len(seen)
+
+
+def queue_active_item_count(record):
+    """The queue's own starting and running items."""
+    count = 0
+    for item in record.get("items") or []:
+        if item.get("state") in ("starting", "running") or any(
+                attempt.get("state") in ("starting", "running")
+                for attempt in item.get("attempts") or []):
+            count += 1
+    return count
+
+
 def parse_result(args):
     outcome = None
     detail = None
@@ -1344,6 +1417,17 @@ def cmd_result(args):
         attempts = item.get("attempts") or []
         if not attempts:
             raise QueueError(f"item {item.get('id')} has no attempt to record a result for")
+        attempt = attempts[-1]
+        if attempt.get("state") not in TERMINAL_ATTEMPT_STATES:
+            if changed:
+                save_record_locked(queue_dir, record)
+            raise QueueError(f"item {item.get('id')} latest attempt {attempt.get('id')} is "
+                             f"{attempt.get('state') or 'unknown'}, not finished")
+        if attempt.get("validation_result") is not None:
+            if changed:
+                save_record_locked(queue_dir, record)
+            raise QueueError(f"item {item.get('id')} attempt {attempt.get('id')} already has "
+                             "a recorded result; record one result per attempt")
         pending = item_pending_challenges(item)
         if pending:
             if changed:
@@ -1356,7 +1440,6 @@ def cmd_result(args):
                 save_record_locked(queue_dir, record)
             raise QueueError("cannot record a result while a required challenge is missing: "
                              + ", ".join(missing))
-        attempt = attempts[-1]
         now = time.time()
         attempt["validation_result"] = outcome
         attempt["validation_detail"] = detail
@@ -1371,17 +1454,11 @@ def cmd_result(args):
                      f"{item.get('id')} attempt {attempt.get('id')} validation {outcome}: {detail}",
                      item=item.get("id"), attempt=attempt.get("id"),
                      result=outcome, detail=detail, validation_result=outcome)
-        streak = int(record.get("validation_streak") or 0)
-        if outcome == "failed_check":
-            if attempt.get("correction"):
-                streak += 1
-        else:
-            streak = 0
-        record["validation_streak"] = streak
-        if outcome == "failed_check" and attempt.get("correction") and streak >= 2:
+        if outcome == "failed_check" and attempt.get("correction") \
+                and failed_correction_count(item) >= 2:
             set_early_stop_locked(
                 record, "two_failed_checks",
-                f"two consecutive failed_check results; last item {item.get('id')}: {detail}",
+                f"two failed corrections for item {item.get('id')}; last: {detail}",
                 item.get("id"), attempt.get("id"))
         save_record_locked(queue_dir, record)
     return 0
@@ -1913,6 +1990,15 @@ def cmd_close(args):
                 save_record_locked(queue_dir, record)
             raise QueueError("cannot close queue while required challenges are missing: "
                              + ", ".join(missing))
+        if isinstance(record.get("supervisor_binding"), dict):
+            no_result = [str(item.get("id")) for item in record.get("items") or []
+                         if item.get("state") in FINISHED_ITEM_STATES
+                         and not item_has_result(item)]
+            if no_result:
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise QueueError("cannot close queue while a finished item has no result: "
+                                 + ", ".join(no_result))
         record["state"] = "closed"
         append_event(record, "closed", "queue closed")
         save_record_locked(queue_dir, record)
@@ -1932,6 +2018,7 @@ def cmd_claim(args):
         supervisor_bound = isinstance(binding, dict)
         orchestrator_claim = False
         guardian_takeover = False
+        handover_owner = None
         if supervisor_bound:
             if info.get("kind") == "orchestrator" and identity == "orchestrator":
                 check_owner(record, "claim", identity)
@@ -1942,8 +2029,18 @@ def cmd_claim(args):
                 ownerless = owner is None or owner == ""
                 guardian = supervisor_guardian_active(record)
                 if not ownerless and not guardian:
-                    raise QueueError(f"queue already has an owner ({owner}); claim works only on "
-                                     "a queue with no owner or an orchestrator supervisor_guardian.")
+                    run = info.get("run")
+                    project = binding.get("project") or record.get("project")
+                    continuation = bool(
+                        run and owner
+                        and canonical(run) != canonical(owner)
+                        and haring_identity.chain_reaches(run, owner, project))
+                    if not (continuation and report_landed(owner)):
+                        raise QueueError(
+                            f"queue already has an owner ({owner}); claim works only on a queue "
+                            "with no owner, an orchestrator supervisor_guardian, or by a "
+                            "continuation of that owner after the owner reported.")
+                    handover_owner = owner
                 guardian_takeover = guardian
             else:
                 raise QueueError("this queue is bound to a supervisor root; only the bound root "
@@ -1955,7 +2052,12 @@ def cmd_claim(args):
             check_owner(record, "claim", identity)
         if record.get("state") == "running":
             require_fresh_pulse(record["project"])
-        previous = record.get("owner") if guardian_takeover else record.get("owner_lost_from")
+        if guardian_takeover:
+            previous = record.get("owner")
+        elif handover_owner is not None:
+            previous = handover_owner
+        else:
+            previous = record.get("owner_lost_from")
         if orchestrator_claim:
             record["supervisor_guardian"] = {
                 "by": "orchestrator",
@@ -2077,6 +2179,7 @@ def cmd_status(args):
         f"untrusted_instructions={int(bool(settings.get('untrusted_instructions')))}",
     ]))
     print(f"parallel: {record.get('parallel')} (project cap {record.get('project_cap')})")
+    print(f"order: {'in order' if record.get('in_order') else 'parallel'}")
     if record.get("supervisor_binding"):
         binding = record["supervisor_binding"]
         print(f"supervisor binding: run={binding.get('supervisor_run')} root={binding.get('supervisor_root')}")
@@ -3334,25 +3437,13 @@ class Dispatcher:
         """Launch the next waiting item when live plus starting work is below the limit."""
         if snapshot.get("state") != "running" or snapshot.get("waiting") is None:
             return
-        limit = min(snapshot.get("parallel") or 0, snapshot.get("project_cap") or 0)
-        if limit < 1:
-            return
-        if snapshot.get("supervisor_bound"):
-            headless = live_headless_supervisor_count(snapshot.get("project"))
-            if limit <= headless:
-                with queue_lock(self.queue_dir):
-                    record = load_record(self.queue_dir)
-                    if record.get("state") == "running" and record.get("supervisor_binding"):
-                        record["state"] = "paused"
-                        append_event(record, "paused",
-                                     f"supervisor queue parallel {limit} leaves no child slot with "
-                                     f"{headless} live headless supervisor(s)",
-                                     reason="no child slot")
-                        save_record_locked(self.queue_dir, record)
+        if not snapshot.get("supervisor_bound"):
+            limit = min(snapshot.get("parallel") or 0, snapshot.get("project_cap") or 0)
+            if limit < 1:
                 return
-        live = live_run_count(snapshot.get("project"))
-        if live + snapshot.get("starting", 0) >= limit:
-            return
+            live = live_run_count(snapshot.get("project"))
+            if live + snapshot.get("starting", 0) >= limit:
+                return
         info = None
         with queue_lock(self.queue_dir):
             record = load_record(self.queue_dir)
@@ -3360,10 +3451,24 @@ class Dispatcher:
                     record.get("owner_lost_at") is not None
                     and not supervisor_guardian_active(record)):
                 return
+            supervisor_bound = isinstance(record.get("supervisor_binding"), dict)
+            if supervisor_bound:
+                limit = int(record.get("parallel") or 0)
+                if limit < 1 or queue_active_item_count(record) >= limit:
+                    return
+                cap = int(record.get("project_cap") or 0)
+                starting_own = sum(1 for item in record.get("items", [])
+                                   for attempt in item.get("attempts", [])
+                                   if attempt.get("state") == "starting")
+                if cap >= 1 and live_run_count(record.get("project")) + starting_own >= cap:
+                    return
             item = next((candidate for candidate in record.get("items", [])
                          if candidate.get("state") == "waiting"), None)
             if item is None:
                 return
+            if supervisor_bound and record.get("in_order"):
+                if order_block_reason(record, item):
+                    return
             attempts = item.setdefault("attempts", [])
             last = attempts[-1] if attempts else None
             now = time.time()
@@ -3749,6 +3854,20 @@ def cmd_queued_verify(args):
         raise QueueError("queue owner loss has frozen dispatch", 75)
     if state != "running":
         raise QueueError(f"queue state {state} does not allow dispatch")
+    if isinstance(record.get("supervisor_binding"), dict) and record.get("in_order"):
+        with queue_lock(queue_dir):
+            record = load_record(queue_dir)
+            item, attempt = find_attempt_in_record(record, item_id, attempt_id)
+            if item is None:
+                raise QueueError(f"queued launch item does not exist: {item_id}")
+            if attempt is None:
+                raise QueueError(f"queued launch attempt does not exist: {attempt_id}")
+            if attempt.get("state") != "starting":
+                raise QueueError(f"queued launch attempt {attempt_id} is "
+                                 f"{attempt.get('state')}, not starting")
+            blocked = order_block_reason(record, item)
+        if blocked:
+            raise QueueError(f"queued launch refused by in-order gate: {blocked}", 75)
     if isinstance(record.get("supervisor_binding"), dict):
         binding = validate_supervisor_binding(record)
         if binding["project"] != real_project:
