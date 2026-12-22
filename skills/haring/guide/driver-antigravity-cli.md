@@ -14,7 +14,7 @@ Every headless run uses the Haring-owned data folder `~/.local/share/haring-anti
 `workers/antigravity-cli/agents-config install` writes the kinds' agent files and the settings file into that folder.
 The user's own `~/.gemini` folder gets only the orchestrator flavor's skill links.
 The user's global `~/.gemini/GEMINI.md` is copied into the data folder, not linked.
-Antigravity reads the project's `GEMINI.md` and `AGENTS.md`, and skills load from `~/.gemini/config/skills`.
+A run also reads the project's `GEMINI.md` and `AGENTS.md`.
 `start` opens, resumes or forks the ACP session, sets the model and the thought level, sends the message and writes its own timestamped JSON lines.
 It removes `ANTIGRAVITY_*` variables from the child and never removes `HARING_*`.
 Model levels come from `workers/antigravity-cli/variants` when `agy models` answers, else from `workers/antigravity-cli/efforts`.
@@ -61,7 +61,7 @@ Continue a claim check for directly related changes to retain unreported finding
 A forked continuation gets its own run folder and preserves the original transcript.
 Name the kind again to set tools even if it changes.
 For a wrong task, stop the run with `haring-kill` and start fresh with the report's findings in the prompt.
-A finished challenger is answered through a fork opened with a tool-less agent; cleanup deletes only the fork's files and checks the fork id differs from the worker's own session.
+A finished worker answers a challenger through a fork opened with a tool-less agent; cleanup deletes only the fork's files and checks the fork id differs from the worker's own session.
 
 For slow runs, read `PROGRESS.md` first, then the live `events.jsonl` stream the pulse reads.
 
