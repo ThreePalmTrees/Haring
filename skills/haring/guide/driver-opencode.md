@@ -12,6 +12,7 @@ A level is checked against the model's own levels, read from the OpenCode server
 When the server cannot answer, `workers/opencode/efforts` is used with a warning.
 
 For QA run `haring-agent qa <workdir> <prompt-file>` and follow the pulse as usual.
+Name the kind on every `haring-agent` continuation, because it sets the run's limits even if it changes; a narrowed run keeps its own tool list.
 The new run folder keeps its own fork so you can continue the original again.
 Without fork support both runs share the resumed session's transcript.
 Continue a claim check for directly related changes to retain unreported findings.

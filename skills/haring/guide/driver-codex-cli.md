@@ -52,5 +52,6 @@ A `qa` run gets none because its sandbox is read-only.
 `session` holds the fresh thread id.
 Continue a claim check for directly related changes to retain unreported findings.
 `codex exec fork` gives the continuation its own run folder and preserves the original transcript.
+Name the kind on every `haring-agent` continuation, because it sets the run's limits even if it changes; a narrowed run keeps its own tool list.
 No `said.jsonl` appears because delivery is impossible.
 `haring-kill` leaves `stopped`.

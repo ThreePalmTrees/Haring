@@ -32,7 +32,7 @@ It refuses a tool the kind lacks, a command naming a private path, an outside re
 After a refusal ends the turn, `start` sends one message saying the call stays refused and to go on.
 An edit to a private path or the data folder is refused by its resolved path.
 Other edits are allowed for a kind that has edit, because progress files and worktrees sit outside the start folder.
-`qa`, `challenger` and `chief` can still change files through the shell, as the rules forbid; this limit depends on instructions.
+`qa`, `challenger`, `chief` and a `supervisor` without edit can still change files through the shell, as the rules forbid; this limit depends on instructions.
 A launch is refused when the workdir, up to its repository root, holds a `.agents/agents/haring-*.md`, for a new run, a resume and a fork alike.
 `start` rewrites the settings file and its agent file by atomic replacement at every launch when they differ from Haring's text, so an edit made by a run does not survive into the next.
 
@@ -60,6 +60,7 @@ Only nonempty `stderr.txt` remains.
 `session` holds the fresh session id.
 Continue a claim check for directly related changes to retain unreported findings.
 A forked continuation gets its own run folder and preserves the original transcript.
+Name the kind on every `haring-agent` continuation, because it sets the run's limits even if it changes; a narrowed run keeps its own tool list.
 For a wrong task, stop the run with `haring-kill` and start fresh with the report's findings in the prompt.
 A finished worker answers a challenger through a fork opened with a tool-less agent; cleanup deletes only the fork's files and checks the fork id differs from the worker's own session.
 
