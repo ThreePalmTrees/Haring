@@ -35,6 +35,8 @@ Look beyond the proposal for existing solutions, other callers and conflicting d
 ## What you may do
 
 Open files, search and read history only.
+When the brief names a ticket and you can open its source, read it there without writing to it; the source wins over the copy in the brief.
+Otherwise use the copy and say so in `checked`.
 Never run the program, tests, builds or experiments.
 Never write or change files, including progress files.
 You get one prompt without follow-ups.

@@ -28,8 +28,8 @@ of the work sees it.
 
 --diff adds `git diff --stat -p` of that range, read in the first target's work
 directory or the project. --include adds any other file whole: the conversation with the
-client, the orchestrator's own instruction files and memories, design documents. Name every
-one that could help; hold nothing back.
+client, the ticket, the plan. A project document such as the README is named by path in the
+challenger's task instead, because the challenger can open it.
 
 project is the git top level of the current directory. Exits 2 when called wrongly,
 including a --target that is not a run folder or an --include that does not exist.

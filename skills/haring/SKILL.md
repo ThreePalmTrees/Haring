@@ -672,7 +672,8 @@ Run this and name its output in the task.
 
 It includes `.haring/FACTS.md`, project and global instructions and Claude Code project memories.
 Each target contributes its task, final answer and rules.
-Use `--include` for a file with the whole visible client conversation verbatim, any other applicable instructions and the system's design documents and README.
+Use `--include` for a file with the whole visible client conversation verbatim and any other applicable instructions.
+Do not include the README or other project documents; when one matters to the challenge, name its path in the task and the challenger opens it.
 When the job has a ticket, name it in the challenger task and tell the challenger to read it from the board with its comments and any ticket they mention, because the board holds the current text and the thread around it.
 If you cannot tell that the challenger can reach the board, also read the ticket just before the brief, write its description and every comment verbatim to a file in the job folder under `.haring/runs/`, and `--include` that file.
 Before each brief, compare every summary of yours in the conversation file and the other included files with the ticket's current text and the client's later messages, and correct or delete any summary that disagrees.
@@ -716,13 +717,18 @@ A Haring-wide change is saved with `haring-agent-driver --chief-pass <value>`, a
 Write one self-contained task file in this order.
 
 1. Decision and stakes.
-2. Relevant client messages verbatim in order, including corrections, and the ticket's current description and comments verbatim when the job has a ticket.
+2. Relevant client messages verbatim in order, including corrections, and the ticket when the job has one, as below.
 3. Final client decisions to keep closed.
 4. Findings with file, line and limits for each.
 5. Draft plan, reasons and alternatives considered.
 6. Remaining doubts.
 7. Exact questions.
 8. Invitation to reject your framing.
+
+When the job has a ticket, read it again from its source just before writing the task, wherever the client keeps tickets.
+Paste its description and every comment verbatim, never shortened, with its identifier, its source and the time you read it.
+Tell the Chief to check the source for changes if it can open it, that the source wins over the copy, and otherwise to use the copy and say so.
+Without a ticket, the client's messages are the source.
 
 Include relevant git history for chiefs without a shell.
 Only codex-cli, codex and antigravity-cli chiefs have a shell.
@@ -741,6 +747,7 @@ Read the report with `haring-report`.
 Never steer, continue or consult again.
 A runner retry to fix report format counts as the same consultation.
 
+When the job has a ticket, read it once more before using the advice; if it changed since your copy, check which advice still holds.
 Read `checked` first to distinguish facts read from facts taken on trust.
 Grade each point separately.
 Decide and explain why.
