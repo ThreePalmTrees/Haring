@@ -863,6 +863,13 @@ effort_arg=""
 [ -n "$effort" ] && effort_arg="--effort $effort"
 tools_arg=""
 [ -n "$tools" ] && tools_arg="--tools $tools"
+# A report retry resumes the same session without --fork. codex-cli accepts --tools on
+# that resume and needs it to keep its sandbox; opencode and antigravity-cli refuse
+# --tools on a resume without --fork and keep the session's stored narrowing without it.
+retry_tools_arg=""
+if [ -n "$tools_arg" ] && [ "$worker" = codex-cli ]; then
+  retry_tools_arg=$tools_arg
+fi
 "$HARING/workers/$worker/agents-config" check "$kind" || exit 1
 
 # A run nobody is watching is a run the orchestrator hears nothing about: haring-pulse prints
@@ -1197,7 +1204,11 @@ fi
 progress_allowed=1
 if [ -n "$tools" ]; then
   case ",$tools," in
-    *,shell,*|*,edit,*) ;;
+    *,edit,*) ;;
+    *,shell,*)
+      # Codex CLI cannot separate shell from writing inside its read-only sandbox, so a
+      # narrowed codex-cli run without edit cannot write the progress file.
+      [ "$worker" = codex-cli ] && progress_allowed="" ;;
     *) progress_allowed="" ;;
   esac
 fi
@@ -1219,7 +1230,8 @@ fi
   cat "$promptfile"
   # A chief is read-only and answers once, and a QA run on codex-cli sits in a read-only
   # sandbox, so neither gets a progress file or an instruction to write one. A narrowed
-  # run with neither shell nor edit cannot write the progress file, so it gets neither.
+  # run with neither shell nor edit cannot write the progress file, and a narrowed
+  # codex-cli run without edit sits in the read-only sandbox, so neither gets one.
   case "$kind:$worker" in
     qa:codex-cli) ;;
     worker:*|qa:*)
@@ -1414,7 +1426,7 @@ while :; do
   printf 'Your final message was not the report. What is wrong with it:\n%s\n\nSend the report again: one JSON object matching the schema you were given, and nothing else.\n' \
     "\$problem" > "$run/retry.tmp"
   "$HARING/workers/$worker/start" --kind "$kind" --model "$model" $effort_arg \
-    --resume "\$sid" "$run/retry.tmp" \
+    --resume "\$sid" $retry_tools_arg "$run/retry.tmp" \
     </dev/null >> "$run/events.jsonl" 2>> "$run/stderr.txt"
   rm -f "$run/retry.tmp"
 done

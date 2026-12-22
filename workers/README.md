@@ -53,9 +53,10 @@ The core uses these files.
   It prints a model's levels for the core to check; without it the efforts file is used.
 - `tools` is optional.
   It lists the neutral tool names the driver supports for `haring-agent --tools`, one space-separated line.
-  Two drivers support `--tools`: `workers/opencode/tools` lists `read glob grep shell edit`, and `workers/antigravity-cli/tools` lists `read shell edit` because Antigravity has no glob or grep tool for these agents.
+  Three drivers support `--tools`: `workers/opencode/tools` lists `read glob grep shell edit`; `workers/antigravity-cli/tools` lists `read shell edit` because Antigravity has no glob or grep tool for these agents; and `workers/codex-cli/tools` lists `read shell edit`.
   `workers/opencode/tools.py` implements the opencode-only `instructions <workdir>` check for `haring-agent --untrusted-instructions`, refusing a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; other launches read those files and `--tools` does not remove them.
   `workers/antigravity-cli/tools.py` implements `check <kind> <tools> <workdir>` for the antigravity-cli driver, refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start writes a narrowed agent file and records the kept set per session in the data folder.
+  `workers/codex-cli/tools.py` implements `check <kind> <tools> <workdir>` for the codex-cli driver, requiring both `read` and `shell` because Codex cannot drop its shell and refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start uses the read-only sandbox on fresh and resumed turns when the kept list lacks `edit`.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
 - `adopt.py` is the module for a worker whose harness is also an orchestrator here.
