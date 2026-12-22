@@ -2,7 +2,7 @@
 
 Each `haring-agent` launch runs one foreground `codex exec` turn.
 It needs `codex` on `PATH` and `workers/codex-cli/agents/<kind>.md`.
-`workers/codex-cli/agents-config install` installs nothing because stdin carries the unchanged prompt, rules and schema.
+`workers/codex-cli/agents-config install` installs nothing because stdin carries the prompt, rules and schema.
 
 Never add `Quick: ` or the `haring-meta` block yourself.
 `haring-agent` adds `Quick: ` to every task and the block only on fresh runs.
@@ -16,7 +16,7 @@ Its effort levels come from `workers/codex-cli/efforts` only.
 
 Codex enforces `workspace-write` for `worker` and `supervisor` and `read-only` for `qa` and `chief`, regardless of prompt.
 `--tools` narrows a run to the neutral tools `read`, `shell` and `edit`; a list must keep both `read` and `shell` because Codex cannot drop its shell.
-A narrowed run without `edit` uses the read-only sandbox on fresh and resumed turns, while one with `edit` uses `workspace-write`; `qa` and `chief` stay read-only.
+A narrowed `worker` without `edit` uses the read-only sandbox on fresh and resumed turns, while a `worker` with `edit` uses `workspace-write`; `qa` and `chief` stay read-only.
 A headless supervisor keeps `workspace-write` without network even without `edit`, because its queue requests and `haring-ask` questions need writes.
 With `edit`, `start` adds only the run folder and the project's `.haring` as writable roots when they lie outside the workdir, and a run with `edit` may also write the repository's git folders, hooks and config included.
 Without `edit`, `start` starts Codex with its working folder set to the project's `.haring` folder on fresh, resumed and forked turns, in the same workspace-write sandbox without network, so requests and questions can be written while project files stay read-only; the prompt names the project folder.
@@ -52,6 +52,5 @@ A `qa` run gets none because its sandbox is read-only.
 `session` holds the fresh thread id.
 Continue a claim check for directly related changes to retain unreported findings.
 `codex exec fork` gives the continuation its own run folder and preserves the original transcript.
-Name the kind again to set tools even if it changes.
 No `said.jsonl` appears because delivery is impossible.
 `haring-kill` leaves `stopped`.
