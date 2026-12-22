@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""agents-config — check, install or remove this worker's harness-side files.
+
+    agents-config install
+    agents-config remove
+    agents-config check <kind>
+
+install writes Haring's settings file, all five agent files and a copy of the user's
+GEMINI.md into the Haring-owned Antigravity data folder when they differ. remove deletes
+only those Haring-owned files. check exits 0 when agy is on PATH and the kind's agent
+source file exists.
+"""
+import os, shutil, sys
+import common
+
+
+def usage():
+    print("usage: agents-config install|remove|check <kind>", file=sys.stderr)
+    sys.exit(2)
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) == 1 and args[0] in ("install", "remove"):
+        action = args[0]
+    elif len(args) == 2 and args[0] == "check" and args[1]:
+        action, kind = args
+    else:
+        usage()
+    if action == "install":
+        try:
+            rows = common.install_files()
+        except OSError as exc:
+            print(f"agents-config: could not write the Antigravity files: {exc}",
+                  file=sys.stderr)
+            sys.exit(1)
+        for status, path in rows:
+            if status == "skip":
+                print(f"  skip    {path} (~/.gemini/GEMINI.md is not present)")
+            else:
+                print(f"  {status:<7} {path}")
+        return
+    if action == "remove":
+        rows = common.remove_files()
+        failed = False
+        for status, path in rows:
+            if status.startswith("error"):
+                print(f"  {status} {path}", file=sys.stderr)
+                failed = True
+            elif status == "removed":
+                print(f"  removed {path}")
+        if failed:
+            sys.exit(1)
+        return
+    if kind not in common.KINDS:
+        print(f"agents-config: unknown kind: {kind}", file=sys.stderr)
+        sys.exit(2)
+    if not shutil.which("agy"):
+        print("haring-agent: agy is not on PATH. Install Antigravity CLI and sign in with: "
+              "agy login", file=sys.stderr)
+        sys.exit(1)
+    source = common.agent_source(kind)
+    if not os.path.isfile(source):
+        print(f"haring-agent: there is no antigravity-cli agent file for {kind} at {source}.",
+              file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

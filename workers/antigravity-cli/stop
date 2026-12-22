@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""stop — interrupt a live antigravity-cli session through its mailbox.
+
+    stop <session>
+
+Writes a stop request and waits for the live start to accept it. A session whose mailbox
+is already gone is treated as stopped, so calling stop twice is harmless. Exits 0 when
+the session is stopped or already ended, 1 when the live start did not accept the
+request, 2 when called wrongly.
+"""
+import os, sys
+import common
+
+TIMEOUT = 10.0
+
+if len(sys.argv) != 2:
+    print("usage: stop <session>", file=sys.stderr)
+    sys.exit(2)
+session = sys.argv[1]
+if not common.valid_session(session):
+    print(f"stop: invalid session id: {session}", file=sys.stderr)
+    sys.exit(2)
+if not os.path.isdir(common.mailbox_dir(session)):
+    sys.exit(0)
+reqid, path = common.post_request(session, "stop", {})
+if reqid is None:
+    sys.exit(0)
+state, answer = common.wait_ack(session, reqid, TIMEOUT)
+if state in ("gone", "timeout"):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    if state == "gone":
+        sys.exit(0)
+    print(f"the session {session} did not accept the stop request", file=sys.stderr)
+    sys.exit(1)
+if not isinstance(answer, dict) or not answer.get("ok"):
+    reason = answer.get("error") if isinstance(answer, dict) else ""
+    print(reason or f"the session {session} refused the stop request", file=sys.stderr)
+    sys.exit(1)
