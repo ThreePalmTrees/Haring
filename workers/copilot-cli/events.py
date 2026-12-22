@@ -193,6 +193,34 @@ def entries(event, seen):
     return out + [{"kind": "thinking_tokens", "count": int(count)}]
 
 
+TOKEN_FIELDS = (
+    ("input", ("inputTokens", "input_tokens", "prompt_tokens", "input")),
+    ("output", ("outputTokens", "output_tokens", "completion_tokens", "output")),
+    ("reasoning", ("reasoningTokens", "reasoning_tokens",
+                   "reasoning_output_tokens", "reasoning")),
+    ("cache_read", ("cacheReadTokens", "cache_read_input_tokens",
+                    "cacheReadInputTokens", "cached_input_tokens",
+                    "cache_read_tokens")),
+    ("cache_write", ("cacheWriteTokens", "cache_creation_input_tokens",
+                     "cacheWriteInputTokens", "cacheCreationInputTokens",
+                     "cache_write_tokens")),
+)
+
+
+def usage_has_tokens(usage):
+    """Whether a usage object really carries token counts, not just timing or billing fields."""
+    if not isinstance(usage, dict):
+        return False
+    if isinstance(usage.get("modelMetrics"), dict):
+        return True
+    for _, names in TOKEN_FIELDS:
+        for name in names:
+            value = usage.get(name)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return True
+    return False
+
+
 def token_count(usage):
     """Token counts from one Copilot usage object, in either naming style."""
     out = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
@@ -200,17 +228,7 @@ def token_count(usage):
         return out
     if isinstance(usage.get("modelMetrics"), dict):
         return usage_tokens(usage)
-    for key, names in (
-            ("input", ("inputTokens", "input_tokens", "prompt_tokens", "input")),
-            ("output", ("outputTokens", "output_tokens", "completion_tokens", "output")),
-            ("reasoning", ("reasoningTokens", "reasoning_tokens",
-                           "reasoning_output_tokens", "reasoning")),
-            ("cache_read", ("cacheReadTokens", "cache_read_input_tokens",
-                            "cacheReadInputTokens", "cached_input_tokens",
-                            "cache_read_tokens")),
-            ("cache_write", ("cacheWriteTokens", "cache_creation_input_tokens",
-                             "cacheWriteInputTokens", "cacheCreationInputTokens",
-                             "cache_write_tokens"))):
+    for key, names in TOKEN_FIELDS:
         for name in names:
             value = usage.get(name)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -240,8 +258,9 @@ def summary(events):
 
     An adopted subagent log carries agentId lines; a headless Copilot stream starts with
     session.start or session.resume and ends with result. Both use assistant.message for
-    speech and assistant.turn_end for turns. Token totals come from the result's usage
-    when it carries one, else from the usage events.
+    speech and assistant.turn_end for turns. A headless stream exposes only outputTokens
+    on each assistant.message, counted once per messageId; a result's usage wins only
+    when it actually carries token counts, else the usage events supply totals.
     """
     sid = None
     final = ""
@@ -252,6 +271,8 @@ def summary(events):
     completed = False
     steps = 0
     message_count = set()
+    output_counted = set()
+    assistant_output = 0
     tokens = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
     result_tokens = dict(tokens)
     result_usage_seen = False
@@ -273,6 +294,14 @@ def summary(events):
             if text:
                 final = text
                 message_count.add(data.get("messageId") or event.get("id") or text)
+            out = data.get("outputTokens")
+            if isinstance(out, (int, float)) and not isinstance(out, bool):
+                out_key = data.get("messageId") or event.get("id")
+                if out_key is None:
+                    assistant_output += int(out)
+                elif out_key not in output_counted:
+                    output_counted.add(out_key)
+                    assistant_output += int(out)
         elif kind == "assistant.turn_end":
             steps += 1
         elif kind == "subagent.completed":
@@ -297,7 +326,7 @@ def summary(events):
                 add_tokens(tokens, token_count(usage))
         elif kind == "result":
             usage = event_usage(event)
-            if usage is not None:
+            if usage is not None and usage_has_tokens(usage):
                 result_usage_seen = True
                 add_tokens(result_tokens, token_count(usage))
             exit_code = event.get("exitCode", data.get("exitCode"))
@@ -322,6 +351,8 @@ def summary(events):
                 result_error = message if isinstance(message, str) else str(message)
     if result_usage_seen:
         tokens = result_tokens
+    else:
+        tokens["output"] += assistant_output
     if steps == 0:
         if isinstance(result_num_turns, int):
             steps = result_num_turns

@@ -135,17 +135,27 @@ emit({"type": "assistant.reasoning",
 emit({"type": "tool.execution_start",
       "data": {"toolCallId": "t-" + str(os.getpid()), "toolName": "bash",
                "arguments": {"command": "echo hi"}}})
+out1 = 0 if os.environ.get("FAKE_COPILOT_NO_OUTPUT_TOKENS") == "1" else 8
+out2 = 0 if os.environ.get("FAKE_COPILOT_NO_OUTPUT_TOKENS") == "1" else 12
 emit({"type": "assistant.message",
-      "data": {"messageId": "m1-" + str(os.getpid()), "content": "worker speech"}})
+      "data": {"messageId": "m1-" + str(os.getpid()), "content": "worker speech",
+               "outputTokens": out1}})
 emit({"type": "assistant.message",
-      "data": {"messageId": "m2-" + str(os.getpid()), "content": final_text}})
+      "data": {"messageId": "m1-" + str(os.getpid()), "content": "worker speech",
+               "outputTokens": out1}})
+emit({"type": "assistant.message",
+      "data": {"messageId": "m2-" + str(os.getpid()), "content": final_text,
+               "outputTokens": out2}})
 emit({"type": "assistant.turn_end"})
-emit({"type": "session.usage_record", "id": "u-" + str(os.getpid()),
-      "data": {"usage": {"inputTokens": 40, "outputTokens": 8,
-                         "reasoningTokens": 2, "cacheReadTokens": 1,
-                         "cacheWriteTokens": 1}}})
-result = {"type": "result", "sessionId": sid, "exitCode": 0, "total_cost_usd": 0.0123}
-if not os.environ.get("FAKE_COPILOT_NO_RESULT_USAGE"):
+if os.environ.get("FAKE_COPILOT_USAGE_EVENT") == "1":
+    emit({"type": "session.usage_record", "id": "u-" + str(os.getpid()),
+          "data": {"usage": {"inputTokens": 40, "outputTokens": 8,
+                             "reasoningTokens": 2, "cacheReadTokens": 1,
+                             "cacheWriteTokens": 1}}})
+result = {"type": "result", "sessionId": sid, "exitCode": 0,
+          "usage": {"premiumRequests": 1, "totalApiDurationMs": 25,
+                    "sessionDurationMs": 30, "codeChanges": {"files": 1}}}
+if os.environ.get("FAKE_COPILOT_RESULT_TOKENS") == "1":
     result["usage"] = {"inputTokens": 100, "outputTokens": 20,
                        "reasoningTokens": 4, "cacheReadTokens": 7,
                        "cacheWriteTokens": 3}
@@ -237,17 +247,20 @@ emit(result)
           and "resolving outside" in r_link.stderr,
           f"exit {r_link.returncode}, stderr={r_link.stderr!r}")
 
-    message = os.path.join(scratch, "message.md")
+    message_dir = os.path.join(project, ".haring", "tasks")
+    os.makedirs(message_dir, exist_ok=True)
+    message = os.path.join(message_dir, "message.md")
     with open(message, "w") as f:
         f.write("Do the fake task.\n")
 
-    def start(name, args, extra=None, env_override=None, message_file=message):
+    def start(name, args, extra=None, env_override=None, message_file=message,
+              cwd=workdir):
         log = os.path.join(scratch, name + ".log")
         env = dict(env_override if env_override is not None else base_env)
         env["FAKE_COPILOT_LOG"] = log
         if extra:
             env.update(extra)
-        result = subprocess.run([START, *args, message_file], cwd=workdir, env=env,
+        result = subprocess.run([START, *args, message_file], cwd=cwd, env=env,
                                 capture_output=True, text=True, timeout=20)
         entries = []
         if os.path.isfile(log):
@@ -307,6 +320,34 @@ emit(result)
           and os.path.realpath(add_dirs[0]) == os.path.join(project_real, ".haring")
           and os.path.realpath(add_dirs[1]) == workdir_real,
           f"add_dirs={add_dirs!r} wanted={[os.path.join(project_real, '.haring'), workdir_real]!r}")
+
+    main_repo = os.path.join(scratch, "main-repo")
+    wt_work = os.path.join(scratch, "wt-work")
+    os.makedirs(main_repo)
+    subprocess.run(["git", "init", "-q", main_repo], check=True)
+    with open(os.path.join(main_repo, "tracked.txt"), "w") as f:
+        f.write("main\n")
+    subprocess.run(["git", "-C", main_repo, "add", "tracked.txt"], check=True)
+    subprocess.run(["git", "-C", main_repo, "-c", "user.name=check",
+                    "-c", "user.email=check@example.invalid", "commit", "-qm", "init"],
+                   check=True)
+    subprocess.run(["git", "-C", main_repo, "worktree", "add", "-q", "-b", "wt-branch",
+                    wt_work], check=True)
+    wt_message = os.path.join(main_repo, ".haring", "runs", "job", "agents", "run",
+                              "message.tmp")
+    os.makedirs(os.path.dirname(wt_message), exist_ok=True)
+    with open(wt_message, "w") as f:
+        f.write("Worktree task.\n")
+    r_wt, log_wt = start("worktree-start", ["--kind", "worker", "--model", "test-model"],
+                         message_file=wt_message, cwd=wt_work)
+    wt_add_dirs = all_args(log_wt[0]["argv"], "--add-dir") if log_wt else []
+    check("worktree-workdir-uses-message-path-haring-folder",
+          r_wt.returncode == 0 and log_wt and len(wt_add_dirs) == 2
+          and os.path.realpath(wt_add_dirs[0])
+          == os.path.realpath(os.path.join(main_repo, ".haring"))
+          and os.path.realpath(wt_add_dirs[1]) == os.path.realpath(wt_work)
+          and os.path.realpath(wt_add_dirs[1]) != os.path.realpath(main_repo),
+          f"exit={r_wt.returncode} stderr={r_wt.stderr!r} add_dirs={wt_add_dirs!r}")
 
     check("private-path-deny-rules-use-shared-list",
           bool(expected_deny)
@@ -383,7 +424,7 @@ emit(result)
           f"exit={r_bad_narrow.returncode} stderr={r_bad_narrow.stderr!r} log={log_bad_narrow!r}")
 
     long_prompt = "x" * 150000
-    long_file = os.path.join(scratch, "long-message.md")
+    long_file = os.path.join(message_dir, "long-message.md")
     with open(long_file, "w") as f:
         f.write(long_prompt)
     r_long, log_long = start(
@@ -429,22 +470,35 @@ emit(result)
           and any(e["kind"] == "says" and e["text"] == "worker speech" for e in entry_rows)
           and any(e["kind"] == "tool" and e["name"] == "Bash" for e in entry_rows)
           and summary["session"] == stream_session
-          and summary["tokens"] == {"input": 100, "output": 20, "reasoning": 4,
-                                    "cache_read": 7, "cache_write": 3}
-          and summary["steps"] == 1 and summary["cost"] == 0.0123
+          and summary["tokens"] == {"input": 0, "output": 20, "reasoning": 0,
+                                    "cache_read": 0, "cache_write": 0}
+          and summary["steps"] == 1 and summary["cost"] == 0.0
           and summary["error"] is None
           and json.loads(summary["final"]).get("task_as_i_read_it") == "fake report",
           f"exit={r_stream.returncode} summary={summary!r} entries={entry_rows!r}")
 
-    r_usage_only, _ = start("usage-fallback", ["--kind", "worker", "--model", "test-model"],
-                            {"FAKE_COPILOT_NO_RESULT_USAGE": "1"})
+    r_usage_only, _ = start(
+        "usage-fallback", ["--kind", "worker", "--model", "test-model"],
+        {"FAKE_COPILOT_USAGE_EVENT": "1", "FAKE_COPILOT_NO_OUTPUT_TOKENS": "1"})
     usage_rows = [json.loads(line) for line in r_usage_only.stdout.splitlines() if line.strip()]
     usage_summary = events.summary(usage_rows)
-    check("usage-events-supply-totals-when-result-has-none",
+    check("usage-events-supply-totals-when-result-has-no-token-counts",
           r_usage_only.returncode == 0
           and usage_summary["tokens"] == {"input": 40, "output": 8, "reasoning": 2,
                                           "cache_read": 1, "cache_write": 1},
           f"summary={usage_summary!r}")
+
+    r_result_tokens, _ = start(
+        "result-tokens", ["--kind", "worker", "--model", "test-model"],
+        {"FAKE_COPILOT_RESULT_TOKENS": "1"})
+    result_rows = [json.loads(line) for line in r_result_tokens.stdout.splitlines()
+                   if line.strip()]
+    result_summary = events.summary(result_rows)
+    check("result-with-token-counts-wins-over-assistant-output",
+          r_result_tokens.returncode == 0
+          and result_summary["tokens"] == {"input": 100, "output": 20, "reasoning": 4,
+                                           "cache_read": 7, "cache_write": 3},
+          f"summary={result_summary!r}")
 
     r_report = subprocess.run([sys.executable, REPORT, run, MODEL_SCHEMA],
                               env=base_env, capture_output=True, text=True, timeout=20)
@@ -458,12 +512,12 @@ emit(result)
           and report.get("is_error") is False
           and report.get("num_turns") == 1
           and (report.get("structured_output") or {}).get("task_as_i_read_it") == "fake report"
-          and (report.get("usage") or {}).get("input_tokens") == 100
+          and (report.get("usage") or {}).get("input_tokens") == 0
           and (report.get("usage") or {}).get("output_tokens") == 20
-          and (report.get("modelUsage") or {}).get("test-model", {}).get("reasoningTokens") == 4
-          and (report.get("modelUsage") or {}).get("test-model", {}).get("cacheReadInputTokens") == 7
-          and (report.get("modelUsage") or {}).get("test-model", {}).get("cacheCreationInputTokens") == 3
-          and (report.get("modelUsage") or {}).get("test-model", {}).get("costUSD") == 0.0123,
+          and (report.get("modelUsage") or {}).get("test-model", {}).get("reasoningTokens") == 0
+          and (report.get("modelUsage") or {}).get("test-model", {}).get("cacheReadInputTokens") == 0
+          and (report.get("modelUsage") or {}).get("test-model", {}).get("cacheCreationInputTokens") == 0
+          and (report.get("modelUsage") or {}).get("test-model", {}).get("costUSD") == 0.0,
           f"exit={r_report.returncode} stderr={r_report.stderr!r} report={report!r}")
 
     # A refused model.

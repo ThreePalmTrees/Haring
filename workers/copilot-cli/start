@@ -9,9 +9,10 @@ argument limit allows, a short prompt names the message file to read instead. A 
 turn names its own session with --session-id and records it in --session-file; a
 continued turn and a report retry both use --resume=<session>. Copilot has no fork, so
 --fork from a continuation is ignored and the same session resumes. File access is
-limited with --add-dir to the project's .haring folder and the workdir, and private paths
-are denied with --deny-tool read and write rules from the shared path list. The child
-environment drops COPILOT_AGENT_SESSION_ID and keeps HARING_NESTED.
+limited with --add-dir to the .haring folder named by the message file's path and to the
+workdir, and private paths are denied with --deny-tool read and write rules from the
+shared path list. The child environment drops COPILOT_AGENT_SESSION_ID and keeps
+HARING_NESTED.
 """
 import json, os, subprocess, sys, threading, uuid
 
@@ -77,15 +78,17 @@ def child_env():
     return env
 
 
-def project_root(workdir):
-    try:
-        result = subprocess.run(["git", "-C", workdir, "rev-parse", "--show-toplevel"],
-                                capture_output=True, text=True, timeout=5)
-        if result.returncode == 0 and result.stdout.strip():
-            return os.path.abspath(result.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return os.path.abspath(workdir)
+def haring_dir(message_file, workdir):
+    """The project .haring folder the run belongs to, found from the message file path."""
+    current = os.path.dirname(os.path.abspath(message_file))
+    while True:
+        if os.path.basename(current) == ".haring":
+            return current
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return os.path.join(os.path.abspath(workdir), ".haring")
 
 
 def prompt_argument(message_file, prompt):
@@ -95,9 +98,8 @@ def prompt_argument(message_file, prompt):
     return prompt
 
 
-def command(args, kept, session_id, prompt_arg, workdir):
+def command(args, kept, session_id, prompt_arg, workdir, message_file):
     available = tools.available_tools(args["kind"], kept)
-    project = project_root(workdir)
     cmd = ["copilot", "-p", prompt_arg, "--output-format", "json",
            "--model", args["model"]]
     if args["effort"]:
@@ -109,7 +111,7 @@ def command(args, kept, session_id, prompt_arg, workdir):
     cmd += ["--available-tools", available,
             "--allow-all-tools", "--no-ask-user", "--no-auto-update",
             "--disable-builtin-mcps",
-            "--add-dir", os.path.join(project, ".haring"),
+            "--add-dir", haring_dir(message_file, workdir),
             "--add-dir", os.path.abspath(workdir)]
     for rule in tools.deny_tools():
         cmd += ["--deny-tool", rule]
@@ -145,7 +147,7 @@ def main():
     with open(args["message_file"], encoding="utf-8", errors="replace") as f:
         prompt = f.read()
     prompt_arg = prompt_argument(args["message_file"], prompt)
-    cmd = command(args, kept, session_id, prompt_arg, workdir)
+    cmd = command(args, kept, session_id, prompt_arg, workdir, args["message_file"])
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
