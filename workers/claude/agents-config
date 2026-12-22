@@ -131,7 +131,7 @@ do_install() {
     model_of "$kind"
     if [ -z "$model_of_value" ]; then
       remove_generated "$f" "$dest"
-      printf '  skip    haring-%s: no model saved; run haring-model --worker claude --kind %s --model <model>\n' "$kind" "$kind"
+      printf '  skip    haring-%s: no model saved; run haring-model --driver claude --kind %s --model <model>\n' "$kind" "$kind"
       continue
     fi
     install_copy "$f" "$dest" "$model_of_value" "$model_of_effort"
@@ -172,7 +172,7 @@ do_check() {  # do_check <kind>
   kind=$1
   model_of "$kind"
   [ -n "$model_of_value" ] || {
-    echo "haring-agent: haring-$kind: no model saved; run haring-model --worker claude --kind $kind --model <model>" >&2
+    echo "haring-agent: haring-$kind: no model saved; run haring-model --driver claude --kind $kind --model <model>" >&2
     exit 1; }
   command -v claude >/dev/null 2>&1 || {
     echo "haring-agent: claude is not on PATH. Install Claude Code, then run ./install.sh again." >&2; exit 1; }

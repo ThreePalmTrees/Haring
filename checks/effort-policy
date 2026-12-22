@@ -291,7 +291,7 @@ fi
 
 # 9. haring-model
 (cd "$project" && env HOME="$home" "$copy/bin/haring-model" \
-    --worker copilot-cli --kind worker --model auto --effort orchestrator-decides) \
+    --driver copilot-cli --kind worker --model auto --effort orchestrator-decides) \
     >"$scratch/haring-model.out" 2>"$scratch/haring-model.err"
 model_rc=$?
 if [ "$model_rc" -eq 2 ] \

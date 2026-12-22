@@ -47,7 +47,7 @@ head_of() {  # the agent file's frontmatter, between the two --- lines
   sed -n '2,/^---$/p' "$agent"
 }
 
-if model --worker copilot-cli --kind worker --model auto --effort high &&
+if model --driver copilot-cli --kind worker --model auto --effort high &&
    head_of | grep -qx 'reasoning-effort: high' && ! head_of | grep -q '^model:'; then
   echo "ok auto-effort: reasoning-effort: high and no model line"
 else
@@ -55,7 +55,7 @@ else
   failed=1
 fi
 
-if model --worker copilot-cli --kind worker --model check-model --effort low &&
+if model --driver copilot-cli --kind worker --model check-model --effort low &&
    head_of | grep -A1 -x 'model: check-model' | grep -qx 'reasoning-effort: low'; then
   echo "ok model-effort: model: check-model, then reasoning-effort: low"
 else
@@ -63,7 +63,7 @@ else
   failed=1
 fi
 
-model --worker copilot-cli --kind worker --model auto --effort extreme
+model --driver copilot-cli --kind worker --model auto --effort extreme
 code=$?
 if [ "$code" = 2 ]; then
   echo "ok bad-level: a level the efforts file does not name exits 2"
@@ -72,7 +72,7 @@ else
   failed=1
 fi
 
-if model --worker copilot-cli --kind worker --model changed-model &&
+if model --driver copilot-cli --kind worker --model changed-model &&
    head_of | grep -qx 'model: changed-model' &&
    ! head_of | grep -q '^reasoning-effort:' &&
    ! head_of | grep -q 'check-model'; then

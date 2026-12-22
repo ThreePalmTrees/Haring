@@ -2,9 +2,9 @@
 # haring-model — the models each kind runs on.
 #
 #   haring-model
-#   haring-model [--worker <name>] --kind <kind> --model <model> [--effort <level>]
-#   haring-model [--worker <name>] --kind <kind> --model <model> [--effort <level>] [[--worker <name>] --kind <kind> --model <model> [--effort <level>]]...
-#   haring-model [--profile "<profile>"] [--worker <name>] --kind <kind> --model <model> [--effort <level>] ...
+#   haring-model [--driver <name>] --kind <kind> --model <model> [--effort <level>]
+#   haring-model [--driver <name>] --kind <kind> --model <model> [--effort <level>] [[--driver <name>] --kind <kind> --model <model> [--effort <level>]]...
+#   haring-model [--profile "<profile>"] [--driver <name>] --kind <kind> --model <model> [--effort <level>] ...
 #   haring-model --profiles
 #   haring-model --show "<profile>"
 #   haring-model --create "<profile>" [--from "<other>"]
@@ -23,33 +23,33 @@
 # The effort column shows the saved effort word, or nothing when none is saved.
 # When at least one row shows a model, a blank line and Location: <models file path> follow the rows.
 # A kind's driver settles from <project>/.haring/drivers, then <haring-root>/drivers, and is not set when neither names it.
-# A kind's model is its line in <haring-root>/models, <worker> <kind> <model> [<effort>], one setting per line; an agent file supplies no default.
+# A kind's model is its line in <haring-root>/models, <driver> <kind> <model> [<effort>], one setting per line; an agent file supplies no default.
 #
-# A call carries one setting [--worker <name>] --kind <kind> --model <model> [--effort <level>], or several settings.
+# A call carries one setting [--driver <name>] --kind <kind> --model <model> [--effort <level>], or several settings.
 # Each --kind starts one setting, and --model and --effort belong to the setting of the --kind before them; --model and --effort before the first --kind belong to the first setting.
 # A call with one --kind takes every option for that setting in any order, as before.
-# A call with more than one --kind needs --worker <name> right before its --kind or right after --kind <kind>; a --worker anywhere else is refused with exit 2.
-# A --worker between two --kind options belongs to the --kind after it.
-# A setting that names --worker, --model or --effort twice, or two settings for the same kind, is refused with exit 2.
+# A call with more than one --kind needs --driver <name> right before its --kind or right after --kind <kind>; a --driver anywhere else is refused with exit 2.
+# A --driver between two --kind options belongs to the --kind after it.
+# A setting that names --driver, --model or --effort twice, or two settings for the same kind, is refused with exit 2.
 # Every setting is checked before anything is written; one refusal exits 2 and writes nothing.
-# The models file is rebuilt once with every setting's line, replacing each worker and kind's line and keeping every other line, and moved into place with one mv.
-# Per setting in order, haring-model prints <worker> <kind>: <model>[ effort <level>] -> <models file> and any project note when the project's drivers file settles the kind to another driver.
-# A setting with --worker also saves that worker as the kind's driver in <haring-root>/drivers by running bin/haring-agent-driver --kind <kind> --driver <worker>, prints <kind> runs on <worker> -> <drivers file>, and applies in every directory, terminal and session unless a project's .haring/drivers names another driver.
+# The models file is rebuilt once with every setting's line, replacing each driver and kind's line and keeping every other line, and moved into place with one mv.
+# Per setting in order, haring-model prints <driver> <kind>: <model>[ effort <level>] -> <models file> and any project note when the project's drivers file settles the kind to another driver.
+# A setting with --driver also saves that driver as the kind's driver in <haring-root>/drivers by running bin/haring-agent-driver --kind <kind> --driver <driver>, prints <kind> runs on <driver> -> <drivers file>, and applies in every directory, terminal and session unless a project's .haring/drivers names another driver.
 # A failed driver save stops there: haring-model exits 1 and says the models file was written for all settings, the driver for <kind> was not saved, and drivers after it were not tried.
-# After the writes, when workers/<name>/agents-config exists, each affected worker's install runs once with the output on standard error.
+# After the writes, when workers/<name>/agents-config exists, each affected driver's install runs once with the output on standard error.
 # A failed reinstall exits 1 after saying the models file was written.
 #
-# --kind <kind> --model <model> [--effort <level>] without --worker uses <kind>'s driver from <haring-root>/drivers, writes only the models line and no drivers file, and reinstalls that worker's agents.
+# --kind <kind> --model <model> [--effort <level>] without --driver uses <kind>'s driver from <haring-root>/drivers, writes only the models line and no drivers file, and reinstalls that driver's agents.
 # A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists; a supervisor model write for any other driver is refused with exit 2 and writes nothing.
 # When the current project's .haring/drivers names another driver for the kind, the line printed after the write says so and names that file.
 # When <haring-root>/drivers names no driver for the kind, the write is refused with exit 2 saying the kind's driver is not set.
 #
-# A level must be one the worker takes for that model: the levels printed by an executable workers/<name>/variants, or workers/<name>/efforts when that program is absent or fails.
-# A worker with no such levels takes no effort, and --effort for it is refused.
+# A level must be one the driver takes for that model: the levels printed by an executable workers/<name>/variants, or workers/<name>/efforts when that program is absent or fails.
+# A driver with no such levels takes no effort, and --effort for it is refused.
 # --effort orchestrator-decides saves that policy for claude and for a driver with an executable workers/<name>/start (opencode, codex-cli), and is refused for codex and copilot-cli, whose spawn tools take no level per launch.
-# A worker name with no folder under workers/ is refused.
+# A driver name with no folder under workers/ is refused.
 # A model write needs at least one kind and a model, and an effort only beside a model.
-# A --worker flag needs a worker name.
+# A --driver flag needs a driver name.
 #
 # The live Haring-wide settings are the active profile, read from <haring-root>/drivers and <haring-root>/models only.
 # A named profile in <haring-root>/profiles holds the driver, model and effort per kind for inactive profiles.
@@ -59,12 +59,12 @@
 # --create "<profile>" [--from "<other>"] copies the active profile or <other> into a new inactive profile without switching.
 # --remove "<profile>" deletes an inactive profile; the active profile and the only remaining profile are refused.
 # --rename "<old>" --to "<new>" renames a profile, changing only active when the old profile is active.
-# --use "<profile>" checks the destination, switches under the profiles lock through the recorded order, reinstalls affected workers once and prints the new table.
+# --use "<profile>" checks the destination, switches under the profiles lock through the recorded order, reinstalls affected drivers once and prints the new table.
 # A refused switch exits 2, writes nothing and prints one haring-model command filling every missing kind, then says to run --use again.
 # An interrupted switch leaves a switching line; the next haring-model call finishes it under the lock, says so in one line, then runs its own command.
 # Switching to a profile without a supervisor removes the Haring-wide supervisor line and prints the supervisor not set line.
 # --restore-defaults "<profile>" replaces the profile's kinds from the tracked suggested-profiles setup of the same name; for the active profile it writes live with the same checks, writes and supervisor rule as --use.
-# With --profile naming an inactive profile, a setting writes only that profile's entry; without --worker it keeps the profile's driver for the kind.
+# With --profile naming an inactive profile, a setting writes only that profile's entry; without --driver it keeps the profile's driver for the kind.
 # With --profile naming the active profile, a setting is exactly a plain write.
 # --profiles and --show write nothing.
 # haring-model plain writes and Haring-wide haring-agent-driver writes take the shared profiles lock, with no nested lock between them.
@@ -72,8 +72,8 @@
 #
 # project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
-# Exits 2 when called wrongly: an unknown option or kind, a bare word, --worker without a name, --effort without --model, a level the worker's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a name with no worker folder, a repeated option or kind, a stray --worker in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a mixed action, or a refused profile removal.
-# Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, the worker's agents could not be reinstalled, or the catalog or suggested profiles file cannot be read or parsed.
+# Exits 2 when called wrongly: an unknown option or kind, a bare word, --driver without a name, --effort without --model, a level the driver's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a driver name with no folder under workers/, a repeated option or kind, a stray --driver in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a mixed action, or a refused profile removal.
+# Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, the driver's agents could not be reinstalled, or the catalog or suggested profiles file cannot be read or parsed.
 set -e
 
 # The kinds in the order validation and messages name them.
@@ -83,9 +83,9 @@ LIST_KINDS="supervisor worker challenger chief qa"
 
 usage() {
   echo "usage: haring-model" >&2
-  echo "       haring-model [--worker <name>] --kind <kind> --model <model> [--effort <level>]" >&2
-  echo "       haring-model [--worker <name>] --kind <kind> --model <model> [--effort <level>] [[--worker <name>] --kind <kind> --model <model> [--effort <level>]]..." >&2
-  echo "       haring-model [--profile \"<profile>\"] [--worker <name>] --kind <kind> --model <model> [--effort <level>] ..." >&2
+  echo "       haring-model [--driver <name>] --kind <kind> --model <model> [--effort <level>]" >&2
+  echo "       haring-model [--driver <name>] --kind <kind> --model <model> [--effort <level>] [[--driver <name>] --kind <kind> --model <model> [--effort <level>]]..." >&2
+  echo "       haring-model [--profile \"<profile>\"] [--driver <name>] --kind <kind> --model <model> [--effort <level>] ..." >&2
   echo "       haring-model --profiles" >&2
   echo "       haring-model --show \"<profile>\"" >&2
   echo "       haring-model --create \"<profile>\" [--from \"<other>\"]" >&2
@@ -207,7 +207,7 @@ EOF
     rm -f "$models_tmp"; echo "haring-model: could not write $models_file" >&2; exit 1; }
 }
 
-# A worker name must be a folder under workers/.
+# A driver name must be a folder under workers/.
 require_worker() {  # require_worker <name>
   if [ ! -d "$HARING/workers/$1" ]; then
     worker_names=""
@@ -216,8 +216,8 @@ require_worker() {  # require_worker <name>
       name=${worker_dir%/}
       worker_names="$worker_names ${name##*/}"
     done
-    echo "haring-model: unknown worker: $1" >&2
-    echo "  the worker folders are:${worker_names}" >&2
+    echo "haring-model: unknown driver: $1" >&2
+    echo "  the drivers are:${worker_names}" >&2
     exit 2
   fi
 }
@@ -255,9 +255,9 @@ require_effort() {  # require_effort <worker> <model> <level>
   done
   echo "haring-model: unknown effort level for $2: $3" >&2
   if [ -n "$effort_levels" ]; then
-    echo "  The $1 worker takes for $2: $effort_levels." >&2
+    echo "  The $1 driver takes for $2: $effort_levels." >&2
   else
-    echo "  The $1 worker takes no effort for $2." >&2
+    echo "  The $1 driver takes no effort for $2." >&2
   fi
   usage
 }
@@ -366,7 +366,7 @@ EOF
       continue
     fi
     if [ -z "$d" ]; then
-      fill_cmd="$fill_cmd --worker <driver> --kind $kind --model <model>"
+      fill_cmd="$fill_cmd --driver <driver> --kind $kind --model <model>"
       missing_any=1
       missing_kinds="${missing_kinds:+$missing_kinds }$kind"
     elif [ -z "$m" ]; then
@@ -527,7 +527,7 @@ while [ $# -gt 0 ]; do
               profile_set=1
               shift ;;
           esac ;;
-    --worker)
+    --driver)
           shift
           # The name is required: a following flag, or nothing, leaves it unset and
           # the write is refused.
@@ -693,7 +693,7 @@ else
 fi
 
 # Count the kinds first: one kind accepts every option in any order, while several
-# kinds need each --worker next to its --kind.
+# kinds need each --driver next to its --kind.
 kind_count=0
 while IFS= read -r record; do
   [ -n "$record" ] || continue
@@ -735,7 +735,7 @@ else
       elif [ "$worker_prev_typ" = "kind" ]; then
         target=$current_idx
       else
-        echo "haring-model: --worker must sit right before or after its --kind when setting several kinds" >&2
+        echo "haring-model: --driver must sit right before or after its --kind when setting several kinds" >&2
         usage
       fi
       assigned="${assigned:+$assigned$nl}$target$tab""worker$tab$pending_value"
@@ -766,7 +766,7 @@ EOF
     elif [ "$worker_prev_typ" = "kind" ]; then
       target=$current_idx
     else
-      echo "haring-model: --worker must sit right before or after its --kind when setting several kinds" >&2
+      echo "haring-model: --driver must sit right before or after its --kind when setting several kinds" >&2
       usage
     fi
     assigned="${assigned:+$assigned$nl}$target$tab""worker$tab$pending_value"
@@ -829,13 +829,13 @@ EOF
   esac
   seen_kinds="$seen_kinds$s_kind "
   [ "$worker_missing" -eq 0 ] || {
-    echo "haring-model: --worker needs a worker name" >&2; usage; }
+    echo "haring-model: --driver needs a driver name" >&2; usage; }
   [ "$cnt_model" -le 1 ] || {
     echo "haring-model: --model is named twice in one setting" >&2; usage; }
   [ "$cnt_effort" -le 1 ] || {
     echo "haring-model: --effort is named twice in one setting" >&2; usage; }
   [ "$cnt_worker" -le 1 ] || {
-    echo "haring-model: --worker is named twice in one setting" >&2; usage; }
+    echo "haring-model: --driver is named twice in one setting" >&2; usage; }
   [ "$cnt_effort" -eq 0 ] || [ "$cnt_model" -ge 1 ] || {
     echo "haring-model: --effort needs --model <model>" >&2; usage; }
   [ "$cnt_model" -ge 1 ] || {

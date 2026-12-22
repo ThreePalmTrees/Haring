@@ -154,7 +154,7 @@ To keep your custom profiles:
 To remove only one tool's agents:
 
 ```
-./uninstall.sh --worker opencode
+./uninstall.sh --driver opencode
 ```
 
 <p align="center">

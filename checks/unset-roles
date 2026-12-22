@@ -323,7 +323,7 @@ try:
     r_empty = run([AGENT, "worker", refuse_project, prompt, "--model", "test-model", "--no-pulse"],
                   cwd=refuse_project, env=env)
     empty_driver_ok = (r_empty.returncode == 2 and "not set" in r_empty.stderr
-                       and "unknown worker" not in r_empty.stderr
+                       and "unknown driver" not in r_empty.stderr
                        and snapshot(refuse_project) == before_empty)
     write_lines(os.path.join(refuse_project, ".haring", "drivers"), ["worker opencode"])
     before_model = snapshot(refuse_project)
@@ -642,7 +642,7 @@ try:
     r_tools, tools_ok = override_refusal(["--driver", "stub", "--tools", "read"],
                                          "the stub driver does not support --tools.")
     r_unknown, unknown_ok = override_refusal(["--driver", "driver-does-not-exist", "--model", "chosen"],
-                                             "unknown worker: driver-does-not-exist")
+                                             "unknown driver: driver-does-not-exist")
 
     no_start = os.path.join(haring, "workers", "driver-no-start")
     os.makedirs(no_start, exist_ok=True)

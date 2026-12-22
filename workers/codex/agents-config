@@ -252,7 +252,7 @@ do_install() {
     model_of "$kind"
     if [ -z "$model_of_value" ]; then
       remove_generated "$f" "$dest"
-      printf '  skip    haring-%s: no model saved; run haring-model --worker codex --kind %s --model <model>\n' "$kind" "$kind"
+      printf '  skip    haring-%s: no model saved; run haring-model --driver codex --kind %s --model <model>\n' "$kind" "$kind"
       continue
     fi
     if [ -L "$dest" ]; then
@@ -325,7 +325,7 @@ do_check() {  # do_check <kind>
   kind=$1
   model_of "$kind"
   [ -n "$model_of_value" ] || {
-    echo "haring-agent: haring-$kind: no model saved; run haring-model --worker codex --kind $kind --model <model>" >&2
+    echo "haring-agent: haring-$kind: no model saved; run haring-model --driver codex --kind $kind --model <model>" >&2
     exit 1; }
   command -v codex >/dev/null 2>&1 || {
     echo "haring-agent: codex is not on PATH. Install Codex CLI, then run ./install.sh again." >&2; exit 1; }

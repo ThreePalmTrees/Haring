@@ -10,7 +10,7 @@ It proves:
 - show: every kind is listed in plain haring-model order, a missing kind shows not set, a live driver with no model shows model not set, a native driver under another orchestrator shows its stored model with the usability note in a separate column, and an unknown profile is refused;
 - a hand edit of models shows in the active profile;
 - create: copying the active profile and copying another profile work, live files stay unchanged, duplicate names in another case are refused, invalid names are refused, and nothing is written on any refusal;
-- edits: a --profile edit of the active profile equals a plain write, an edit of an inactive profile leaves live files unchanged and keeps its driver without --worker, and a profile without that kind's driver is refused;
+- edits: a --profile edit of the active profile equals a plain write, an edit of an inactive profile leaves live files unchanged and keeps its driver without --driver, and a profile without that kind's driver is refused;
 - rename: an inactive profile renames, renaming the active profile changes only active, renaming away from a suggested name loses its suggested setup, and duplicate, invalid and unknown names are refused;
 - remove: an inactive profile removes, the active profile is refused with the switch message, the only profile is refused as the main profile, and unknown names are refused;
 - malformed catalog: unreadable or unparseable catalogs are refused with exit 1 naming the file and left untouched;
@@ -410,11 +410,11 @@ try:
         and prefs() == after_reads
     )
     saved_seed_live = prefs()
-    r_plain_seed = run(["--worker", "claude", "--kind", "worker",
+    r_plain_seed = run(["--driver", "claude", "--kind", "worker",
                         "--model", "no-seed-model", "--effort", "high"])
     plain_seed_ok = r_plain_seed.returncode == 0 and prefs()["profiles"] is None
     restore_prefs(saved_seed_live)
-    r_active_seed = run(["--profile", "Current", "--worker", "claude", "--kind", "worker",
+    r_active_seed = run(["--profile", "Current", "--driver", "claude", "--kind", "worker",
                          "--model", "no-seed-model", "--effort", "high"])
     active_seed_ok = r_active_seed.returncode == 0 and prefs()["profiles"] is None
     restore_prefs(saved_seed_live)
@@ -561,13 +561,13 @@ try:
     worker_agent = os.path.join(home, ".claude", "agents", "haring-worker.md")
     if os.path.exists(worker_agent):
         os.remove(worker_agent)
-    r_profile_edit = run(["--profile", "current", "--worker", "claude", "--kind", "worker",
+    r_profile_edit = run(["--profile", "current", "--driver", "claude", "--kind", "worker",
                           "--model", "active-model", "--effort", "high"])
     after_profile_edit = prefs()
     restore_prefs(saved_edit)
     if os.path.exists(worker_agent):
         os.remove(worker_agent)
-    r_plain_edit = run(["--worker", "claude", "--kind", "worker",
+    r_plain_edit = run(["--driver", "claude", "--kind", "worker",
                         "--model", "active-model", "--effort", "high"])
     after_plain_edit = prefs()
     active_edit_ok = (
@@ -583,7 +583,7 @@ try:
     restore_prefs(saved_edit)
     live_before_inactive = live_bytes()
     r_inactive = run(["--profile", "mine", "--kind", "worker", "--model", "inactive-model"])
-    r_inactive_driver = run(["--profile", "Mine", "--worker", "copilot-cli",
+    r_inactive_driver = run(["--profile", "Mine", "--driver", "copilot-cli",
                              "--kind", "qa", "--model", "qa-model", "--effort", "high"])
     r_inactive_multi = run(["--profile", "Mine", "--kind", "chief", "--model", "chief-model",
                             "--effort", "high", "--kind", "qa", "--model", "qa-model-2",
@@ -756,7 +756,7 @@ try:
         before_malformed = prefs()
         commands = [
             ["--profiles"], ["--show", "Current"], ["--create", "New"], [],
-            ["--worker", "claude", "--kind", "worker", "--model", "x"],
+            ["--driver", "claude", "--kind", "worker", "--model", "x"],
             ["--profile", "Mine", "--kind", "worker", "--model", "x"],
         ] if index == 0 else [["--profiles"], ["--create", "New"]]
         for args in commands:
@@ -786,7 +786,7 @@ try:
         ["--create", "New", "--from"],
         ["--show"],
         ["--profile", "Current"],
-        ["--profiles", "--worker", "claude"],
+        ["--profiles", "--driver", "claude"],
         ["--remove", "Balanced", "--to", "X"],
         ["--show", "Balanced", "--show", "Current"],
         ["--profiles", "--use", "Balanced"],
@@ -927,8 +927,8 @@ try:
     r_bad_effort_switch = run(["--use", "Bad Effort"])
     r_unknown_use = run(["--use", "Nope"])
     fill_command = ('haring-model --profile "Incomplete" --kind worker --model <model> '
-                    '--worker <driver> --kind challenger --model <model> '
-                    '--worker <driver> --kind chief --model <model>')
+                    '--driver <driver> --kind challenger --model <model> '
+                    '--driver <driver> --kind chief --model <model>')
     switch_refusals_ok = (
         r_incomplete.returncode == 2
         and fill_command in r_incomplete.stderr
@@ -1027,7 +1027,7 @@ try:
           f"step-b {r_rec_b.returncode} {r_rec_b.stdout!r} {r_rec_b.stderr!r} bytes-same {after_step_b_recover == before_step_b_recover}")
 
     # Case 16: restore-defaults of an inactive profile and its refusals.
-    run(["--profile", "Claude Only", "--worker", "copilot-cli", "--kind", "worker",
+    run(["--profile", "Claude Only", "--driver", "copilot-cli", "--kind", "worker",
          "--model", "changed", "--effort", "high"])
     live_before_restore = live_bytes()
     r_restore_inactive = run(["--restore-defaults", "claude only"])
@@ -1125,7 +1125,7 @@ try:
     before_utf8 = prefs()
     utf8_commands = [
         ["--profiles"], ["--show", "Current"], ["--create", "New"], [],
-        ["--worker", "claude", "--kind", "worker", "--model", "x"],
+        ["--driver", "claude", "--kind", "worker", "--model", "x"],
     ]
     utf8_results = [run(args) for args in utf8_commands]
     meta_utf8 = run_meta()
@@ -1176,7 +1176,7 @@ try:
     try:
         single_env = dict(base_env)
         single_env["VARIANTS_LOG"] = variants_log
-        r_single = run(["--worker", "claude", "--kind", "worker",
+        r_single = run(["--driver", "claude", "--kind", "worker",
                         "--model", "single-check", "--effort", "high"], env=single_env)
     finally:
         if variants_existed:

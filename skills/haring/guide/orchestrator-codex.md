@@ -14,12 +14,12 @@ Add `--project` for this project only.
 `haring-meta [dir]` and `haring-model` show each kind's driver, model and saved effort, or that it is not set.
 `haring-model` also shows the source.
 `haring-model --kind <kind> --model <model> [--effort <level>]` writes only the kind's model line in untracked `<haring-root>/models` using the driver saved for that kind in `<haring-root>/drivers`, and reinstalls that worker's agents; repeat the setting to set several kinds in one call.
-`haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` also saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
+`haring-model --driver <name> --kind <kind> --model <model> [--effort <level>]` also saves that driver as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
 Change a model by writing a new `--model`; an agent file's `model:` line supplies no default.
 Each driver defines effort levels.
 Effort defaults to the saved level or the model's own.
 `--effort` applies to one `haring-agent` launch.
-Saving `haring-model --worker <name> --kind <kind> --model <model> --effort orchestrator-decides` sets the policy for that kind, which a one-launch `--model` skips; `claude`, `opencode`, `codex-cli` and `antigravity-cli` take it, and `codex` and `copilot-cli` refuse it.
+Saving `haring-model --driver <name> --kind <kind> --model <model> --effort orchestrator-decides` sets the policy for that kind, which a one-launch `--model` skips; `claude`, `opencode`, `codex-cli` and `antigravity-cli` take it, and `codex` and `copilot-cli` refuse it.
 Saving the model again without `--effort` removes the policy.
 
 Only the client chooses models.
@@ -30,7 +30,7 @@ Use `spawn_agent`'s `model` for `codex` and `--model` on `haring-agent` otherwis
 
 `haring-model` reinstalls the generated Codex agents with their saved model and effort; the installer installs a role only when its model is saved, counting an explicit `auto`.
 With no saved model, `agents-config install` skips that role and prints the skip line.
-Save a model with `haring-model --kind <kind> --model <model>` or `haring-model --worker codex --kind <kind> --model <model>`.
+Save a model with `haring-model --kind <kind> --model <model>` or `haring-model --driver codex --kind <kind> --model <model>`.
 Codex accepts minimal, low, medium, high and xhigh for `model_reasoning_effort`.
 
 A `worker` has a shell and edit tools on every driver.

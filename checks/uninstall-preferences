@@ -4,13 +4,14 @@
 #     checks/uninstall-preferences
 #
 # It copies this checkout to temporary folders and uses temporary HOME, CODEX_HOME, COPILOT_HOME and HARING_ANTIGRAVITY_HOME, with a stubbed opencode on PATH and no agy, so no real checkout or home is touched.
-# Eight cases, one line each — ok, or FAIL and why:
+# Nine cases, one line each — ok, or FAIL and why:
 #   1. update: install.sh on a copy holding models, drivers, profiles and profiles.lock leaves them byte-for-byte unchanged.
 #   2. remove: a full uninstall deletes all four files, says so in one line each, and leaves a project's .haring/drivers alone.
 #   3. preserve: uninstall --preserve-preferences keeps all four files and names them in one line.
 #   4. failed: a failed uninstall keeps all four files.
-#   5. worker: uninstall --worker keeps all four files.
-#   6. worker-preserve: --worker with --preserve-preferences exits 2 with usage in either order and changes no preference file.
+#   5. driver: uninstall --driver keeps all four files.
+#   5b. old-flag: --worker exits 2 with usage and changes no preference file.
+#   6. driver-preserve: --driver with --preserve-preferences exits 2 with usage in either order and changes no preference file.
 #   7. missing: a full uninstall with no preference files succeeds and reports each missing file without error.
 #   8. antigravity: plain install covers all four flavors, the shared antigravity-cli files install under any flavor, uninstall removes them, and haring-root --check names the missing flavor and Antigravity CLI.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
@@ -197,34 +198,46 @@ else
   no "failed" "install $install_rc $(show "$base/install.err") uninstall $fail_rc err=$(show "$base/fail.err") out=$(show "$base/fail.out") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing) profiles=$([ -f "$copy/profiles" ] && echo present || echo missing) lock=$([ -f "$copy/profiles.lock" ] && echo present || echo missing)"
 fi
 
-# 5. --worker keeps preferences
-make_case worker
+# 5. --driver keeps preferences
+make_case driver
 write_prefs
 save_prefs
 run_install "$base/install.out" "$base/install.err"
 install_rc=$?
-run_uninstall "$copy" "$base/worker.out" "$base/worker.err" --worker opencode
-worker_rc=$?
-if [ "$install_rc" -eq 0 ] && [ "$worker_rc" -eq 0 ] && prefs_unchanged; then
-  ok "worker: uninstall --worker keeps models, drivers, profiles and profiles.lock"
+run_uninstall "$copy" "$base/driver.out" "$base/driver.err" --driver opencode
+driver_rc=$?
+if [ "$install_rc" -eq 0 ] && [ "$driver_rc" -eq 0 ] && prefs_unchanged; then
+  ok "driver: uninstall --driver keeps models, drivers, profiles and profiles.lock"
 else
-  no "worker" "install $install_rc $(show "$base/install.err") worker $worker_rc $(show "$base/worker.err") out=$(show "$base/worker.out") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing) profiles=$([ -f "$copy/profiles" ] && echo present || echo missing) lock=$([ -f "$copy/profiles.lock" ] && echo present || echo missing)"
+  no "driver" "install $install_rc $(show "$base/install.err") driver $driver_rc $(show "$base/driver.err") out=$(show "$base/driver.out") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing) profiles=$([ -f "$copy/profiles" ] && echo present || echo missing) lock=$([ -f "$copy/profiles.lock" ] && echo present || echo missing)"
 fi
 
-# 6. --worker with --preserve-preferences refused
-make_case worker-preserve
+# 5b. the old --worker flag is gone
+make_case old-flag
 write_prefs
 save_prefs
-run_uninstall "$copy" "$base/order-one.out" "$base/order-one.err" --worker opencode --preserve-preferences
+run_uninstall "$copy" "$base/old.out" "$base/old.err" --worker opencode
+old_rc=$?
+if [ "$old_rc" -eq 2 ] && grep -Fq 'usage:' "$base/old.err" && prefs_unchanged; then
+  ok "old-flag: uninstall --worker exits 2 with usage and changes no preference file"
+else
+  no "old-flag" "rc $old_rc $(show "$base/old.err")"
+fi
+
+# 6. --driver with --preserve-preferences refused
+make_case driver-preserve
+write_prefs
+save_prefs
+run_uninstall "$copy" "$base/order-one.out" "$base/order-one.err" --driver opencode --preserve-preferences
 order_one_rc=$?
-run_uninstall "$copy" "$base/order-two.out" "$base/order-two.err" --preserve-preferences --worker opencode
+run_uninstall "$copy" "$base/order-two.out" "$base/order-two.err" --preserve-preferences --driver opencode
 order_two_rc=$?
 if [ "$order_one_rc" -eq 2 ] && grep -Fq 'usage:' "$base/order-one.err" &&
    [ "$order_two_rc" -eq 2 ] && grep -Fq 'usage:' "$base/order-two.err" &&
    prefs_unchanged; then
-  ok "worker-preserve: --worker with --preserve-preferences exits 2 with usage and changes no preference file"
+  ok "driver-preserve: --driver with --preserve-preferences exits 2 with usage and changes no preference file"
 else
-  no "worker-preserve" "first $order_one_rc $(show "$base/order-one.err") second $order_two_rc $(show "$base/order-two.err") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing) profiles=$([ -f "$copy/profiles" ] && echo present || echo missing) lock=$([ -f "$copy/profiles.lock" ] && echo present || echo missing)"
+  no "driver-preserve" "first $order_one_rc $(show "$base/order-one.err") second $order_two_rc $(show "$base/order-two.err") models=$([ -f "$copy/models" ] && echo present || echo missing) drivers=$([ -f "$copy/drivers" ] && echo present || echo missing) profiles=$([ -f "$copy/profiles" ] && echo present || echo missing) lock=$([ -f "$copy/profiles.lock" ] && echo present || echo missing)"
 fi
 
 # 7. missing preferences are not an error

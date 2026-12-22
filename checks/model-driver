@@ -4,22 +4,23 @@
 #     checks/model-driver
 #
 # It copies this checkout (without .git, .haring, models and drivers) to a temporary folder, uses temporary HOME, CODEX_HOME and COPILOT_HOME, and runs the copy's bin/haring-model from temporary directories, so neither the real homes nor the worktree's models and drivers files are touched.
-# Sixteen cases, one line each — ok, or FAIL and why:
-#   1. write: --worker saves `worker copilot-cli` in the copy's drivers file, keeps its other lines, and writes the models line.
+# Seventeen cases, one line each — ok, or FAIL and why:
+#   1. write: --driver saves `worker copilot-cli` in the copy's drivers file, keeps its other lines, and writes the models line.
 #   2. list: haring-model shows aligned rows in the order supervisor, worker, challenger, chief and qa, with worker on copilot-cli and test-model in every session case, qa's driver with model not set, and the Location line.
 #   3. clear-refused: --clear is an unknown option, exits 2, and changes neither file.
 #   4. change: a second model write replaces the old model line and keeps the rest.
-#   5. no-worker: --kind qa without --worker uses Haring's saved claude driver, writes only claude qa's models line, reinstalls claude's qa agent, and notes the project override naming its file.
-#   6. no-worker-unset: --kind challenger without --worker is refused with exit 2 when Haring's drivers file names no challenger driver, even when the project names one.
-#   7. project: a --worker write whose project settles another driver prints the note naming that file.
+#   5. no-driver: --kind qa without --driver uses Haring's saved claude driver, writes only claude qa's models line, reinstalls claude's qa agent, and notes the project override naming its file.
+#   6. no-driver-unset: --kind challenger without --driver is refused with exit 2 when Haring's drivers file names no challenger driver, even when the project names one.
+#   7. project: a --driver write whose project settles another driver prints the note naming that file.
 #   8. failure: a failing driver write exits 1 with the all-settings message naming the kind and the untried later drivers.
 #   9. multi-worker: two kinds with different workers in one call write both model and driver lines and reinstall each worker once.
 #   10. shuffled: a one-kind call with options in a shuffled order works.
 #   11. bad-second: a valid first setting and a bad second setting exit 2 and change neither file.
 #   12. duplicate-kind: naming the same kind in two settings exits 2 and changes neither file.
 #   13. duplicate-option: naming --model twice in one setting exits 2 and changes neither file.
-#   14. stray-worker: --worker away from its --kind in a multi-kind call exits 2 and changes neither file.
-#   15. worker-between: a --worker between two --kind options belongs to the --kind after it.
+#   14. stray-driver: --driver away from its --kind in a multi-kind call exits 2 and changes neither file.
+#   15. driver-between: a --driver between two --kind options belongs to the --kind after it.
+#   15b. old-flag: --worker is an unknown option, exits 2 and changes neither file.
 #   16. five-models: the listing prints the client's five saved models as aligned rows in client order, a blank line and one Location line.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
 set -u
@@ -80,9 +81,9 @@ model_copilot() {  # model_copilot <dir> <stdout> <stderr> <haring-model argumen
 
 printf 'worker opencode\nqa claude\nchallenge orchestrator-only\n' > "$copy/drivers"
 
-# 1. write with --worker
+# 1. write with --driver
 model "$project" "$scratch/write.out" "$scratch/write.err" \
-  --worker copilot-cli --kind worker --model test-model
+  --driver copilot-cli --kind worker --model test-model
 write_rc=$?
 if [ "$write_rc" -eq 0 ] && [ -f "$copy/drivers" ] \
    && [ "$(grep -c '^worker copilot-cli$' "$copy/drivers")" = 1 ] \
@@ -122,7 +123,7 @@ fi
 cp "$copy/drivers" "$scratch/drivers.keep"
 cp "$copy/models" "$scratch/models.keep"
 model "$project" "$scratch/clear.out" "$scratch/clear.err" \
-  --worker copilot-cli --kind worker --clear
+  --driver copilot-cli --kind worker --clear
 clear_rc=$?
 if [ "$clear_rc" -eq 2 ] && grep -Fq 'unknown option: --clear' "$scratch/clear.err" \
    && cmp -s "$scratch/drivers.keep" "$copy/drivers" \
@@ -135,7 +136,7 @@ fi
 
 # 4. model change replaces the model line
 model "$project" "$scratch/change.out" "$scratch/change.err" \
-  --worker copilot-cli --kind worker --model changed-model
+  --driver copilot-cli --kind worker --model changed-model
 change_rc=$?
 if [ "$change_rc" -eq 0 ] \
    && grep -qx 'copilot-cli worker changed-model' "$copy/models" \
@@ -148,28 +149,28 @@ else
   failed=1
 fi
 
-# 5. --kind without --worker uses Haring's saved driver and reports a project override
+# 5. --kind without --driver uses Haring's saved driver and reports a project override
 mkdir -p "$project_real/.haring"
 project_file=$project_real/.haring/drivers
 printf 'qa opencode\nchallenger opencode\n' > "$project_file"
-cp "$copy/drivers" "$scratch/drivers.before-no-worker"
-model "$project" "$scratch/no-worker.out" "$scratch/no-worker.err" \
+cp "$copy/drivers" "$scratch/drivers.before-no-driver"
+model "$project" "$scratch/no-driver.out" "$scratch/no-driver.err" \
   --kind qa --model qa-model
-no_worker_rc=$?
-no_worker_note="note: qa runs on opencode in this project ($project_file), not claude"
-if [ "$no_worker_rc" -eq 0 ] \
+no_driver_rc=$?
+no_driver_note="note: qa runs on opencode in this project ($project_file), not claude"
+if [ "$no_driver_rc" -eq 0 ] \
    && grep -qx 'claude qa qa-model' "$copy/models" \
    && ! grep -q '^opencode qa ' "$copy/models" \
-   && cmp -s "$scratch/drivers.before-no-worker" "$copy/drivers" \
-   && grep -Fqx "$no_worker_note" "$scratch/no-worker.out" \
+   && cmp -s "$scratch/drivers.before-no-driver" "$copy/drivers" \
+   && grep -Fqx "$no_driver_note" "$scratch/no-driver.out" \
    && grep -Fq 'model: qa-model' "$home/.claude/agents/haring-qa.md"; then
-  echo "ok no-worker: qa used Haring's claude driver, wrote only its model, reinstalled its agent and named the project override"
+  echo "ok no-driver: qa used Haring's claude driver, wrote only its model, reinstalled its agent and named the project override"
 else
-  echo "FAIL no-worker: rc=$no_worker_rc out=$(show "$scratch/no-worker.out") stderr=$(show "$scratch/no-worker.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models") note=$(grep -Fq "$no_worker_note" "$scratch/no-worker.out" && echo yes || echo no) agent=$([ -f "$home/.claude/agents/haring-qa.md" ] && echo yes || echo no)"
+  echo "FAIL no-driver: rc=$no_driver_rc out=$(show "$scratch/no-driver.out") stderr=$(show "$scratch/no-driver.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models") note=$(grep -Fq "$no_driver_note" "$scratch/no-driver.out" && echo yes || echo no) agent=$([ -f "$home/.claude/agents/haring-qa.md" ] && echo yes || echo no)"
   failed=1
 fi
 
-# 6. --kind without --worker is refused when Haring's driver is not set
+# 6. --kind without --driver is refused when Haring's driver is not set
 cp "$copy/drivers" "$scratch/drivers.before-missing"
 cp "$copy/models" "$scratch/models.before-missing"
 model "$project" "$scratch/missing.out" "$scratch/missing.err" \
@@ -180,16 +181,16 @@ if [ "$missing_rc" -eq 2 ] \
    && grep -Fq "$copy/drivers" "$scratch/missing.err" \
    && cmp -s "$scratch/drivers.before-missing" "$copy/drivers" \
    && cmp -s "$scratch/models.before-missing" "$copy/models"; then
-  echo "ok no-worker-unset: a missing Haring driver is refused with exit 2 even with a project override"
+  echo "ok no-driver-unset: a missing Haring driver is refused with exit 2 even with a project override"
 else
-  echo "FAIL no-worker-unset: rc=$missing_rc out=$(show "$scratch/missing.out") stderr=$(show "$scratch/missing.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  echo "FAIL no-driver-unset: rc=$missing_rc out=$(show "$scratch/missing.out") stderr=$(show "$scratch/missing.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
   failed=1
 fi
 
-# 7. --worker project override note
+# 7. --driver project override note
 printf 'worker claude\n' > "$project_file"
 model "$project" "$scratch/project.out" "$scratch/project.err" \
-  --worker copilot-cli --kind worker --model test-model
+  --driver copilot-cli --kind worker --model test-model
 project_rc=$?
 project_note="note: worker runs on claude in this project ($project_file), not copilot-cli"
 if [ "$project_rc" -eq 0 ] && grep -Fqx "$project_note" "$scratch/project.out"; then
@@ -205,7 +206,7 @@ printf '%s\n' '#!/bin/sh' 'echo "haring-agent-driver: could not write" >&2' 'exi
   > "$copy/bin/haring-agent-driver"
 chmod +x "$copy/bin/haring-agent-driver"
 model "$project" "$scratch/fail.out" "$scratch/fail.err" \
-  --worker copilot-cli --kind worker --model failing-model
+  --driver copilot-cli --kind worker --model failing-model
 fail_rc=$?
 fail_message='the models file was written for all settings, but the driver for worker was not saved; drivers after it were not tried.'
 if [ "$fail_rc" -eq 1 ] && grep -Fq "$fail_message" "$scratch/fail.err"; then
@@ -231,8 +232,8 @@ EOF
   chmod +x "$copy/workers/$wrap_worker/agents-config"
 done
 model "$project" "$scratch/multi-worker.out" "$scratch/multi-worker.err" \
-  --model multi-worker --worker copilot-cli --kind worker \
-  --kind qa --worker claude --model multi-qa
+  --model multi-worker --driver copilot-cli --kind worker \
+  --kind qa --driver claude --model multi-qa
 multi_worker_rc=$?
 for wrap_worker in copilot-cli claude; do
   mv "$copy/workers/$wrap_worker/agents-config.real" "$copy/workers/$wrap_worker/agents-config"
@@ -257,7 +258,7 @@ fi
 
 # 10. one kind with options shuffled still works
 model "$project" "$scratch/shuffled.out" "$scratch/shuffled.err" \
-  --model shuffled-model --worker copilot-cli --kind chief --effort high
+  --model shuffled-model --driver copilot-cli --kind chief --effort high
 shuffled_rc=$?
 if [ "$shuffled_rc" -eq 0 ] \
    && grep -qx 'copilot-cli chief shuffled-model high' "$copy/models" \
@@ -275,8 +276,8 @@ fi
 cp "$copy/drivers" "$scratch/drivers.before-bad-second"
 cp "$copy/models" "$scratch/models.before-bad-second"
 model "$project" "$scratch/bad-second.out" "$scratch/bad-second.err" \
-  --worker copilot-cli --kind qa --model good-qa \
-  --worker claude --kind chief --model bad-chief --effort bogus
+  --driver copilot-cli --kind qa --model good-qa \
+  --driver claude --kind chief --model bad-chief --effort bogus
 bad_second_rc=$?
 if [ "$bad_second_rc" -eq 2 ] \
    && grep -Fq 'unknown effort level for bad-chief: bogus' "$scratch/bad-second.err" \
@@ -292,8 +293,8 @@ fi
 cp "$copy/drivers" "$scratch/drivers.before-duplicate-kind"
 cp "$copy/models" "$scratch/models.before-duplicate-kind"
 model "$project" "$scratch/duplicate-kind.out" "$scratch/duplicate-kind.err" \
-  --worker copilot-cli --kind qa --model first-qa \
-  --worker copilot-cli --kind qa --model second-qa
+  --driver copilot-cli --kind qa --model first-qa \
+  --driver copilot-cli --kind qa --model second-qa
 duplicate_kind_rc=$?
 if [ "$duplicate_kind_rc" -eq 2 ] \
    && grep -Fq -- '--kind qa is named twice' "$scratch/duplicate-kind.err" \
@@ -309,7 +310,7 @@ fi
 cp "$copy/drivers" "$scratch/drivers.before-duplicate-option"
 cp "$copy/models" "$scratch/models.before-duplicate-option"
 model "$project" "$scratch/duplicate-option.out" "$scratch/duplicate-option.err" \
-  --worker copilot-cli --kind qa --model first-model --model second-model
+  --driver copilot-cli --kind qa --model first-model --model second-model
 duplicate_option_rc=$?
 if [ "$duplicate_option_rc" -eq 2 ] \
    && grep -Fq -- '--model is named twice in one setting' "$scratch/duplicate-option.err" \
@@ -321,35 +322,51 @@ else
   failed=1
 fi
 
-# 14. a stray --worker in a multi-kind call is refused
-cp "$copy/drivers" "$scratch/drivers.before-stray-worker"
-cp "$copy/models" "$scratch/models.before-stray-worker"
-model "$project" "$scratch/stray-worker.out" "$scratch/stray-worker.err" \
-  --kind qa --model qa-model --worker copilot-cli --effort high \
+# 14. a stray --driver in a multi-kind call is refused
+cp "$copy/drivers" "$scratch/drivers.before-stray-driver"
+cp "$copy/models" "$scratch/models.before-stray-driver"
+model "$project" "$scratch/stray-driver.out" "$scratch/stray-driver.err" \
+  --kind qa --model qa-model --driver copilot-cli --effort high \
   --kind chief --model chief-model
-stray_worker_rc=$?
-if [ "$stray_worker_rc" -eq 2 ] \
-   && grep -Fq -- '--worker must sit right before or after its --kind' "$scratch/stray-worker.err" \
-   && cmp -s "$scratch/drivers.before-stray-worker" "$copy/drivers" \
-   && cmp -s "$scratch/models.before-stray-worker" "$copy/models"; then
-  echo "ok stray-worker: a stray --worker in a multi-kind call exits 2 and changes neither file"
+stray_driver_rc=$?
+if [ "$stray_driver_rc" -eq 2 ] \
+   && grep -Fq -- '--driver must sit right before or after its --kind' "$scratch/stray-driver.err" \
+   && cmp -s "$scratch/drivers.before-stray-driver" "$copy/drivers" \
+   && cmp -s "$scratch/models.before-stray-driver" "$copy/models"; then
+  echo "ok stray-driver: a stray --driver in a multi-kind call exits 2 and changes neither file"
 else
-  echo "FAIL stray-worker: rc=$stray_worker_rc stderr=$(show "$scratch/stray-worker.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  echo "FAIL stray-driver: rc=$stray_driver_rc stderr=$(show "$scratch/stray-driver.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
   failed=1
 fi
 
-# 15. a --worker between two --kind options belongs to the --kind after it
+# 15. a --driver between two --kind options belongs to the --kind after it
 model "$project" "$scratch/between.out" "$scratch/between.err" \
-  --model between-qa --worker claude --kind qa --worker opencode --kind worker --model between-worker
+  --model between-qa --driver claude --kind qa --driver opencode --kind worker --model between-worker
 between_rc=$?
 if [ "$between_rc" -eq 0 ] \
    && grep -qx 'claude qa between-qa' "$copy/models" \
    && grep -qx 'opencode worker between-worker' "$copy/models" \
    && grep -qx 'qa claude' "$copy/drivers" \
    && grep -qx 'worker opencode' "$copy/drivers"; then
-  echo "ok worker-between: a --worker between two --kind options belongs to the --kind after it"
+  echo "ok driver-between: a --driver between two --kind options belongs to the --kind after it"
 else
-  echo "FAIL worker-between: rc=$between_rc stderr=$(show "$scratch/between.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  echo "FAIL driver-between: rc=$between_rc stderr=$(show "$scratch/between.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
+  failed=1
+fi
+
+# 15b. the old --worker flag is gone
+cp "$copy/drivers" "$scratch/drivers.before-old-flag"
+cp "$copy/models" "$scratch/models.before-old-flag"
+model "$project" "$scratch/old-flag.out" "$scratch/old-flag.err" \
+  --worker claude --kind qa --model old-flag-model
+old_flag_rc=$?
+if [ "$old_flag_rc" -eq 2 ] \
+   && grep -Fq 'usage: haring-model' "$scratch/old-flag.err" \
+   && cmp -s "$scratch/drivers.before-old-flag" "$copy/drivers" \
+   && cmp -s "$scratch/models.before-old-flag" "$copy/models"; then
+  echo "ok old-flag: --worker exits 2 and changes neither file"
+else
+  echo "FAIL old-flag: rc=$old_flag_rc stderr=$(show "$scratch/old-flag.err") drivers=$(show "$copy/drivers") models=$(show "$copy/models")"
   failed=1
 fi
 

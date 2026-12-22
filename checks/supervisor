@@ -1041,7 +1041,7 @@ try:
     r_saved = subprocess.run([model_tool, "--kind", "supervisor", "--model", "model-x"],
                              cwd=refusal_project, env=env_for(),
                              capture_output=True, text=True, timeout=30)
-    r_worker = subprocess.run([model_tool, "--worker", "codex-cli",
+    r_worker = subprocess.run([model_tool, "--driver", "codex-cli",
                                "--kind", "supervisor", "--model", "model-x"],
                               cwd=refusal_project, env=env_for(),
                               capture_output=True, text=True, timeout=30)

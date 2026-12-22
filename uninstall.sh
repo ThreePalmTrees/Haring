@@ -3,7 +3,7 @@
 #
 #   ./uninstall.sh
 #   ./uninstall.sh --preserve-preferences
-#   ./uninstall.sh --worker <name>
+#   ./uninstall.sh --driver <name>
 #
 # A link is removed when its target is inside this repository, or when it is broken and its target ends in a Haring skill path left by a deleted checkout.
 # A plain file, a live link that points elsewhere, and any other broken link are left alone.
@@ -14,8 +14,8 @@
 # A full uninstall that succeeds removes <haring-root>/models, <haring-root>/drivers, <haring-root>/profiles and <haring-root>/profiles.lock and says so in one line each; a missing file is not an error.
 # --preserve-preferences runs the same uninstall and keeps those files, saying so in one line.
 # When the uninstall fails, those preference files are kept so a failed uninstall never loses them.
-# --worker runs only that worker's agents-config remove, so one worker's agent links go and every other link stays, and it never touches any preference file.
-# --preserve-preferences with --worker is refused with usage.
+# --driver runs only that driver's agents-config remove, so one driver's agent links go and every other link stays, and it never touches any preference file.
+# --preserve-preferences with --driver is refused with usage.
 set -e
 HARING=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
@@ -24,7 +24,7 @@ leftover=0
 
 usage() {
   echo "usage: uninstall.sh [--preserve-preferences]" >&2
-  echo "       uninstall.sh --worker <name>" >&2
+  echo "       uninstall.sh --driver <name>" >&2
   exit 2
 }
 
@@ -102,18 +102,18 @@ if [ $# -gt 0 ]; then
       [ $# -eq 1 ] || usage
       preserve=1
       ;;
-    --worker)
+    --driver)
       [ $# -eq 2 ] && [ -n "$2" ] || usage
-      worker=$2
+      driver=$2
       found=""
       for name in $(worker_names); do
-        if [ "$name" = "$worker" ]; then found=1; fi
+        if [ "$name" = "$driver" ]; then found=1; fi
       done
       [ -n "$found" ] || {
-        echo "uninstall.sh: no worker named $worker. The workers here are:" >&2
+        echo "uninstall.sh: no driver named $driver. The drivers here are:" >&2
         for name in $(worker_names); do echo "  $name" >&2; done
         exit 2; }
-      exec "$HARING/workers/$worker/agents-config" remove
+      exec "$HARING/workers/$driver/agents-config" remove
       ;;
     *) usage ;;
   esac

@@ -385,7 +385,7 @@ def driver_for(haring, raw_name, kind):
         return driver
     if kind not in rows:
         raise ProfileError(
-            f"the {kind} driver is not set in profile {name}; add one with --worker <driver>.")
+            f"the {kind} driver is not set in profile {name}; add one with --driver <driver>.")
     return rows[kind][0]
 
 

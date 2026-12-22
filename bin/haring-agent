@@ -602,9 +602,9 @@ elif [ ! -d "$HARING/workers/$worker" ]; then
     name=${worker_dir%/}
     worker_names="$worker_names ${name##*/}"
   done
-  echo "haring-agent: unknown worker: $worker" >&2
+  echo "haring-agent: unknown driver: $worker" >&2
   echo "  (from $worker_source)" >&2
-  echo "  the worker folders are:${worker_names}" >&2
+  echo "  the drivers are:${worker_names}" >&2
   exit 2
 fi
 

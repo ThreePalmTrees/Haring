@@ -534,7 +534,7 @@ A missing `stop` makes `haring-kill` exit 1 before it writes a stop request, wit
 The watchdog ignores a missing `stop`'s output and exit code and still kills the run's process group.
 
 A missing or unusable `agents-config` stops a fresh launch with exit 1.
-`install.sh` and `uninstall.sh` skip a worker folder that has no `agents-config`; `uninstall.sh --worker <name>` does not list that folder and refuses the name with exit 2.
+`install.sh` and `uninstall.sh` skip a worker folder that has no `agents-config`; `uninstall.sh --driver <name>` does not list that folder and refuses the name with exit 2.
 
 A fresh launch stops with exit 2 as not set when `<haring-root>/models` has no line for the driver and kind and no one-run `--model` is given.
 `haring-meta` prints not set and names each missing role in its setup block.
@@ -591,7 +591,7 @@ A fresh role with no saved model and no one-run `--model` stops with exit 2 as n
 
 `haring-model` with no argument prints each kind's driver, its model and where the model came from, or not set, or `<driver>, model not set`.
 `haring-model --kind <kind> --model <model> [--effort <level>]` writes only the kind's model line in `<haring-root>/models` using the kind's driver from `<haring-root>/drivers`, and reinstalls that worker's agents; it is refused with exit 2 when that driver is not set.
-`haring-model --worker <name> --kind <kind> --model <model> [--effort <level>]` writes that worker's model for that kind and saves that worker as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
+`haring-model --driver <name> --kind <kind> --model <model> [--effort <level>]` writes that driver's model for that kind and saves that driver as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
 When a project's `.haring/drivers` settles the kind to a different driver, the write prints a note naming it and that file.
 
 `install.sh` takes `--flavor claude,codex,copilot,antigravity`, or all four with no argument.
@@ -602,8 +602,8 @@ The flavors it installed go into `installed-flavor`; a flavor from an earlier ru
 `bin/haring-root --check` reads the record.
 
 `uninstall.sh` walks every folder under `workers/` that has an `agents-config` and runs `agents-config remove` for each one, whatever flavor installed it.
-Its `--worker <name>` form runs only that worker's `agents-config remove`.
-A name that has no folder with an `agents-config` is refused with exit 2, and the message lists the workers that exist.
+Its `--driver <name>` form runs only that driver's `agents-config remove`.
+A name that has no folder with an `agents-config` is refused with exit 2, and the message lists the drivers that exist.
 The plain form removes the core's links too; the worker part is that loop over worker folders.
 
 ## 7. A challenger's conversations

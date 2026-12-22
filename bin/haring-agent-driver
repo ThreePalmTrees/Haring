@@ -117,8 +117,8 @@ require_driver() {  # require_driver <name>
       name=${driver_dir%/}
       driver_names="$driver_names ${name##*/}"
     done
-    echo "haring-agent-driver: unknown worker: $1" >&2
-    echo "  the worker folders are:${driver_names}" >&2
+    echo "haring-agent-driver: unknown driver: $1" >&2
+    echo "  the drivers are:${driver_names}" >&2
     exit 2
   fi
 }
