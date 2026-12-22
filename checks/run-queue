@@ -2306,10 +2306,10 @@ try:
     fixture_models("")
     fresh_pulse(proj_check)
     r_model = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
-    fixture_models(DEFAULT_MODELS + "claude worker claude-model\n")
+    fixture_models(DEFAULT_MODELS + "codex worker codex-model\n")
     project_drivers = os.path.join(proj_check, ".haring", "drivers")
     with open(project_drivers, "w") as f:
-        f.write("worker claude\nmax-parallel 2\n")
+        f.write("worker codex\nmax-parallel 2\n")
     fresh_pulse(proj_check)
     r_headless = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
     with open(project_drivers, "w") as f:

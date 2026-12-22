@@ -1,0 +1,650 @@
+#!/usr/bin/env python3
+"""checks/supervised-continue — prove continuing a supervised worker resumes its supervisor.
+
+    checks/supervised-continue
+
+It copies this checkout into a temporary folder, adds a stub driver whose supervisor start
+runs the generated queue-start command and whose worker start emits a report, and proves:
+- only an orchestrator's continue worker on a run whose queue has a supervisor_binding is
+  redirected; non-supervised runs, qa runs and queued dispatcher continues keep today's
+  path;
+- the newest supervisor run in the resumed_from chain is continued;
+- a live supervisor, a supervisor that never reported, and a queue in another job are
+  refused without spending or creating files, with the required wait, --no-supervisor and
+  --job messages;
+- the generated task file kept in the job folder names the orchestrator task file, worker
+  run, continuations map and exact queue start command with the original driver, model,
+  effort and tools, and tells the supervisor to review, handle challenges and report;
+- the supervisor stub runs the command, the continued worker gets its session, tools,
+  model and effort, and the bulk report names the continued worker run;
+- --no-supervisor continues the worker directly and is refused on other commands;
+- two simultaneous commands for one run start only one supervisor continuation.
+
+It prints one line per case, exits 0 only when every case passes, 1 otherwise, and 2 when
+called wrongly. Nothing outside the temporary folder is written.
+"""
+import glob, json, os, shutil, subprocess, sys, tempfile, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/supervised-continue", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-supervised-continue."))
+tree = os.path.join(scratch, "haring")
+for name in ("bin", "lib", "workers", "kinds", "skills"):
+    shutil.copytree(os.path.join(ROOT, name), os.path.join(tree, name))
+home = os.path.join(scratch, "home")
+os.makedirs(home)
+failed = []
+SESSION = "check-supervised"
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def touch(path, future=False):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a"):
+        pass
+    when = time.time() + (100 if future else 0)
+    os.utime(path, (when, when))
+
+
+def wait_until(predicate, timeout=20.0, interval=0.05):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if predicate():
+                return True
+        except Exception:
+            pass
+        time.sleep(interval)
+    return False
+
+
+# A stub driver: supervisor parses and runs the generated command, then returns a bulk
+# report naming the continued worker; worker and qa emit small valid reports.
+stub = os.path.join(tree, "workers", "stub")
+os.makedirs(os.path.join(stub, "agents"))
+with open(os.path.join(stub, "tools"), "w") as f:
+    f.write("read glob grep shell edit\n")
+with open(os.path.join(stub, "efforts"), "w") as f:
+    f.write("low medium high xhigh max\n")
+with open(os.path.join(stub, "agents", "supervisor.md"), "w") as f:
+    f.write("stub supervisor\n")
+with open(os.path.join(stub, "events.py"), "w") as f:
+    f.write("""import time
+def session(event):
+    return event.get("session") or ""
+def entries(event, seen):
+    return []
+def summary(rows, base=None):
+    row = next((r for r in reversed(rows) if r.get("type") == "stub_result"), {})
+    return {"tokens": {"input": 0, "output": 0, "reasoning": 0,
+                       "cache_read": 0, "cache_write": 0},
+            "cost": 0.0, "session": row.get("session") or "ses_stub",
+            "final": row.get("final") or "", "error": None, "steps": len(rows),
+            "last": time.time(), "reason": "end"}
+""")
+for name in ("agents-config",):
+    path = os.path.join(stub, name)
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(path, 0o755)
+start_path = os.path.join(stub, "start")
+with open(start_path, "w") as f:
+    f.write(r'''#!/usr/bin/env python3
+import json, os, pathlib, shlex, subprocess, sys, time
+
+args = sys.argv[1:]
+kind = args[args.index("--kind") + 1]
+message = pathlib.Path(args[-1]).resolve()
+run = message.parent
+tree = pathlib.Path(__file__).resolve().parents[2]
+text = message.read_text(errors="replace")
+log = os.environ.get("STUB_LOG")
+if log:
+    with open(log, "a") as f:
+        f.write(json.dumps({"kind": kind, "args": args, "run": str(run),
+                            "prompt": text}) + "\n")
+
+
+def meta_value(key):
+    try:
+        for line in (run / "meta").read_text().splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name == key:
+                return value.strip().strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+project = pathlib.Path(meta_value("workdir"))
+
+
+def emit(value, session):
+    print(json.dumps({"type": "stub_result", "session": session,
+                      "final": json.dumps(value)}), flush=True)
+
+
+def resume_value():
+    if "--resume" in args:
+        return args[args.index("--resume") + 1]
+    return ""
+
+
+if kind == "worker":
+    session = resume_value() or "ses-fresh-worker"
+    emit({
+        "task_as_i_read_it": "continued stub worker",
+        "answers": [], "files_changed": [], "verification": [],
+        "one_true_thing": "stub", "environment": {"ok": True, "what_failed": ""},
+        "commit": "", "redacted": False,
+        "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+    }, session)
+    sys.exit(0)
+
+if kind == "qa":
+    emit({"task_as_i_read_it": "stub qa", "findings": [],
+          "one_true_thing": "stub qa", "environment": {"ok": True, "what_failed": ""},
+          "redacted": False,
+          "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []}},
+         resume_value() or "ses-fresh-qa")
+    sys.exit(0)
+
+if kind != "supervisor":
+    sys.exit(2)
+
+line = next((ln for ln in text.splitlines()
+             if ln.strip().startswith("haring-agent queue start ")), None)
+if not line:
+    sys.stderr.write("stub supervisor found no generated queue start command\n")
+    sys.exit(2)
+pulse = project / ".haring" / "pulse"
+pulse.parent.mkdir(parents=True, exist_ok=True)
+pulse.write_text("")
+env = dict(os.environ)
+env["PATH"] = str(tree / "bin") + os.pathsep + env.get("PATH", "")
+started = subprocess.run(shlex.split(line), cwd=str(project), env=env,
+                         capture_output=True, text=True, timeout=60)
+if started.returncode != 0:
+    sys.stderr.write(started.stderr + started.stdout)
+    sys.exit(started.returncode or 1)
+queue_dir = started.stdout.strip().splitlines()[-1]
+queue_json = pathlib.Path(queue_dir) / "queue.json"
+record = {}
+deadline = time.time() + 30
+while time.time() < deadline:
+    pulse.write_text("")
+    try:
+        record = json.loads(queue_json.read_text())
+        item = (record.get("items") or [{}])[0]
+        attempts = item.get("attempts") or []
+        run_path = attempts[-1].get("run") if attempts else None
+        report = pathlib.Path(run_path) / "report.json" if run_path else None
+        if (report and report.is_file() and report.stat().st_size > 0
+                and item.get("state") == "done"):
+            break
+    except (OSError, ValueError):
+        pass
+    time.sleep(0.1)
+item = (record.get("items") or [{}])[0]
+attempts = item.get("attempts") or []
+run_path = attempts[-1].get("run") if attempts else None
+attempt_id = attempts[-1].get("id") if attempts else 1
+if not run_path:
+    sys.stderr.write("stub supervisor saw no continued worker run\n")
+    sys.exit(1)
+bulk = {
+    "queue": pathlib.Path(queue_dir).name,
+    "task_as_i_read_it": "supervised continued worker",
+    "items": [{
+        "queue": pathlib.Path(queue_dir).name,
+        "item": item.get("id") or "item-1",
+        "attempt": int(attempt_id),
+        "task": item.get("task") or "",
+        "run": run_path,
+        "result": "done",
+        "summary": "continued worker run " + str(run_path),
+        "problems": [],
+        "decisions": [],
+        "untrusted": False,
+    }],
+    "challenges": [],
+    "stopped_early": "none",
+    "stop_detail": "",
+    "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+}
+emit(bulk, resume_value() or "ses-supervisor")
+sys.exit(0)
+''')
+os.chmod(start_path, 0o755)
+
+
+def meta_write(run, fields):
+    os.makedirs(run, exist_ok=True)
+    with open(os.path.join(run, "meta"), "w") as f:
+        for key, value in fields:
+            f.write(f"{key}={value}\n")
+
+
+def report_write(run, value):
+    os.makedirs(run, exist_ok=True)
+    with open(os.path.join(run, "report.json"), "w") as f:
+        json.dump(value, f)
+
+
+def make_project(name):
+    project = os.path.join(scratch, name)
+    os.makedirs(os.path.join(project, ".haring"))
+    with open(os.path.join(project, ".haring", "drivers"), "w") as f:
+        f.write("max-parallel 4\n")
+    subprocess.run(["git", "init", "-q", project], check=True)
+    touch(os.path.join(project, ".haring", "pulse"))
+    return project
+
+
+def clean_env(extra=None):
+    env = dict(os.environ)
+    for key in ("HARING_NESTED", "HARING_ALLOW_NESTING", "HARING_QUEUE_ITEM",
+                "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER", "HARING_QUEUE_EFFORT_POLICY",
+                "HARING_CHALLENGE_LAUNCH", "HARING_CHALLENGE_EFFORT_POLICY",
+                "HARING_SUPERVISOR_SESSION", "HARING_SUPERVISOR_AGENT",
+                "MAX_PARALLEL_WORKERS", "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
+                "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID",
+                "ANTIGRAVITY_ROOT_CONVERSATION_ID"):
+        env.pop(key, None)
+    env["HOME"] = home
+    env["CLAUDE_CODE_SESSION_ID"] = SESSION
+    env["PATH"] = os.path.join(tree, "bin") + os.pathsep + env.get("PATH", "")
+    if extra:
+        env.update(extra)
+    return env
+
+
+def run_agent(args, project, extra=None, timeout=30):
+    return subprocess.run([os.path.join(tree, "bin", "haring-agent"), *args],
+                          cwd=project, env=clean_env(extra), capture_output=True,
+                          text=True, timeout=timeout)
+
+
+def select_job(project, job_name):
+    r = subprocess.run([sys.executable, os.path.join(tree, "lib", "haring_runs.py"),
+                        "select", project, job_name],
+                       cwd=project, env=clean_env(), capture_output=True, text=True,
+                       timeout=15)
+    return r
+
+
+def valid_supervisor_report(queue_name):
+    return {"is_error": False, "structured_output": {
+        "queue": queue_name, "task_as_i_read_it": "old supervisor",
+        "items": [], "challenges": [], "stopped_early": "none", "stop_detail": "",
+        "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []}}}
+
+
+def make_fixture(name, current_job="queue-job"):
+    project = make_project(name)
+    job = os.path.join(project, ".haring", "runs", current_job)
+    os.makedirs(os.path.join(job, "agents"), exist_ok=True)
+    with open(os.path.join(job, "orchestrator"), "w") as f:
+        f.write(f"id={current_job}\nlabel={current_job}\nharness=claude\n"
+                f"session={SESSION}\ncreated=0\n")
+    selected = select_job(project, current_job)
+    task = os.path.join(project, "next-task.md")
+    with open(task, "w") as f:
+        f.write("Do the next task.\n")
+    queue_id = "q-old"
+    queue_dir = os.path.join(job, "queues", queue_id)
+    os.makedirs(queue_dir, exist_ok=True)
+    sup_root = os.path.join(job, "agents", "2026-01-01-000000-supervisor-root")
+    sup_cont = os.path.join(job, "agents", "2026-01-01-000001-supervisor-cont")
+    worker = os.path.join(job, "agents", "2026-01-01-000002-worker-old")
+    for run, resumed in ((sup_root, None), (sup_cont, sup_root)):
+        fields = [("kind", "supervisor"), ("workdir", f"'{project}'"),
+                  ("model", "stub-model"), ("worker", "stub"),
+                  ("effort", "high"), ("effort_policy", "high"),
+                  ("worker_tools", "read,shell"),
+                  ("parent_run_id", current_job), ("pid", "999981")]
+        if resumed:
+            fields.append(("resumed_from", f"'{resumed}'"))
+        meta_write(run, fields)
+        report_write(run, {
+            "type": "result", "subtype": "success", "is_error": False,
+            "session_id": "ses-sup-cont" if resumed else "ses-sup-root",
+            "structured_output": valid_supervisor_report(queue_id)["structured_output"],
+        })
+    meta_write(worker, [
+        ("kind", "worker"), ("workdir", f"'{project}'"), ("model", "stub-model"),
+        ("worker", "stub"), ("effort", "high"), ("effort_policy", "high"),
+        ("tools", "read,shell"), ("parent_run_id", current_job),
+        ("queue", queue_id), ("queue_item", "item-1"), ("queue_attempt", "1"),
+        ("pid", "888888"),
+    ])
+    report_write(worker, {
+        "type": "result", "subtype": "success", "is_error": False,
+        "session_id": "ses-worker-old",
+        "structured_output": {
+            "task_as_i_read_it": "old stub worker", "answers": [],
+            "files_changed": [], "verification": [], "one_true_thing": "old",
+            "environment": {"ok": True, "what_failed": ""}, "commit": "",
+            "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+            "redacted": False,
+        },
+    })
+    queue_record = {
+        "id": queue_id, "revision": 1, "owner": sup_cont, "state": "drained",
+        "kind": "worker", "workdir": project, "project": project, "job": job,
+        "settings": {"driver": "stub", "model": "stub-model", "effort": "high",
+                     "effort_policy": "high", "tools": "read,shell",
+                     "data": False, "untrusted_instructions": False},
+        "parallel": 1, "project_cap": 4, "in_order": True,
+        "created_at": 0, "updated_at": 0, "items": [], "events": [],
+        "supervisor_binding": {"project": project, "job": job,
+                               "supervisor_run": sup_root,
+                               "supervisor_root": sup_root},
+    }
+    with open(os.path.join(queue_dir, "queue.json"), "w") as f:
+        json.dump(queue_record, f, indent=2)
+        f.write("\n")
+    return {"project": project, "job": job, "queue_dir": queue_dir,
+            "queue_id": queue_id, "sup_root": sup_root, "sup_cont": sup_cont,
+            "worker": worker, "task": task, "selected": selected}
+
+
+def supervisor_runs(project):
+    found = []
+    for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta")):
+        try:
+            fields = dict(line.rstrip("\n").split("=", 1)
+                          for line in open(meta_path) if "=" in line)
+        except OSError:
+            continue
+        if fields.get("kind") == "supervisor":
+            found.append(os.path.dirname(meta_path))
+    return sorted(found)
+
+
+def agent_runs(project):
+    return sorted(os.path.dirname(p) for p in
+                  glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta")))
+
+
+def generated_tasks(job):
+    return sorted(glob.glob(os.path.join(job, "supervised-continue-*.md")))
+
+
+try:
+    # 1a. A non-supervised run continues the worker directly as today.
+    project = make_project("plain-worker")
+    job = os.path.join(project, ".haring", "runs", "job-one")
+    os.makedirs(os.path.join(job, "agents"))
+    with open(os.path.join(job, "orchestrator"), "w") as f:
+        f.write(f"id=job-one\nlabel=job-one\nharness=claude\nsession={SESSION}\ncreated=0\n")
+    select_job(project, "job-one")
+    plain = os.path.join(job, "agents", "2026-01-01-000000-worker-plain")
+    meta_write(plain, [("kind", "worker"), ("workdir", f"'{project}'"),
+                       ("model", "stub-model"), ("worker", "stub"),
+                       ("effort", "high"), ("effort_policy", "high"),
+                       ("tools", "read,shell"), ("parent_run_id", "job-one")])
+    report_write(plain, {"session_id": "ses-plain", "is_error": False})
+    task = os.path.join(project, "task.md")
+    with open(task, "w") as f:
+        f.write("Continue plain.\n")
+    log = os.path.join(scratch, "plain.log")
+    r_plain = run_agent(["continue", "worker", plain, task, "--no-pulse"], project,
+                        {"STUB_LOG": log})
+    new_plain = r_plain.stdout.strip().splitlines()[-1] if r_plain.returncode == 0 and r_plain.stdout.strip() else ""
+    plain_ok = (r_plain.returncode == 0 and new_plain and
+                "kind=worker" in open(os.path.join(new_plain, "meta")).read() and
+                f"resumed_from='{plain}'" in open(os.path.join(new_plain, "meta")).read()
+                and not supervisor_runs(project))
+    check("non-supervised-worker-continues-directly", plain_ok,
+          f"rc={r_plain.returncode} out={r_plain.stdout!r} err={r_plain.stderr!r} run={new_plain!r}")
+
+    # 1b. QA on a run whose meta names a supervisor-bound queue still continues qa.
+    project = make_project("qa-worker")
+    job = os.path.join(project, ".haring", "runs", "qa-job")
+    os.makedirs(os.path.join(job, "agents"))
+    with open(os.path.join(job, "orchestrator"), "w") as f:
+        f.write(f"id=qa-job\nlabel=qa-job\nharness=claude\nsession={SESSION}\ncreated=0\n")
+    select_job(project, "qa-job")
+    qa_run = os.path.join(job, "agents", "2026-01-01-000000-qa-old")
+    meta_write(qa_run, [("kind", "qa"), ("workdir", f"'{project}'"),
+                        ("model", "stub-model"), ("worker", "stub"),
+                        ("effort", "high"), ("effort_policy", "high"),
+                        ("parent_run_id", "qa-job"), ("queue", "q-old")])
+    report_write(qa_run, {"session_id": "ses-qa-old", "is_error": False})
+    qa_task = os.path.join(project, "qa-task.md")
+    with open(qa_task, "w") as f:
+        f.write("Continue qa.\n")
+    r_qa = run_agent(["continue", "qa", qa_run, qa_task, "--no-pulse"], project)
+    qa_new = r_qa.stdout.strip().splitlines()[-1] if r_qa.returncode == 0 and r_qa.stdout.strip() else ""
+    check("qa-continue-behaves-as-today-no-redirect",
+          r_qa.returncode == 0 and qa_new and "kind=qa" in open(os.path.join(qa_new, "meta")).read()
+          and not supervisor_runs(project),
+          f"rc={r_qa.returncode} out={r_qa.stdout!r} err={r_qa.stderr!r} run={qa_new!r}")
+
+    # Main fixture for redirects and the end-to-end run.
+    fx = make_fixture("main")
+    project, job, old_worker, sup_cont, task = (fx["project"], fx["job"], fx["worker"],
+                                                fx["sup_cont"], fx["task"])
+    log = os.path.join(scratch, "main.log")
+    before_runs = agent_runs(project)
+    before_files = sorted(os.listdir(job))
+
+    # 3a. A live supervisor is refused with its name and a wait message.
+    touch(os.path.join(sup_cont, "alive"), future=True)
+    r_live = run_agent(["continue", "worker", old_worker, task, "--no-pulse"], project,
+                       {"STUB_LOG": log})
+    os.remove(os.path.join(sup_cont, "alive"))
+    check("live-supervisor-refuses-named-and-waits-for-report",
+          r_live.returncode == 2 and "still live" in r_live.stderr
+          and "wait for its report" in r_live.stderr
+          and os.path.basename(sup_cont) in r_live.stderr
+          and agent_runs(project) == before_runs
+          and sorted(os.listdir(job)) == before_files,
+          f"rc={r_live.returncode} out={r_live.stdout!r} err={r_live.stderr!r}")
+
+    # 3b. A supervisor that never reported is refused naming --no-supervisor.
+    report_path = os.path.join(sup_cont, "report.json")
+    saved_report = open(report_path).read()
+    os.remove(report_path)
+    r_never = run_agent(["continue", "worker", old_worker, task, "--no-pulse"], project,
+                        {"STUB_LOG": log})
+    with open(report_path, "w") as f:
+        f.write(saved_report)
+    check("never-reported-supervisor-refuses-and-names-no-supervisor",
+          r_never.returncode == 2 and "--no-supervisor" in r_never.stderr
+          and "never reported" in r_never.stderr
+          and os.path.basename(sup_cont) in r_never.stderr
+          and agent_runs(project) == before_runs
+          and sorted(os.listdir(job)) == before_files,
+          f"rc={r_never.returncode} out={r_never.stdout!r} err={r_never.stderr!r}")
+
+    # 3c. A queue in another job than the current one is refused with the --job command.
+    other_job = os.path.join(project, ".haring", "runs", "other-job")
+    os.makedirs(os.path.join(other_job, "agents"))
+    with open(os.path.join(other_job, "orchestrator"), "w") as f:
+        f.write(f"id=other-job\nlabel=other-job\nharness=claude\nsession={SESSION}\ncreated=0\n")
+    select_job(project, "other-job")
+    r_job = run_agent(["continue", "worker", old_worker, task, "--no-pulse"], project,
+                      {"STUB_LOG": log})
+    select_job(project, "queue-job")
+    check("other-job-refuses-and-names-job-command",
+          r_job.returncode == 2 and "haring-agent --job queue-job" in r_job.stderr
+          and "queue-job" in r_job.stderr
+          and agent_runs(project) == before_runs
+          and sorted(os.listdir(job)) == before_files,
+          f"rc={r_job.returncode} out={r_job.stdout!r} err={r_job.stderr!r}")
+
+    # 1c. A queued launch pointer keeps the helper out of the redirect.
+    queued = subprocess.run(
+        [sys.executable, os.path.join(tree, "lib", "haring_supervised.py"),
+         "continue", old_worker, task, "--no-pulse"],
+        cwd=project,
+        env=clean_env({"HARING_QUEUE_ITEM": fx["queue_dir"] + ":item-1:1"}),
+        capture_output=True, text=True, timeout=15)
+    check("queued-launch-is-not-redirected",
+          queued.returncode == 64 and not queued.stdout and not queued.stderr
+          and agent_runs(project) == before_runs
+          and sorted(os.listdir(job)) == before_files,
+          f"rc={queued.returncode} out={queued.stdout!r} err={queued.stderr!r}")
+
+    # 4, 2. Redirect to the newest supervisor (sup_cont) and run end to end once.
+    r_sup = run_agent(["continue", "worker", old_worker, task, "--no-pulse"], project,
+                      {"STUB_LOG": log})
+    new_sup = r_sup.stdout.strip().splitlines()[-1] if r_sup.returncode == 0 and r_sup.stdout.strip() else ""
+    sup_meta = open(os.path.join(new_sup, "meta")).read() if new_sup else ""
+    generated = generated_tasks(job)
+    task_gen = generated[-1] if generated else ""
+    map_gen = task_gen[:-3] + ".json" if task_gen else ""
+    gen_text = open(task_gen).read() if task_gen else ""
+    mapping = json.load(open(map_gen)) if map_gen and os.path.isfile(map_gen) else {}
+    check("redirect-continues-newest-supervisor-reports-managed-line",
+          r_sup.returncode == 0 and new_sup and
+          "kind=supervisor" in sup_meta and
+          f"resumed_from='{sup_cont}'" in sup_meta and
+          "manages this continuation" in r_sup.stderr and
+          "supervisor" in r_sup.stderr and
+          os.path.dirname(task_gen) == job and os.path.dirname(map_gen) == job,
+          f"rc={r_sup.returncode} out={r_sup.stdout!r} err={r_sup.stderr!r} "
+          f"meta={sup_meta!r} generated={generated!r}")
+
+    expected_line_checks = (
+        os.path.abspath(task) in gen_text,
+        os.path.abspath(old_worker) in gen_text,
+        map_gen in gen_text,
+        "haring-agent queue start worker" in gen_text,
+        "--driver stub" in gen_text,
+        "--model stub-model" in gen_text,
+        "--effort high" in gen_text,
+        "--tools read,shell" in gen_text,
+        "--continuations " + map_gen in gen_text,
+        "review the result" in gen_text.lower(),
+        "challenge" in gen_text.lower(),
+        "bulk report" in gen_text.lower(),
+        mapping == {os.path.abspath(task): os.path.abspath(old_worker)},
+    )
+    check("generated-task-names-files-map-and-exact-queue-command",
+          all(expected_line_checks),
+          f"checks={expected_line_checks!r} task={gen_text!r} mapping={mapping!r}")
+
+    def bulk_landed():
+        try:
+            report = json.load(open(os.path.join(new_sup, "report.json")))
+            item = (report.get("structured_output") or {}).get("items", [{}])[0]
+            run_path = item.get("run")
+            return bool(run_path and os.path.isdir(run_path)
+                        and os.path.isfile(os.path.join(run_path, "report.json")))
+        except (OSError, ValueError, IndexError):
+            return False
+    wait_until(bulk_landed, timeout=25)
+    bulk_report = {}
+    try:
+        bulk_report = json.load(open(os.path.join(new_sup, "report.json")))
+    except (OSError, ValueError):
+        pass
+    bulk_items = (bulk_report.get("structured_output") or {}).get("items") or []
+    continued_run = bulk_items[0].get("run") if bulk_items else ""
+    cont_meta = open(os.path.join(continued_run, "meta")).read() if continued_run and os.path.isfile(os.path.join(continued_run, "meta")) else ""
+    stub_calls = [json.loads(line) for line in open(log)] if os.path.isfile(log) else []
+    worker_calls = [c for c in stub_calls if c["kind"] == "worker"]
+    continued_calls = [c for c in worker_calls if os.path.dirname(c["args"][-1]) == continued_run]
+    worker_args = continued_calls[-1]["args"] if continued_calls else []
+    def has_pair(argv, key, value):
+        return any(argv[i] == key and i + 1 < len(argv) and argv[i + 1] == value
+                   for i in range(len(argv)))
+    sup_calls = [c for c in stub_calls if c["kind"] == "supervisor"
+                 and os.path.dirname(c["args"][-1]) == new_sup]
+    new_queue_records = []
+    for qpath in glob.glob(os.path.join(project, ".haring", "runs", "*", "queues", "*", "queue.json")):
+        try:
+            rec = json.load(open(qpath))
+            if os.path.dirname(qpath) != fx["queue_dir"]:
+                new_queue_records.append(rec)
+        except (OSError, ValueError):
+            pass
+    new_settings = new_queue_records[-1].get("settings") if new_queue_records else {}
+    check("end-to-end-worker-continued-with-session-tools-model-effort-and-bulk-names-it",
+          bool(continued_run) and "kind=worker" in cont_meta
+          and f"resumed_from='{old_worker}'" in cont_meta
+          and continued_run != old_worker
+          and bool(sup_calls) and has_pair(sup_calls[-1]["args"], "--resume", "ses-sup-cont")
+          and has_pair(worker_args, "--resume", "ses-worker-old")
+          and "--fork" in worker_args
+          and has_pair(worker_args, "--model", "stub-model")
+          and has_pair(worker_args, "--effort", "high")
+          and has_pair(worker_args, "--tools", "read,shell")
+          and new_settings.get("driver") == "stub"
+          and new_settings.get("model") == "stub-model"
+          and new_settings.get("effort") == "high"
+          and new_settings.get("tools") == "read,shell"
+          and bulk_items[0].get("run") == continued_run
+          and bulk_items[0].get("result") == "done",
+          f"sup={r_sup.returncode}/{r_sup.stderr!r} bulk={bulk_report!r} "
+          f"continued={continued_run!r} meta={cont_meta!r} worker_args={worker_args!r} "
+          f"sup_args={sup_calls[-1]['args'] if sup_calls else None!r} settings={new_settings!r}")
+
+    # 5. --no-supervisor continues the worker directly.
+    log_direct = os.path.join(scratch, "direct.log")
+    r_direct = run_agent(["continue", "worker", old_worker, task, "--no-pulse",
+                          "--no-supervisor"], project, {"STUB_LOG": log_direct})
+    direct_run = r_direct.stdout.strip().splitlines()[-1] if r_direct.returncode == 0 and r_direct.stdout.strip() else ""
+    direct_supers = [run for run in supervisor_runs(project) if run != new_sup]
+    check("no-supervisor-continues-worker-directly",
+          r_direct.returncode == 0 and direct_run and
+          "kind=worker" in open(os.path.join(direct_run, "meta")).read() and
+          len(supervisor_runs(project)) == 3,
+          f"rc={r_direct.returncode} out={r_direct.stdout!r} err={r_direct.stderr!r} "
+          f"supers={supervisor_runs(project)!r}")
+
+    # 5b. --no-supervisor on another command is refused.
+    r_bad_qa = run_agent(["continue", "qa", qa_run, qa_task, "--no-pulse",
+                          "--no-supervisor"], project)
+    r_bad_fresh = run_agent(["worker", project, task, "--no-pulse",
+                             "--no-supervisor"], project)
+    r_bad_job = run_agent(["--job", "queue-job", "--no-supervisor"], project)
+    check("no-supervisor-refused-on-other-commands",
+          r_bad_qa.returncode == 2 and "--no-supervisor" in r_bad_qa.stderr
+          and r_bad_fresh.returncode == 2 and "--no-supervisor" in r_bad_fresh.stderr
+          and r_bad_job.returncode == 2 and "--no-supervisor" in r_bad_job.stderr,
+          f"qa=({r_bad_qa.returncode},{r_bad_qa.stderr!r}) "
+          f"fresh=({r_bad_fresh.returncode},{r_bad_fresh.stderr!r}) "
+          f"job=({r_bad_job.returncode},{r_bad_job.stderr!r})")
+
+    # 6. Two simultaneous commands start only one supervisor continuation.
+    fx2 = make_fixture("race")
+    project2, old2, task2 = fx2["project"], fx2["worker"], fx2["task"]
+    log2 = os.path.join(scratch, "race.log")
+    env = clean_env({"STUB_LOG": log2})
+    cmd = [os.path.join(tree, "bin", "haring-agent"), "continue", "worker", old2,
+           task2, "--no-pulse"]
+    p1 = subprocess.Popen(cmd, cwd=project2, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True)
+    p2 = subprocess.Popen(cmd, cwd=project2, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True)
+    out1, err1 = p1.communicate(timeout=40)
+    out2, err2 = p2.communicate(timeout=40)
+    race_supers = supervisor_runs(project2)
+    race_new = [run for run in race_supers if run not in (fx2["sup_root"], fx2["sup_cont"])]
+    race_gen = generated_tasks(fx2["job"])
+    codes = sorted([p1.returncode, p2.returncode])
+    check("simultaneous-continues-start-one-supervisor-continuation",
+          codes[0] == 0 and codes[1] == 2 and len(race_new) == 1
+          and len(race_gen) == 1
+          and all(os.path.isfile(path[:-3] + ".json") for path in race_gen),
+          f"rc1={p1.returncode} out1={out1!r} err1={err1!r} "
+          f"rc2={p2.returncode} out2={out2!r} err2={err2!r} "
+          f"new_supers={race_new!r} generated={race_gen!r}")
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+if failed:
+    sys.exit(1)
+sys.exit(0)

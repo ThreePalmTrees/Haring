@@ -6,7 +6,7 @@
 #   haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L]
 #                [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]
 #   haring-agent supervisor <workdir> <prompt-file> [--worker-tools read,glob,grep,shell,edit] [...]
-#   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]
+#   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse] [--no-supervisor]
 #   haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
 #   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]
 #   haring-agent --pass <kind>=<always|orchestrator-decides|on-demand> [--pass ...] [--step ...] [--phase <phase>] [project]
@@ -147,6 +147,15 @@ if [ -n "$HARING_NESTED" ]; then
   echo "  you would have run, and put every claim that depends on it in the did_not_check" >&2
   echo "  doubt list rather than reporting it as verified." >&2
   exit 2
+fi
+
+if [ "${1-}" != "continue" ] || [ "${2-}" != "worker" ]; then
+  for no_supervisor_arg in "$@"; do
+    if [ "$no_supervisor_arg" = "--no-supervisor" ]; then
+      echo "haring-agent: refused — --no-supervisor is only for continue worker." >&2
+      exit 2
+    fi
+  done
 fi
 
 if [ "${1-}" = "supervisor-tools" ]; then
@@ -317,7 +326,7 @@ fi
 usage() {
   echo "usage: haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]" >&2
   echo "       haring-agent supervisor <workdir> <prompt-file> [--worker-tools read,glob,grep,shell,edit] [the options above except --tools]" >&2
-  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]" >&2
+  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse] [--no-supervisor]" >&2
   echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief|supervisor>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
@@ -340,6 +349,11 @@ usage() {
 # the run it came from keeps its transcript whole and can be continued again. A start
 # program that cannot fork resumes the same session instead, and the two runs share
 # that transcript.
+#
+# Continuing a worker whose run came from a supervisor-bound queue resumes the newest run
+# of that supervisor's chain with a generated task file and continuations map kept in
+# the job folder. --no-supervisor on continue worker skips that and continues the worker
+# directly; on any other command it is refused.
 resume_id=""
 # A continue reads the effort and effort_policy from its run's meta; a fresh run starts
 # with none and may take them from --effort or from the models line below.
@@ -430,6 +444,7 @@ fi
 [ -f "$promptfile" ] || { echo "no such prompt file: $promptfile" >&2; exit 2; }
 
 no_pulse=""
+no_supervisor=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --driver) [ $# -ge 2 ] && [ -n "$2" ] || usage; worker_override=$2; shift 2
@@ -450,6 +465,7 @@ while [ $# -gt 0 ]; do
     --data) data=1; shift ;;
     --untrusted-instructions) untrusted_instructions=1; shift ;;
     --no-pulse) no_pulse=1; shift ;;
+    --no-supervisor) no_supervisor=1; shift ;;
     *) echo "haring-agent: unknown argument: $1" >&2; usage ;;
   esac
 done
@@ -481,6 +497,21 @@ fi
 if [ -n "$worker_tools_set" ] && [ "$kind" != "supervisor" ]; then
   echo "haring-agent: --worker-tools is only for a supervisor launch; use --tools to narrow this run." >&2
   exit 2
+fi
+
+if [ "$kind" = worker ] && [ -n "$resume_id" ] && [ -z "$no_supervisor" ] \
+   && [ -z "${HARING_QUEUE_ITEM-}" ]; then
+  supervised_rc=0
+  if [ -n "$no_pulse" ]; then
+    python3 "$HARING/lib/haring_supervised.py" continue "$prev" "$promptfile" --no-pulse \
+      || supervised_rc=$?
+  else
+    python3 "$HARING/lib/haring_supervised.py" continue "$prev" "$promptfile" \
+      || supervised_rc=$?
+  fi
+  if [ "$supervised_rc" -ne 64 ]; then
+    exit "$supervised_rc"
+  fi
 fi
 
 # Checked here, before the worker and its model settle and before anything is created:
