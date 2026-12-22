@@ -38,8 +38,8 @@ carrying both streams, and a Copilot orchestrator has no panel beside that outpu
 them has anywhere to show it. Started as `cd <project> && haring-pulse` by a Claude Code
 orchestrator, the client sees the live lines; under 2>&1 the two are one stream, every live
 line would wake the orchestrator, and the pulse says so once and shows none. When the live view
-is on, a pass that prints step rows carries one header line before them, "── update sent
-to the orchestrator (newest steps) ──", counted inside the notification, so the client can tell
+is on, a pass that prints step rows carries one header line before them, such as "── Pulse
+received from Chief ──", naming the kinds of its runs and counted inside the notification, so the client can tell
 the steps it has already watched from the update that woke the orchestrator. stdout still
 prints exactly the moments it printed before.
 
@@ -299,7 +299,13 @@ ADOPTING = bool(ADOPT.session())
 # has no panel beside it to show.
 STREAMS_MERGED = os.path.sameopenfile(1, 2)
 live_view = False   # set after the flags are read, because --once turns the view off
-UPDATE_HEADER = "── update sent to the orchestrator (newest steps) ──"
+
+
+def update_header(tags):
+    """Name the kinds whose steps this moment prints, each once, in the order they appear."""
+    kinds = dict.fromkeys(tag.split("-", 1)[0] for tag in tags)
+    names = ["QA" if kind == "qa" else kind.capitalize() for kind in kinds]
+    return f"── Pulse received from {', '.join(names)} ──"
 
 
 def live_line(text):
@@ -335,7 +341,7 @@ class Output:
 
     def flush(self):
         """Print this moment's output, fitted to one notification, and empty it."""
-        header = UPDATE_HEADER if live_view else ""
+        header = update_header(tag for tag, _, _ in self.runs) if live_view and self.runs else ""
         for text in haring_view.fit(self.lines, self.runs, header=header):
             print(text, flush=True)
         if live_view and self.runs:

@@ -68,7 +68,7 @@ QA tries to break the reviewed change and reports only defects.
 `haring-pulse [dir] [--first S] [--every S]` controls reporting.
 The client's `[stderr]` panel shows steps within about a second and prints `waiting` each idle minute.
 It groups repeated tools and shows only the last lines of long blocks.
-Passes with step rows mark them `── update sent to the orchestrator (newest steps) ──`.
+Passes with step rows mark them `── Pulse received from <kind> ──`, naming each kind once.
 Each stdout line wakes you, with lines within 200 milliseconds grouped into one notification.
 Each pass covers all live workers, including new ones, and excludes your own shell commands.
 Endings, questions, cadence changes and quiet lines print first in full.
