@@ -1,0 +1,734 @@
+#!/usr/bin/env python3
+"""start — run one Antigravity CLI turn over ACP and write haring's event stream.
+
+    start --kind <kind> --model <model> [--effort <level>]
+          [--resume <session> [--fork]] [--session-file <path>] <message-file>
+
+start refreshes the Haring-owned Antigravity files, launches
+`agy acp --gemini-dir <data folder> --agent haring-<kind>`, opens, resumes or forks the
+session, sets the model and effort, sends the message and answers every permission
+question itself. It prints one timestamped JSON object per line on stdout and removes
+ANTIGRAVITY_* from the child's environment.
+"""
+import collections, json, os, queue, subprocess, sys, threading, time, uuid
+from datetime import datetime, timezone
+import common
+
+ALLOWED = {
+    "worker": {"read_file", "run_command", "write_file", "edit_file"},
+    "qa": {"read_file", "run_command"},
+    "challenger": {"read_file", "run_command"},
+    "chief": {"read_file"},
+    "supervisor": {"read_file", "run_command"},
+}
+FOLLOWUP = "That call stays refused. Go on with the rest of the task."
+
+
+class Failure(Exception):
+    pass
+
+
+def now_ts():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def first_arg(args, names):
+    if not isinstance(args, dict):
+        return None
+    for key, value in args.items():
+        if str(key).lower() in names and value is not None:
+            return value
+    return None
+
+
+def auth_like(text):
+    low = str(text or "").lower()
+    return any(token in low for token in (
+        "login", "log in", "sign in", "signed in", "signed out", "sign-in",
+        "logout", "oauth", "authenticate", "authentication", "unauthorized",
+        "not logged", "api key", "credentials", "auth required"))
+
+
+def format_error(reason):
+    if auth_like(reason) and "agy login" not in reason:
+        return f"{reason}. Run 'agy login' to sign in."
+    return reason
+
+
+def error_message(error, method):
+    if isinstance(error, dict):
+        text = error.get("message") or error.get("data") or json.dumps(error)
+    else:
+        text = str(error)
+    return f"{method}: {text}"
+
+
+def usage():
+    print("usage: start --kind <kind> --model <model> [--effort <level>]", file=sys.stderr)
+    print("       [--resume <session> [--fork]] [--session-file <path>] <message-file>",
+          file=sys.stderr)
+    sys.exit(2)
+
+
+def parse(argv):
+    args = {"kind": "", "model": "", "effort": "", "resume": "", "fork": False,
+            "session_file": ""}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--kind", "--model", "--effort", "--resume", "--session-file"):
+            if i + 1 >= len(argv) or not argv[i + 1]:
+                usage()
+            args[arg[2:].replace("-", "_")] = argv[i + 1]
+            i += 2
+        elif arg == "--fork":
+            args["fork"] = True
+            i += 1
+        elif arg.startswith("-"):
+            print(f"start: unknown option: {arg}", file=sys.stderr)
+            usage()
+        else:
+            break
+    if len(argv) - i != 1 or not args["kind"] or not args["model"]:
+        usage()
+    args["message_file"] = argv[i]
+    if not os.path.isfile(args["message_file"]):
+        print(f"start: no such message file: {args['message_file']}", file=sys.stderr)
+        sys.exit(2)
+    if args["fork"] and not args["resume"]:
+        usage()
+    if args["kind"] not in ALLOWED:
+        print(f"start: unknown kind: {args['kind']}", file=sys.stderr)
+        usage()
+    return args
+
+
+def project_agent_override(workdir):
+    cur = os.path.abspath(workdir)
+    root = None
+    probe = cur
+    while True:
+        if os.path.exists(os.path.join(probe, ".git")):
+            root = probe
+            break
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    end = root or cur
+    folder = cur
+    while True:
+        agents = os.path.join(folder, ".agents", "agents")
+        if os.path.isdir(agents):
+            try:
+                names = sorted(os.listdir(agents))
+            except OSError:
+                names = []
+            for name in names:
+                if name.startswith("haring-") and name.endswith(".md"):
+                    return os.path.join(agents, name)
+        if folder == end:
+            break
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    return None
+
+
+class Client:
+    def __init__(self, args, message, workdir):
+        self.kind = args["kind"]
+        self.model = args["model"]
+        self.effort = args["effort"]
+        self.resume = args["resume"]
+        self.fork = args["fork"]
+        self.session_file = args["session_file"]
+        self.message = message
+        self.workdir = workdir
+        self.sid = None
+        self.proc = None
+        self.q = queue.Queue()
+        self.stderr_tail = collections.deque(maxlen=30)
+        self.next_id = 0
+        self.responses = {}
+        self.open_prompts = {}
+        self.pending_steers = {}
+        self.processed_requests = set()
+        self.tools = {}
+        self.current_key = None
+        self.current_parts = []
+        self.message_counter = 0
+        self.refused_since_result = False
+        self.ignore_updates = bool(self.resume)
+        self.stop_requested = False
+        self.mailbox_path = None
+        self.mailbox_ready = False
+        self.eof = False
+        self.ack_written_at = 0.0
+
+    def emit(self, event):
+        sys.stdout.write(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
+
+    def emit_error(self, message):
+        self.emit({"type": "error", "ts": now_ts(), "message": message})
+
+    def start_child(self, data):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("ANTIGRAVITY_")}
+        cmd = ["agy", "acp", "--gemini-dir", data, "--agent", f"haring-{self.kind}"]
+        try:
+            self.proc = subprocess.Popen(
+                cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace", bufsize=1, env=env)
+        except OSError as exc:
+            raise Failure(f"could not launch agy: {exc}")
+        threading.Thread(target=self._read_stdout, daemon=True).start()
+        threading.Thread(target=self._read_stderr, daemon=True).start()
+
+    def _read_stdout(self):
+        try:
+            for line in self.proc.stdout:
+                self.q.put(line)
+        except (OSError, ValueError):
+            pass
+        self.q.put(None)
+
+    def _read_stderr(self):
+        try:
+            for line in self.proc.stderr:
+                self.stderr_tail.append(line)
+                sys.stderr.write(line)
+                sys.stderr.flush()
+        except (OSError, ValueError):
+            pass
+
+    def send(self, message):
+        line = json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n"
+        try:
+            self.proc.stdin.write(line)
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError) as exc:
+            raise Failure(f"could not write to agy acp: {exc}")
+
+    def send_request(self, method, params):
+        rid = self.next_id
+        self.next_id += 1
+        self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+        return rid
+
+    def child_died_reason(self):
+        status = self.proc.poll()
+        tail = "".join(self.stderr_tail).strip()
+        reason = "agy acp closed its output before the run finished"
+        if status is not None:
+            reason = f"agy acp exited with status {status} before the run finished"
+        if tail:
+            reason += ": " + " ".join(tail.split())[-500:]
+        return reason
+
+    def pump(self, timeout=0.05):
+        if self.mailbox_ready:
+            self.poll_mailbox()
+        try:
+            line = self.q.get(timeout=timeout)
+        except queue.Empty:
+            return
+        if line is None:
+            self.eof = True
+            return
+        self.handle_line(line)
+
+    def call(self, method, params):
+        rid = self.send_request(method, params)
+        while rid not in self.responses:
+            self.pump(0.05)
+            if self.eof and rid not in self.responses:
+                raise Failure(self.child_died_reason())
+        response = self.responses.pop(rid)
+        if "error" in response:
+            raise Failure(error_message(response["error"], method))
+        result = response.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def handle_line(self, line):
+        text = line.strip()
+        if not text:
+            return
+        try:
+            message = json.loads(text)
+        except ValueError:
+            raise Failure(f"agy acp wrote a line that is not JSON: {text[:200]}")
+        if not isinstance(message, dict):
+            raise Failure(f"agy acp wrote a JSON value that is not an object: {text[:200]}")
+        if "method" in message:
+            if message.get("id") is not None:
+                self.handle_server_request(message)
+            else:
+                self.handle_notification(message)
+        else:
+            self.handle_response(message)
+
+    def handle_response(self, message):
+        rid = message.get("id")
+        if rid in self.responses:
+            return
+        if rid in self.open_prompts:
+            self.on_prompt_response(rid, message)
+        elif rid is not None:
+            self.responses[rid] = message
+
+    def handle_server_request(self, message):
+        method = message.get("method")
+        rid = message.get("id")
+        if method == "session/request_permission":
+            self.handle_permission(rid, message.get("params") or {})
+        else:
+            self.send({"jsonrpc": "2.0", "id": rid,
+                       "error": {"code": -32601, "message": f"method not supported: {method}"}})
+
+    def handle_notification(self, message):
+        method = message.get("method")
+        if method != "session/update" or self.ignore_updates:
+            return
+        params = message.get("params") or {}
+        sid = params.get("sessionId")
+        if self.sid and sid and sid != self.sid:
+            return
+        update = params.get("update")
+        if isinstance(update, dict):
+            self.handle_update(update)
+
+    def handle_update(self, update):
+        utype = update.get("sessionUpdate") or update.get("session_update") or ""
+        if utype in ("agent_message_chunk", "agent_thought_chunk"):
+            kind = "text" if utype == "agent_message_chunk" else "thought"
+            content = update.get("content")
+            text = None
+            if isinstance(content, dict):
+                text = content.get("text")
+            elif isinstance(content, str):
+                text = content
+            if text is None:
+                text = update.get("text")
+            if text is None:
+                return
+            mid = update.get("messageId") or update.get("message_id") or ""
+            self.add_message(kind, str(mid), str(text))
+        elif utype in ("tool_call", "tool_call_update"):
+            self.handle_tool(update)
+
+    def add_message(self, kind, mid, text):
+        key = (kind, mid)
+        if self.current_key is not None and key != self.current_key:
+            self.flush_messages()
+        if self.current_key != key:
+            self.current_key = key
+            self.current_parts = []
+        self.current_parts.append(text)
+
+    def flush_messages(self):
+        if self.current_key is None:
+            return
+        kind, _ = self.current_key
+        text = "".join(self.current_parts)
+        self.current_key = None
+        self.current_parts = []
+        if text:
+            self.message_counter += 1
+            self.emit({"type": kind, "ts": now_ts(),
+                       "id": f"{kind}-{self.message_counter}", "text": text})
+
+    def handle_tool(self, update):
+        tc_id = update.get("toolCallId") or update.get("id") or ""
+        previous = self.tools.get(tc_id, {}) if tc_id else {}
+        name = update.get("name") or previous.get("name") or "?"
+        args = update.get("args")
+        if not isinstance(args, dict):
+            args = update.get("rawInput")
+        if not isinstance(args, dict):
+            args = previous.get("arguments") if isinstance(previous.get("arguments"), dict) else {}
+        if name != "?":
+            self.check_tool(str(name), args)
+        status = update.get("status") or previous.get("status")
+        output = previous.get("output")
+        exit_code = previous.get("exit_code")
+        raw = update.get("rawOutput") if "rawOutput" in update else update.get("output")
+        if raw is not None:
+            if isinstance(raw, dict):
+                if "output" in raw:
+                    output = raw.get("output")
+                elif "text" in raw:
+                    output = raw.get("text")
+                else:
+                    output = raw
+                if "exit_code" in raw:
+                    exit_code = raw.get("exit_code")
+                elif "exitCode" in raw:
+                    exit_code = raw.get("exitCode")
+            else:
+                output = raw
+        elif isinstance(update.get("content"), list):
+            pieces = []
+            for block in update.get("content") or []:
+                if not isinstance(block, dict):
+                    continue
+                inner = block.get("content")
+                if isinstance(inner, dict) and inner.get("text") is not None:
+                    pieces.append(str(inner.get("text")))
+                elif block.get("text") is not None:
+                    pieces.append(str(block.get("text")))
+            if pieces:
+                output = "\n".join(pieces)
+        if "exit_code" in update and update.get("exit_code") is not None:
+            exit_code = update.get("exit_code")
+        if "exitCode" in update and exit_code is None:
+            exit_code = update.get("exitCode")
+        if not tc_id:
+            tc_id = f"tool-{len(self.tools) + 1}"
+        state = {"id": tc_id, "name": str(name), "arguments": args, "status": status,
+                 "output": output, "exit_code": exit_code}
+        self.tools[tc_id] = state
+        event = {"type": "tool", "ts": now_ts(), "id": tc_id, "name": str(name),
+                 "arguments": args, "status": status, "output": output,
+                 "exit_code": exit_code}
+        self.emit(event)
+
+    def check_tool(self, name, args):
+        if name == "manage_task":
+            action = first_arg(args, ("action",))
+            value = first_arg(args, ("input",))
+            if str(action or "").lower() == "send_input" and self.private_input(value):
+                raise Failure(f"manage_task send_input names a private path: {value}")
+            return
+        if name not in ALLOWED[self.kind]:
+            raise Failure(f"the {self.kind} role does not have the {name} tool")
+
+    def private_input(self, value):
+        if value is None:
+            return False
+        text = str(value)
+        if common.names_private_path(text):
+            return True
+        for token in text.split():
+            token = token.strip("'\"")
+            if token and common.path_is_private(token, self.workdir):
+                return True
+        return False
+
+    def decide_permission(self, name, args):
+        if name == "manage_task":
+            action = first_arg(args, ("action",))
+            value = first_arg(args, ("input",))
+            if str(action or "").lower() == "send_input" and self.private_input(value):
+                return "stop", f"manage_task send_input names a private path: {value}"
+            return "allow", ""
+        if name not in ALLOWED[self.kind]:
+            return "deny", f"the {self.kind} role does not have the {name} tool"
+        if name == "read_file":
+            path = first_arg(args, ("path", "file_path", "filepath", "file"))
+            if path is None or str(path) == "":
+                return "deny", "read_file names no path"
+            if common.path_is_private(path, self.workdir):
+                return "deny", f"reading a private path is refused: {path}"
+            if "run_command" not in ALLOWED[self.kind] \
+                    and common.outside_workdir(path, self.workdir):
+                return "deny", f"reading outside the workspace is refused for the {self.kind} role: {path}"
+            return "allow", ""
+        if name == "run_command":
+            command = first_arg(args, ("commandline", "command", "cmd"))
+            if command is None or str(command) == "":
+                return "deny", "run_command names no command"
+            if common.names_private_path(str(command)):
+                return "deny", f"a command naming a private path is refused: {command}"
+            return "allow", ""
+        if name in ("write_file", "edit_file"):
+            path = first_arg(args, ("path", "file_path", "filepath", "file"))
+            if path is None or str(path) == "":
+                return "deny", f"{name} names no path"
+            if common.path_is_private(path, self.workdir):
+                return "deny", f"editing a private path is refused: {path}"
+            return "allow", ""
+        return "deny", f"unrecognized tool: {name}"
+
+    def answer_permission(self, rid, options, allow):
+        chosen = None
+        if isinstance(options, list):
+            for option in options:
+                if not isinstance(option, dict):
+                    continue
+                kind = str(option.get("kind") or "").lower()
+                oid = str(option.get("optionId") or option.get("id") or "")
+                lower_id = oid.lower()
+                if allow and (kind.startswith("allow") or lower_id.startswith("allow")):
+                    chosen = oid
+                    break
+                if not allow and (kind.startswith("reject") or kind.startswith("deny")
+                                  or lower_id.startswith("deny") or lower_id.startswith("reject")):
+                    chosen = oid
+                    break
+        if chosen:
+            result = {"outcome": {"outcome": "selected", "optionId": chosen}}
+        else:
+            result = {"outcome": {"outcome": "cancelled"}}
+        self.send({"jsonrpc": "2.0", "id": rid, "result": result})
+
+    def handle_permission(self, rid, params):
+        tool_call = params.get("toolCall")
+        if not isinstance(tool_call, dict):
+            tool_call = {}
+        name = str(tool_call.get("name") or params.get("toolName") or "?")
+        args = tool_call.get("args")
+        if not isinstance(args, dict):
+            args = tool_call.get("rawInput")
+        if not isinstance(args, dict):
+            args = {}
+        decision, reason = self.decide_permission(name, args)
+        options = params.get("options")
+        if decision == "stop":
+            self.answer_permission(rid, options, False)
+            raise Failure(reason)
+        if decision == "deny":
+            self.refused_since_result = True
+        self.answer_permission(rid, options, decision == "allow")
+
+    def send_prompt(self, text, steer_reqid=None, predecessor=None):
+        rid = self.next_id
+        self.next_id += 1
+        params = {"sessionId": self.sid,
+                  "prompt": [{"type": "text", "text": text}]}
+        self.open_prompts[rid] = {"steer": steer_reqid, "predecessor": predecessor}
+        try:
+            self.send({"jsonrpc": "2.0", "id": rid, "method": "session/prompt",
+                       "params": params})
+        except Failure:
+            self.open_prompts.pop(rid, None)
+            raise
+        return rid
+
+    def emit_usage(self, result, reason):
+        usage = result.get("usage")
+        if not isinstance(usage, dict):
+            usage = {}
+        self.emit({
+            "type": "usage",
+            "ts": now_ts(),
+            "input": int(usage.get("inputTokens") or 0),
+            "output": int(usage.get("outputTokens") or 0),
+            "reasoning": int(usage.get("thoughtTokens") or 0),
+            "cache_read": int(usage.get("cachedReadTokens") or 0),
+            "cache_write": int(usage.get("cachedWriteTokens") or 0),
+            "reason": reason,
+        })
+
+    def settle_steer(self, reqid, ok, error=""):
+        info = self.pending_steers.get(reqid)
+        if not info or info.get("settled"):
+            return
+        info["settled"] = True
+        path = info.get("path")
+        folder = self.mailbox_path
+        if not folder or not os.path.isdir(folder) or not path or not os.path.exists(path):
+            return
+        answer = {"ok": bool(ok)}
+        if error:
+            answer["error"] = error
+        try:
+            common.write_json_atomic(os.path.join(folder, f"ack-{reqid}.json"), answer)
+            os.remove(path)
+            self.ack_written_at = time.monotonic()
+        except OSError:
+            pass
+
+    def on_prompt_response(self, rid, message):
+        info = self.open_prompts.pop(rid, None)
+        if info is None:
+            return
+        steer_reqid = info.get("steer")
+        if "error" in message:
+            reason = error_message(message["error"], "session/prompt")
+            if steer_reqid:
+                self.settle_steer(steer_reqid, False, reason)
+            raise Failure(reason)
+        result = message.get("result")
+        if not isinstance(result, dict):
+            result = {}
+        stop_reason = str(result.get("stopReason") or result.get("stop_reason") or "end_turn")
+        self.flush_messages()
+        self.emit_usage(result, stop_reason)
+        for reqid, info in list(self.pending_steers.items()):
+            if info.get("settled"):
+                continue
+            if info.get("predecessor") == rid:
+                if stop_reason == "end_turn" and info.get("id") in self.open_prompts:
+                    self.settle_steer(reqid, True, "")
+                else:
+                    self.settle_steer(
+                        reqid, False,
+                        f"the running prompt ended with {stop_reason}, not end_turn")
+            elif info.get("id") == rid:
+                self.settle_steer(
+                    reqid, False,
+                    f"the steered prompt ended with {stop_reason}")
+        if not self.stop_requested and stop_reason == "end_turn" \
+                and self.refused_since_result:
+            self.refused_since_result = False
+            self.send_prompt(FOLLOWUP)
+
+    def poll_mailbox(self):
+        folder = self.mailbox_path
+        if not folder or not os.path.isdir(folder):
+            return
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            return
+        for name in names:
+            if name in self.processed_requests:
+                continue
+            if name.startswith("steer-") and name.endswith(".json"):
+                path = os.path.join(folder, name)
+                try:
+                    with open(path) as f:
+                        data = json.load(f)
+                except (OSError, ValueError):
+                    self.processed_requests.add(name)
+                    continue
+                self.processed_requests.add(name)
+                reqid = name[6:-5]
+                if not self.open_prompts:
+                    try:
+                        common.write_json_atomic(
+                            os.path.join(folder, f"ack-{reqid}.json"),
+                            {"ok": False, "error": "the session is not running a prompt"})
+                        os.remove(path)
+                    except OSError:
+                        pass
+                    continue
+                predecessor = list(self.open_prompts.keys())[-1]
+                self.pending_steers[reqid] = {"id": None, "predecessor": predecessor,
+                                              "path": path, "settled": False}
+                rid = self.send_prompt(str(data.get("message") or ""), steer_reqid=reqid,
+                                       predecessor=predecessor)
+                self.pending_steers[reqid]["id"] = rid
+            elif name.startswith("stop-") and name.endswith(".json"):
+                path = os.path.join(folder, name)
+                self.processed_requests.add(name)
+                reqid = name[5:-5]
+                try:
+                    common.write_json_atomic(os.path.join(folder, f"ack-{reqid}.json"),
+                                             {"ok": True})
+                    os.remove(path)
+                except OSError:
+                    pass
+                self.stop_requested = True
+                self.send({"jsonrpc": "2.0", "method": "session/cancel",
+                           "params": {"sessionId": self.sid}})
+
+    def write_session_file(self):
+        if not self.session_file:
+            return
+        try:
+            with open(self.session_file, "w") as f:
+                f.write(self.sid + "\n")
+        except OSError as exc:
+            raise Failure(f"could not write the session file {self.session_file}: {exc}")
+
+    def run(self, data):
+        self.start_child(data)
+        self.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        if self.resume:
+            self.ignore_updates = True
+            method = "session/fork" if self.fork else "session/resume"
+            params = {"sessionId": self.resume, "cwd": self.workdir, "mcpServers": []}
+        else:
+            method = "session/new"
+            params = {"cwd": self.workdir, "mcpServers": []}
+        response = self.call(method, params)
+        sid = response.get("sessionId") or response.get("session_id")
+        if not sid:
+            raise Failure(f"{method} returned no sessionId")
+        self.sid = str(sid)
+        if not common.valid_session(self.sid):
+            raise Failure(f"{method} returned an invalid sessionId: {self.sid}")
+        self.emit({"type": "session", "ts": now_ts(), "session": self.sid})
+        self.write_session_file()
+        try:
+            self.mailbox_path = common.create_mailbox(self.sid)
+        except OSError as exc:
+            raise Failure(f"could not make the mailbox for {self.sid}: {exc}")
+        self.call("session/set_config_option",
+                  {"sessionId": self.sid, "configId": "model", "value": self.model})
+        if self.effort:
+            self.call("session/set_config_option",
+                      {"sessionId": self.sid, "configId": "thought_level", "value": self.effort})
+        self.ignore_updates = False
+        self.mailbox_ready = True
+        self.send_prompt(self.message)
+        while self.open_prompts:
+            self.pump(0.05)
+            if self.eof and self.open_prompts:
+                raise Failure(self.child_died_reason())
+        return 0
+
+    def close(self):
+        if self.proc is not None:
+            try:
+                if self.proc.stdin:
+                    self.proc.stdin.close()
+            except OSError:
+                pass
+            if self.proc.poll() is None:
+                try:
+                    self.proc.wait(timeout=0.3)
+                except subprocess.TimeoutExpired:
+                    try:
+                        self.proc.terminate()
+                        self.proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            self.proc.kill()
+                            self.proc.wait(timeout=1)
+                        except (OSError, subprocess.TimeoutExpired):
+                            pass
+                    except OSError:
+                        pass
+        if self.sid and self.mailbox_path:
+            remaining = 0.3 - (time.monotonic() - self.ack_written_at)
+            if self.ack_written_at and remaining > 0:
+                time.sleep(remaining)
+            common.remove_mailbox(self.sid)
+
+
+def main():
+    args = parse(sys.argv[1:])
+    workdir = os.getcwd()
+    override = project_agent_override(workdir)
+    if override:
+        print(f"start: refused — the project holds {override}, which would replace the "
+              f"Haring agent file. Remove it before running antigravity-cli.", file=sys.stderr)
+        sys.exit(1)
+    with open(args["message_file"], encoding="utf-8", errors="replace") as f:
+        message = f.read()
+    try:
+        common.install_files()
+    except OSError as exc:
+        print(f"start: could not write the Antigravity files: {exc}", file=sys.stderr)
+        sys.exit(1)
+    client = Client(args, message, workdir)
+    status = 0
+    try:
+        status = client.run(common.data_dir())
+    except Failure as exc:
+        reason = str(exc)
+        shown = format_error(reason)
+        client.emit_error(shown)
+        print(f"start: {shown}", file=sys.stderr)
+        status = 1
+    finally:
+        client.close()
+    sys.exit(status)
+
+
+if __name__ == "__main__":
+    main()

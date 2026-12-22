@@ -1,0 +1,1129 @@
+#!/usr/bin/env python3
+"""checks/antigravity-cli — prove the antigravity-cli driver against a fake agy.
+
+    checks/antigravity-cli
+
+It puts a fake `agy` first on PATH, uses a temporary HOME and data folder, and proves:
+- agents-config install/remove/check, the data folder override, atomic rewrites, settings
+  deny paths, the kind agent files and the GEMINI.md copy;
+- start's argv, ACP open/resume/fork, model and thought_level setting, session file,
+  stripped ANTIGRAVITY_* environment, joined text/thought chunks, tool fields and usage;
+- start errors and the agy login hint on sign-in errors;
+- permission questions, refusals with the follow-up, private paths, outside reads
+  without a shell, unrecognized tools, manage_task private send_input and tool calls
+  outside the kind's list;
+- the project .agents/agents/haring-*.md refusal on fresh, resume and fork launches;
+- steer and stop through the mailbox, the 0700 mailbox, stale-message clearing, timeout
+  withdrawal, final answer after a correction and stop twice;
+- variants from agy models, efforts fallback and events.py session/entries/summary/
+  totals/alive.
+
+It prints one line per case, ok or FAIL and why, exits 0 only when all pass, 1 otherwise,
+and 2 when called wrongly. Nothing outside the temporary folder is written.
+"""
+import importlib.util, json, os, re, shutil, stat, subprocess, sys, tempfile, time
+
+sys.dont_write_bytecode = True
+if len(sys.argv) != 1:
+    print("usage: checks/antigravity-cli", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+WORKER = os.path.join(ROOT, "workers", "antigravity-cli")
+START = os.path.join(WORKER, "start")
+STEER = os.path.join(WORKER, "steer")
+STOP = os.path.join(WORKER, "stop")
+AGENTS_CONFIG = os.path.join(WORKER, "agents-config")
+VARIANTS = os.path.join(WORKER, "variants")
+FAKE_AGY = r'''#!/usr/bin/env python3
+import json, os, sys, time
+
+LOG = os.environ.get("FAKE_AGY_LOG")
+STATE = {"perm": 0, "tool": 0, "waiting_followup": False}
+
+
+def log(value):
+    if LOG:
+        with open(LOG, "a") as f:
+            f.write(json.dumps(value) + "\n")
+
+
+def send(value):
+    try:
+        sys.stdout.write(json.dumps(value) + "\n")
+        sys.stdout.flush()
+    except (BrokenPipeError, OSError):
+        sys.exit(0)
+
+
+def read():
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    try:
+        return json.loads(line)
+    except ValueError:
+        return {}
+
+
+def send_result(rid, result):
+    send({"jsonrpc": "2.0", "id": rid, "result": result})
+
+
+def send_error(rid, message):
+    send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": message}})
+
+
+def update(sid, body):
+    send({"jsonrpc": "2.0", "method": "session/update",
+          "params": {"sessionId": sid, "update": body}})
+
+
+def ask_permission(sid, tool, args, options=None):
+    STATE["perm"] += 1
+    rid = "perm-%d" % STATE["perm"]
+    if options is None:
+        options = [
+            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+        ]
+    tool_call = {"sessionUpdate": "tool_call", "toolCallId": "ask-%d" % STATE["perm"],
+                 "name": tool, "args": args, "status": "pending"}
+    send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission",
+          "params": {"sessionId": sid, "toolCall": tool_call, "options": options}})
+    while True:
+        message = read()
+        if message is None:
+            return None
+        if message.get("id") == rid and "result" in message:
+            log({"type": "permission", "tool": tool, "args": args,
+                 "result": message["result"]})
+            return message["result"]
+        log({"type": "late", "message": message})
+
+
+def usage(n):
+    return {"inputTokens": n, "outputTokens": n // 2, "cachedReadTokens": n // 3,
+            "cachedWriteTokens": 0, "thoughtTokens": n // 10, "totalTokens": n * 2}
+
+
+def prompt_text(params):
+    parts = params.get("prompt") or []
+    return "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
+
+
+def session_file_check():
+    path = os.environ.get("FAKE_SESSION_FILE")
+    if not path:
+        return
+    expected = os.environ.get("FAKE_SESSION_ID", "sess-fixed")
+    try:
+        value = open(path).read().strip()
+        ok = value == expected
+    except OSError:
+        ok = False
+    log({"type": "session_file", "ok": ok, "path": path})
+
+
+argv = sys.argv[1:]
+if argv and argv[0] == "models":
+    if os.environ.get("FAKE_AGY_MODELS_RC"):
+        sys.stderr.write("models failed\n")
+        sys.exit(int(os.environ["FAKE_AGY_MODELS_RC"]))
+    out = os.environ.get("FAKE_AGY_MODELS", "gemini-4-neon-low\ngemini-4-neon-high\n")
+    sys.stdout.write(out if out.endswith("\n") else out + "\n")
+    sys.exit(0)
+
+log({"type": "launch", "argv": argv,
+     "env": {k: v for k, v in os.environ.items()
+             if k in ("HARING_TEST", "HARING_OTHER", "HARING_NESTED")},
+     "antigravity_keys": sorted(k for k in os.environ if k.startswith("ANTIGRAVITY_"))})
+
+scenario = os.environ.get("FAKE_AGY_SCENARIO", "basic")
+sid = os.environ.get("FAKE_SESSION_ID", "sess-fixed")
+current = None
+first_prompt = None
+base = os.environ.get("FAKE_AGY_CWD", os.getcwd())
+
+while True:
+    message = read()
+    if message is None:
+        break
+    if "method" not in message:
+        continue
+    method = message.get("method")
+    rid = message.get("id")
+    params = message.get("params") or {}
+    if method == "initialize":
+        if scenario == "auth_error":
+            send_error(rid, "Not signed in. Please authenticate.")
+            continue
+        if scenario == "auth_exit":
+            sys.stderr.write("You are not signed in. Run login.\n")
+            sys.exit(1)
+        if scenario == "error_init":
+            send_error(rid, "boom initialization failed")
+            continue
+        send_result(rid, {"protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+                          "agentInfo": {"name": "Fake Antigravity ACP", "version": "1.6.2"}})
+    elif method == "session/new":
+        current = sid
+        log({"type": "request", "method": method, "params": params})
+        send_result(rid, {"sessionId": sid, "models": {"availableModels": []}})
+    elif method in ("session/resume", "session/fork"):
+        old = params.get("sessionId")
+        log({"type": "request", "method": method, "params": params})
+        update(old, {"sessionUpdate": "agent_message_chunk", "messageId": "history-1",
+                     "content": {"type": "text", "text": "HISTORY REPLAY TEXT"}})
+        update(old, {"sessionUpdate": "tool_call", "toolCallId": "history-tool",
+                     "name": "read_file", "args": {"Path": "/history/old.txt"},
+                     "status": "completed", "rawOutput": "history"})
+        if method == "session/fork":
+            current = os.environ.get("FAKE_FORK_ID", "sess-forked")
+        else:
+            current = old or sid
+        send_result(rid, {"sessionId": current, "models": {"availableModels": []}})
+    elif method == "session/set_config_option":
+        log({"type": "request", "method": method, "params": params})
+        if params.get("configId") == "model" and os.environ.get("FAKE_SESSION_FILE"):
+            session_file_check()
+        if scenario == "fork" and params.get("configId") == "model":
+            update("old-session", {"sessionUpdate": "agent_message_chunk",
+                                   "messageId": "late-history",
+                                   "content": {"type": "text", "text": "LATE FORK HISTORY"}})
+        if scenario == "error_model" and params.get("configId") == "model":
+            send_error(rid, "unknown model: " + str(params.get("value")))
+            continue
+        send_result(rid, {"configOptions": [{"id": params.get("configId"),
+                                             "currentValue": params.get("value")}]})
+    elif method == "session/prompt":
+        log({"type": "request", "method": method, "params": params})
+        text = prompt_text(params)
+        if scenario in ("basic", "basic_noeffort"):
+            update(current, {"sessionUpdate": "usage_update", "used": 0, "size": 1000})
+            update(current, {"sessionUpdate": "agent_thought_chunk", "messageId": "t1",
+                             "content": {"type": "text", "text": "Think "}})
+            update(current, {"sessionUpdate": "agent_thought_chunk", "messageId": "t1",
+                             "content": {"type": "text", "text": "done."}})
+            update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "m1",
+                             "content": {"type": "text", "text": "Hello "}})
+            update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "m1",
+                             "content": {"type": "text", "text": "world."}})
+            update(current, {"sessionUpdate": "tool_call", "toolCallId": "call-read",
+                             "name": "read_file", "args": {"Path": base + "/inside.txt"},
+                             "status": "in_progress"})
+            update(current, {"sessionUpdate": "tool_call_update", "toolCallId": "call-read",
+                             "name": "read_file", "status": "completed",
+                             "rawOutput": "the file"})
+            update(current, {"sessionUpdate": "tool_call", "toolCallId": "call-run",
+                             "name": "run_command",
+                             "args": {"CommandLine": "echo hi"}, "status": "in_progress"})
+            update(current, {"sessionUpdate": "tool_call_update", "toolCallId": "call-run",
+                             "name": "run_command", "status": "completed",
+                             "rawOutput": {"output": "Command exited with code 0.\n\nhi\n",
+                                           "exit_code": 0}})
+            send_result(rid, {"stopReason": "end_turn", "usage": usage(100)})
+        elif scenario == "ask":
+            tool = os.environ.get("FAKE_ASK_TOOL", "run_command")
+            raw_args = os.environ.get("FAKE_ASK_ARGS", "{}")
+            try:
+                args = json.loads(raw_args)
+            except ValueError:
+                args = {}
+            if STATE["waiting_followup"]:
+                STATE["waiting_followup"] = False
+                log({"type": "followup", "text": text})
+                update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "after",
+                                 "content": {"type": "text", "text": "continued"}})
+                send_result(rid, {"stopReason": "end_turn", "usage": usage(20)})
+                continue
+            raw_opts = os.environ.get("FAKE_ASK_OPTIONS")
+            options = json.loads(raw_opts) if raw_opts is not None else None
+            answer = ask_permission(current, tool, args, options)
+            selected = None
+            if isinstance(answer, dict):
+                selected = (answer.get("outcome") or {}).get("optionId")
+            allowed = selected == "allow"
+            if not allowed and os.environ.get("FAKE_FOLLOWUP") == "1":
+                STATE["waiting_followup"] = True
+                send_result(rid, {"stopReason": "end_turn", "usage": usage(10)})
+            else:
+                if allowed:
+                    STATE["tool"] += 1
+                    call_id = "ask-tool-%d" % STATE["tool"]
+                    update(current, {"sessionUpdate": "tool_call", "toolCallId": call_id,
+                                     "name": tool, "args": args, "status": "in_progress"})
+                    update(current, {"sessionUpdate": "tool_call_update",
+                                     "toolCallId": call_id, "name": tool,
+                                     "status": "completed", "rawOutput": "ok"})
+                    answer_text = "allowed"
+                else:
+                    answer_text = "denied"
+                update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "ask",
+                                 "content": {"type": "text", "text": answer_text}})
+                send_result(rid, {"stopReason": "end_turn", "usage": usage(30)})
+        elif scenario == "outside_tool":
+            name = os.environ.get("FAKE_TOOL_NAME", "write_file")
+            try:
+                args = json.loads(os.environ.get("FAKE_TOOL_ARGS", "{}"))
+            except ValueError:
+                args = {}
+            update(current, {"sessionUpdate": "tool_call", "toolCallId": "bad-tool-1",
+                             "name": name, "args": args, "status": "in_progress"})
+        elif scenario == "no_options":
+            ask_permission(current, "run_command", {"CommandLine": "echo no"}, [])
+            update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "noopt",
+                             "content": {"type": "text", "text": "after cancelled"}})
+            send_result(rid, {"stopReason": "end_turn", "usage": usage(5)})
+        elif scenario == "steer":
+            if first_prompt is None:
+                first_prompt = rid
+                update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "old",
+                                 "content": {"type": "text", "text": "old answer"}})
+            else:
+                send_result(first_prompt, {"stopReason": "end_turn", "usage": usage(40)})
+                update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "new",
+                                 "content": {"type": "text", "text": "new answer"}})
+                send_result(rid, {"stopReason": "end_turn", "usage": usage(60)})
+        elif scenario == "stop":
+            first_prompt = rid
+            update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "work",
+                             "content": {"type": "text", "text": "working"}})
+            while True:
+                incoming = read()
+                if incoming is None:
+                    break
+                if incoming.get("method") == "session/cancel":
+                    log({"type": "cancel", "params": incoming.get("params")})
+                    send_result(first_prompt, {"stopReason": "cancelled", "usage": usage(1)})
+                    break
+        elif scenario == "resume":
+            update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "fresh",
+                             "content": {"type": "text", "text": "fresh answer"}})
+            send_result(rid, {"stopReason": "end_turn", "usage": usage(15)})
+        elif scenario == "fork":
+            update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "fork",
+                             "content": {"type": "text", "text": "fork answer"}})
+            send_result(rid, {"stopReason": "end_turn", "usage": usage(25)})
+        else:
+            send_error(rid, "unknown scenario: " + scenario)
+    elif method == "session/cancel":
+        log({"type": "cancel", "params": params})
+'''
+
+scratch = tempfile.mkdtemp(prefix="haring-antigravity-cli.")
+scratch = os.path.realpath(scratch)
+home = os.path.join(scratch, "home")
+data = os.path.join(scratch, "data")
+fake_bin = os.path.join(scratch, "fake-bin")
+empty_bin = os.path.join(scratch, "empty-bin")
+project = os.path.join(scratch, "project")
+logs = os.path.join(scratch, "logs")
+codex_home = os.path.join(scratch, "codex-home")
+copilot_home = os.path.join(scratch, "copilot-home")
+for folder in (home, data, fake_bin, empty_bin, project, logs, codex_home, copilot_home):
+    os.makedirs(folder, exist_ok=True)
+subprocess.run(["git", "init", "-q", project], check=True)
+with open(os.path.join(fake_bin, "agy"), "w") as f:
+    f.write(FAKE_AGY)
+os.chmod(os.path.join(fake_bin, "agy"), 0o755)
+os.symlink(os.path.realpath(sys.executable), os.path.join(empty_bin, "python3"))
+
+base_env = {k: v for k, v in os.environ.items()
+            if not k.startswith("ANTIGRAVITY_")
+            and k not in ("HARING_NESTED", "HARING_ANTIGRAVITY_HOME",
+                          "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                          "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID",
+                          "FAKE_AGY_LOG", "FAKE_AGY_SCENARIO", "FAKE_SESSION_ID",
+                          "FAKE_SESSION_FILE", "FAKE_FORK_ID", "FAKE_ASK_TOOL",
+                          "FAKE_ASK_ARGS", "FAKE_ASK_OPTIONS", "FAKE_FOLLOWUP",
+                          "FAKE_TOOL_NAME", "FAKE_TOOL_ARGS", "FAKE_AGY_MODELS",
+                          "FAKE_AGY_MODELS_RC")}
+base_env.update({
+    "HOME": home,
+    "HARING_ANTIGRAVITY_HOME": data,
+    "CODEX_HOME": codex_home,
+    "COPILOT_HOME": copilot_home,
+    "PATH": fake_bin + os.pathsep + os.environ.get("PATH", ""),
+})
+failed = []
+
+
+def check(name, ok, why=""):
+    print(("ok " if ok else "FAIL ") + name + ("" if ok else ": " + why))
+    if not ok:
+        failed.append(name)
+
+
+def log_path(name):
+    return os.path.join(logs, name + ".jsonl")
+
+
+def read_log(path):
+    if not os.path.isfile(path):
+        return []
+    out = []
+    with open(path) as f:
+        for line in f:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    return out
+
+
+def env_for(name, **extra):
+    env = dict(base_env)
+    env["FAKE_AGY_LOG"] = log_path(name)
+    env.update({k: str(v) for k, v in extra.items()})
+    return env
+
+
+def run_start(name, args, cwd=project, timeout=10, **extra):
+    env = env_for(name, **extra)
+    return subprocess.run([START] + args, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def parse_events(text):
+    events = []
+    for line in text.splitlines():
+        try:
+            events.append(json.loads(line))
+        except ValueError as exc:
+            raise AssertionError(f"non-JSON stdout line {line!r}: {exc}")
+    return events
+
+
+def write_message(name, text):
+    path = os.path.join(scratch, name)
+    with open(path, "w") as f:
+        f.write(text)
+    return path
+
+
+def request_log(entries, method):
+    return [e for e in entries if e.get("type") == "request"
+            and e.get("method") == method]
+
+
+def permission_log(entries):
+    return [e for e in entries if e.get("type") == "permission"]
+
+
+def tool_names_in_file(path):
+    text = open(path).read()
+    tools = []
+    in_tools = False
+    for line in text.splitlines():
+        if line.startswith("tools:"):
+            in_tools = True
+            continue
+        if in_tools and line.strip().startswith("- "):
+            tools.append(line.strip()[1:].strip())
+        elif in_tools and line.strip() and not line.startswith(" "):
+            in_tools = False
+    return tools
+
+
+try:
+    # --------------------------------------------------------------- agents-config/files
+    source_gemini = os.path.join(home, ".gemini", "GEMINI.md")
+    os.makedirs(os.path.dirname(source_gemini), exist_ok=True)
+    with open(source_gemini, "w") as f:
+        f.write("global gemini rules\n")
+    default_env = env_for("install-default")
+    default_env.pop("HARING_ANTIGRAVITY_HOME", None)
+    r = subprocess.run([AGENTS_CONFIG, "install"], env=default_env, capture_output=True,
+                       text=True, cwd=project)
+    default_data = os.path.join(home, ".local", "share", "haring-antigravity")
+    check("install-default-data-folder",
+          r.returncode == 0
+          and os.path.isfile(os.path.join(default_data, "antigravity-cli", "settings.json"))
+          and os.path.isfile(os.path.join(default_data, "config", "agents",
+                                          "haring-worker.md")),
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    r = subprocess.run([AGENTS_CONFIG, "install"], env=env_for("install"), capture_output=True,
+                       text=True, cwd=project)
+    kinds = ("worker", "qa", "challenger", "chief", "supervisor")
+    agent_paths = {k: os.path.join(data, "config", "agents", f"haring-{k}.md") for k in kinds}
+    settings_file = os.path.join(data, "antigravity-cli", "settings.json")
+    copy_file = os.path.join(data, "GEMINI.md")
+    check("install-writes-data-files",
+          r.returncode == 0 and os.path.isfile(settings_file)
+          and all(os.path.isfile(p) for p in agent_paths.values())
+          and os.path.isfile(copy_file),
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+    settings = {}
+    try:
+        settings = json.load(open(settings_file))
+    except (OSError, ValueError):
+        pass
+    deny = (settings.get("permissions") or {}).get("deny") or []
+    expected_deny = [
+        f"read_file({home}/.ssh/**)",
+        f"read_file({home}/.aws/**)",
+        f"read_file({home}/.config/gcloud/**)",
+        f"read_file({home}/.claude/**)",
+        f"read_file({home}/.codex/**)",
+        f"read_file({home}/.copilot/**)",
+        f"read_file({home}/.gemini/**)",
+        f"read_file({data}/**)",
+        f"read_file({home}/.zsh_history)",
+        f"read_file({home}/.bash_history)",
+    ]
+    check("settings-deny-private-paths-and-no-allow",
+          all(item in deny for item in expected_deny)
+          and "allow" not in (settings.get("permissions") or {}),
+          f"deny={deny!r}, settings={settings!r}")
+    wanted_tools = {
+        "worker": ["read_file", "run_command", "write_file", "edit_file"],
+        "qa": ["read_file", "run_command"],
+        "challenger": ["read_file", "run_command"],
+        "chief": ["read_file"],
+        "supervisor": ["read_file", "run_command"],
+    }
+    agent_ok = True
+    agent_why = ""
+    for kind, wanted in wanted_tools.items():
+        text = open(agent_paths[kind]).read()
+        tools = tool_names_in_file(agent_paths[kind])
+        if tools != wanted or "model: inherit" not in text or re.search(r"^effort\s*:", text,
+                                                                      re.M):
+            agent_ok = False
+            agent_why += f"{kind}: tools={tools}, text={text!r}; "
+    check("agent-files-tool-lists-and-model", agent_ok, agent_why)
+    check("gemini-md-copied-not-linked",
+          open(copy_file).read() == "global gemini rules\n" and not os.path.islink(copy_file),
+          f"content={open(copy_file).read()!r}")
+
+    with open(source_gemini, "w") as f:
+        f.write("changed global rules\n")
+    with open(copy_file, "w") as f:
+        f.write("stale copy\n")
+    r = subprocess.run([AGENTS_CONFIG, "install"], env=env_for("install2"), capture_output=True,
+                       text=True, cwd=project)
+    check("install-refreshes-changed-gemini-copy",
+          r.returncode == 0 and open(copy_file).read() == "changed global rules\n",
+          f"exit {r.returncode}, copy={open(copy_file).read()!r}")
+
+    r = subprocess.run([AGENTS_CONFIG, "check", "worker"], env=env_for("check-ok"),
+                       capture_output=True, text=True, cwd=project)
+    check("agents-config-check-with-agy", r.returncode == 0,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+    no_agy_env = env_for("check-no-agy")
+    no_agy_env["PATH"] = empty_bin
+    r = subprocess.run([AGENTS_CONFIG, "check", "worker"], env=no_agy_env,
+                       capture_output=True, text=True, cwd=project)
+    check("agents-config-check-without-agy",
+          r.returncode != 0 and "agy" in r.stderr,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    foreign_agent = os.path.join(data, "config", "agents", "other.md")
+    conversation = os.path.join(data, "conversations", "keep.db")
+    os.makedirs(os.path.dirname(conversation), exist_ok=True)
+    with open(foreign_agent, "w") as f:
+        f.write("foreign\n")
+    with open(conversation, "w") as f:
+        f.write("data\n")
+    r = subprocess.run([AGENTS_CONFIG, "remove"], env=env_for("remove"), capture_output=True,
+                       text=True, cwd=project)
+    check("remove-deletes-only-haring-files",
+          r.returncode == 0 and not os.path.exists(settings_file)
+          and not os.path.exists(copy_file)
+          and not any(os.path.exists(p) for p in agent_paths.values())
+          and os.path.isfile(foreign_agent) and os.path.isfile(conversation),
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+    r = subprocess.run([AGENTS_CONFIG, "install"], env=env_for("install3"), capture_output=True,
+                       text=True, cwd=project)
+    check("install-after-remove", r.returncode == 0 and all(os.path.isfile(p)
+                                                            for p in agent_paths.values()),
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    # --------------------------------------------------------------- start basic + rewrite
+    for path, junk in ((settings_file, "{\"bad\": true}\n"),
+                       (agent_paths["worker"], "corrupt agent\n"),
+                       (copy_file, "corrupt copy\n")):
+        with open(path, "w") as f:
+            f.write(junk)
+    old_inode = os.stat(settings_file).st_ino
+    message_path = write_message("basic-message.txt", "Do the basic test.\n")
+    session_file = os.path.join(scratch, "session-basic")
+    r = run_start("basic", ["--kind", "worker", "--model", "gemini-4-neon",
+                            "--effort", "medium", "--session-file", session_file, message_path],
+                  FAKE_AGY_SCENARIO="basic", FAKE_SESSION_ID="sess-basic-123",
+                  FAKE_SESSION_FILE=session_file, HARING_TEST="keep", HARING_OTHER="keep2",
+                  ANTIGRAVITY_TEST="drop", ANTIGRAVITY_OTHER="drop")
+    basic_events = []
+    try:
+        basic_events = parse_events(r.stdout)
+        parse_ok = True
+    except AssertionError as exc:
+        parse_ok = False
+        parse_err = str(exc)
+    check("start-basic-exit-and-json-lines",
+          r.returncode == 0 and parse_ok,
+          f"exit {r.returncode}, stderr {r.stderr!r}, "
+          + ("" if parse_ok else parse_err))
+    check("start-rewrites-settings-agent-and-copy",
+          open(settings_file).read() == json.dumps({"permissions": {"deny": deny}}, indent=2)
+          + "\n"
+          and open(agent_paths["worker"]).read() == open(
+              os.path.join(WORKER, "agents", "worker.md")).read()
+          and open(copy_file).read() == "changed global rules\n"
+          and os.stat(settings_file).st_ino != old_inode,
+          "files differ or inode unchanged")
+    check("session-file-written-as-soon-as-known",
+          os.path.isfile(session_file)
+          and open(session_file).read().strip() == "sess-basic-123"
+          and any(e.get("type") == "session_file" and e.get("ok")
+                  for e in read_log(log_path("basic"))),
+          f"session file {open(session_file).read() if os.path.isfile(session_file) else 'missing'!r}")
+    stale_temps = []
+    for folder in (os.path.dirname(settings_file), os.path.dirname(agent_paths["worker"]),
+                   data):
+        stale_temps += [n for n in os.listdir(folder) if n.startswith(".haring-")]
+    check("no-temp-files-left", not stale_temps, f"left {stale_temps!r}")
+
+    log = read_log(log_path("basic"))
+    launches = [e for e in log if e.get("type") == "launch"]
+    launch = launches[0] if launches else {}
+    check("start-argv-data-folder-and-agent",
+          launch.get("argv") == ["acp", "--gemini-dir", data, "--agent", "haring-worker"],
+          f"argv={launch.get('argv')!r}")
+    check("start-child-env-keeps-haring-removes-antigravity",
+          launch.get("env", {}).get("HARING_TEST") == "keep"
+          and launch.get("env", {}).get("HARING_OTHER") == "keep2"
+          and launch.get("antigravity_keys") == [],
+          f"env={launch.get('env')!r}, antigravity={launch.get('antigravity_keys')!r}")
+    configs = [e["params"] for e in request_log(log, "session/set_config_option")]
+    check("start-sets-model-then-thought-level",
+          len(configs) == 2
+          and configs[0].get("configId") == "model"
+          and configs[0].get("value") == "gemini-4-neon"
+          and configs[1].get("configId") == "thought_level"
+          and configs[1].get("value") == "medium",
+          f"configs={configs!r}")
+    prompt_reqs = request_log(log, "session/prompt")
+    prompt_text = ""
+    if prompt_reqs:
+        parts = prompt_reqs[0]["params"].get("prompt") or []
+        prompt_text = "".join(str(p.get("text") or "") for p in parts)
+    check("start-sends-message-file-text", prompt_text == "Do the basic test.\n",
+          f"sent={prompt_text!r}")
+    sessions = [e for e in basic_events if e.get("type") == "session"]
+    thoughts = [e for e in basic_events if e.get("type") == "thought"]
+    texts = [e for e in basic_events if e.get("type") == "text"]
+    tools = [e for e in basic_events if e.get("type") == "tool"]
+    usages = [e for e in basic_events if e.get("type") == "usage"]
+    check("events-session-thought-text-joined",
+          len(sessions) == 1 and sessions[0].get("session") == "sess-basic-123"
+          and len(thoughts) == 1 and thoughts[0].get("text") == "Think done."
+          and len(texts) == 1 and texts[0].get("text") == "Hello world."
+          and all(isinstance(e.get("ts"), str) and e["ts"].endswith("Z")
+                  for e in basic_events),
+          f"sessions={sessions!r}, thoughts={thoughts!r}, texts={texts!r}")
+    completed_tools = [t for t in tools if t.get("status") == "completed"]
+    read_tool = next((t for t in completed_tools if t.get("id") == "call-read"), {})
+    run_tool = next((t for t in completed_tools if t.get("id") == "call-run"), {})
+    tool_keys = {"type", "ts", "id", "name", "arguments", "status", "output", "exit_code"}
+    check("events-tool-fields-id-name-args-status-output-exit",
+          bool(read_tool) and tool_keys <= set(read_tool)
+          and read_tool.get("name") == "read_file"
+          and read_tool.get("arguments") == {"Path": project + "/inside.txt"}
+          and read_tool.get("output") == "the file"
+          and run_tool.get("name") == "run_command" and run_tool.get("exit_code") == 0
+          and "hi" in str(run_tool.get("output")),
+          f"read={read_tool!r}, run={run_tool!r}")
+    check("events-usage",
+          len(usages) == 1 and usages[0].get("input") == 100
+          and usages[0].get("output") == 50 and usages[0].get("reasoning") == 10
+          and usages[0].get("cache_read") == 33 and usages[0].get("cache_write") == 0
+          and usages[0].get("reason") == "end_turn",
+          f"usages={usages!r}")
+
+    # basic without effort sets no thought_level
+    msg2 = write_message("basic2-message.txt", "No effort.\n")
+    r2 = run_start("basic-noeffort", ["--kind", "worker", "--model", "gemini-4-neon",
+                                      msg2], FAKE_AGY_SCENARIO="basic_noeffort",
+                   FAKE_SESSION_ID="sess-noeffort")
+    configs2 = [e["params"] for e in request_log(read_log(log_path("basic-noeffort")),
+                                                  "session/set_config_option")]
+    check("start-without-effort-sets-only-model",
+          r2.returncode == 0 and len(configs2) == 1
+          and configs2[0].get("configId") == "model"
+          and configs2[0].get("value") == "gemini-4-neon",
+          f"exit {r2.returncode}, configs={configs2!r}, stderr={r2.stderr!r}")
+
+    # --------------------------------------------------------------- errors and auth
+    missing_env = env_for("missing-agy")
+    missing_env["PATH"] = empty_bin
+    r = subprocess.run([START, "--kind", "worker", "--model", "gemini-4-neon", message_path],
+                       cwd=project, env=missing_env, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=10)
+    check("start-missing-agy-refused", r.returncode != 0 and "agy" in r.stderr,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    r = run_start("error-init", ["--kind", "worker", "--model", "gemini-4-neon", message_path],
+                  FAKE_AGY_SCENARIO="error_init", FAKE_SESSION_ID="sess-err")
+    check("start-initialize-error-exits-with-reason",
+          r.returncode != 0 and "boom initialization failed" in r.stderr,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    r = run_start("error-model", ["--kind", "worker", "--model", "bad-model", message_path],
+                  FAKE_AGY_SCENARIO="error_model", FAKE_SESSION_ID="sess-err2")
+    errlog = read_log(log_path("error-model"))
+    check("start-config-error-exits-with-reason",
+          r.returncode != 0 and "unknown model: bad-model" in r.stderr
+          and not request_log(errlog, "session/prompt"),
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    r = run_start("auth-error", ["--kind", "worker", "--model", "gemini-4-neon", message_path],
+                  FAKE_AGY_SCENARIO="auth_error", FAKE_SESSION_ID="sess-auth")
+    check("start-sign-in-error-names-agy-login",
+          r.returncode != 0 and "Not signed in" in r.stderr and "agy login" in r.stderr,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    r = run_start("auth-exit", ["--kind", "worker", "--model", "gemini-4-neon", message_path],
+                  FAKE_AGY_SCENARIO="auth_exit", FAKE_SESSION_ID="sess-auth2")
+    check("start-child-sign-in-exit-names-agy-login",
+          r.returncode != 0 and "agy login" in r.stderr,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    # --------------------------------------------------------------- project override
+    override_project = os.path.join(scratch, "override-project")
+    override_work = os.path.join(override_project, "sub")
+    os.makedirs(os.path.join(override_project, ".agents", "agents"))
+    os.makedirs(override_work)
+    subprocess.run(["git", "init", "-q", override_project], check=True)
+    override_file = os.path.join(override_project, ".agents", "agents", "haring-worker.md")
+    with open(override_file, "w") as f:
+        f.write("override\n")
+    r = run_start("override-fresh", ["--kind", "worker", "--model", "gemini-4-neon",
+                                     message_path], cwd=override_work,
+                  FAKE_AGY_SCENARIO="basic", FAKE_SESSION_ID="sess-override")
+    fresh_log = log_path("override-fresh")
+    r_fork = run_start("override-fork", ["--kind", "worker", "--model", "gemini-4-neon",
+                                         "--resume", "sess-old", "--fork", message_path],
+                       cwd=override_work, FAKE_AGY_SCENARIO="fork",
+                       FAKE_FORK_ID="sess-never")
+    r_resume = run_start("override-resume", ["--kind", "worker", "--model", "gemini-4-neon",
+                                             "--resume", "sess-old", message_path],
+                         cwd=override_work, FAKE_AGY_SCENARIO="resume",
+                         FAKE_SESSION_ID="sess-old")
+    check("project-agent-file-override-refused-fresh-resume-fork",
+          r.returncode != 0 and r_fork.returncode != 0 and r_resume.returncode != 0
+          and override_file in r.stderr and override_file in r_fork.stderr
+          and override_file in r_resume.stderr
+          and not os.path.exists(fresh_log)
+          and not os.path.exists(log_path("override-fork"))
+          and not os.path.exists(log_path("override-resume")),
+          f"fresh={r.returncode}/{r.stderr!r}, fork={r_fork.returncode}, "
+          f"resume={r_resume.returncode}, launched={os.path.exists(fresh_log)}")
+
+    # --------------------------------------------------------------- permissions
+    os.makedirs(os.path.join(home, ".ssh"), exist_ok=True)
+    with open(os.path.join(home, ".ssh", "secret"), "w") as f:
+        f.write("secret\n")
+    outside_file = os.path.join(scratch, "outside.txt")
+    with open(outside_file, "w") as f:
+        f.write("outside\n")
+    inside_file = os.path.join(project, "inside.txt")
+    with open(inside_file, "w") as f:
+        f.write("inside\n")
+    link = os.path.join(project, "linkpriv")
+    if not os.path.islink(link):
+        os.symlink(os.path.join(home, ".ssh"), link)
+
+    def ask(name, kind, tool, args, followup=False, options=None, timeout=15):
+        extra = {"FAKE_AGY_SCENARIO": "ask", "FAKE_SESSION_ID": "sess-" + name,
+                 "FAKE_ASK_TOOL": tool, "FAKE_ASK_ARGS": json.dumps(args)}
+        if followup:
+            extra["FAKE_FOLLOWUP"] = "1"
+        if options is not None:
+            extra["FAKE_ASK_OPTIONS"] = json.dumps(options)
+        result = run_start(name, ["--kind", kind, "--model", "gemini-4-neon", message_path],
+                           timeout=timeout, **extra)
+        entries = read_log(log_path(name))
+        perms = permission_log(entries)
+        return result, entries, perms
+
+    def option_id(answer):
+        if isinstance(answer, dict):
+            outcome = answer.get("outcome") or {}
+            if outcome.get("outcome") == "selected":
+                return outcome.get("optionId")
+            return outcome.get("outcome")
+        return None
+
+    r, _, perms = ask("perm-allow-shell", "worker", "run_command", {"CommandLine": "echo ok"})
+    check("permission-allows-worker-shell",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "allow"
+          and "allowed" in r.stdout,
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r, entries, perms = ask("perm-deny-private", "worker", "run_command",
+                            {"CommandLine": "cat ~/.ssh/secret"}, followup=True)
+    followups = [e for e in entries if e.get("type") == "followup"]
+    rtexts = [e for e in parse_events(r.stdout) if e.get("type") == "text"]
+    check("permission-refuses-private-command-and-follows-up",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "deny"
+          and len(followups) == 1 and "refused" in followups[0]["text"].lower()
+          and "go on" in followups[0]["text"].lower()
+          and any("continued" in str(e.get("text")) for e in rtexts),
+          f"exit {r.returncode}, perms={perms!r}, followups={followups!r}, "
+          f"stderr={r.stderr!r}")
+
+    r, entries, perms = ask("perm-deny-link-private", "worker", "write_file",
+                            {"Path": os.path.join(project, "linkpriv", "secret")},
+                            followup=True)
+    check("permission-refuses-edit-private-by-resolved-path",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "deny",
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r, entries, perms = ask("perm-deny-data-edit", "worker", "write_file",
+                            {"Path": os.path.join(data, "conversation.db")},
+                            followup=True)
+    check("permission-refuses-data-folder-edit",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "deny",
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    outside_progress = os.path.join(scratch, "outside-progress.txt")
+    r, entries, perms = ask("perm-allow-outside-edit", "worker", "write_file",
+                            {"Path": outside_progress})
+    check("permission-allows-worker-edit-outside-workdir",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "allow",
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r, entries, perms = ask("perm-deny-qa-edit", "qa", "write_file",
+                            {"Path": os.path.join(project, "x.txt")}, followup=True)
+    check("permission-refuses-tool-kind-lacks",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "deny",
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r, entries, perms = ask("perm-deny-chief-outside", "chief", "read_file",
+                            {"Path": outside_file}, followup=True)
+    check("permission-refuses-outside-read-without-shell",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "deny",
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r, entries, perms = ask("perm-allow-chief-inside", "chief", "read_file",
+                            {"Path": inside_file})
+    check("permission-allows-inside-read-for-chief",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "allow",
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r, entries, perms = ask("perm-deny-unknown", "worker", "search_web",
+                            {"query": "x"}, followup=True)
+    check("permission-refuses-unrecognized-tool",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "deny",
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r, entries, perms = ask("perm-allow-manage-task", "worker", "manage_task",
+                            {"Action": "send_input", "Input": "continue please"})
+    check("permission-allows-manage-task-send-input",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "allow",
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r, entries, perms = ask("perm-stop-manage-private", "worker", "manage_task",
+                            {"Action": "send_input", "Input": "~/.ssh/secret"},
+                            timeout=10)
+    check("permission-stops-manage-task-private-send-input",
+          r.returncode != 0 and perms and option_id(perms[0].get("result")) == "deny"
+          and "private path" in r.stderr,
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r = run_start("perm-no-options", ["--kind", "worker", "--model", "gemini-4-neon",
+                                      message_path], timeout=10,
+                  FAKE_AGY_SCENARIO="no_options", FAKE_SESSION_ID="sess-noopt")
+    noopt = permission_log(read_log(log_path("perm-no-options")))
+    outcome = ((noopt[0].get("result") or {}).get("outcome") or {}) if noopt else {}
+    check("permission-without-options-answers-cancelled",
+          r.returncode == 0 and len(noopt) == 1
+          and outcome.get("outcome") == "cancelled",
+          f"exit {r.returncode}, perms={noopt!r}, stderr={r.stderr!r}")
+
+    r = run_start("outside-tool", ["--kind", "qa", "--model", "gemini-4-neon", message_path],
+                  timeout=10, FAKE_AGY_SCENARIO="outside_tool",
+                  FAKE_SESSION_ID="sess-outside",
+                  FAKE_TOOL_NAME="write_file", FAKE_TOOL_ARGS='{"Path":"/tmp/x"}')
+    check("tool-call-outside-kind-stops-run",
+          r.returncode != 0 and "does not have the write_file tool" in r.stderr
+          and any(e.get("type") == "error" for e in parse_events(r.stdout)),
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    r = run_start("outside-manage-private", ["--kind", "worker", "--model", "gemini-4-neon",
+                                             message_path], timeout=10,
+                  FAKE_AGY_SCENARIO="outside_tool", FAKE_SESSION_ID="sess-outside2",
+                  FAKE_TOOL_NAME="manage_task",
+                  FAKE_TOOL_ARGS='{"Action":"send_input","Input":"/x/.ssh/id"}')
+    check("manage-task-tool-call-private-stops-run",
+          r.returncode != 0 and "private path" in r.stderr,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    # --------------------------------------------------------------- steer and stop
+    steer_sid = "sess-steer-1"
+    stale_dir = os.path.join(data, "haring-mailbox", steer_sid)
+    os.makedirs(stale_dir, exist_ok=True)
+    os.chmod(stale_dir, 0o700)
+    with open(os.path.join(stale_dir, "stale.txt"), "w") as f:
+        f.write("stale\n")
+    out_path = os.path.join(scratch, "steer-start.out")
+    err_path = os.path.join(scratch, "steer-start.err")
+    env = env_for("steer", FAKE_AGY_SCENARIO="steer", FAKE_SESSION_ID=steer_sid)
+    with open(out_path, "w") as out_f, open(err_path, "w") as err_f:
+        proc = subprocess.Popen([START, "--kind", "worker", "--model", "gemini-4-neon",
+                                 message_path], cwd=project, env=env,
+                                stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f)
+        mailbox = os.path.join(data, "haring-mailbox", steer_sid)
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if request_log(read_log(log_path("steer")), "session/prompt") and os.path.isdir(mailbox):
+                break
+            time.sleep(0.05)
+        mailbox_mode = stat.S_IMODE(os.stat(mailbox).st_mode) if os.path.isdir(mailbox) else -1
+        stale_gone = not os.path.exists(os.path.join(mailbox, "stale.txt"))
+        steer_run = subprocess.run([STEER, steer_sid, "do better"], env=env,
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=15)
+        try:
+            proc_rc = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc_rc = proc.wait(timeout=2)
+    steer_entries = read_log(log_path("steer"))
+    steer_prompts = request_log(steer_entries, "session/prompt")
+    steer_events = parse_events(open(out_path).read())
+    steer_texts = [e.get("text") for e in steer_events if e.get("type") == "text"]
+    check("steer-mailbox-0700-and-stale-cleared",
+          mailbox_mode == 0o700 and stale_gone,
+          f"mode={oct(mailbox_mode)}, stale present={not stale_gone}")
+    check("steer-acknowledged-and-second-prompt-delivered",
+          steer_run.returncode == 0 and proc_rc == 0
+          and len(steer_prompts) == 2
+          and steer_prompts[1]["params"]["sessionId"] == steer_sid
+          and "".join(str(p.get("text") or "")
+                      for p in steer_prompts[1]["params"].get("prompt") or []) == "do better"
+          and not os.path.exists(os.path.join(data, "haring-mailbox", steer_sid)),
+          f"steer={steer_run.returncode}/{steer_run.stderr!r}, proc={proc_rc}, "
+          f"prompts={len(steer_prompts)}, stderr={open(err_path).read()!r}")
+    check("steer-final-answer-is-after-correction",
+          "old answer" in steer_texts and "new answer" in steer_texts
+          and steer_texts[-1] == "new answer",
+          f"texts={steer_texts!r}")
+
+    ghost = "ghost-session"
+    ghost_dir = os.path.join(data, "haring-mailbox", ghost)
+    os.makedirs(ghost_dir, exist_ok=True)
+    os.chmod(ghost_dir, 0o700)
+    began = time.monotonic()
+    r = subprocess.run([STEER, ghost, "nobody there"], env=env_for("steer-timeout"),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+    elapsed = time.monotonic() - began
+    leftovers = [n for n in os.listdir(ghost_dir) if n.startswith("steer-")]
+    check("steer-timeout-withdraws-untaken-message",
+          r.returncode == 1 and 8 <= elapsed <= 14 and not leftovers
+          and "did not take" in r.stderr,
+          f"exit {r.returncode}, elapsed={elapsed:.1f}, leftovers={leftovers!r}, "
+          f"stderr={r.stderr!r}")
+    shutil.rmtree(ghost_dir, ignore_errors=True)
+    r = subprocess.run([STEER, "no-such-session", "x"], env=env_for("steer-missing"),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    check("steer-not-live-exits-1", r.returncode == 1 and r.stderr,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    stop_sid = "sess-stop-1"
+    stop_out = os.path.join(scratch, "stop-start.out")
+    stop_err = os.path.join(scratch, "stop-start.err")
+    env = env_for("stop-proc", FAKE_AGY_SCENARIO="stop", FAKE_SESSION_ID=stop_sid)
+    with open(stop_out, "w") as out_f, open(stop_err, "w") as err_f:
+        proc = subprocess.Popen([START, "--kind", "worker", "--model", "gemini-4-neon",
+                                 message_path], cwd=project, env=env,
+                                stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f)
+        stop_mailbox = os.path.join(data, "haring-mailbox", stop_sid)
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if request_log(read_log(log_path("stop-proc")), "session/prompt") \
+                    and os.path.isdir(stop_mailbox):
+                break
+            time.sleep(0.05)
+        stop_one = subprocess.run([STOP, stop_sid], env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=5)
+        stop_two = subprocess.run([STOP, stop_sid], env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=5)
+        try:
+            stop_rc = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            stop_rc = proc.wait(timeout=2)
+    stop_entries = read_log(log_path("stop-proc"))
+    check("stop-cancels-session-and-is-harmless-twice",
+          stop_one.returncode == 0 and stop_two.returncode == 0 and stop_rc == 0
+          and any(e.get("type") == "cancel" for e in stop_entries)
+          and not os.path.exists(os.path.join(data, "haring-mailbox", stop_sid)),
+          f"one={stop_one.returncode}/{stop_one.stderr!r}, "
+          f"two={stop_two.returncode}/{stop_two.stderr!r}, start={stop_rc}, "
+          f"stderr={open(stop_err).read()!r}")
+    r = subprocess.run([STOP, "no-such-session"], env=env_for("stop-missing"),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    check("stop-not-live-is-harmless", r.returncode == 0,
+          f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    # --------------------------------------------------------------- resume and fork
+    r = run_start("resume", ["--kind", "worker", "--model", "gemini-4-neon",
+                             "--resume", "sess-old", message_path],
+                  FAKE_AGY_SCENARIO="resume", FAKE_SESSION_ID="sess-old")
+    resume_events = parse_events(r.stdout)
+    resume_entries = read_log(log_path("resume"))
+    resume_summary_src = resume_events
+    check("resume-calls-session-resume-and-skips-history",
+          r.returncode == 0
+          and request_log(resume_entries, "session/resume")
+          and not request_log(resume_entries, "session/new")
+          and not any("HISTORY REPLAY" in str(e) or "history-tool" in str(e)
+                      for e in resume_events)
+          and any(e.get("type") == "session" and e.get("session") == "sess-old"
+                  for e in resume_events),
+          f"exit {r.returncode}, events={resume_events!r}, stderr={r.stderr!r}")
+
+    r = run_start("fork", ["--kind", "worker", "--model", "gemini-4-neon",
+                           "--resume", "sess-old", "--fork", message_path],
+                  FAKE_AGY_SCENARIO="fork", FAKE_SESSION_ID="sess-old",
+                  FAKE_FORK_ID="sess-forked")
+    fork_events = parse_events(r.stdout)
+    fork_entries = read_log(log_path("fork"))
+    fork_req = request_log(fork_entries, "session/fork")
+    check("fork-calls-session-fork-and-reports-new-id",
+          r.returncode == 0 and fork_req
+          and fork_req[0]["params"].get("sessionId") == "sess-old"
+          and not request_log(fork_entries, "session/new")
+          and not any("FORK HISTORY" in str(e) or "HISTORY REPLAY" in str(e)
+                      for e in fork_events)
+          and any(e.get("type") == "session" and e.get("session") == "sess-forked"
+                  for e in fork_events)
+          and not os.path.exists(os.path.join(data, "haring-mailbox", "sess-forked")),
+          f"exit {r.returncode}, events={fork_events!r}, stderr={r.stderr!r}")
+
+    # --------------------------------------------------------------- variants and efforts
+    models = ("gemini-4-carbon-high Carbon High\n"
+              "gemini-4-neon-high Neon High\n"
+              "gemini-4-neon-low Neon Low\n"
+              "gemini-4-neon-xhigh Neon XHigh\n"
+              "gemini-4-neon-medium Neon Medium\n")
+    r = subprocess.run([VARIANTS, "gemini-4-neon"],
+                       env=env_for("variants", FAKE_AGY_MODELS=models),
+                       capture_output=True, text=True, timeout=10)
+    check("variants-reads-agy-models-levels",
+          r.returncode == 0 and r.stdout.strip() == "high low xhigh medium",
+          f"exit {r.returncode}, out={r.stdout!r}, err={r.stderr!r}")
+    r = subprocess.run([VARIANTS, "not-a-model"],
+                       env=env_for("variants-unknown", FAKE_AGY_MODELS=models),
+                       capture_output=True, text=True, timeout=10)
+    check("variants-refuses-unlisted-model",
+          r.returncode == 1 and "not-a-model" in r.stderr,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
+    r = subprocess.run([VARIANTS, "gemini-4-neon"],
+                       env=env_for("variants-fail", FAKE_AGY_MODELS_RC="1"),
+                       capture_output=True, text=True, timeout=10)
+    check("variants-reports-agy-models-failure",
+          r.returncode == 1 and "models failed" in r.stderr,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
+    check("efforts-fallback-file",
+          open(os.path.join(WORKER, "efforts")).read().split() == ["low", "medium", "high",
+                                                                   "xhigh"],
+          f"efforts={open(os.path.join(WORKER, 'efforts')).read()!r}")
+
+    # --------------------------------------------------------------- events.py
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    spec = importlib.util.spec_from_file_location("check_antigravity_events",
+                                                  os.path.join(WORKER, "events.py"))
+    events_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(events_module)
+    synth = [
+        {"type": "session", "ts": "2026-01-01T00:00:00.000Z", "session": "sess-one"},
+        {"type": "thought", "ts": "2026-01-01T00:00:01.000Z", "id": "thought-1",
+         "text": "thinking"},
+        {"type": "text", "ts": "2026-01-01T00:00:02.000Z", "id": "text-1", "text": "first"},
+        {"type": "tool", "ts": "2026-01-01T00:00:03.000Z", "id": "tool-read",
+         "name": "read_file", "arguments": {"Path": "/a/b.txt"}, "status": "completed",
+         "output": "hello", "exit_code": 0},
+        {"type": "tool", "ts": "2026-01-01T00:00:03.000Z", "id": "tool-pending",
+         "name": "run_command", "arguments": {"CommandLine": "echo hi"},
+         "status": "in_progress", "output": None, "exit_code": None},
+        {"type": "tool", "ts": "2026-01-01T00:00:04.000Z", "id": "tool-pending",
+         "name": "run_command", "arguments": {"CommandLine": "echo hi"},
+         "status": "failed", "output": "boom", "exit_code": 2},
+        {"type": "tool", "ts": "2026-01-01T00:00:05.000Z", "id": "tool-write",
+         "name": "write_file", "arguments": {"Path": "/a/out.txt"}, "status": "completed",
+         "output": {}, "exit_code": None},
+        {"type": "tool", "ts": "2026-01-01T00:00:06.000Z", "id": "tool-edit",
+         "name": "edit_file", "arguments": {"Path": "/a/out.txt"}, "status": "completed",
+         "output": {}, "exit_code": None},
+        {"type": "tool", "ts": "2026-01-01T00:00:07.000Z", "id": "tool-task",
+         "name": "manage_task", "arguments": {"Action": "send_input", "Input": "go"},
+         "status": "completed", "output": "ok", "exit_code": None},
+        {"type": "usage", "ts": "2026-01-01T00:00:08.000Z", "input": 100, "output": 20,
+         "reasoning": 5, "cache_read": 30, "cache_write": 1, "reason": "end_turn"},
+        {"type": "text", "ts": "2026-01-01T00:00:09.000Z", "id": "text-2", "text": "final"},
+        {"type": "usage", "ts": "2026-01-01T00:00:10.000Z", "input": 50, "output": 10,
+         "reasoning": 0, "cache_read": 5, "cache_write": 0, "reason": "end_turn"},
+        {"type": "error", "ts": "2026-01-01T00:00:11.000Z", "message": "bad thing"},
+    ]
+    seen = set()
+    got = []
+    for ev in synth:
+        got.extend(events_module.entries(ev, seen))
+    tool_got = [e for e in got if e["kind"] == "tool"]
+    names = [(e["name"], e["args"]) for e in tool_got]
+    check("events-entries-labels-and-args",
+          ("Read", {"path": "/a/b.txt"}) in names
+          and ("Bash", {"command": "echo hi"}) in names
+          and ("Write", {"path": "/a/out.txt"}) in names
+          and ("Edit", {"path": "/a/out.txt"}) in names
+          and any(e["name"] == "manage_task" for e in tool_got)
+          and any(e.get("error") == "boom" for e in tool_got
+                  if e["name"] == "Bash")
+          and len([e for e in got if e["kind"] == "says"]) == 2
+          and len([e for e in got if e["kind"] == "thinking"]) == 1
+          and len([e for e in got if e["kind"] == "thinking_tokens"]) == 1,
+          f"got={got!r}")
+    again = []
+    for ev in synth:
+        again.extend(events_module.entries(ev, seen))
+    check("events-entries-seen-dedup", again == [], f"again={again!r}")
+    summary = events_module.summary(synth)
+    check("events-summary-keys-final-error-steps-tokens-cost",
+          set(summary) == {"session", "final", "error", "reason", "steps", "tokens",
+                           "cost", "first", "last"}
+          and summary["session"] == "sess-one" and summary["final"] == "final"
+          and summary["error"] == "bad thing" and summary["reason"] == "end_turn"
+          and summary["steps"] == 2
+          and summary["tokens"] == {"input": 150, "output": 30, "reasoning": 5,
+                                    "cache_read": 35, "cache_write": 1}
+          and summary["cost"] == 0.0
+          and summary["first"] == 1767225600000 and summary["last"] == 1767225611000,
+          f"summary={summary!r}")
+    totals = events_module.totals(synth)
+    check("events-totals-sum-and-none",
+          totals == summary["tokens"] and events_module.totals([]) is None,
+          f"totals={totals!r}")
+    alive_run = os.path.join(scratch, "alive-run")
+    os.makedirs(alive_run)
+    alive_file = os.path.join(alive_run, "alive")
+    with open(alive_file, "w") as f:
+        f.write("")
+    fresh_ok = events_module.alive(alive_run, {})
+    os.utime(alive_file, (time.time() - 20, time.time() - 20))
+    old_ok = events_module.alive(alive_run, {})
+    missing_ok = events_module.alive(os.path.join(scratch, "no-run"), {})
+    check("events-alive-fresh-and-stale", fresh_ok is True and old_ok is False
+          and missing_ok is False,
+          f"fresh={fresh_ok}, old={old_ok}, missing={missing_ok}")
+
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+if failed:
+    sys.exit(1)
+sys.exit(0)
