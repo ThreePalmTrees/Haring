@@ -228,7 +228,7 @@ Use one flavor name in `install.sh` and `bin/haring-root --check`.
 - `bin/haring-root --check` compares the orchestrator flavor with `installed-flavor` written by `install.sh`.
   Add the `orchestrator()` name to the flavor `case`.
   Extend `grep -E '^(claude|codex|copilot)$'` and `for name in claude codex copilot` so both installed and install lists include it.
-- Add an orchestrator row under `## Supported orchestrators` in `README.md`.
+- Add the orchestrator to the first line under `## Install Haring` in `README.md`.
 
 ## 5. Hard stops
 
