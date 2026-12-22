@@ -244,19 +244,20 @@ Record or widen a supervisor's allowed child tools with `haring-agent supervisor
 | # | Profile | Orchestrator | Supervisor | Worker | Challenger | Chief | QA |
 |---|---|---|---|---|---|---|---|
 | 1 | **Balanced** | Opus 5.6 Medium<br>Claude Code | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Sonnet 5.6 Medium<br>Claude Code | Astra 6.3 High<br>Codex | Opus 5.6 Low<br>Claude Code |
-| 2 | **Codex + OpenCode** | Sol 6.2 High<br>Codex | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Astra 6.3 Medium<br>Codex | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
-| 3 | **Claude + OpenCode** | Opus 5.6 Medium<br>Claude Code | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Sonnet 5.6 Medium<br>Claude Code | Opus 5.6 High<br>Claude Code | Opus 5.6 Low<br>Claude Code |
-| 4 | **Claude + Codex** | Opus 5.6 Medium<br>Claude Code | Sonnet 5.6 Low<br>Claude Code | Sol 6.2 Medium<br>Codex | Sonnet 5.6 Medium<br>Claude Code | Astra 6.3 High<br>Codex | Opus 5.6 Low<br>Claude Code |
-| 5 | **Copilot Quality** | Opus 5.6 High<br>Copilot CLI | Sonnet 5.6 Medium<br>Copilot CLI | Opus 5.6 Low<br>Copilot CLI | Gemini 4 Neon Medium<br>Copilot CLI | Astra 6.3 Max<br>Copilot CLI | Gemini 4 Neon High<br>Copilot CLI |
-| 6 | **Claude Only** | Opus 5.6 Medium<br>Claude Code | Sonnet 5.6 Low<br>Claude Code | Sonnet 5.6 Medium<br>Claude Code | Sonnet 5.6 Medium<br>Claude Code | Opus 5.6 High<br>Claude Code | Opus 5.6 Low<br>Claude Code |
-| 7 | **Codex Only** | Sol 6.2 High<br>Codex | Sol 6.2 High<br>Codex | Sol 6.2 Medium<br>Codex | Astra 6.3 Medium<br>Codex | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
-| 8 | **OpenCode Only** | DeepSeek V4.1 Flash Max<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Kimi K3.1 Pro Max<br>OpenCode | Kimi K3.1 Pro Max<br>OpenCode |
-| 9 | **Balanced (Antigravity, Codex, OpenCode)** | Gemini Helium High<br>Antigravity CLI | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Gemini 4 Neon Medium<br>Antigravity CLI | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
-| 10 | **Antigravity + OpenCode** | Gemini Helium High<br>Antigravity CLI | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Gemini 4 Neon Medium<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI |
-| 11 | **Antigravity + Codex** | Gemini Helium High<br>Antigravity CLI | Gemini Helium High<br>Antigravity CLI | Sol 6.2 Medium<br>Codex | Gemini 4 Neon Medium<br>Antigravity CLI | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
-| 12 | **Gemini Only** | Gemini Helium High<br>Antigravity CLI | Gemini Helium High<br>Antigravity CLI | Gemini Helium High<br>Antigravity CLI | Gemini 4 Neon Medium<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI |
+| 2 | **Economical** | Sonnet 5.6 Medium<br>Claude Code | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Sonnet 5.6 Low<br>Claude Code | Astra 6.3 High<br>Codex | Sonnet 5.6 Medium<br>Claude Code |
+| 3 | **Codex + OpenCode** | Sol 6.2 High<br>Codex | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Astra 6.3 Medium<br>Codex | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
+| 4 | **Claude + OpenCode** | Opus 5.6 Medium<br>Claude Code | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Sonnet 5.6 Medium<br>Claude Code | Opus 5.6 High<br>Claude Code | Opus 5.6 Low<br>Claude Code |
+| 5 | **Claude + Codex** | Opus 5.6 Medium<br>Claude Code | Sonnet 5.6 Low<br>Claude Code | Sol 6.2 Medium<br>Codex | Sonnet 5.6 Medium<br>Claude Code | Astra 6.3 High<br>Codex | Opus 5.6 Low<br>Claude Code |
+| 6 | **Copilot Quality** | Opus 5.6 High<br>Copilot CLI | Sonnet 5.6 Medium<br>Copilot CLI | Opus 5.6 Low<br>Copilot CLI | Gemini 4 Neon Medium<br>Copilot CLI | Astra 6.3 Max<br>Copilot CLI | Gemini 4 Neon High<br>Copilot CLI |
+| 7 | **Claude Only** | Opus 5.6 Medium<br>Claude Code | Sonnet 5.6 Low<br>Claude Code | Sonnet 5.6 Medium<br>Claude Code | Sonnet 5.6 Medium<br>Claude Code | Opus 5.6 High<br>Claude Code | Opus 5.6 Low<br>Claude Code |
+| 8 | **Codex Only** | Sol 6.2 High<br>Codex | Sol 6.2 High<br>Codex | Sol 6.2 Medium<br>Codex | Astra 6.3 Medium<br>Codex | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
+| 9 | **OpenCode Only** | DeepSeek V4.1 Flash Max<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Kimi K3.1 Pro Max<br>OpenCode | Kimi K3.1 Pro Max<br>OpenCode |
+| 10 | **Balanced (Antigravity, Codex, OpenCode)** | Gemini Helium High<br>Antigravity CLI | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Gemini 4 Neon Medium<br>Antigravity CLI | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
+| 11 | **Antigravity + OpenCode** | Gemini Helium High<br>Antigravity CLI | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Gemini 4 Neon Medium<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI |
+| 12 | **Antigravity + Codex** | Gemini Helium High<br>Antigravity CLI | Gemini Helium High<br>Antigravity CLI | Sol 6.2 Medium<br>Codex | Gemini 4 Neon Medium<br>Antigravity CLI | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
+| 13 | **Gemini Only** | Gemini Helium High<br>Antigravity CLI | Gemini Helium High<br>Antigravity CLI | Gemini Helium High<br>Antigravity CLI | Gemini 4 Neon Medium<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI |
 
-Profiles 9 to 12 need the Antigravity CLI driver, which Haring does not have yet.
+Profiles 10 to 13 need the Antigravity CLI driver, which Haring does not have yet.
 
 Haring can't set the Orchestrator model, so it's suggested rather than enforced.
 </details>
