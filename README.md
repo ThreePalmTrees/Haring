@@ -43,6 +43,13 @@ Every job goes through planning, implementation and validation.
 | QA | Finds regressions and missed requirements |
 
 ```mermaid
+---
+config:
+  layout: dagre
+  look: classic
+  flowchart:
+    wrappingWidth: 400
+---
 flowchart TD
     U([You]) <--> O["Orchestrator<br/>Plans, delegates and reviews"]:::orchestrator
     O <-.->|optional| H["Challenger<br/>Questions the plan or the implementation"]:::challenger
