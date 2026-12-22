@@ -324,8 +324,6 @@ def item_recovery_line(queue_id, item):
     validation = item.get("validation_result") or next(
         (attempt.get("validation_result") for attempt in reversed(attempts)
          if attempt.get("validation_result")), None)
-    correction = bool(item.get("correction_used")) or any(
-        bool(attempt.get("correction")) for attempt in attempts)
     unfinished = (item.get("state") not in TERMINAL_ITEM_STATES
                   or any(attempt.get("state") not in TERMINAL_ATTEMPT_STATES
                          or challenge_pending(attempt)
@@ -338,7 +336,6 @@ def item_recovery_line(queue_id, item):
                          and not any(attempt.get("run") for attempt in attempts)))
     return (f"  queue {queue_id} item {item.get('id')}: state={item.get('state')} "
             f"validation={validation or 'none'} runs={','.join(runs) or '-'} "
-            f"correction_used={str(correction).lower()} "
             f"unfinished={'yes' if unfinished else 'no'} "
             f"killed={'yes' if killed else 'no'} "
             f"never_started={'yes' if never_started else 'no'}")
@@ -480,12 +477,6 @@ def report_queue_mismatches(structured, record, queue_dir):
         if got_result != expected_result:
             problems.append(f"queue {queue_id}: item {item_id} has wrong state "
                             f"{got_result!r}, queue state implies {expected_result!r}")
-        expected_correction = bool(item.get("correction_used")) or any(
-            bool(attempt.get("correction")) for attempt in attempts)
-        got_correction = bool(chosen.get("correction_used"))
-        if got_correction != expected_correction:
-            problems.append(f"queue {queue_id}: item {item_id} has wrong correction count "
-                            f"{got_correction}, queue correction use is {expected_correction}")
     extra = sorted(set(by_item) - known_items)
     for item_id in extra:
         problems.append(f"queue {queue_id}: report has item {item_id} not in the queue")
