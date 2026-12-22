@@ -1,7 +1,7 @@
 No driver or model is set until the client chooses one.
-A driver this orchestrator can use is `codex`, `opencode` or `codex-cli`; `claude` and `copilot-cli` are not usable under Codex.
+A driver this orchestrator can use is `codex`, `opencode`, `codex-cli` or `antigravity-cli`; `claude` and `copilot-cli` are not usable under Codex.
 Launch `codex` with `spawn_agent`.
-Start `opencode` and `codex-cli` only with `haring-agent`.
+Start `opencode`, `codex-cli` and `antigravity-cli` only with `haring-agent`.
 
 Each driver has a folder under `workers/`.
 For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a kind with no driver named there is not set.
@@ -19,13 +19,13 @@ Change a model by writing a new `--model`; an agent file's `model:` line supplie
 Each driver defines effort levels.
 Effort defaults to the saved level or the model's own.
 `--effort` applies to one `haring-agent` launch.
-Saving `haring-model --worker <name> --kind <kind> --model <model> --effort orchestrator-decides` sets the policy for that kind, which a one-launch `--model` skips; `claude`, `opencode` and `codex-cli` take it, and `codex` and `copilot-cli` refuse it.
+Saving `haring-model --worker <name> --kind <kind> --model <model> --effort orchestrator-decides` sets the policy for that kind, which a one-launch `--model` skips; `claude`, `opencode`, `codex-cli` and `antigravity-cli` take it, and `codex` and `copilot-cli` refuse it.
 Saving the model again without `--effort` removes the policy.
 
 Only the client chooses models.
 Pass no model unless asked.
 Pass temporary choices at launch without saving them, once for a single run or at every launch for a session.
-A requested headless driver (`opencode` or `codex-cli`) launches through `haring-agent --driver <name>` even when the saved role is native; start a requested native driver with `spawn_agent` and the named model, without `--driver`.
+A requested headless driver (`opencode`, `codex-cli` or `antigravity-cli`) launches through `haring-agent --driver <name>` even when the saved role is native; start a requested native driver with `spawn_agent` and the named model, without `--driver`.
 Use `spawn_agent`'s `model` for `codex` and `--model` on `haring-agent` otherwise.
 
 `haring-model` reinstalls the generated Codex agents with their saved model and effort; the installer installs a role only when its model is saved, counting an explicit `auto`.

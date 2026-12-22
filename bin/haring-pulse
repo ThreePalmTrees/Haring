@@ -32,10 +32,10 @@ folded it, a thinking or speech block cut to its last few lines, and a "waiting"
 once a minute while a live run has not moved. The live view is on only when stderr is
 not the same file as stdout, the pulse is not a --once poll, and it does not belong to a
 Codex or Copilot session. A --once poll is read through one command's output, so a live
-view would wake the orchestrator on every step; an OpenCode background shell also completes
-before the orchestrator reads its output, a Codex orchestrator reads one exec_command session
-carrying both streams, and a Copilot orchestrator has no panel beside that output, so none of
-them has anywhere to show it. Started as `cd <project> && haring-pulse` by a Claude Code
+view would wake the orchestrator on every step; an OpenCode or Antigravity CLI background
+shell also completes before the orchestrator reads its output, a Codex orchestrator reads
+one exec_command session carrying both streams, and a Copilot orchestrator has no panel
+beside that output, so none of them has anywhere to show it. Started as `cd <project> && haring-pulse` by a Claude Code
 orchestrator, the client sees the live lines; under 2>&1 the two are one stream, every live
 line would wake the orchestrator, and the pulse says so once and shows none. When the live view
 is on, a pass that prints step rows carries one header line before them, such as "── Pulse
@@ -179,24 +179,28 @@ child processes, so a Codex session started from Claude Code carries both
 CLAUDE_CODE_SESSION_ID and CODEX_SESSION_ID; the pulse adopts, reads the Copilot log and
 mirrors runs for the chosen orchestrator alone and ignores the other orchestrators' variables. Each
 orchestrator's adoption lives in its own worker folder — workers/claude/adopt.py,
-workers/codex/adopt.py and workers/copilot-cli/adopt.py — and the code they share lives in
+workers/codex/adopt.py, workers/copilot-cli/adopt.py and workers/antigravity-cli/adopt.py,
+which adopts nothing, and the code they share lives in
 lib/haring_adopt.py. The module for an orchestrator carries the folders it reads, the run it
 makes and the text describing both.
 
 The pulse loads only the module for the running orchestrator and asks it whether a session id
-names one. Without a session id for that orchestrator it adopts nothing and says so once. An
+names one. Without a session id for that orchestrator it adopts nothing and says so once; an
+Antigravity pulse adopts nothing and says so once. An
 adopted subagent still going is reported like any run; one that has ended is finished
 with a report from lib/haring_report.py and stats.txt, and its module makes the run's
 events.jsonl whole first.
 
 With --once the pulse is a poll. It exits 0 after the first pass that printed anything,
 and as a plain pulse does when no worker it would take on is live. A pulse started from
-an OpenCode orchestrator shell, named by OPENCODE_SESSION_ID, is a poll without the flag: an
-OpenCode background shell notifies only when its command exits, so the pulse must exit
-on the question or step that should wake the orchestrator, and the orchestrator starts the next
-poll. Claude Code, Codex and Copilot sessions keep their ordinary pulse and live view.
+an OpenCode or Antigravity CLI orchestrator shell is a poll without the flag: an
+OpenCode or Antigravity background shell notifies only when its command exits, so the pulse
+must exit on the question or step that should wake the orchestrator, and the orchestrator
+starts the next poll. Claude Code, Codex and Copilot sessions keep their ordinary pulse and
+live view.
 An explicit --once is a poll whatever the environment names, including when another
-orchestrator's session variable is inherited beside OPENCODE_SESSION_ID. It writes to
+orchestrator's session variable is inherited beside OPENCODE_SESSION_ID or
+ANTIGRAVITY_CONVERSATION_ID. It writes to
 <run>/pulse.pos the byte position of the steps that poll printed to stdout, and a later
 --once starts its reader there, so a restarted poll prints only what is new; entries a
 poll drained but did not print are read again by the next poll. A run folder holding a
@@ -410,14 +414,12 @@ while i < len(argv):
         die("haring-pulse takes at most one project directory", 2)
     i += 1
 
-# An OpenCode background shell notifies the orchestrator only when the command exits. A pulse
-# started there is therefore a poll, so the question or step it prints is followed by the
-# shell's completion notification and the orchestrator can start the next poll. The other
-# orchestrators name their sessions too and keep the ordinary pulse they start themselves.
-OPENCODE_SHELL = bool(os.environ.get("OPENCODE_SESSION_ID"))
-if OPENCODE_SHELL and not any(os.environ.get(name) for name in
-                              ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
-                               "COPILOT_AGENT_SESSION_ID")):
+# An OpenCode or Antigravity background shell notifies the orchestrator only when the
+# command exits. A pulse started there is therefore a poll, so the question or step it
+# prints is followed by the shell's completion notification and the orchestrator can start
+# the next poll. The other orchestrators keep the ordinary pulse they start themselves.
+# lib/haring_driver.py decides which harness the environment names.
+if haring_driver.session_harness()[0] in ("opencode", "antigravity-cli"):
     once = True
 checkpointing = once or monitor
 
@@ -440,9 +442,12 @@ if STREAMS_MERGED and not once and ORCHESTRATOR == "claude":
     output.line("live view off: stderr is the same file as stdout; start the pulse "
                 "without 2>&1 to see each step in the task's output")
 if not ADOPTING:
-    output.line("adopt no CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or "
-                "COPILOT_AGENT_SESSION_ID: this pulse adopts no Claude Code, Codex or "
-                "Copilot subagents")
+    if ORCHESTRATOR == "antigravity-cli":
+        output.line("adopt nothing: this pulse adopts no Antigravity subagents")
+    else:
+        output.line("adopt no CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or "
+                    "COPILOT_AGENT_SESSION_ID: this pulse adopts no Claude Code, Codex or "
+                    "Copilot subagents")
 
 
 def elapsed(since):

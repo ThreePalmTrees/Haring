@@ -62,7 +62,8 @@ model() {  # model <dir> <stdout> <stderr> <haring-model arguments...>
   shift 3
   (cd "$dir" && env HOME="$home" CODEX_HOME="$codex_home" COPILOT_HOME="$copilot_home" \
       CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
-      OPENCODE_SESSION_ID= "$copy/bin/haring-model" "$@") >"$out" 2>"$err"
+      OPENCODE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID= \
+      ANTIGRAVITY_ROOT_CONVERSATION_ID= "$copy/bin/haring-model" "$@") >"$out" 2>"$err"
 }
 
 model_copilot() {  # model_copilot <dir> <stdout> <stderr> <haring-model arguments...>
@@ -73,6 +74,7 @@ model_copilot() {  # model_copilot <dir> <stdout> <stderr> <haring-model argumen
   (cd "$dir" && env HOME="$home" CODEX_HOME="$codex_home" COPILOT_HOME="$copilot_home" \
       CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= \
       COPILOT_AGENT_SESSION_ID=check-model-driver OPENCODE_SESSION_ID= \
+      ANTIGRAVITY_CONVERSATION_ID= ANTIGRAVITY_ROOT_CONVERSATION_ID= \
       "$copy/bin/haring-model" "$@") >"$out" 2>"$err"
 }
 

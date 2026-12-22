@@ -82,6 +82,8 @@ start_case() {
       CODEX_SESSION_ID= \
       COPILOT_AGENT_SESSION_ID= \
       OPENCODE_SESSION_ID= \
+      ANTIGRAVITY_CONVERSATION_ID= \
+      ANTIGRAVITY_ROOT_CONVERSATION_ID= \
       "$pulse" "$project" >"$out" 2>"$err" &
   pulse_pid=$!
 }

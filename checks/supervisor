@@ -328,7 +328,9 @@ def env_for():
                         "HARING_QUEUE_DRIVER", "HARING_QUEUE_EFFORT_POLICY",
                         "HARING_SUPERVISOR_SESSION", "HARING_SUPERVISOR_AGENT",
                         "MAX_PARALLEL_WORKERS", "OPENCODE_SESSION_ID",
-                        "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID")}
+                        "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
+                        "ANTIGRAVITY_CONVERSATION_ID",
+                        "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
     env["HOME"] = home
     env["CLAUDE_CODE_SESSION_ID"] = "check-supervisor"
     return env
@@ -744,7 +746,9 @@ try:
     pulse_err = os.path.join(scratch, "pulse-filter.err")
     pulse_env = env_for()
     pulse_env.update({"CLAUDE_CODE_SESSION_ID": "", "OPENCODE_SESSION_ID": "",
-                      "CODEX_SESSION_ID": "", "COPILOT_AGENT_SESSION_ID": ""})
+                      "CODEX_SESSION_ID": "", "COPILOT_AGENT_SESSION_ID": "",
+                      "ANTIGRAVITY_CONVERSATION_ID": "",
+                      "ANTIGRAVITY_ROOT_CONVERSATION_ID": ""})
     with open(pulse_out, "w") as out_file, open(pulse_err, "w") as err_file:
         pulse_proc = subprocess.Popen(
             [os.path.join(tree, "bin", "haring-pulse"), project,
@@ -2812,7 +2816,9 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
     pulse_err = os.path.join(scratch, "challenge-pulse.err")
     pulse_env = env_for()
     pulse_env.update({"CLAUDE_CODE_SESSION_ID": "", "OPENCODE_SESSION_ID": "",
-                      "CODEX_SESSION_ID": "", "COPILOT_AGENT_SESSION_ID": ""})
+                      "CODEX_SESSION_ID": "", "COPILOT_AGENT_SESSION_ID": "",
+                      "ANTIGRAVITY_CONVERSATION_ID": "",
+                      "ANTIGRAVITY_ROOT_CONVERSATION_ID": ""})
     try:
         with open(pulse_out, "w") as out_file, open(pulse_err, "w") as err_file:
             pulse_proc = subprocess.Popen(

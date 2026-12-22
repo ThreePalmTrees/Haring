@@ -38,7 +38,8 @@ failed = []
 base_env = {k: v for k, v in os.environ.items()
             if k not in ("HARING_NESTED", "CLAUDE_CODE_SESSION_ID",
                          "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
-                         "OPENCODE_SESSION_ID")}
+                         "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID",
+                         "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
 base_env.update({
     "HARING_CLAUDE_PROJECTS": os.path.join(scratch, "claude-projects"),
     "HARING_CODEX_SESSIONS": os.path.join(scratch, "codex-sessions"),
@@ -47,6 +48,8 @@ base_env.update({
     "CODEX_SESSION_ID": "",
     "COPILOT_AGENT_SESSION_ID": "",
     "OPENCODE_SESSION_ID": "",
+    "ANTIGRAVITY_CONVERSATION_ID": "",
+    "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
 })
 for key in ("HARING_CLAUDE_PROJECTS", "HARING_CODEX_SESSIONS", "HARING_COPILOT_STATE"):
     os.makedirs(base_env[key], exist_ok=True)

@@ -11,7 +11,7 @@ because a Copilot subagent cannot read outside it.
 Always in the briefing, when the files exist:
 
 - the project's .haring/FACTS.md, the durable facts the project has taught;
-- the instruction files the harnesses read from the project: CLAUDE.md, AGENTS.md and
+- the instruction files the harnesses read from the project: CLAUDE.md, AGENTS.md, GEMINI.md and
   .github/copilot-instructions.md, at the project and at each target's work directory;
 - the running orchestrator's own instructions: its global instruction file and, under Claude
   Code, the memory files it keeps for this project, so what the orchestrator works under
@@ -44,7 +44,8 @@ from haring_ignore import ignore_folder
 
 USAGE = ("usage: haring-meta --brief [--target <run-folder>]... [--diff <base>..<head>] "
          "[--include <file>]...")
-INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", os.path.join(".github", "copilot-instructions.md"))
+INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md",
+                     os.path.join(".github", "copilot-instructions.md"))
 FILE_LIMIT = 200_000     # characters of one file; past this the file is cut and says so
 
 
@@ -98,6 +99,8 @@ def orchestrator_files(project):
         return [os.path.join(haring_homes.codex(), "AGENTS.md")]
     if orchestrator == "copilot-cli":
         return [os.path.join(haring_homes.copilot(), "copilot-instructions.md")]
+    if orchestrator == "antigravity-cli":
+        return [os.path.join(home, ".gemini", "GEMINI.md")]
     files = [os.path.join(home, ".claude", "CLAUDE.md")]
     # Claude Code keeps a project's memories under a folder named from the real path of
     # the folder the session started in, with every character other than an ASCII letter

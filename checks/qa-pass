@@ -51,8 +51,12 @@ project_file = os.path.join(project, ".haring", "drivers")
 agent = os.path.join(BIN, "haring-agent")
 phase_env = {k: v for k, v in os.environ.items()
              if k not in ("HARING_NESTED", "OPENCODE_SESSION_ID",
-                          "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID")}
+                          "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
+                          "ANTIGRAVITY_CONVERSATION_ID",
+                          "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
 phase_env["CLAUDE_CODE_SESSION_ID"] = "check-qa-pass"
+phase_env["ANTIGRAVITY_CONVERSATION_ID"] = ""
+phase_env["ANTIGRAVITY_ROOT_CONVERSATION_ID"] = ""
 failed = []
 
 

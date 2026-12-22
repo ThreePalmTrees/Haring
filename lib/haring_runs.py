@@ -31,14 +31,6 @@ import glob, os, re, subprocess, sys, time
 import haring_driver
 from haring_ignore import ignore_folder
 
-HARNESS_VARS = (
-    ("opencode", "OPENCODE_SESSION_ID"),
-    ("claude", "CLAUDE_CODE_SESSION_ID"),
-    ("codex", "CODEX_SESSION_ID"),
-    ("copilot-cli", "COPILOT_AGENT_SESSION_ID"),
-)
-OTHER_SESSIONS = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
-                  "COPILOT_AGENT_SESSION_ID")
 LABEL = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 USAGE = ("usage: haring_runs.py resolve <run name or path> [cwd] | "
          "resolve-queue <queue id or folder> [cwd] | "
@@ -204,16 +196,15 @@ def resolve_queue(arg, cwd=None):
 def harness_session():
     """The running orchestrator's harness and full session id, or (harness, None).
 
-    OpenCode names a shell with OPENCODE_SESSION_ID and none of the other three orchestrator
-    variables; otherwise the orchestrator is haring_driver.orchestrator()'s choice. The id is that
-    harness's own variable.
+    lib/haring_driver.py decides the harness and session variable from the environment:
+    the four named session variables win over OpenCode, and Antigravity uses its root
+    conversation id when it is set. With no session variable the harness defaults to
+    Claude Code and the id is None.
     """
-    if os.environ.get("OPENCODE_SESSION_ID") and not any(
-            os.environ.get(name) for name in OTHER_SESSIONS):
-        return "opencode", os.environ["OPENCODE_SESSION_ID"]
-    harness = haring_driver.orchestrator()
-    name = dict(HARNESS_VARS).get(harness)
-    return harness, (os.environ.get(name) if name else None)
+    harness, session = haring_driver.session_harness()
+    if harness:
+        return harness, session
+    return haring_driver.orchestrator(), None
 
 
 def selection_file(project, harness, session):

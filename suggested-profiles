@@ -44,3 +44,27 @@ challenger opencode opencode-go/deepseek-v4.1-flash high
 worker opencode opencode-go/deepseek-v4.1-flash high
 supervisor opencode opencode-go/deepseek-v4.1-flash high
 qa opencode opencode-go/deepseek-v4.1-flash high
+[Balanced (Antigravity, Codex, OpenCode)]
+supervisor opencode opencode-go/deepseek-v4.1-flash high
+worker opencode opencode-go/deepseek-v4.1-flash high
+challenger antigravity-cli gemini-4-neon medium
+chief codex-cli gpt-6.3-astra high
+qa codex-cli gpt-6.3-astra medium
+[Antigravity + OpenCode]
+supervisor opencode opencode-go/deepseek-v4.1-flash high
+worker opencode opencode-go/deepseek-v4.1-flash high
+challenger antigravity-cli gemini-4-neon medium
+chief antigravity-cli gemini-4-neon high
+qa antigravity-cli gemini-4-neon high
+[Antigravity + Codex]
+supervisor antigravity-cli gemini-helium high
+worker codex-cli gpt-6.2-sol medium
+challenger antigravity-cli gemini-4-neon medium
+chief codex-cli gpt-6.3-astra high
+qa codex-cli gpt-6.3-astra medium
+[Gemini Only]
+supervisor antigravity-cli gemini-helium high
+worker antigravity-cli gemini-helium high
+challenger antigravity-cli gemini-4-neon medium
+chief antigravity-cli gemini-4-neon high
+qa antigravity-cli gemini-4-neon high

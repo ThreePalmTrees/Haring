@@ -6,7 +6,7 @@
 It copies the haring tree into a temporary folder and uses temporary HOME, Codex home, Copilot home and session roots, so no real preferences or agent homes are read or written.
 It proves:
 
-- seeding: --profiles lists Current and the eight suggested profiles sorted by name, --profiles and --show write nothing, and live models and drivers stay byte for byte the same;
+- seeding: --profiles lists Current and the twelve suggested profiles sorted by name, --profiles and --show write nothing, and live models and drivers stay byte for byte the same;
 - show: every kind is listed in plain haring-model order, a missing kind shows not set, a live driver with no model shows model not set, a native driver under another orchestrator shows its stored model with the usability note in a separate column, and an unknown profile is refused;
 - a hand edit of models shows in the active profile;
 - create: copying the active profile and copying another profile work, live files stay unchanged, duplicate names in another case are refused, invalid names are refused, and nothing is written on any refusal;
@@ -64,7 +64,8 @@ base_env = {k: v for k, v in os.environ.items()
             if k not in ("HARING_NESTED", "MAX_PARALLEL_WORKERS",
                          "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
                          "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID",
-                         "OPENCODE_SESSION_ID")}
+                         "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID",
+                         "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
 base_env.update(paths)
 base_env.update({
     "HOME": home,
@@ -72,6 +73,8 @@ base_env.update({
     "CODEX_SESSION_ID": "",
     "COPILOT_AGENT_SESSION_ID": "",
     "OPENCODE_SESSION_ID": "",
+    "ANTIGRAVITY_CONVERSATION_ID": "",
+    "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
 })
 
 project = os.path.join(scratch, "project")
@@ -87,6 +90,8 @@ def env_for(orchestrator=None):
         env["COPILOT_AGENT_SESSION_ID"] = "check-profiles-copilot"
     elif orchestrator == "claude":
         env["CLAUDE_CODE_SESSION_ID"] = "check-profiles-claude"
+    elif orchestrator == "antigravity-cli":
+        env["ANTIGRAVITY_CONVERSATION_ID"] = "check-profiles-antigravity"
     return env
 
 
@@ -331,9 +336,14 @@ CODEX_ROWS = {
 SUGGESTED = [
     "Balanced", "Codex + OpenCode", "Claude + OpenCode", "Claude + Codex",
     "Copilot Quality", "Claude Only", "Codex Only", "OpenCode Only",
+    "Balanced (Antigravity, Codex, OpenCode)", "Antigravity + OpenCode",
+    "Antigravity + Codex", "Gemini Only",
 ]
 EXPECTED_LIST = [
+    "Antigravity + Codex (suggested)",
+    "Antigravity + OpenCode (suggested)",
     "Balanced (suggested)",
+    "Balanced (Antigravity, Codex, OpenCode) (suggested)",
     "Claude + Codex (suggested)",
     "Claude + OpenCode (suggested)",
     "Claude Only (suggested)",
@@ -341,6 +351,7 @@ EXPECTED_LIST = [
     "Codex Only (suggested)",
     "Copilot Quality (suggested)",
     "* Current (Haring-wide)",
+    "Gemini Only (suggested)",
     "OpenCode Only (suggested)",
 ]
 
@@ -407,7 +418,7 @@ try:
                          "--model", "no-seed-model", "--effort", "high"])
     active_seed_ok = r_active_seed.returncode == 0 and prefs()["profiles"] is None
     restore_prefs(saved_seed_live)
-    check("seeding: --profiles lists Current and eight suggested, reads write nothing, plain writes do not seed, live files stay unchanged, and refused seeding writes nothing",
+    check("seeding: --profiles lists Current and twelve suggested, reads write nothing, plain writes do not seed, live files stay unchanged, and refused seeding writes nothing",
           seeding_ok and refused_ok and plain_seed_ok and active_seed_ok,
           f"list {r_list.returncode} {r_list.stdout!r} {r_list.stderr!r}, show {r_show.returncode} {r_show.stdout!r} {r_show.stderr!r}, "
           f"plain {r_plain.returncode} {r_plain.stdout!r}, profiles={after_reads['profiles']!r}, "

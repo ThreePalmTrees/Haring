@@ -155,7 +155,9 @@ try:
     cap_env = {k: v for k, v in os.environ.items()
                if k not in ("HARING_NESTED", "MAX_PARALLEL_WORKERS",
                             "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
-                            "CLAUDE_CODE_SESSION_ID")}
+                            "CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID",
+                            "ANTIGRAVITY_CONVERSATION_ID",
+                            "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
     cap_env["MAX_PARALLEL_WORKERS"] = "2"
     cap_env["HOME"] = cap_home
     cap_env["PATH"] = fake_bin + os.pathsep + os.environ.get("PATH", "")

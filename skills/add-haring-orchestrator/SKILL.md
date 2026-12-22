@@ -1,12 +1,12 @@
 ---
 name: add-haring-orchestrator
-description: Add support for another coding-agent harness to haring as the orchestrator. Use when the user wants to run haring from a fourth harness (Claude Code, Codex CLI and GitHub Copilot CLI are the orchestrators today). The skill measures the harness on a real run, chooses the worker routes it can carry, and says where each answer goes.
+description: Add support for another coding-agent harness to haring as the orchestrator. Use when the user wants to run haring from another harness (Claude Code, Codex CLI, GitHub Copilot CLI and Antigravity CLI are the orchestrators today). The skill measures the harness on a real run, chooses the worker routes it can carry, and says where each answer goes.
 ---
 
 # Add an orchestrator harness to haring
 
 Orchestrators load `skills/haring/SKILL.md` and run `haring-*` commands.
-One tree supports Claude Code, Codex CLI and GitHub Copilot CLI.
+One tree supports Claude Code, Codex CLI, GitHub Copilot CLI and Antigravity CLI.
 The worker contract in `workers/README.md` takes precedence because it describes the code.
 
 ## 1. Read first

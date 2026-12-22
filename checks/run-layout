@@ -54,7 +54,8 @@ trap 'exit 1' HUP INT TERM
 
 # The check's own environment is the orchestrator's: haring-agent refuses inside a worker,
 # so the command cases are only meaningful with the marker unset.
-unset HARING_NESTED OPENCODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID
+unset HARING_NESTED OPENCODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID \
+      ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_ROOT_CONVERSATION_ID
 
 failed=0
 ok() {
@@ -108,6 +109,61 @@ if [ -f "$fallback_one/orchestrator" ] && [ -f "$fallback_two/orchestrator" ] \
 else
   no "fallback-found-by-full-session-id" \
      "one=$fallback_one two=$fallback_two again=$fallback_again"
+fi
+
+antigravity_project=$scratch/antigravity-project
+mkdir -p "$antigravity_project"
+ag_root=$(env -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID -u COPILOT_AGENT_SESSION_ID \
+          -u OPENCODE_SESSION_ID -u ANTIGRAVITY_ROOT_CONVERSATION_ID \
+          ANTIGRAVITY_CONVERSATION_ID=ag-root python3 "$module" select "$antigravity_project" agentjob 1000000000)
+ag_child=$(env -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID -u COPILOT_AGENT_SESSION_ID \
+           -u OPENCODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID=ag-child \
+           ANTIGRAVITY_ROOT_CONVERSATION_ID=ag-root \
+           python3 "$module" parent "$antigravity_project" 1000000100)
+if [ -n "$ag_root" ] && [ "$ag_child" = "$ag_root" ] \
+        && grep -qx 'harness=antigravity-cli' "$ag_root/orchestrator" \
+        && grep -qx 'session=ag-root' "$ag_root/orchestrator"; then
+  ok "antigravity-subagent-uses-root-conversation-job"
+else
+  no "antigravity-subagent-uses-root-conversation-job" "root=$ag_root child=$ag_child"
+fi
+
+precedence=$(python3 - "$root/lib" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import haring_driver, haring_runs
+NAMES = ("CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
+         "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID",
+         "ANTIGRAVITY_ROOT_CONVERSATION_ID", "OPENCODE_SESSION_ID")
+CASES = [
+    ({"ANTIGRAVITY_CONVERSATION_ID": "ag", "OPENCODE_SESSION_ID": "oc"},
+     "antigravity-cli", ("antigravity-cli", "ag")),
+    ({"ANTIGRAVITY_CONVERSATION_ID": "ag", "CLAUDE_CODE_SESSION_ID": "cl"},
+     "claude", ("claude", "cl")),
+    ({"ANTIGRAVITY_CONVERSATION_ID": "ag", "COPILOT_AGENT_SESSION_ID": "co"},
+     "copilot-cli", ("copilot-cli", "co")),
+    ({"ANTIGRAVITY_CONVERSATION_ID": "ag", "CODEX_SESSION_ID": "cx"},
+     "codex", ("codex", "cx")),
+    ({"ANTIGRAVITY_CONVERSATION_ID": "ag", "ANTIGRAVITY_ROOT_CONVERSATION_ID": "root"},
+     "antigravity-cli", ("antigravity-cli", "root")),
+    ({"OPENCODE_SESSION_ID": "oc"}, None, ("opencode", "oc")),
+]
+bad = []
+for values, named, pair in CASES:
+    for name in NAMES:
+        os.environ.pop(name, None)
+    os.environ.update(values)
+    got_named = haring_driver.named_orchestrator()
+    got_pair = haring_runs.harness_session()
+    if got_named != named or got_pair != pair:
+        bad.append((values, got_named, got_pair))
+print("bad" if bad else "ok", bad)
+PY
+)
+if [ "$precedence" = "ok []" ]; then
+  ok "session-variable-precedence"
+else
+  no "session-variable-precedence" "$precedence"
 fi
 
 ambiguous_project=$scratch/ambiguous-project
@@ -403,6 +459,7 @@ PY
                    -type d | wc -l | tr -d ' ')
   wf_no_session=$(env -u HARING_NESTED -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID \
                   -u COPILOT_AGENT_SESSION_ID -u OPENCODE_SESSION_ID \
+                  -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_ROOT_CONVERSATION_ID \
                   "$agent" --step planning.research=completed "$agent_project" 2>&1)
   wf_no_session_rc=$?
   wf_runs_after=$(find "$agent_project/.haring/runs" -mindepth 1 -maxdepth 1 \
@@ -477,6 +534,7 @@ PY
                            -type d | wc -l | tr -d ' ')
   combo_no_session=$(env -u HARING_NESTED -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID \
                      -u COPILOT_AGENT_SESSION_ID -u OPENCODE_SESSION_ID \
+                     -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_ROOT_CONVERSATION_ID \
                      "$agent" --job no-session-probe --step planning.research=completed \
                      "$agent_project" 2>&1)
   combo_no_session_rc=$?

@@ -154,6 +154,8 @@ def adopt_case(haring, scratch):
         "CODEX_SESSION_ID": "",
         "COPILOT_AGENT_SESSION_ID": "",
         "OPENCODE_SESSION_ID": "",
+        "ANTIGRAVITY_CONVERSATION_ID": "",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
     })
     result = subprocess.run(
         [sys.executable, "-c", code, haring, project],
