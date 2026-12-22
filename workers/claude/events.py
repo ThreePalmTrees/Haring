@@ -42,8 +42,11 @@ def epoch_ms(ts):
 
 
 def session(event):
-    """The session id this event names, or None."""
-    return event.get("agentId") or None
+    """The session id this event names, or None.
+
+    An adopted subagent transcript carries agentId; a headless stream carries session_id.
+    """
+    return event.get("session_id") or event.get("agentId") or None
 
 
 def entries(event, seen):
@@ -128,13 +131,13 @@ def handback_message(event):
 
 
 def summary(events):
-    """What the transcript says about the run: the session it ended in, its report, and
-    the numbers.
+    """What the stream or transcript says about the run: its session, report, and numbers.
 
-    One API response may be written over several lines with the same message id, each
-    line repeating the response's usage, so the usage and the step are counted once per
-    id. The report is the message of the last SubagentHandback call; a run that ended
-    without one reports its last assistant text.
+    The adopted transcript and the headless stream share the assistant and user events.
+    One API response may be written over several lines with the same message id, so the
+    usage and the step are counted once per id. A headless result event supplies the
+    final result text, a refusal error and the turn's token totals and cost; when it
+    carries no usage, the assistant events' usage is the total.
     """
     sid, reason, handback = None, None, None
     texts = {}       # message id -> its text blocks in order
@@ -142,6 +145,14 @@ def summary(events):
     counted = set()  # message ids whose usage is already in the totals
     steps = 0
     tokens = {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0}
+    result_tokens = dict(tokens)
+    result_usage_seen = False
+    assistant_reasoning = 0
+    result_text = None
+    result_error = None
+    result_reason = None
+    result_cost = 0.0
+    result_num_turns = None
     first = last = None
     for d in events:
         if not isinstance(d, dict):
@@ -150,8 +161,65 @@ def summary(events):
         if ms is not None:
             first = ms if first is None else min(first, ms)
             last = ms if last is None else max(last, ms)
-        sid = d.get("agentId") or sid
-        if d.get("type") != "assistant":
+        sid = d.get("session_id") or d.get("agentId") or sid
+        kind = d.get("type")
+        if kind == "result":
+            subtype = d.get("subtype")
+            is_error = d.get("is_error") is True or (
+                isinstance(subtype, str) and subtype.startswith("error"))
+            text = d.get("result")
+            if is_error:
+                message = text if isinstance(text, str) and text.strip() else ""
+                if not message:
+                    errors = d.get("errors")
+                    if isinstance(errors, list) and errors:
+                        message = "; ".join(str(item) for item in errors)
+                if not message:
+                    error = d.get("error")
+                    if isinstance(error, dict):
+                        message = str(error.get("message") or error)
+                    elif error:
+                        message = str(error)
+                if not message:
+                    message = f"claude result subtype {subtype or 'error'}"
+                result_error = message
+                result_text = None
+                reason = subtype or reason
+            else:
+                if isinstance(text, str) and text.strip():
+                    result_text = text
+                if subtype and subtype != "success":
+                    reason = subtype
+                result_error = None
+            if isinstance(subtype, str) and subtype:
+                result_reason = subtype
+            usage = d.get("usage") if isinstance(d.get("usage"), dict) else None
+            if usage:
+                result_usage_seen = True
+                details = (usage.get("output_tokens_details")
+                           if isinstance(usage.get("output_tokens_details"), dict) else {})
+                result_tokens["input"] += usage.get("input_tokens") or 0
+                result_tokens["output"] += usage.get("output_tokens") or 0
+                result_tokens["reasoning"] += details.get("thinking_tokens") or 0
+                result_tokens["cache_read"] += usage.get("cache_read_input_tokens") or 0
+                result_tokens["cache_write"] += usage.get("cache_creation_input_tokens") or 0
+            cost = d.get("total_cost_usd")
+            if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+                result_cost += float(cost)
+            elif isinstance(d.get("modelUsage"), dict):
+                for entry in d["modelUsage"].values():
+                    if isinstance(entry, dict):
+                        model_cost = entry.get("costUSD")
+                        if isinstance(model_cost, (int, float)) and not isinstance(model_cost, bool):
+                            result_cost += float(model_cost)
+            if isinstance(d.get("num_turns"), int) and not isinstance(d.get("num_turns"), bool):
+                result_num_turns = d["num_turns"]
+            continue
+        if kind == "error":
+            error = d.get("message") or d.get("error") or d
+            result_error = str(error)[:500]
+            continue
+        if kind != "assistant":
             continue
         message = d.get("message") if isinstance(d.get("message"), dict) else {}
         mid = message.get("id") or d.get("uuid")
@@ -164,6 +232,7 @@ def summary(events):
             tokens["input"] += usage.get("input_tokens") or 0
             tokens["output"] += usage.get("output_tokens") or 0
             tokens["reasoning"] += details.get("thinking_tokens") or 0
+            assistant_reasoning += details.get("thinking_tokens") or 0
             tokens["cache_read"] += usage.get("cache_read_input_tokens") or 0
             tokens["cache_write"] += usage.get("cache_creation_input_tokens") or 0
         reason = message.get("stop_reason") or reason
@@ -181,10 +250,22 @@ def summary(events):
                     texts[mid] = []
                     order.append(mid)
                 texts[mid].append(block.get("text") or "")
-    final = handback if handback is not None else (
-        "".join(texts[order[-1]]) if order else "")
-    return {"session": sid, "final": final, "error": None, "reason": reason,
-            "steps": steps, "tokens": tokens, "cost": 0.0, "first": first, "last": last}
+    if result_usage_seen:
+        tokens = result_tokens
+        if tokens["reasoning"] == 0:
+            tokens["reasoning"] = assistant_reasoning
+    if result_text is not None:
+        final = result_text
+    elif handback is not None:
+        final = handback
+    else:
+        final = "".join(texts[order[-1]]) if order else ""
+    if steps == 0 and isinstance(result_num_turns, int):
+        steps = result_num_turns
+    if result_reason and (reason is None or result_reason.startswith("error")):
+        reason = result_reason
+    return {"session": sid, "final": final, "error": result_error, "reason": reason,
+            "steps": steps, "tokens": tokens, "cost": result_cost, "first": first, "last": last}
 
 
 def handed_back(run, meta):

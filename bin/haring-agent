@@ -32,7 +32,7 @@
 # The worker is the folder under workers/<name>/: its start program runs one turn.
 # A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers, unless --driver supplies a one-run choice; a queue item's pinned driver wins. If none of these supplies a driver, the role is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
 # A saved native driver (claude, codex or copilot-cli) is refused when its orchestrator is not the running one.
-# A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists; a supervisor launch on any other driver is refused before any file is written.
+# A driver's launch mode, supervisor support and effort policy are stated by lib/haring_driver.py. A supervisor launch on a driver without supervisor support is refused before any file is written.
 # A continue keeps the worker, model and effort recorded in the run it continues, whatever is saved now; a legacy run whose meta has no worker line is read as opencode.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models, <worker> <kind> <model> [<effort>]; an agent file supplies no default.
 # A fresh role with no saved model is refused only when --model is absent, with exit 2 before any further check or file write, and the orchestrator asks the client for its driver and model.
@@ -93,6 +93,11 @@ HARING=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
 # Why a saved driver cannot run under the running orchestrator, or nothing when it can.
 driver_unusable() {  # driver_unusable <driver>
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.driver_unusable_reason(sys.argv[2]) or "")' "$HARING/lib" "$1"
+}
+
+# How a driver launches: native, headless or both.
+launch_mode_of() {  # launch_mode_of <driver>
+  python3 "$HARING/lib/haring_driver.py" launch-mode "$1"
 }
 
 # Why a driver cannot run the supervisor kind, or nothing when it can.
@@ -352,6 +357,8 @@ untrusted_instructions=""
 prev_kind=""
 prev_data=""
 prev_worker_tools=""
+prev_launch=""
+prev_headless_marker=""
 worker_tools=""
 worker_tools_set=""
 if [ "$1" = "continue" ]; then
@@ -386,10 +393,12 @@ if [ "$1" = "continue" ]; then
     IFS= read -r prev_kind
     IFS= read -r prev_data
     IFS= read -r prev_worker_tools
+    IFS= read -r prev_launch
+    IFS= read -r prev_headless_marker
   } <<EOF
 $(python3 -c '
 import sys
-wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data", "worker_tools")
+wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data", "worker_tools", "launch", "headless")
 values = {key: "" for key in wanted}
 with open(sys.argv[1]) as meta:
     for line in meta:
@@ -529,6 +538,26 @@ else
   fi
 fi
 
+# How this launch is allowed to use a start program. A headless driver always does; a
+# driver that launches both uses its start program only for a queued item, a supervised
+# challenger, the supervisor kind, an internal queue settle, or a continuation of a
+# headless run. The meta records launch=headless on runs started this way.
+launch_mode=$(launch_mode_of "$worker")
+prev_was_headless=""
+if [ "$prev_launch" = "headless" ] || [ "$prev_headless_marker" = "1" ]; then
+  prev_was_headless=1
+fi
+headless_context=""
+if [ "$launch_mode" = "headless" ]; then
+  headless_context=1
+elif [ "$launch_mode" = "both" ]; then
+  if [ -n "${HARING_QUEUE_ITEM-}" ] || [ -n "${HARING_QUEUE_SETTLE-}" ] \
+     || [ -n "${HARING_CHALLENGE_LAUNCH-}" ] || [ "$kind" = "supervisor" ] \
+     || { [ -n "$resume_id" ] && [ -n "$prev_was_headless" ]; }; then
+    headless_context=1
+  fi
+fi
+
 if [ "$kind" = "supervisor" ] && [ -n "$worker" ] && [ "$worker" != "not set" ] \
    && [ -d "$HARING/workers/$worker" ]; then
   supervisor_reason_output=$(supervisor_reason "$worker")
@@ -555,11 +584,15 @@ if [ -n "$untrusted_instructions" ]; then
   python3 "$HARING/workers/$worker/tools.py" instructions "$workdir" || exit $?
 fi
 
-# A saved native driver whose orchestrator is not the running one cannot run here.
-unusable=$(driver_unusable "$worker")
+# A saved native driver whose orchestrator is not the running one cannot run here. A
+# driver that launches both uses its headless start path in the allowed cases above.
+unusable=""
+if [ -z "$headless_context" ]; then
+  unusable=$(driver_unusable "$worker")
+fi
 if [ -n "$unusable" ]; then
   echo "haring-agent: the $kind role uses $worker, which is $unusable." >&2
-  if [ -n "${HARING_QUEUE_SETTLE-}" ] && [ ! -x "$HARING/workers/$worker/start" ]; then
+  if [ -n "${HARING_QUEUE_SETTLE-}" ] && [ "$launch_mode" = "native" ]; then
     echo "  A queue needs a headless driver with a start program." >&2
   fi
   echo "  Choose a driver this orchestrator can use, or ask the client." >&2
@@ -608,11 +641,12 @@ elif [ ! -d "$HARING/workers/$worker" ]; then
   exit 2
 fi
 
-# A worker folder with no start program cannot be launched from here. Claude Code,
-# Codex CLI and Copilot CLI subagents are such workers: the orchestrator starts them with the
-# Agent tool, spawn_agent or the task tool, and haring only reads the transcript the
-# subagent writes. Refused before the run folder or anything else is created.
-if [ ! -x "$HARING/workers/$worker/start" ]; then
+# A direct launch of a driver that has no headless path, or of a both-mode driver outside
+# the allowed headless cases above, is refused here with the existing text. The
+# orchestrator starts those subagents with the Agent tool, spawn_agent or the task tool,
+# and haring only reads the transcript the subagent writes. Refused before the run folder
+# or anything else is created.
+if [ -z "$headless_context" ] || [ ! -x "$HARING/workers/$worker/start" ]; then
   echo "haring-agent: the $worker worker has no start program: $HARING/workers/$worker/start" >&2
   if [ -n "${HARING_QUEUE_SETTLE-}" ]; then
     echo "  A queue needs a headless driver with a start program." >&2
@@ -867,7 +901,7 @@ tools_arg=""
 # that resume and needs it to keep its sandbox; opencode and antigravity-cli refuse
 # --tools on a resume without --fork and keep the session's stored narrowing without it.
 retry_tools_arg=""
-if [ -n "$tools_arg" ] && [ "$worker" = codex-cli ]; then
+if [ -n "$tools_arg" ] && { [ "$worker" = codex-cli ] || [ "$worker" = claude ]; }; then
   retry_tools_arg=$tools_arg
 fi
 "$HARING/workers/$worker/agents-config" check "$kind" || exit 1
@@ -1133,6 +1167,8 @@ fi
   echo "model=$model"
   echo "worker=$worker"
   echo "parent_run_id=$parent_id"
+  echo "launch=headless"
+  echo "headless=1"
   [ -z "$tools" ] || echo "tools=$tools"
   [ -z "$worker_tools" ] || echo "worker_tools=$worker_tools"
   [ -z "$effort" ] || echo "effort=$effort"

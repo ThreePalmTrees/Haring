@@ -4,15 +4,41 @@ A kind's driver and model are not set unless a saved line names them.
 NOT_SET is the one explicit result settle_driver and settle_model return when no line names the setting; shell callers read the same words from the command-line entry.
 Haring runs under a Claude Code orchestrator, a Codex CLI orchestrator, a Copilot CLI orchestrator or an Antigravity CLI orchestrator, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code and ANTIGRAVITY_CONVERSATION_ID under Antigravity CLI.
 When more than one of those four session variables is set, CODEX wins over COPILOT, both win over Claude, and all three win over Antigravity; an OpenCode session, named by OPENCODE_SESSION_ID, counts only when none of the four is set.
-A native driver (claude, codex or copilot-cli) is usable only under its own orchestrator; opencode, codex-cli and antigravity-cli start programs work under any orchestrator.
-A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists.
+Each driver declares three facts here: how it launches (native, headless or both), whether it carries the supervisor kind, and whether it takes a per-launch effort policy. A native launch is usable only under its own orchestrator; a headless launch works under any orchestrator; a driver that launches both ways uses its native path under its own orchestrator and may launch headless for supervised work. A driver outside this table is treated as headless when its start program is executable and native otherwise, so a temporary stub driver in a check keeps working.
 
 The shell commands run this file, and haring-meta imports it, so the choice is made in one place.
 """
 import os, subprocess, sys
 
 NOT_SET = "not set"
-NATIVE_DRIVERS = ("claude", "codex", "copilot-cli")
+HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DRIVER_FACTS = {
+    "opencode": {"launch": "headless", "supervisor": True, "effort_policy": True},
+    "antigravity-cli": {"launch": "headless", "supervisor": True, "effort_policy": True},
+    "codex-cli": {"launch": "headless", "supervisor": False, "effort_policy": True},
+    "claude": {"launch": "both", "supervisor": True, "effort_policy": True},
+    "codex": {"launch": "native", "supervisor": True, "effort_policy": False},
+    "copilot-cli": {"launch": "native", "supervisor": True, "effort_policy": False},
+}
+
+
+def driver_facts(driver, haring=None):
+    """The three facts for a driver, falling back for an unregistered test driver."""
+    facts = DRIVER_FACTS.get(driver)
+    if facts is not None:
+        return dict(facts)
+    root = haring or HARING
+    start = os.path.join(root, "workers", driver, "start") if driver else ""
+    headless = bool(start) and os.path.isfile(start) and os.access(start, os.X_OK)
+    agent = os.path.join(root, "workers", driver, "agents", "supervisor.md") if driver else ""
+    return {"launch": "headless" if headless else "native",
+            "supervisor": bool(agent) and os.path.isfile(agent),
+            "effort_policy": headless}
+
+
+def launch_mode(driver, haring=None):
+    """How a driver launches: native, headless or both."""
+    return driver_facts(driver, haring)["launch"]
 # The named session variables in precedence order. OpenCode's variable is
 # OPENCODE_SESSION_ID and counts only when none of these is set.
 SESSION_VARS = (
@@ -59,31 +85,29 @@ def orchestrator():
     return named_orchestrator() or "claude"
 
 
-def driver_unusable_reason(driver):
-    """Why a saved driver cannot run under a named running orchestrator, or None when it can."""
+def driver_unusable_reason(driver, haring=None):
+    """Why a saved driver cannot run its direct path under a named orchestrator, or None.
+
+    Only drivers in the table have a named host restriction; an unknown folder is left
+    for the unknown-driver check, as before.
+    """
     named = named_orchestrator()
-    if driver in NATIVE_DRIVERS and named is not None and driver != named:
+    if named is None or driver == named or driver not in DRIVER_FACTS:
+        return None
+    mode = launch_mode(driver, haring)
+    if mode in ("native", "both"):
         return f"not usable under this orchestrator ({named})"
     return None
 
 
-def supervisor_agent_path(haring, driver):
-    """The agent file that makes a driver support the supervisor kind."""
-    return os.path.join(haring, "workers", driver, "agents", "supervisor.md")
-
-
 def supports_supervisor(haring, driver):
-    """Whether a driver supports the supervisor kind: its supervisor agent file exists."""
-    return bool(driver) and os.path.isfile(supervisor_agent_path(haring, driver))
+    """Whether a driver declares the supervisor kind."""
+    return bool(driver) and bool(driver_facts(driver, haring)["supervisor"])
 
 
 def supervisor_drivers(haring):
-    """The drivers that support the supervisor kind, sorted by name."""
-    try:
-        names = sorted(os.listdir(os.path.join(haring, "workers")))
-    except OSError:
-        return []
-    return [name for name in names if supports_supervisor(haring, name)]
+    """The drivers that declare the supervisor kind, sorted by name."""
+    return sorted(name for name in DRIVER_FACTS if supports_supervisor(haring, name))
 
 
 def supervisor_unsupported_reason(haring, driver):
@@ -208,16 +232,8 @@ def settle_model(haring, worker, kind):
 
 
 def supports_effort_policy(haring, worker):
-    """Whether a driver can save the orchestrator-decides effort policy.
-
-    A driver takes an effort level per launch when it has an executable
-    workers/<worker>/start program, or when it is claude, whose Agent tool takes
-    an effort parameter per launch. Codex and Copilot CLI take no level per launch.
-    """
-    if worker == "claude":
-        return True
-    start = os.path.join(haring, "workers", worker, "start")
-    return os.path.isfile(start) and os.access(start, os.X_OK)
+    """Whether a driver can save the orchestrator-decides effort policy."""
+    return bool(driver_facts(worker, haring)["effort_policy"])
 
 
 def effort_levels(haring, worker, model):
@@ -432,6 +448,9 @@ if __name__ == "__main__":
         count, source = settle_max_parallel(
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         print(str(count) + "\t" + (source or ""))
+    elif len(sys.argv) == 3 and sys.argv[1] == "launch-mode":
+        haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        print(launch_mode(sys.argv[2], haring))
     elif len(sys.argv) == 3 and sys.argv[1] == "effort-policy":
         haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         print("yes" if supports_effort_policy(haring, sys.argv[2]) else "no")
@@ -454,6 +473,7 @@ if __name__ == "__main__":
         print("       haring_driver.py challenge <project>", file=sys.stderr)
         print("       haring_driver.py pass <project> <kind>", file=sys.stderr)
         print("       haring_driver.py max-parallel <project>", file=sys.stderr)
+        print("       haring_driver.py launch-mode <driver>", file=sys.stderr)
         print("       haring_driver.py effort-policy <worker>", file=sys.stderr)
         print("       haring_driver.py levels <worker> <model>", file=sys.stderr)
         print("       haring_driver.py supervisor-reason <driver>", file=sys.stderr)

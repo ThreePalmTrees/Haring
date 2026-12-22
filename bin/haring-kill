@@ -90,12 +90,13 @@ def already_stopped():
     sys.exit(0)
 
 
-# A worker with no stop program is a subagent the orchestrator started, and haring cannot
-# interrupt its session. It keeps the answer it has always had: there is no runner of
-# haring's to act on a stop request.
+# A worker with no stop program is either a subagent the orchestrator started, with no
+# runner of haring's to act on a stop request, or a headless run whose runner ends its
+# own process group when it sees the request. A run with a pid has that runner.
 worker_dir = haring_events.worker_dir(run)
 stop = os.path.join(worker_dir, "stop")
-if not (os.path.isfile(stop) and os.access(stop, os.X_OK)):
+has_stop = os.path.isfile(stop) and os.access(stop, os.X_OK)
+if not has_stop and not str(meta.get("pid") or "").isdigit():
     if os.path.exists(marker):
         already_stopped()
     agent = meta.get("agent_id") or ""
@@ -120,12 +121,14 @@ haring_live.request_stop(run)
 # is still running in the server three seconds later, and only an interrupt stops it.
 # This is the worker's own stop program, the same one the runner asks; whichever call
 # reaches the session first interrupts it.
-if session:
+if session and has_stop:
     try:
         stopped = subprocess.run([stop, session], capture_output=True, text=True)
         interrupted, answer = stopped.returncode == 0, stopped.stderr.strip()
     except OSError as e:
         interrupted, answer = False, str(e)
+elif session:
+    interrupted, answer = False, "the run has no stop program; its runner ends the process group"
 else:
     interrupted, answer = False, "no session id in the stream, the session file or meta"
 
@@ -140,16 +143,19 @@ name = os.path.basename(run)
 if alive:
     print(f"{kind} run {name} is still alive after {STOP_WAIT} seconds; "
           f"the stop request is in {marker}", file=sys.stderr)
-    if not interrupted:
+    if not interrupted and has_stop:
         print(f"  !! the session {session or '?'} was not interrupted: {answer[:300]}",
               file=sys.stderr)
         print(f"     stop it with: {stop} {session}", file=sys.stderr)
     sys.exit(1)
 print(f"stopped {kind} run {name}", file=sys.stderr)
 print(f"  recorded in {marker}", file=sys.stderr)
-if interrupted:
-    print(f"  the session {session} was interrupted", file=sys.stderr)
+if has_stop:
+    if interrupted:
+        print(f"  the session {session} was interrupted", file=sys.stderr)
+    else:
+        print(f"  !! the session {session or '?'} was not interrupted, and may still be "
+              f"working: {answer[:300]}", file=sys.stderr)
+        print(f"     stop it with: {stop} {session}", file=sys.stderr)
 else:
-    print(f"  !! the session {session or '?'} was not interrupted, and may still be "
-          f"working: {answer[:300]}", file=sys.stderr)
-    print(f"     stop it with: {stop} {session}", file=sys.stderr)
+    print("  the runner ends its process group on the stop request", file=sys.stderr)

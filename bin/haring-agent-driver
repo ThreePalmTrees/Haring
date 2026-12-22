@@ -14,7 +14,7 @@
 # With no argument, prints each kind and its saved driver, with the file the driver came from, or not set.
 #
 # --driver writes the driver for every kind whose driver can run it, and --kind writes it for one.
-# A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists.
+# A driver carries the supervisor kind exactly when lib/haring_driver.py says so.
 # --kind supervisor with any other driver is refused with exit 2 and writes nothing; --driver with
 # any other driver saves every other kind and skips supervisor with one line saying why. With
 # --project the write goes to <project>/.haring/drivers, else to <haring-root>/drivers.
