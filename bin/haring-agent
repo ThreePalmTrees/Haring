@@ -738,6 +738,48 @@ if [ -n "$tools_set" ] || [ -n "$tools" ] || [ -n "$worker_tools_set" ]; then
   fi
 fi
 
+# A headless supervisor keeps its driver's read and shell tools. It also gets edit
+# only when its worker_tools list includes edit and the run was not launched with
+# --untrusted-instructions. No new option: haring decides here for a fresh launch and
+# for a continue, pins the kept list in meta, and starts every headless supervisor
+# with --tools so a run without edit really has no edit tool.
+if [ "$kind" = "supervisor" ] && [ -x "$HARING/workers/$worker/start" ]; then
+  supervisor_tools=""
+  if [ -f "$HARING/workers/$worker/tools" ]; then
+    for tool_name in $(cat "$HARING/workers/$worker/tools"); do
+      [ "$tool_name" = "edit" ] && continue
+      supervisor_tools="${supervisor_tools:+$supervisor_tools,}$tool_name"
+    done
+  fi
+  if [ -z "$untrusted_instructions" ]; then
+    case ",$worker_tools," in
+      *,edit,*) supervisor_tools="${supervisor_tools:+$supervisor_tools,}edit" ;;
+    esac
+  fi
+  tools=$supervisor_tools
+  if [ -n "$tools" ]; then
+    supported_tools=$(tr '\n' ' ' < "$HARING/workers/$worker/tools")
+    remaining=$tools
+    while :; do
+      case "$remaining" in
+        *,*) tool_name=${remaining%%,*}; remaining=${remaining#*,}; more=1 ;;
+        *) tool_name=$remaining; remaining=""; more="" ;;
+      esac
+      case " $supported_tools " in
+        *" $tool_name "*) ;;
+        *) echo "haring-agent: the $worker driver does not support supervisor tool: $tool_name (supports: $supported_tools)" >&2; exit 2 ;;
+      esac
+      [ -n "$more" ] || break
+    done
+    if [ -f "$HARING/workers/$worker/tools.py" ]; then
+      python3 "$HARING/workers/$worker/tools.py" check supervisor "$tools" "$workdir" || {
+        tools_rc=$?
+        exit "$tools_rc"
+      }
+    fi
+  fi
+fi
+
 # orchestrator-decides is a saved policy, not a level: --effort refuses it on every launch,
 # fresh or continue, whatever the models line or the previous run saved.
 if [ -n "$effort_override" ] && [ "$effort" = "orchestrator-decides" ]; then

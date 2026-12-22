@@ -29,10 +29,11 @@ otherwise names the runs that prevent it.
 
 For a supervisor run, haring-report reads its bound queue record.
 A supervisor-launched challenger's audit block keeps its run, tool counts, violations and artifact references while hiding shell command text and challenge dialogue.
-With no report it lists every item and attempt with state, validation outcome, run folders, correction use, unfinished, killed and never-started flags before the no-report refusal.
+With no report it lists every item and attempt with state, validation outcome, run folders, unfinished, killed, never-started and fixed-commit flags before the no-report refusal.
 Each attempt recovery output is followed by its challenge status, reason, target worker run, challenger run reference and findings.
-With a report it warns when the bulk report disagrees with the queue's settled revision on missing items, states, run folders, attempts, correction counts or challenge entries.
+With a report it warns when the bulk report disagrees with the queue's settled revision on missing items, states, run folders, attempts, fixed commits, stopped_early or challenge entries.
 It warns when the challenges list misses an attempt or disagrees on status, reason, target worker, challenger run reference or findings.
+It also prints each supervisor fix commit and the files it touched.
 A continued native
 supervisor keeps its first report, so haring-report always shows the current queue
 recovery summary and points to the orchestrator's Agent tool result for the latest bulk
@@ -334,11 +335,14 @@ def item_recovery_line(queue_id, item):
     never_started = (item.get("state") == "never_started"
                      or (item.get("state") in ("waiting", "removed")
                          and not any(attempt.get("run") for attempt in attempts)))
+    fixed = (f" fixed={item.get('fixed_commit')} "
+             f"files={','.join(item.get('fixed_files') or []) or '-'}"
+             if item.get("fixed_commit") else "")
     return (f"  queue {queue_id} item {item.get('id')}: state={item.get('state')} "
             f"validation={validation or 'none'} runs={','.join(runs) or '-'} "
             f"unfinished={'yes' if unfinished else 'no'} "
             f"killed={'yes' if killed else 'no'} "
-            f"never_started={'yes' if never_started else 'no'}")
+            f"never_started={'yes' if never_started else 'no'}{fixed}")
 
 
 def attempt_recovery_line(queue_id, item, attempt):
@@ -350,13 +354,16 @@ def attempt_recovery_line(queue_id, item, attempt):
               or attempt.get("stop_confirmed") is not None)
     never_started = (attempt.get("state") in ("waiting", "never_started")
                      and not attempt.get("run"))
+    fixed = (f"fixed={attempt.get('fixed_commit')} "
+             f"files={','.join(attempt.get('fixed_files') or []) or '-'}"
+             if attempt.get("fixed_commit") else "fixed=- files=-")
     return (f"    queue {queue_id} item {item.get('id')} attempt {attempt.get('id')}: "
             f"state={attempt.get('state')} validation={validation} "
             f"run={attempt.get('run') or '-'} "
             f"correction={str(bool(attempt.get('correction'))).lower()} "
             f"unfinished={'yes' if unfinished else 'no'} "
             f"killed={'yes' if killed else 'no'} "
-            f"never_started={'yes' if never_started else 'no'}")
+            f"never_started={'yes' if never_started else 'no'} {fixed}")
 
 
 def challenge_recovery_line(queue_id, item, attempt):
@@ -477,9 +484,26 @@ def report_queue_mismatches(structured, record, queue_dir):
         if got_result != expected_result:
             problems.append(f"queue {queue_id}: item {item_id} has wrong state "
                             f"{got_result!r}, queue state implies {expected_result!r}")
+        expected_fixed = (latest or {}).get("fixed_commit")
+        got_fixed = chosen.get("fixed_commit")
+        if got_fixed != expected_fixed:
+            fixed_files = ",".join((latest or {}).get("fixed_files") or []) or "-"
+            problems.append(f"queue {queue_id}: item {item_id} has wrong fixed_commit "
+                            f"{got_fixed!r}, queue fixed_commit is {expected_fixed!r} "
+                            f"(files {fixed_files})")
     extra = sorted(set(by_item) - known_items)
     for item_id in extra:
         problems.append(f"queue {queue_id}: report has item {item_id} not in the queue")
+    expected_stopped = record.get("stopped_early") or "none"
+    got_stopped = structured.get("stopped_early")
+    if got_stopped != expected_stopped:
+        problems.append(f"queue {queue_id}: report has stopped_early {got_stopped!r}, "
+                        f"queue has {expected_stopped!r}")
+    expected_detail = record.get("stop_detail") or "" if expected_stopped != "none" else ""
+    got_detail = structured.get("stop_detail")
+    if (got_detail or "") != expected_detail:
+        problems.append(f"queue {queue_id}: report has stop_detail {got_detail!r}, "
+                        f"queue has {expected_detail!r}")
     challenges = structured.get("challenges")
     if not isinstance(challenges, list):
         problems.append(f"queue {queue_id}: report challenges is not a list")
@@ -795,9 +819,17 @@ if is_supervisor:
                   file=sys.stderr)
             checked = []
     for queue_dir, record in checked:
+        queue_id = record.get("id") or os.path.basename(queue_dir)
+        for fixed_item in record.get("items") or []:
+            for fixed_attempt in fixed_item.get("attempts") or []:
+                if fixed_attempt.get("fixed_commit"):
+                    files = ",".join(fixed_attempt.get("fixed_files") or []) or "-"
+                    print(f"supervisor fix queue {queue_id} item {fixed_item.get('id')} "
+                          f"attempt {fixed_attempt.get('id')}: "
+                          f"fixed={fixed_attempt.get('fixed_commit')} files={files}",
+                          file=sys.stderr)
         mismatches = report_queue_mismatches(structured, record, queue_dir)
         if mismatches:
-            queue_id = record.get("id") or os.path.basename(queue_dir)
             print(f"!! WARNING: supervisor report mismatches queue {queue_id} "
                   f"revision {record.get('revision')}: " + "; ".join(mismatches),
                   file=sys.stderr)

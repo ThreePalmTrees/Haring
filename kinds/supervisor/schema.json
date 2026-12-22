@@ -62,6 +62,13 @@
      },
      "untrusted": {
       "type": "boolean"
+     },
+     "fixed_commit": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "the commit of the supervisor's verified direct fix for this item, or null"
      }
     },
     "required": [
@@ -74,7 +81,8 @@
      "summary",
      "problems",
      "decisions",
-     "untrusted"
+     "untrusted",
+     "fixed_commit"
     ]
    }
   },
@@ -145,6 +153,7 @@
     "run_died",
     "tool_outside_list",
     "not_covered",
+    "contradicts_plan",
     "none"
    ]
   },

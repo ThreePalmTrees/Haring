@@ -960,11 +960,34 @@ def cmd_move(args):
     return 0
 
 
-def cmd_pause(args):
-    """Pause dispatch on the queue."""
-    if len(args) != 1:
+def parse_pause(args):
+    """Parse pause arguments: one queue and an optional --contradicts-plan text."""
+    contradicts = None
+    positional = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--contradicts-plan":
+            if index + 1 >= len(args):
+                raise QueueError("--contradicts-plan needs text")
+            contradicts = args[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--"):
+            raise QueueError(f"unknown argument: {arg}")
+        positional.append(arg)
+        index += 1
+    if len(positional) != 1:
         raise QueueError("pause needs a queue")
-    queue_dir = resolve_queue_arg(args[0])
+    if contradicts is not None and not contradicts.strip():
+        raise QueueError("--contradicts-plan needs a non-empty text")
+    return positional[0], contradicts
+
+
+def cmd_pause(args):
+    """Pause dispatch on the queue, or record a plan contradiction and pause it."""
+    queue_arg, contradicts = parse_pause(args)
+    queue_dir = resolve_queue_arg(queue_arg)
     info = caller_info()
     identity = current_identity()
     with queue_lock(queue_dir):
@@ -972,6 +995,21 @@ def cmd_pause(args):
         check_supervisor_binding(record, info, "pause")
         check_owner(record, "pause", identity)
         state = record.get("state")
+        if contradicts is not None:
+            if state in ("stopping", "closed"):
+                raise QueueError(f"cannot pause a queue in state {state}")
+            record["stopped_early"] = "contradicts_plan"
+            record["stop_detail"] = contradicts
+            if state == "running":
+                record["state"] = "paused"
+            append_event(record, "early_return", contradicts,
+                         reason="contradicts_plan", stop_detail=contradicts)
+            if state == "running":
+                append_event(record, "paused",
+                             "queue paused on early return: contradicts_plan",
+                             reason="contradicts_plan")
+            save_record_locked(queue_dir, record)
+            return 0
         if state == "paused":
             return 0
         if state != "running":
@@ -1201,6 +1239,11 @@ def cmd_continue(args):
             if isinstance(record.get("supervisor_binding"), dict):
                 item.pop("validation_result", None)
                 item.pop("validation_detail", None)
+                item.pop("fixed_commit", None)
+                item.pop("fixed_files", None)
+                for existing in attempts:
+                    existing.pop("fixed_commit", None)
+                    existing.pop("fixed_files", None)
             if supervisor:
                 inherited_tools = attempts[-1].get("tools") if attempts else None
                 if inherited_tools is None:
@@ -1309,6 +1352,17 @@ def queue_in_order(record):
     return isinstance(record.get("supervisor_binding"), dict) and bool(record.get("in_order"))
 
 
+def order_wait_reason(record):
+    """Why an in-order queue is holding its first waiting item back, or None."""
+    if not queue_in_order(record):
+        return None
+    waiting = next((item for item in record.get("items") or []
+                    if item.get("state") == "waiting"), None)
+    if waiting is None:
+        return None
+    return order_block_reason(record, waiting)
+
+
 def order_block_reason(record, item):
     """Why an in-order queue cannot start one item yet, or None when earlier items are settled."""
     if not queue_in_order(record):
@@ -1374,14 +1428,19 @@ def queue_active_item_count(record):
 def parse_result(args):
     outcome = None
     detail = None
+    fixed = None
     positional = []
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg == "--detail":
+        if arg in ("--detail", "--fixed"):
             if index + 1 >= len(args):
-                raise QueueError("--detail needs text")
-            detail = args[index + 1]
+                raise QueueError(f"{arg} needs a value")
+            value = args[index + 1]
+            if arg == "--detail":
+                detail = value
+            else:
+                fixed = value
             index += 2
             continue
         if arg.startswith("--"):
@@ -1395,16 +1454,89 @@ def parse_result(args):
     outcome = positional[2]
     if outcome not in ("done", "failed_check"):
         raise QueueError("result must be done or failed_check")
-    return positional[0], positional[1], outcome, detail
+    if fixed is not None and not fixed.strip():
+        raise QueueError("--fixed needs a commit")
+    return positional[0], positional[1], outcome, detail, fixed
+
+
+def tools_has(tools_text, name):
+    """Whether a comma tool list names one neutral tool."""
+    return any(part.strip() == name for part in str(tools_text or "").split(",") if part.strip())
+
+
+def attempt_start_time(attempt):
+    """The best recorded start timestamp of one attempt, or None."""
+    for key in ("started_at", "created_at"):
+        value = attempt.get(key)
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, str) and value.strip():
+            try:
+                return float(value)
+            except ValueError:
+                continue
+    run = attempt.get("run")
+    if run:
+        try:
+            with open(os.path.join(run, "meta")) as f:
+                for line in f:
+                    key, sep, value = line.rstrip("\n").partition("=")
+                    if sep and key == "started" and value.strip():
+                        return float(value.strip().strip("'"))
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def fixed_commit_info(workdir, commit, attempt):
+    """Verify one --fixed commit and return its full hash and touched files."""
+    commit = commit.strip()
+    if commit.startswith("-"):
+        raise QueueError(f"--fixed commit is malformed: {commit}")
+    def git(*words):
+        return subprocess.run(["git", "-C", workdir, *words],
+                              capture_output=True, text=True)
+    exists = git("rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+    if exists.returncode != 0 or not exists.stdout.strip():
+        raise QueueError(f"--fixed commit does not exist in {workdir}: {commit}")
+    resolved = exists.stdout.strip()
+    branch = git("symbolic-ref", "--quiet", "--short", "HEAD")
+    if branch.returncode != 0 or not branch.stdout.strip():
+        raise QueueError(f"--fixed commit refused: workdir {workdir} is not on a branch")
+    ancestor = git("merge-base", "--is-ancestor", resolved, "HEAD")
+    if ancestor.returncode == 1:
+        raise QueueError(f"--fixed commit {resolved} is not on the current branch "
+                         f"{branch.stdout.strip()}")
+    if ancestor.returncode != 0:
+        raise QueueError(f"--fixed commit check failed: {(ancestor.stderr or ancestor.stdout).strip()}")
+    started = attempt_start_time(attempt)
+    if started is not None:
+        stamp = git("show", "-s", "--format=%ct", resolved)
+        try:
+            committed = float(stamp.stdout.strip())
+        except ValueError:
+            committed = None
+        if stamp.returncode != 0 or committed is None:
+            raise QueueError(f"could not read the commit time of {resolved}")
+        if int(committed) < int(started):
+            raise QueueError(f"--fixed commit {resolved} is not newer than the attempt start")
+    listing = git("diff-tree", "--root", "--no-commit-id", "--name-only", "-r", resolved)
+    if listing.returncode != 0:
+        raise QueueError(f"could not list files for commit {resolved}: "
+                         f"{(listing.stderr or listing.stdout).strip()}")
+    files = [line for line in listing.stdout.splitlines() if line]
+    return resolved, files
 
 
 def cmd_result(args):
     """Record a supervisor's validation outcome for an item's latest attempt."""
-    queue_arg, item_ref, outcome, detail = parse_result(args)
+    queue_arg, item_ref, outcome, detail, fixed = parse_result(args)
     queue_dir = resolve_queue_arg(queue_arg)
     info = caller_info()
     if info.get("kind") != "supervisor":
         raise QueueError("queue result is supervisor-only")
+    if fixed is not None and outcome != "done":
+        raise QueueError("--fixed is allowed only with a done result")
     identity = current_identity()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
@@ -1440,6 +1572,34 @@ def cmd_result(args):
                 save_record_locked(queue_dir, record)
             raise QueueError("cannot record a result while a required challenge is missing: "
                              + ", ".join(missing))
+        fixed_info = None
+        if fixed is not None:
+            caller_run = info.get("run") or ""
+            caller_tools = haring_identity.read_meta(caller_run).get("tools") if caller_run else ""
+            if not tools_has(caller_tools, "edit"):
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise QueueError("--fixed requires edit in the supervisor run's own tools")
+            if not tools_has(attempt.get("tools"), "edit"):
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise QueueError(f"--fixed requires edit on item {item.get('id')} "
+                                 f"attempt {attempt.get('id')}")
+            if record.get("kind") != "worker":
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise QueueError("--fixed is allowed only for a worker queue")
+            settings = record.get("settings") or {}
+            if settings.get("untrusted_instructions") or record.get("untrusted"):
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise QueueError("--fixed is refused for an untrusted queue")
+            try:
+                fixed_info = fixed_commit_info(record.get("workdir") or "", fixed, attempt)
+            except QueueError:
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise
         now = time.time()
         attempt["validation_result"] = outcome
         attempt["validation_detail"] = detail
@@ -1450,10 +1610,20 @@ def cmd_result(args):
         item["validation_result"] = outcome
         item["validation_detail"] = detail
         item["updated_at"] = now
+        if fixed_info is not None:
+            attempt["fixed_commit"], attempt["fixed_files"] = fixed_info
+            item["fixed_commit"], item["fixed_files"] = fixed_info
+        else:
+            attempt.pop("fixed_commit", None)
+            attempt.pop("fixed_files", None)
+            item.pop("fixed_commit", None)
+            item.pop("fixed_files", None)
         append_event(record, "result",
                      f"{item.get('id')} attempt {attempt.get('id')} validation {outcome}: {detail}",
                      item=item.get("id"), attempt=attempt.get("id"),
-                     result=outcome, detail=detail, validation_result=outcome)
+                     result=outcome, detail=detail, validation_result=outcome,
+                     **({"fixed_commit": fixed_info[0], "fixed_files": fixed_info[1]}
+                        if fixed_info is not None else {}))
         if outcome == "failed_check" and attempt.get("correction") \
                 and failed_correction_count(item) >= 2:
             set_early_stop_locked(
@@ -2127,6 +2297,9 @@ def item_lines(record):
                     extra += f" challenge_launch={challenge.get('launch_id')}"
                 if challenge.get("challenger"):
                     extra += f" challenger={challenge.get('challenger')}"
+            if attempt.get("fixed_commit"):
+                extra += (f" fixed={attempt.get('fixed_commit')} "
+                          f"files={','.join(attempt.get('fixed_files') or []) or '-'}")
             lines.append(
                 f"    attempt {attempt.get('id')}: {attempt.get('state')} run={run} "
                 f"tools={attempt.get('tools', '') or '-'} "
@@ -2180,6 +2353,9 @@ def cmd_status(args):
     ]))
     print(f"parallel: {record.get('parallel')} (project cap {record.get('project_cap')})")
     print(f"order: {'in order' if record.get('in_order') else 'parallel'}")
+    wait_reason = order_wait_reason(record)
+    if wait_reason:
+        print(f"waiting for: {wait_reason}")
     if record.get("supervisor_binding"):
         binding = record["supervisor_binding"]
         print(f"supervisor binding: run={binding.get('supervisor_run')} root={binding.get('supervisor_root')}")
@@ -2218,6 +2394,9 @@ def wait_header(queue_dir, record, cursor, new_events, compact=False):
     """The full header and item snapshot, or only new events and changed items."""
     if compact:
         lines = [f"state: {record.get('state')}", f"cursor: {cursor}"]
+        wait_reason = order_wait_reason(record)
+        if wait_reason:
+            lines.append(f"waiting for: {wait_reason}")
         if new_events:
             lines.append(f"events: {len(new_events)}")
             for event in new_events:
@@ -2255,6 +2434,9 @@ def wait_header(queue_dir, record, cursor, new_events, compact=False):
         f"state: {record.get('state')}",
         f"cursor: {cursor}",
     ]
+    wait_reason = order_wait_reason(record)
+    if wait_reason:
+        lines.append(f"waiting for: {wait_reason}")
     if new_events:
         lines.append(f"events: {len(new_events)}")
         for event in new_events:
@@ -3528,6 +3710,7 @@ class Dispatcher:
                 return
             if new_attempt:
                 attempts.append(attempt)
+            attempt["started_at"] = now
             set_attempt_state(record, item, attempt, "starting",
                               f"{item.get('id')} attempt {attempt.get('id')} starting")
             item["state"] = "starting"
