@@ -4,7 +4,7 @@ A kind's driver and model are not set unless a saved line names them.
 NOT_SET is the one explicit result settle_driver and settle_model return when no line names the setting; shell callers read the same words from the command-line entry.
 Haring runs under a Claude Code orchestrator, a Codex CLI orchestrator, a Copilot CLI orchestrator or an Antigravity CLI orchestrator, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code and ANTIGRAVITY_CONVERSATION_ID under Antigravity CLI.
 When more than one of those four session variables is set, CODEX wins over COPILOT, both win over Claude, and all three win over Antigravity; an OpenCode session, named by OPENCODE_SESSION_ID, counts only when none of the four is set.
-Each driver declares three facts here: how it launches (native, headless or both), whether it carries the supervisor kind, and whether it takes a per-launch effort policy. A native launch is usable only under its own orchestrator; a headless launch works under any orchestrator; a driver that launches both ways uses its native path under its own orchestrator and may launch headless for supervised work. A driver outside this table is treated as headless when its start program is executable and native otherwise, so a temporary stub driver in a check keeps working.
+Each driver declares four facts here: how it launches (native, headless or both), whether it carries the supervisor kind, whether it takes a per-launch effort policy, and whether its live session can receive an answer while the run is still going. A native launch is usable only under its own orchestrator; a headless launch works under any orchestrator; a driver that launches both ways uses its native path under its own orchestrator and may launch headless for supervised work. A driver outside this table is treated as headless when its start program is executable and native otherwise, so a temporary stub driver in a check keeps working.
 
 The shell commands run this file, and haring-meta imports it, so the choice is made in one place.
 """
@@ -13,12 +13,18 @@ import os, subprocess, sys
 NOT_SET = "not set"
 HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DRIVER_FACTS = {
-    "opencode": {"launch": "headless", "supervisor": True, "effort_policy": True},
-    "antigravity-cli": {"launch": "headless", "supervisor": True, "effort_policy": True},
-    "codex-cli": {"launch": "headless", "supervisor": True, "effort_policy": True},
-    "claude": {"launch": "both", "supervisor": True, "effort_policy": True},
-    "codex": {"launch": "native", "supervisor": False, "effort_policy": False},
-    "copilot-cli": {"launch": "both", "supervisor": True, "effort_policy": False},
+    "opencode": {"launch": "headless", "supervisor": True, "effort_policy": True,
+                 "answers_while_running": True},
+    "antigravity-cli": {"launch": "headless", "supervisor": True, "effort_policy": True,
+                        "answers_while_running": True},
+    "codex-cli": {"launch": "headless", "supervisor": True, "effort_policy": True,
+                  "answers_while_running": False},
+    "claude": {"launch": "both", "supervisor": True, "effort_policy": True,
+               "answers_while_running": False},
+    "codex": {"launch": "native", "supervisor": False, "effort_policy": False,
+              "answers_while_running": False},
+    "copilot-cli": {"launch": "both", "supervisor": True, "effort_policy": False,
+                    "answers_while_running": False},
 }
 
 
@@ -33,7 +39,8 @@ def driver_facts(driver, haring=None):
     agent = os.path.join(root, "workers", driver, "agents", "supervisor.md") if driver else ""
     return {"launch": "headless" if headless else "native",
             "supervisor": bool(agent) and os.path.isfile(agent),
-            "effort_policy": headless}
+            "effort_policy": headless,
+            "answers_while_running": True}
 
 
 def launch_mode(driver, haring=None):
@@ -212,6 +219,11 @@ def settle_model(haring, worker, kind):
 def supports_effort_policy(haring, worker):
     """Whether a driver can save the orchestrator-decides effort policy."""
     return bool(driver_facts(worker, haring)["effort_policy"])
+
+
+def answers_while_running(haring, worker):
+    """Whether a worker's live session can receive an answer while it is running."""
+    return bool(driver_facts(worker, haring)["answers_while_running"])
 
 
 def effort_levels(haring, worker, model):

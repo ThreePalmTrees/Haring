@@ -1766,6 +1766,10 @@ def cmd_pass_on(args):
             if changed:
                 save_record_locked(queue_dir, record)
             raise
+        if changed:
+            save_record_locked(queue_dir, record)
+        before = json.loads(json.dumps(record))
+        earlier_state = record.get("state")
         now = time.time()
         question["state"] = "passed_on"
         question["passed_on_at"] = now
@@ -1778,7 +1782,7 @@ def cmd_pass_on(args):
                      attempt=question.get("attempt"), run=question.get("run"),
                      state="passed_on", passed_question=question_text, by=identity)
         supervisor_worker = haring_identity.read_meta(info.get("run") or "").get("worker") or ""
-        stops_supervisor = supervisor_worker in ("claude", "copilot-cli")
+        stops_supervisor = not haring_driver.answers_while_running(HARING, supervisor_worker)
         if stops_supervisor:
             set_early_stop_locked(
                 record, "not_covered",
@@ -1790,6 +1794,7 @@ def cmd_pass_on(args):
                          f"queue paused on passed-on question {question.get('id')}",
                          reason="question_passed_on", question=question.get("id"))
         save_record_locked(queue_dir, record)
+        failed_revision = record.get("revision")
         ask_path = os.path.join(canonical(info.get("run") or ""), "ask.jsonl")
         line = {
             "content": f"{question.get('id')}: {question_text}",
@@ -1804,7 +1809,12 @@ def cmd_pass_on(args):
             with open(ask_path, "a") as f:
                 f.write(json.dumps(line) + "\n")
         except OSError as exc:
-            raise QueueError(f"could not write {ask_path}: {exc}", 1)
+            record = before
+            record["revision"] = failed_revision
+            save_record_locked(queue_dir, record)
+            raise QueueError(
+                f"could not write {ask_path}: {exc}; question {question.get('id')} is back "
+                f"to open and the queue is back to its earlier state {earlier_state}", 1)
     if stops_supervisor:
         print("return now with stopped_early=not_covered; the orchestrator continues "
               "this supervisor with the answer.")

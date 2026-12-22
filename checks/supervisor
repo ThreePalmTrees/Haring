@@ -5168,7 +5168,7 @@ sys.exit(1)
     fresh_pulse(project)
     r_pass_resume = run_agent(["queue", "resume", q_pass], project, nested=sup_run)
     early_cases = []
-    for worker_name in ("claude", "copilot-cli"):
+    for worker_name in ("claude", "copilot-cli", "codex-cli"):
         wproj = make_project("part-a-early-" + worker_name)
         wjob = fixture_job(wproj, "early-job")
         wsup = fixture_supervisor(wproj, wjob, name="2026-01-01-000000-supervisor-early",
@@ -5292,6 +5292,41 @@ sys.exit(1)
           f"claim_say=({r_claim_say.returncode},{r_claim_say.stderr!r},{claim_said!r}) "
           f"dead_status=({r_dead_status.returncode},{r_dead_status.stdout!r}) "
           f"dead_ans=({r_dead_noted.returncode},{r_dead_ans.returncode},{dead_by_id!r})")
+
+    # 46b. A failed supervisor ask.jsonl write puts the question back to open with the
+    #      queue's earlier state and says so in the error.
+    rollback_proj = make_project("part-a-passon-rollback")
+    rollback_job = fixture_job(rollback_proj, "rollback-job")
+    rollback_sup = fixture_supervisor(rollback_proj, rollback_job,
+                                      name="2026-01-01-000000-supervisor-rollback", live=True)
+    rollback_run = queued_run(rollback_proj, rollback_job,
+                              "2026-01-01-000001-worker-rollback", "q-rollback",
+                              "item-1", 1, ask="rollback question")
+    q_rollback = fixture_queue(rollback_proj, rollback_job, "q-rollback", rollback_sup, [
+        {"id": "item-1", "state": "running", "task_content": "rollback\n",
+         "attempts": [{"id": 1, "state": "running", "run": rollback_run, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    run_agent(["queue", "status", q_rollback], rollback_proj, nested=rollback_sup)
+    os.makedirs(os.path.join(rollback_sup, "ask.jsonl"))
+    r_rollback = run_agent(["queue", "pass-on", q_rollback, "Q1", "could not be written"],
+                           rollback_proj, nested=rollback_sup)
+    rec_rollback = read_queue(q_rollback)
+    q_rollback_first = (rec_rollback.get("questions") or [{}])[0]
+    check("supervisor-queue-pass-on-write-failure-restores-open-and-queue-state",
+          r_rollback.returncode == 1
+          and "back to open" in r_rollback.stderr
+          and "earlier state running" in r_rollback.stderr
+          and q_rollback_first.get("state") == "open"
+          and "passed_question" not in q_rollback_first
+          and rec_rollback.get("state") == "running"
+          and not rec_rollback.get("stopped_early")
+          and not any(event.get("type") == "question_passed_on"
+                      for event in rec_rollback.get("events", []))
+          and "state: open" in open(os.path.join(q_rollback, "questions.md")).read(),
+          f"rc={r_rollback.returncode} err={r_rollback.stderr!r} "
+          f"q={q_rollback_first!r} state={rec_rollback.get('state')!r} "
+          f"stopped={rec_rollback.get('stopped_early')!r} "
+          f"events={rec_rollback.get('events')!r}")
 
     # 47. Dispatcher scan timing: a recovered finished child, a run that ends at once,
     #     no question pause, no duplicate after a dispatcher restart, and dead-dispatcher
