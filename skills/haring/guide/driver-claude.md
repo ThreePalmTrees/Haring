@@ -20,7 +20,7 @@ The installer installs a role only with a saved `claude` model, counting an expl
 There is no built-in default model.
 Efforts are low, medium, high, xhigh and max.
 Under `orchestrator-decides` the installed agent has no `effort:` line, and the orchestrator passes the Agent tool's `effort`.
-The skill's hook refuses a `haring-<kind>` call without a valid level, and the adopted run records the level used.
+The skill's hook refuses a `haring-<kind>` call with an invalid level, and refuses one without a level under `orchestrator-decides`; the adopted run records the level used.
 Continue a claim check for directly related changes to retain unreported findings.
 
 ### Headless runs
@@ -30,4 +30,4 @@ A headless run reaches its workdir and other folders the session can see, except
 The shell rules match command text and are not a wall.
 
 The installer fills in rules and schema paths.
-The chief gets only `Read`, `Glob` and `Grep`, so it cannot edit or run shell commands.
+The installed chief gets only `Read`, `Glob` and `Grep`, so it cannot edit or run shell commands.
