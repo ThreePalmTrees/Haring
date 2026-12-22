@@ -3028,6 +3028,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
     #     challenger visibility stay; a live supervisor suppresses the post-queue
     #     challenge prompt, and supervisor death exposes unchallenged attempts.
     project = make_project("challenge-pulse-audit")
+    challenge_drivers(project, "worker-only", "always")
     job = fixture_job(project, "pulse-job")
     sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-pulse",
                                  live=True)
@@ -4673,6 +4674,60 @@ sys.exit(1)
           f"null=({r_na_null.returncode},{r_na_null.stderr!r}) "
           f"wrong=({r_na_wrong.returncode},{r_na_wrong.stderr!r}) "
           f"required=({r_na_required.returncode},{r_na_required.stderr!r})")
+
+    # 41. A dead supervisor's recovery line names only challenges the queue requires, and
+    #     still names a started challenge that never settled under any setting.
+    def recovery_poll(name, setting, challenge_state=None):
+        project = make_project(name)
+        challenge_drivers(project, setting, "always")
+        job = fixture_job(project, "recovery-job")
+        sup_run = fixture_supervisor(
+            project, job, name="2026-01-01-000000-supervisor-recovery", live=False)
+        queue_id = "q-recovery"
+        worker_run = challenge_worker_run(project, job, queue_id, "item-1", 1,
+                                          "2026-01-01-000001-worker-recovery")
+        attempt = {"id": 1, "state": "done", "run": worker_run, "result": "done",
+                   "tools": "read,glob", "correction": False}
+        if challenge_state:
+            attempt["challenge"] = fixture_challenge(
+                worker_run, "recovery-launch", challenge_state)
+        fixture_queue(project, job, queue_id, sup_run, [
+            {"id": "item-1", "state": "done", "attempts": [attempt]}],
+            state="drained", settings_tools="read,glob")
+        return subprocess.run(
+            [os.path.join(tree, "bin", "haring-pulse"), project, "--once"],
+            cwd=project, env=env_for(), capture_output=True, text=True, timeout=20)
+
+    r_recovery_orch = recovery_poll("recovery-orchestrator-only", "orchestrator-only")
+    r_recovery_none = recovery_poll("recovery-none", "none")
+    r_recovery_worker = recovery_poll("recovery-worker-only", "worker-only")
+    r_recovery_pending = recovery_poll(
+        "recovery-pending-orchestrator-only", "orchestrator-only", "running")
+    r_recovery_pending_none = recovery_poll(
+        "recovery-pending-none", "none", "running")
+    check("supervisor-recovery-line-follows-required-challenge-and-pending-state",
+          r_recovery_orch.returncode == 0
+          and "supervisor is not live" not in r_recovery_orch.stdout
+          and r_recovery_none.returncode == 0
+          and "supervisor is not live" not in r_recovery_none.stdout
+          and r_recovery_worker.returncode == 0
+          and "supervisor is not live" in r_recovery_worker.stdout
+          and "item-1 attempt 1 (missing)" in r_recovery_worker.stdout
+          and r_recovery_pending.returncode == 0
+          and "supervisor is not live" in r_recovery_pending.stdout
+          and "item-1 attempt 1 (running)" in r_recovery_pending.stdout
+          and r_recovery_pending_none.returncode == 0
+          and "supervisor is not live" in r_recovery_pending_none.stdout
+          and "item-1 attempt 1 (running)" in r_recovery_pending_none.stdout,
+          f"orchestrator_only=({r_recovery_orch.returncode},{r_recovery_orch.stdout!r},"
+          f"{r_recovery_orch.stderr!r}) none=({r_recovery_none.returncode},"
+          f"{r_recovery_none.stdout!r},{r_recovery_none.stderr!r}) "
+          f"worker_only=({r_recovery_worker.returncode},{r_recovery_worker.stdout!r},"
+          f"{r_recovery_worker.stderr!r}) pending_orch="
+          f"({r_recovery_pending.returncode},{r_recovery_pending.stdout!r},"
+          f"{r_recovery_pending.stderr!r}) pending_none="
+          f"({r_recovery_pending_none.returncode},{r_recovery_pending_none.stdout!r},"
+          f"{r_recovery_pending_none.stderr!r})")
 
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
