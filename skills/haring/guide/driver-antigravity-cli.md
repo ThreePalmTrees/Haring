@@ -21,17 +21,18 @@ Model levels come from `workers/antigravity-cli/variants` when `agy models` answ
 
 Each kind's limits come from its agent file's `tools` list and `permissions.deny`.
 `worker` gets read, shell and edit tools.
-`qa`, `challenger`, `chief` and `supervisor` get read and shell tools.
+`qa`, `challenger` and `chief` get read and shell tools.
+`supervisor` gets read and shell tools, and edit when its worker tools include edit and no run in its chain was launched with `--untrusted-instructions`.
 Antigravity has no search tool for agents, so they search through the shell.
 Every agent also gets `manage_task`; it shows as its own name, is counted under no permitted tool and is not a violation.
-A tool call outside the kind's list, `manage_task` excepted, stops the run with an error.
+A tool call outside the kind's list, `manage_task` excepted, stops the run with an error; an unsuccessful tool call by the tool-less `respondent` instead continues the run.
 `permissions.deny` covers the private paths in `kinds/rules.md`, the user's `~/.gemini` folder and the Haring data folder; no allow rule is written.
 `start` answers every permission question.
 It refuses a tool the kind lacks, a command naming a private path, an outside read when the run has no shell, and anything it does not recognise.
 After a refusal ends the turn, `start` sends one message saying the call stays refused and to go on.
 An edit to a private path or the data folder is refused by its resolved path.
 Other edits are allowed for a kind that has edit, because progress files and worktrees sit outside the start folder.
-`qa`, `challenger`, `chief` and `supervisor` can still change files through the shell, as the rules forbid; this limit depends on instructions.
+`qa`, `challenger` and `chief` can still change files through the shell, as the rules forbid; this limit depends on instructions.
 A launch is refused when the workdir, up to its repository root, holds a `.agents/agents/haring-*.md`, for a new run, a resume and a fork alike.
 `start` rewrites the settings file and its agent file by atomic replacement at every launch when they differ from Haring's text, so an edit made by a run does not survive into the next.
 
@@ -43,10 +44,10 @@ A steer is acknowledged only when the running prompt returns `end_turn` and the 
 `stop` is harmless when called twice, and `haring-kill` writes the `stopped` marker the runner uses.
 
 `--tools` takes `read`, `shell` and `edit`.
-The kept set is recorded per session, a resume uses it, and a resume without a readable record is refused.
+The kept set is recorded per session, a resume uses it, and a narrowed resume without a readable record is refused.
 A narrowed launch is refused when the workdir holds a symlink pointing outside it; hard links are not detected and the opencode rules for private paths still apply.
 
-`events.py` turns the driver's tool names and arguments into the labels and path fields the queue and `haring-report --audit` read: `read`, `shell` and `edit`.
+`events.py` turns the driver's tool names and arguments into the `Read`, `Bash`, `Write` and `Edit` labels and path fields the queue and `haring-report --audit` read and normalize to `read`, `shell` and `edit`.
 `manage_task` is shown as its own name and counted under no permitted tool, without a violation.
 Events are timestamped JSON lines of session, thought, tool, text, usage and error.
 Input, cached input and output token counts are separate, thoughts are inside output, and there is no cost.
@@ -59,7 +60,6 @@ Only nonempty `stderr.txt` remains.
 `session` holds the fresh session id.
 Continue a claim check for directly related changes to retain unreported findings.
 A forked continuation gets its own run folder and preserves the original transcript.
-Name the kind again to set tools even if it changes.
 For a wrong task, stop the run with `haring-kill` and start fresh with the report's findings in the prompt.
 A finished worker answers a challenger through a fork opened with a tool-less agent; cleanup deletes only the fork's files and checks the fork id differs from the worker's own session.
 
