@@ -4579,6 +4579,84 @@ sys.exit(1)
           f"{r_c_bad_report.stderr!r}) schema={schema_contra_problems!r} rules={rules_ok} "
           f"text={qual_rules!r}")
 
+    # 40. A report may record not_applicable for an unrecorded challenge only when the
+    #     queue's own required-challenge test does not require one for that attempt.
+    project = make_project("report-challenge-not-applicable")
+    challenge_drivers(project, "none", "always")
+    job = fixture_job(project, "not-applicable-job")
+    sup_run = fixture_supervisor(project, job,
+                                 name="2026-01-01-000000-supervisor-not-applicable",
+                                 live=False)
+    queue_id = "q-not-applicable"
+    w_done = challenge_worker_run(project, job, queue_id, "item-1", 1,
+                                  "2026-01-01-000001-worker-not-applicable-done")
+    w_failed = challenge_worker_run(project, job, queue_id, "item-2", 2,
+                                    "2026-01-01-000002-worker-not-applicable-failed")
+    q_dir = fixture_queue(project, job, queue_id, sup_run, [
+        {"id": "item-1", "state": "done",
+         "validation_result": "done", "task_content": "Done item.\n",
+         "attempts": [{"id": 1, "state": "done", "run": w_done, "result": "done",
+                       "tools": "read,glob", "correction": False,
+                       "validation_result": "done"}]},
+        {"id": "item-2", "state": "failed", "task_content": "Failed item.\n",
+         "attempts": [{"id": 2, "state": "failed", "run": w_failed, "result": "died",
+                       "tools": "read,glob", "correction": False}]},
+    ], state="drained", settings_tools="read,glob")
+    record = read_queue(q_dir)
+    bulk_na = {
+        "queue": queue_id,
+        "task_as_i_read_it": "Report every attempt challenge status.",
+        "items": [
+            {"queue": queue_id, "item": "item-1", "attempt": 1,
+             "task": record["items"][0]["task"], "run": w_done, "result": "done",
+             "summary": "one", "problems": [], "decisions": ["accepted"],
+             "untrusted": False, "fixed_commit": None},
+            {"queue": queue_id, "item": "item-2", "attempt": 2,
+             "task": record["items"][1]["task"], "run": w_failed, "result": "died",
+             "summary": "two", "problems": [], "decisions": [],
+             "untrusted": False, "fixed_commit": None},
+        ],
+        "challenges": [
+            {"queue": queue_id, "item": "item-1", "attempt": 1,
+             "status": "not_applicable",
+             "reason": "challenge target none does not include worker runs",
+             "worker": w_done, "challenger": None, "findings": ""},
+            {"queue": queue_id, "item": "item-2", "attempt": 2,
+             "status": "not_applicable",
+             "reason": "worker attempt ended failed without a finished run",
+             "worker": w_failed, "challenger": None, "findings": ""},
+        ],
+        "stopped_early": "none", "stop_detail": "",
+        "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+    }
+    report_path = os.path.join(sup_run, "report.json")
+
+    def write_na_report(bulk):
+        with open(report_path, "w") as f:
+            json.dump({"type": "result", "subtype": "success", "is_error": False,
+                       "structured_output": bulk}, f)
+
+    def read_na_report():
+        return subprocess.run(
+            [os.path.join(tree, "bin", "haring-report"), sup_run],
+            cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+
+    write_na_report(bulk_na)
+    r_na_optional = read_na_report()
+    challenge_drivers(project, "worker-only", "always")
+    write_na_report(bulk_na)
+    r_na_required = read_na_report()
+    check("report-accepts-not-applicable-unless-challenge-required-for-attempt",
+          r_na_optional.returncode == 0
+          and "WARNING: supervisor report mismatches" not in r_na_optional.stderr
+          and r_na_required.returncode == 0
+          and "WARNING: supervisor report mismatches" in r_na_required.stderr
+          and "item-1 attempt 1 has wrong challenge status 'not_applicable', "
+              "queue status is 'missing'" in r_na_required.stderr
+          and "item-2" not in r_na_required.stderr,
+          f"optional=({r_na_optional.returncode},{r_na_optional.stderr!r}) "
+          f"required=({r_na_required.returncode},{r_na_required.stderr!r})")
+
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

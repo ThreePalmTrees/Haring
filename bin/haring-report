@@ -65,7 +65,7 @@ import sys, json, os, re, subprocess
 USAGE = "usage: haring-report <run-folder> | haring-report --audit <job-folder or job-name>"
 HAIRING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HAIRING_LIB)
-import glob, haring_events, haring_runs, haring_identity
+import glob, haring_events, haring_runs, haring_identity, haring_queue
 
 # The tools whose calls can put a fact in a report. Everything else — Edit, Write,
 # Task — spends work without gathering any.
@@ -602,6 +602,7 @@ def report_queue_mismatches(structured, record, queue_dir):
             continue
         challenge = attempt.get("challenge")
         challenge_recorded = isinstance(challenge, dict)
+        not_applicable_allowed = False
         if challenge_recorded:
             expected_status = challenge.get("state") or "missing"
             expected_reason = challenge.get("reason") or ""
@@ -609,7 +610,13 @@ def report_queue_mismatches(structured, record, queue_dir):
             expected_challenger = challenge.get("challenger")
             expected_findings = challenge.get("findings") or ""
         else:
-            expected_status = "missing"
+            # The queue's own required-challenge test decides whether this attempt
+            # needed no challenge and may be reported as not_applicable.
+            not_applicable_allowed = haring_queue.attempt_missing_required_challenge(
+                record, item, attempt) is None
+            expected_status = ("not_applicable"
+                               if entry.get("status") == "not_applicable"
+                               and not_applicable_allowed else "missing")
             expected_reason = "no challenge recorded"
             expected_worker = attempt.get("run")
             expected_challenger = None

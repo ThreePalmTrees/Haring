@@ -1337,21 +1337,30 @@ def challenge_required_for_record(record):
     return when in ("worker-only", "both") and choice in ("always", "orchestrator-decides")
 
 
+def attempt_missing_required_challenge(record, item, attempt):
+    """Label for one attempt lacking a required challenge decision, or None."""
+    if not challenge_required_for_record(record):
+        return None
+    if attempt.get("state") != "done":
+        return None
+    challenge = attempt.get("challenge")
+    if isinstance(challenge, dict) and challenge.get("state") in TERMINAL_CHALLENGE_STATES:
+        return None
+    if isinstance(challenge, dict) and challenge.get("state") in PENDING_CHALLENGE_STATES:
+        return None
+    state = (challenge.get("state") if isinstance(challenge, dict) else None) or "missing"
+    return f"{item.get('id')} attempt {attempt.get('id')} ({state})"
+
+
 def item_missing_required_challenges(record, item):
     """Labels of finished attempts lacking a terminal challenge decision."""
     if not challenge_required_for_record(record):
         return []
     missing = []
     for attempt in item.get("attempts") or []:
-        if attempt.get("state") != "done":
-            continue
-        challenge = attempt.get("challenge")
-        if isinstance(challenge, dict) and challenge.get("state") in TERMINAL_CHALLENGE_STATES:
-            continue
-        if isinstance(challenge, dict) and challenge.get("state") in PENDING_CHALLENGE_STATES:
-            continue
-        state = (challenge.get("state") if isinstance(challenge, dict) else None) or "missing"
-        missing.append(f"{item.get('id')} attempt {attempt.get('id')} ({state})")
+        label = attempt_missing_required_challenge(record, item, attempt)
+        if label is not None:
+            missing.append(label)
     return missing
 
 
