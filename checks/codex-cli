@@ -15,11 +15,14 @@ its arguments first on PATH, and proves:
   (workspace-write); and refusal before launch of a list without shell;
 - a narrowed worker without edit gets no PROGRESS.md or writing instruction, while an
   unnarrowed worker and one with edit do;
+- a worker or supervisor with edit gets the repository's git-dir and git-common-dir as
+  writable roots on fresh, resumed and forked turns, linked worktrees get both folders
+  once, and runs without edit or other kinds get none;
 - the supervisor kind's tools, sandbox settings and queue request bridge: workspace-write
-  without network, writable roots outside workdir, Codex started in .haring without edit
-  instead of `-C` on fresh, resumed and forked turns, queue start with the supervisor's
-  identity, two side-by-side requests, refused non-queue requests, a request after start
-  is gone, and the dispatcher outliving its supervisor.
+  without network, writable roots outside workdir plus the repository git folder, Codex
+  started in .haring without edit instead of `-C` on fresh, resumed and forked turns, queue
+  start with the supervisor's identity, two side-by-side requests, refused non-queue
+  requests, a request after start is gone, and the dispatcher outliving its supervisor.
 
 It prints one line per case — ok, or FAIL and why — and exits 0 only when all pass,
 1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
@@ -345,6 +348,15 @@ emit({"type": "item.completed",
     def has_sandbox_resume(argv, value):
         return (f'sandbox_mode="{value}"' in argv and "-s" not in argv)
 
+    def writable_roots(argv):
+        for arg in argv:
+            if arg.startswith("sandbox_workspace_write.writable_roots="):
+                try:
+                    return json.loads(arg.split("=", 1)[1])
+                except ValueError:
+                    return None
+        return []
+
     r, log = start("worker-no-tools", ["--kind", "worker", "--model", "test-model"])
     check("fresh-worker-without-tools-workspace-write",
           r.returncode == 0 and len(log) == 1
@@ -363,7 +375,8 @@ emit({"type": "item.completed",
                     "--tools", "read,shell,edit"])
     check("fresh-worker-with-edit-workspace-write",
           r.returncode == 0 and len(log) == 1
-          and has_sandbox_fresh(log[0], "workspace-write"),
+          and has_sandbox_fresh(log[0], "workspace-write")
+          and writable_roots(log[0]) == [],
           f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
 
     r, log = start("challenger-read-shell",
@@ -412,9 +425,101 @@ emit({"type": "item.completed",
     project = os.path.join(scratch, "project")
     os.makedirs(project)
     subprocess.run(["git", "init", "-q", project], check=True)
+    project_git = os.path.realpath(os.path.join(project, ".git"))
     task = os.path.join(scratch, "task.md")
     with open(task, "w") as f:
         f.write("Run the fake task.\n")
+
+    # A worker with edit adds the repository's git folder once on fresh, resumed and
+    # forked turns; a worker without edit and other kinds get none.
+    r_repo_fresh, log_repo_fresh = start(
+        "worker-edit-git-repo-fresh",
+        ["--kind", "worker", "--model", "test-model", "--tools", "read,shell,edit"],
+        cwd=project)
+    r_repo_resume, log_repo_resume = start(
+        "worker-edit-git-repo-resume",
+        ["--kind", "worker", "--model", "test-model", "--resume", "thread-old",
+         "--tools", "read,shell,edit"], cwd=project)
+    r_repo_fork, log_repo_fork = start(
+        "worker-edit-git-repo-fork",
+        ["--kind", "worker", "--model", "test-model", "--resume", "thread-old",
+         "--fork", "--tools", "read,shell,edit"], cwd=project)
+    check("worker-with-edit-adds-repository-git-folder-on-every-turn",
+          r_repo_fresh.returncode == 0 and len(log_repo_fresh) == 1
+          and has_sandbox_fresh(log_repo_fresh[0], "workspace-write")
+          and writable_roots(log_repo_fresh[0]) == [project_git]
+          and not any(arg == "sandbox_workspace_write.network_access=false"
+                      for arg in log_repo_fresh[0])
+          and r_repo_resume.returncode == 0 and len(log_repo_resume) == 1
+          and "resume" in log_repo_resume[0]
+          and has_sandbox_resume(log_repo_resume[0], "workspace-write")
+          and writable_roots(log_repo_resume[0]) == [project_git]
+          and r_repo_fork.returncode == 0 and len(log_repo_fork) == 1
+          and "fork" in log_repo_fork[0]
+          and has_sandbox_resume(log_repo_fork[0], "workspace-write")
+          and writable_roots(log_repo_fork[0]) == [project_git]
+          and not any(arg == "sandbox_workspace_write.network_access=false"
+                      for arg in log_repo_fork[0]),
+          f"fresh=({r_repo_fresh.returncode},{log_repo_fresh!r},{r_repo_fresh.stderr!r}) "
+          f"resume=({r_repo_resume.returncode},{log_repo_resume!r},{r_repo_resume.stderr!r}) "
+          f"fork=({r_repo_fork.returncode},{log_repo_fork!r},{r_repo_fork.stderr!r})")
+
+    r_repo_noedit, log_repo_noedit = start(
+        "worker-noedit-git-repo-resume",
+        ["--kind", "worker", "--model", "test-model", "--resume", "thread-old",
+         "--tools", "read,shell"], cwd=project)
+    r_repo_qa, log_repo_qa = start(
+        "qa-git-repo", ["--kind", "qa", "--model", "test-model"], cwd=project)
+    r_repo_challenger, log_repo_challenger = start(
+        "challenger-git-repo", ["--kind", "challenger", "--model", "test-model"],
+        cwd=project)
+    check("worker-without-edit-and-other-kinds-get-no-git-roots",
+          r_repo_noedit.returncode == 0 and len(log_repo_noedit) == 1
+          and has_sandbox_resume(log_repo_noedit[0], "read-only")
+          and writable_roots(log_repo_noedit[0]) == []
+          and r_repo_qa.returncode == 0 and len(log_repo_qa) == 1
+          and writable_roots(log_repo_qa[0]) == []
+          and r_repo_challenger.returncode == 0 and len(log_repo_challenger) == 1
+          and has_sandbox_fresh(log_repo_challenger[0], "workspace-write")
+          and writable_roots(log_repo_challenger[0]) == [],
+          f"noedit=({r_repo_noedit.returncode},{log_repo_noedit!r},{r_repo_noedit.stderr!r}) "
+          f"qa=({r_repo_qa.returncode},{log_repo_qa!r},{r_repo_qa.stderr!r}) "
+          f"challenger=({r_repo_challenger.returncode},{log_repo_challenger!r},"
+          f"{r_repo_challenger.stderr!r})")
+
+    # A linked worktree needs both its git-dir and the shared git-common-dir.
+    worktree_main = os.path.join(scratch, "worktree-main")
+    os.makedirs(worktree_main)
+    subprocess.run(["git", "init", "-q", worktree_main], check=True)
+    with open(os.path.join(worktree_main, "tracked.txt"), "w") as f:
+        f.write("tracked\n")
+    subprocess.run(["git", "-C", worktree_main, "add", "tracked.txt"], check=True)
+    subprocess.run(["git", "-C", worktree_main, "-c", "user.name=Check",
+                    "-c", "user.email=check@example.com", "commit", "-q", "-m", "init"],
+                   check=True)
+    linked_worktree = os.path.join(scratch, "linked-worktree")
+    subprocess.run(["git", "-C", worktree_main, "worktree", "add", "-q",
+                    "-b", "linked", linked_worktree], check=True)
+    linked_real = os.path.realpath(linked_worktree)
+    linked_git_dir = os.path.realpath(os.path.join(
+        linked_real, subprocess.run(
+            ["git", "-C", linked_worktree, "rev-parse", "--git-dir"], check=True,
+            capture_output=True, text=True).stdout.strip()))
+    linked_common_dir = os.path.realpath(os.path.join(
+        linked_real, subprocess.run(
+            ["git", "-C", linked_worktree, "rev-parse", "--git-common-dir"], check=True,
+            capture_output=True, text=True).stdout.strip()))
+    r_wt_edit, log_wt_edit = start(
+        "worker-edit-linked-worktree",
+        ["--kind", "worker", "--model", "test-model", "--tools", "read,shell,edit"],
+        cwd=linked_worktree)
+    check("worker-with-edit-adds-linked-worktree-git-and-common-folders",
+          r_wt_edit.returncode == 0 and len(log_wt_edit) == 1
+          and has_sandbox_fresh(log_wt_edit[0], "workspace-write")
+          and linked_git_dir != linked_common_dir
+          and writable_roots(log_wt_edit[0]) == [linked_git_dir, linked_common_dir],
+          f"exit={r_wt_edit.returncode} stderr={r_wt_edit.stderr!r} "
+          f"argv={log_wt_edit!r} git={linked_git_dir!r} common={linked_common_dir!r}")
 
     def launch(name, args, extra=None):
         log = os.path.join(scratch, name + ".log")
@@ -458,12 +563,18 @@ emit({"type": "item.completed",
     check("agent-fresh-worker-read-shell-read-only-no-progress",
           result.returncode == 0 and fresh_run and len(fresh_log) == 1
           and has_sandbox_fresh(fresh_log[0], "read-only")
+          and writable_roots(fresh_log[0]) == []
           and "tools=read,shell" in fresh_meta
           and not fresh_progress
           and "Write your progress" not in fresh_prompt,
           f"exit={result.returncode} run={fresh_run} stderr={result.stderr!r} "
           f"argv={fresh_log!r} meta={fresh_meta!r} progress={fresh_progress} "
           f"prompt_has_progress={'Write your progress' in fresh_prompt}")
+    check("codex-cli-worker-without-edit-notice-names-read-only-limits",
+          "Rules needing edit (changing files) do not apply" in fresh_prompt
+          and "commits, progress and haring-ask" in fresh_prompt
+          and "read-only sandbox" in fresh_prompt,
+          f"prompt={fresh_prompt!r}")
 
     result, plain_run, plain_log = launch(
         "agent-worker-no-tools", ["worker", project, task])
@@ -491,6 +602,9 @@ emit({"type": "item.completed",
     check("agent-worker-with-edit-workspace-write-and-progress",
           result.returncode == 0 and edit_run and len(edit_log) == 1
           and has_sandbox_fresh(edit_log[0], "workspace-write")
+          and writable_roots(edit_log[0]) == [project_git]
+          and not any(arg == "sandbox_workspace_write.network_access=false"
+                      for arg in edit_log[0])
           and edit_progress,
           f"exit={result.returncode} run={edit_run} stderr={result.stderr!r} "
           f"argv={edit_log!r} progress={edit_progress}")
@@ -665,10 +779,9 @@ emit({"type": "item.completed",
           and has_supervisor_config(sup_edit_argv,
                                     "sandbox_workspace_write.network_access=false")
           and "-C" not in sup_edit_argv
-          and not any(arg.startswith("sandbox_workspace_write.writable_roots=")
-                      for arg in sup_edit_argv),
+          and writable_roots(sup_edit_argv) == [project_git],
           f"exit={result.returncode} stderr={result.stderr!r} run={sup_edit_run!r} "
-          f"argv={sup_edit_argv!r}")
+          f"argv={sup_edit_argv!r} roots={writable_roots(sup_edit_argv)!r}")
 
     result, sup_noedit_run, sup_noedit_log, _, sup_noedit_prompts = launch_supervisor(
         "supervisor-no-edit-config", "read,shell")
@@ -682,6 +795,7 @@ emit({"type": "item.completed",
           and has_supervisor_config(sup_noedit_argv,
                                     "sandbox_workspace_write.network_access=false")
           and "-C" not in sup_noedit_argv
+          and writable_roots(sup_noedit_argv) == []
           and sup_noedit_cwd == project_haring
           and f"Project folder: {os.path.realpath(project)}" in sup_noedit_prompt,
           f"exit={result.returncode} stderr={result.stderr!r} run={sup_noedit_run!r} "
@@ -753,7 +867,7 @@ emit({"type": "item.completed",
                 outer_roots = json.loads(arg.split("=", 1)[1])
             except ValueError:
                 outer_roots = []
-    wanted_roots = {os.path.realpath(os.path.join(project, ".haring"))}
+    wanted_roots = {os.path.realpath(os.path.join(project, ".haring")), project_git}
     if sup_outer_run:
         wanted_roots.add(os.path.realpath(sup_outer_run))
     check("supervisor-edit-adds-only-outside-working-folder-roots",

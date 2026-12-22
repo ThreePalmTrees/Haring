@@ -14,12 +14,14 @@ on fresh and resumed turns alike; other kinds keep their kind's sandbox.
 The start program stays outside the sandbox while `codex exec` runs inside it. For the
 supervisor kind it also serves a request bridge in its run folder: a `haring-agent queue`
 call inside the sandbox writes its arguments and folder there, and this process runs the
-same queue command with the supervisor's environment. A supervisor with edit keeps the
-workdir and workspace-write with network disabled, adding only writable roots outside
-the workdir that it must use. A supervisor without edit starts Codex with its working
-folder set to the project's .haring folder on fresh, resumed and forked turns, so
-requests and haring-ask work while project files stay read-only; its prompt names the
-project folder.
+same queue command with the supervisor's environment. A worker or supervisor with edit
+also gets the repository's git-dir and git-common-dir as writable roots on fresh, resumed
+and forked turns, so git can write its index and metadata. A supervisor with edit keeps
+the workdir and workspace-write with network disabled, adding only writable roots outside
+the workdir that it must use plus those git folders. A supervisor without edit starts
+Codex with its working folder set to the project's .haring folder on fresh, resumed and
+forked turns, so requests and haring-ask work while project files stay read-only; its
+prompt names the project folder.
 
 `codex exec --json` prints one JSON object per line. Every line is passed through to
 standard output unchanged as it arrives. A fresh turn writes the thread id to
@@ -97,16 +99,46 @@ def supervisor_roots(run_dir, haring_dir, workdir):
     return roots
 
 
-def supervisor_configuration(run_dir, workdir, has_edit):
-    """Codex config overrides and working directory for a supervisor turn."""
-    haring_dir = haring_folder(run_dir, workdir)
-    settings = ["sandbox_workspace_write.network_access=false"]
-    if has_edit:
-        roots = supervisor_roots(run_dir, haring_dir, workdir)
-        if roots:
-            settings.append("sandbox_workspace_write.writable_roots=" + json.dumps(roots))
-        return settings, None
-    return settings, haring_dir
+def git_roots(workdir):
+    """Absolute git-dir and git-common-dir paths for workdir, or none outside git."""
+    roots = []
+    for option in ("--git-dir", "--git-common-dir"):
+        try:
+            result = subprocess.run(
+                ["git", "-C", workdir, "rev-parse", option],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if result.returncode != 0 or not result.stdout.strip():
+            return []
+        path = os.path.realpath(os.path.join(workdir, result.stdout.strip()))
+        if path not in roots:
+            roots.append(path)
+    return roots
+
+
+def turn_configuration(kind, run_dir, workdir, has_edit):
+    """Codex config overrides and working folder for this turn."""
+    settings = []
+    codex_cwd = None
+    roots = []
+    if kind == "supervisor":
+        settings.append("sandbox_workspace_write.network_access=false")
+        haring_dir = haring_folder(run_dir, workdir)
+        if has_edit:
+            roots.extend(supervisor_roots(run_dir, haring_dir, workdir))
+        else:
+            codex_cwd = haring_dir
+    if has_edit and kind in ("worker", "supervisor"):
+        roots.extend(git_roots(workdir))
+    unique_roots = []
+    for root in roots:
+        real = os.path.realpath(os.path.abspath(root))
+        if real not in unique_roots:
+            unique_roots.append(real)
+    if unique_roots:
+        settings.append("sandbox_workspace_write.writable_roots=" + json.dumps(unique_roots))
+    return settings, codex_cwd
 
 
 def usage():
@@ -186,7 +218,7 @@ def schema_for(kind):
     return path
 
 
-def command(args, schema_file, sandbox, supervisor_config=()):
+def command(args, schema_file, sandbox, config=()):
     """The codex argv for this turn; its prompt is read from standard input."""
     cmd = ["codex", "exec"]
     if args["resume"]:
@@ -194,7 +226,7 @@ def command(args, schema_file, sandbox, supervisor_config=()):
     cmd += ["--json", "-m", args["model"],
             "--output-schema", schema_file,
             "--disable", "apps"]
-    for setting in supervisor_config:
+    for setting in config:
         cmd += ["-c", setting]
     if args["resume"]:
         # resume and fork accept no -s flag; the same policy arrives as a config value.
@@ -222,17 +254,17 @@ def main():
         prompt = f.read()
     schema_file = schema_for(args["kind"])
     sandbox = sandbox_for(args["kind"], kept)
-    supervisor_config = ()
+    config = ()
     codex_cwd = None
     codex_env = None
     bridge = None
     try:
+        run_dir = os.path.dirname(os.path.abspath(args["message_file"]))
+        workdir = os.path.realpath(os.getcwd())
+        has_edit = kept is None or "edit" in kept
+        config, codex_cwd = turn_configuration(
+            args["kind"], run_dir, workdir, has_edit)
         if args["kind"] == "supervisor":
-            run_dir = os.path.dirname(os.path.abspath(args["message_file"]))
-            workdir = os.path.realpath(os.getcwd())
-            has_edit = kept is None or "edit" in kept
-            supervisor_config, codex_cwd = supervisor_configuration(
-                run_dir, workdir, has_edit)
             if codex_cwd is not None:
                 prompt = (
                     f"Project folder: {workdir}\n"
@@ -246,7 +278,7 @@ def main():
                 sys.exit(1)
             codex_env = dict(os.environ)
             codex_env[haring_codex_queue.BRIDGE_ENV] = run_dir
-        run(args, prompt, schema_file, sandbox, supervisor_config=supervisor_config,
+        run(args, prompt, schema_file, sandbox, config=config,
             cwd=codex_cwd, env=codex_env)
     finally:
         if bridge is not None:
@@ -257,8 +289,8 @@ def main():
             pass
 
 
-def run(args, prompt, schema_file, sandbox, supervisor_config=(), cwd=None, env=None):
-    proc = subprocess.Popen(command(args, schema_file, sandbox, supervisor_config),
+def run(args, prompt, schema_file, sandbox, config=(), cwd=None, env=None):
+    proc = subprocess.Popen(command(args, schema_file, sandbox, config),
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None,
                             cwd=cwd, env=env)
     try:
