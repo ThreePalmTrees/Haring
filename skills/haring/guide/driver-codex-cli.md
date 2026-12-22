@@ -15,12 +15,14 @@ A saved `<worker> <kind>` line in `<haring-root>/models` supplies the model; the
 Its effort levels come from `workers/codex-cli/efforts` only.
 
 Codex enforces `workspace-write` for `worker` and `read-only` for `qa` and `chief`, regardless of prompt.
+`--tools` narrows a run to the neutral tools `read`, `shell` and `edit`; a list must keep both `read` and `shell` because Codex cannot drop its shell.
+A narrowed run without `edit` uses the read-only sandbox on fresh and resumed turns, while one with `edit` uses `workspace-write`; `qa` and `chief` stay read-only.
 The chief's shell is for reading only.
 Fresh turns use `-s` and resumed or forked turns use `sandbox_mode` because `resume` lacks `-s`.
-Only the sandbox restricts tools.
+The sandbox and `--tools` restrict tools.
 Private paths and other limits depend on instructions.
 Without a saved model or a one-launch `--model`, launch stops before creating a run folder and asks the client for its driver and model.
-The chief gets no `PROGRESS.md` or instruction to write one.
+The chief gets no `PROGRESS.md` or instruction to write one, and a worker narrowed without `edit` also gets none.
 
 `codex exec` reads stdin once and has no session server.
 `workers/codex-cli/steer` and `haring-say` therefore exit 1.

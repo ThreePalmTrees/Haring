@@ -130,6 +130,9 @@ def adopt(project, known):
             continue
         role = p.get("agent_role")
         kind = haring_adopt.agent_kind(role)
+        if kind == "supervisor":
+            # Native Codex supervisors are withdrawn; only native Claude carries the supervisor kind.
+            continue
         run = haring_adopt.run_path(project, started, kind, agent_id)
         if os.path.exists(run):
             judged.add(transcript)

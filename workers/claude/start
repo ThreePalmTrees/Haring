@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""start — run one Claude Code headless turn and stream its JSON events.
+
+    start --kind <kind> --model <model> [--effort <level>] [--tools <list>]
+          [--resume <session> [--fork]] [--session-file <path>] <message-file>
+
+The message file is sent on standard input to
+`claude -p --output-format stream-json --verbose`. A fresh turn names its own session
+with --session-id and records it in --session-file; a continued turn uses --resume and
+--fork-session, and a report retry uses --resume alone. With --tools the kept neutral
+list selects the kind's Claude tool names on every turn. Private paths are refused with
+--disallowedTools rules for the shared antigravity-cli path list. The child environment
+drops the calling Claude session's markers and keeps HARING_NESTED.
+"""
+import json, os, subprocess, sys, threading, uuid
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+HARING = os.path.dirname(os.path.dirname(HERE))
+import tools
+
+
+def usage():
+    print("usage: start --kind <kind> --model <model> [--effort <level>] [--tools <list>]",
+          file=sys.stderr)
+    print("       [--resume <session> [--fork]] [--session-file <path>] <message-file>",
+          file=sys.stderr)
+    sys.exit(2)
+
+
+def parse(argv):
+    args = {"kind": "", "model": "", "effort": "", "resume": "", "fork": False,
+            "session_file": "", "tools": "", "tools_set": False}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--kind", "--model", "--effort", "--resume", "--session-file"):
+            if i + 1 >= len(argv) or not argv[i + 1]:
+                usage()
+            args[arg[2:].replace("-", "_")] = argv[i + 1]
+            i += 2
+        elif arg == "--tools":
+            if i + 1 >= len(argv):
+                usage()
+            args["tools"] = argv[i + 1]
+            args["tools_set"] = True
+            i += 2
+        elif arg == "--fork":
+            args["fork"] = True
+            i += 1
+        elif arg.startswith("-"):
+            print(f"start: unknown option: {arg}", file=sys.stderr)
+            usage()
+        else:
+            break
+    if len(argv) - i != 1 or not args["kind"] or not args["model"]:
+        usage()
+    args["message_file"] = argv[i]
+    if not os.path.isfile(args["message_file"]):
+        print(f"start: no such message file: {args['message_file']}", file=sys.stderr)
+        sys.exit(2)
+    if args["fork"] and not args["resume"]:
+        usage()
+    if args["kind"] not in tools.KIND_NEUTRAL:
+        print(f"start: unknown kind: {args['kind']}", file=sys.stderr)
+        usage()
+    return args
+
+
+def child_env():
+    """The environment without the calling Claude session's own markers.
+
+    Provider and login settings such as CLAUDE_CODE_USE_BEDROCK and
+    CLAUDE_CODE_OAUTH_TOKEN are kept; only the markers naming the calling session go.
+    """
+    drop = {
+        "CLAUDECODE",
+        "CLAUDE_SESSION_ID",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_PARENT_SESSION_ID",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_SSE_PORT",
+        "CLAUDE_CODE_AGENT_ID",
+        "CLAUDE_CODE_AGENT_NAME",
+        "CLAUDE_CODE_AGENT_TYPE",
+        "CLAUDE_CODE_SUBAGENT_TYPE",
+        "CLAUDE_CODE_SUBAGENT_NAME",
+        "CLAUDE_CODE_PARENT_AGENT_ID",
+    }
+    return {key: value for key, value in os.environ.items() if key not in drop}
+
+
+def command(args, kept, session_id):
+    tool_list = tools.claude_tools(args["kind"], kept)
+    deny = ",".join(tools.deny_rules())
+    cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose",
+           "--model", args["model"]]
+    if args["effort"]:
+        cmd += ["--effort", args["effort"]]
+    if args["resume"]:
+        cmd += ["--resume", args["resume"]]
+        if args["fork"]:
+            cmd += ["--fork-session"]
+    else:
+        cmd += ["--session-id", session_id]
+    cmd += ["--tools", tool_list, "--allowedTools", tool_list,
+            "--disallowedTools", deny,
+            "--permission-prompts", "none",
+            "--strict-mcp-config", "--disable-slash-commands",
+            "--setting-sources", "project,local"]
+    return cmd
+
+
+def emit_synthetic_error(reason, session):
+    event = {"type": "result", "subtype": "error", "is_error": True,
+             "result": reason, "session_id": session}
+    sys.stdout.write(json.dumps(event) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    args = parse(sys.argv[1:])
+    workdir = os.getcwd()
+    kept = None
+    if args["tools_set"]:
+        try:
+            kept = tools.check(args["kind"], args["tools"], workdir)
+        except tools.Refused as exc:
+            print(f"start: {exc}", file=sys.stderr)
+            sys.exit(2)
+    session_id = args["resume"] or str(uuid.uuid4())
+    if not args["resume"] and args["session_file"]:
+        try:
+            with open(args["session_file"], "w") as f:
+                f.write(session_id + "\n")
+        except OSError as exc:
+            print(f"start: could not write the session file {args['session_file']}: {exc}",
+                  file=sys.stderr)
+            sys.exit(1)
+    with open(args["message_file"], encoding="utf-8", errors="replace") as f:
+        prompt = f.read()
+    cmd = command(args, kept, session_id)
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                errors="replace", bufsize=1, env=child_env())
+    except OSError as exc:
+        print(f"start: could not launch claude: {exc}", file=sys.stderr)
+        sys.exit(1)
+    stderr_lines = []
+
+    def pump_stderr():
+        for line in proc.stderr:
+            stderr_lines.append(line)
+            sys.stderr.write(line)
+            sys.stderr.flush()
+
+    err_thread = threading.Thread(target=pump_stderr, daemon=True)
+    err_thread.start()
+    try:
+        proc.stdin.write(prompt)
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass
+    saw_result = False
+    saw_error = False
+    for raw in proc.stdout:
+        sys.stdout.write(raw)
+        sys.stdout.flush()
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            saw_result = True
+        elif isinstance(event, dict) and event.get("type") == "error":
+            saw_error = True
+    rc = proc.wait()
+    err_thread.join(timeout=5)
+    if rc != 0 and not saw_result and not saw_error:
+        reason = "".join(stderr_lines).strip()
+        if not reason:
+            reason = f"claude exited with status {rc}"
+        emit_synthetic_error(reason, session_id)
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()

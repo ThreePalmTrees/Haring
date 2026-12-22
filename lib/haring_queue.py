@@ -1716,9 +1716,8 @@ def cmd_challenge(args):
     if info.get("kind") != "supervisor":
         raise QueueError("queue challenge is supervisor-only; refused caller kind "
                          f"{info.get('kind') or 'orchestrator'} without an attested live "
-                         "supervisor identity (native Codex and Copilot CLI supervisors "
-                         "cannot launch or record supervised challenges; use an opencode "
-                         "headless or native Claude supervisor)")
+                         "supervisor identity (use a headless supervisor or a native "
+                         "Claude supervisor)")
     identity = current_identity()
     queue_dir = resolve_queue_arg(queue_arg)
     launch = None
@@ -3271,7 +3270,7 @@ def challenge_settings(project, workdir, worker_run, effort_option=None):
     driver, _ = haring_driver.settle_driver(project, HARING, "challenger")
     if not driver or driver == haring_driver.NOT_SET:
         return None, "no challenger driver is saved for this project"
-    reason = haring_driver.driver_unusable_reason(driver)
+    reason = haring_driver.headless_unusable_reason(driver, HARING)
     if reason:
         return None, f"challenger driver {driver} is {reason}"
     model, saved_effort, _ = haring_driver.settle_model(HARING, driver, "challenger")

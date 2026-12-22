@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""checks/codex-cli — prove the codex-cli driver's narrowed --tools support.
+
+    checks/codex-cli
+
+It copies this checkout into a temporary folder, puts a fake `codex` program that records
+its arguments first on PATH, and proves:
+- the tools file lists read, shell and edit, and the docs name codex-cli's tool list;
+- tools.py check accepts canonical lists, requires read and shell, refuses a tool the
+  kind lacks, refuses unknown names and usage errors, and uses the shared symlink check;
+- start's sandbox for: a worker without --tools (workspace-write); a worker with
+  read,shell on a fresh turn, a resumed turn, a forked turn, a haring-agent continuation
+  and a haring-agent report retry (read-only); a worker with read,shell,edit
+  (workspace-write); qa and chief (read-only); a challenger narrowed to read,shell
+  (workspace-write); and refusal before launch of a list without shell;
+- a narrowed worker without edit gets no PROGRESS.md or writing instruction, while an
+  unnarrowed worker and one with edit do.
+
+It prints one line per case — ok, or FAIL and why — and exits 0 only when all pass,
+1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
+"""
+import json, os, shutil, subprocess, sys, tempfile, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/codex-cli", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = tempfile.mkdtemp(prefix="haring-codex-cli.")
+failed = []
+
+
+def finish():
+    shutil.rmtree(scratch, ignore_errors=True)
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+try:
+    haring = os.path.join(scratch, "haring")
+    for name in ("bin", "lib", "workers", "kinds"):
+        shutil.copytree(os.path.join(ROOT, name), os.path.join(haring, name),
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    AGENT = os.path.join(haring, "bin", "haring-agent")
+    WORKER = os.path.join(haring, "workers", "codex-cli")
+    START = os.path.join(WORKER, "start")
+    TOOLS_PY = os.path.join(WORKER, "tools.py")
+    with open(os.path.join(haring, "drivers"), "w") as f:
+        f.write("worker codex-cli\nqa codex-cli\nchief codex-cli\n")
+    with open(os.path.join(haring, "models"), "w") as f:
+        f.write("codex-cli worker test-model\n"
+                "codex-cli qa test-model\n"
+                "codex-cli chief test-model\n")
+
+    home = os.path.join(scratch, "home")
+    fake_bin = os.path.join(scratch, "fake-bin")
+    os.makedirs(home)
+    os.makedirs(fake_bin)
+    fake_codex = r'''#!/usr/bin/env python3
+import json, os, sys
+argv = sys.argv[1:]
+log = os.environ.get("FAKE_CODEX_LOG")
+if log:
+    with open(log, "a") as f:
+        f.write(json.dumps(argv) + "\n")
+prompt = sys.stdin.read()
+thread = os.environ.get("FAKE_CODEX_THREAD", "thread-check-1")
+if "fork" in argv:
+    thread = os.environ.get("FAKE_CODEX_FORK_THREAD", "thread-check-2")
+elif "resume" in argv:
+    thread = argv[-2] if len(argv) >= 2 and argv[-1] == "-" else thread
+report = {
+    "task_as_i_read_it": "fake report",
+    "narrowest_reading": "",
+    "followups": [],
+    "answers": [],
+    "files_changed": [],
+    "verification": [],
+    "one_true_thing": "none",
+    "environment": {"ok": True, "what_failed": ""},
+    "commit": "",
+    "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+    "redacted": False,
+}
+good = "Your final message was not the report" in prompt
+if os.environ.get("FAKE_CODEX_RETRY") == "1" and not good:
+    text = "not a report"
+else:
+    text = json.dumps(report)
+
+
+def emit(value):
+    print(json.dumps(value), flush=True)
+
+
+emit({"type": "thread.started", "thread_id": thread})
+emit({"type": "turn.completed",
+      "usage": {"input_tokens": 10, "output_tokens": 2,
+                "reasoning_output_tokens": 0, "cached_input_tokens": 0,
+                "cache_write_input_tokens": 0}})
+emit({"type": "item.completed",
+      "item": {"id": "message-1", "type": "agent_message", "text": text}})
+'''
+    codex_path = os.path.join(fake_bin, "codex")
+    with open(codex_path, "w") as f:
+        f.write(fake_codex)
+    os.chmod(codex_path, 0o755)
+
+    base_env = {k: v for k, v in os.environ.items()
+                if k not in ("HARING_NESTED", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                             "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID",
+                             "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID",
+                             "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
+    base_env.update({
+        "HOME": home,
+        "PATH": fake_bin + os.pathsep + base_env.get("PATH", ""),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "CLAUDE_CODE_SESSION_ID": "check-codex-cli",
+        "ANTIGRAVITY_CONVERSATION_ID": "",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
+    })
+
+    check("tools-file-lists-read-shell-edit",
+          open(os.path.join(WORKER, "tools")).read().split() == ["read", "shell", "edit"],
+          f"tools file: {open(os.path.join(WORKER, 'tools')).read()!r}")
+    readme = open(os.path.join(ROOT, "workers", "README.md")).read()
+    guide = open(os.path.join(ROOT, "skills", "haring", "guide",
+                              "driver-codex-cli.md")).read()
+    check("docs-name-codex-cli-tools",
+          "workers/codex-cli/tools" in readme
+          and "read shell edit" in readme
+          and "`--tools`" in guide and "`read`" in guide
+          and "`shell`" in guide and "`edit`" in guide,
+          "README or codex-cli guide does not describe codex-cli --tools")
+
+    clean_work = os.path.join(scratch, "work")
+    os.makedirs(clean_work)
+
+    def tools_check(kind, tools, workdir=clean_work):
+        return subprocess.run([sys.executable, TOOLS_PY, "check", kind, tools, workdir],
+                              env=base_env, capture_output=True, text=True, timeout=10)
+
+    r_ok = tools_check("worker", "read,shell,edit")
+    r_no_edit = tools_check("worker", "shell,read")
+    check("tools-check-accepts-offered-tools",
+          r_ok.returncode == 0 and r_no_edit.returncode == 0,
+          f"edit={r_ok.returncode}/{r_ok.stderr!r} no-edit={r_no_edit.returncode}/{r_no_edit.stderr!r}")
+    r_no_shell = tools_check("worker", "read,edit")
+    r_read_only = tools_check("worker", "read")
+    r_no_read = tools_check("worker", "shell,edit")
+    check("tools-check-requires-read-and-shell",
+          r_no_shell.returncode == 2 and "shell" in r_no_shell.stderr
+          and r_read_only.returncode == 2 and "shell" in r_read_only.stderr
+          and r_no_read.returncode == 2 and "read" in r_no_read.stderr,
+          f"no-shell={r_no_shell.returncode}/{r_no_shell.stderr!r} "
+          f"read-only={r_read_only.returncode}/{r_read_only.stderr!r} "
+          f"no-read={r_no_read.returncode}/{r_no_read.stderr!r}")
+    r_qa_edit = tools_check("qa", "read,shell,edit")
+    r_chief_edit = tools_check("chief", "read,shell,edit")
+    r_qa = tools_check("qa", "read,shell")
+    r_chief = tools_check("chief", "read,shell")
+    check("tools-check-refuses-edit-for-qa-and-chief",
+          r_qa_edit.returncode == 2 and "lacks kept tool" in r_qa_edit.stderr
+          and r_chief_edit.returncode == 2 and "lacks kept tool" in r_chief_edit.stderr
+          and r_qa.returncode == 0 and r_chief.returncode == 0,
+          f"qa-edit={r_qa_edit.returncode}/{r_qa_edit.stderr!r} "
+          f"chief-edit={r_chief_edit.returncode}/{r_chief_edit.stderr!r} "
+          f"qa={r_qa.returncode}/{r_qa.stderr!r} chief={r_chief.returncode}/{r_chief.stderr!r}")
+    r_glob = tools_check("worker", "read,shell,glob")
+    r_usage = subprocess.run([sys.executable, TOOLS_PY, "check"], env=base_env,
+                             capture_output=True, text=True, timeout=10)
+    check("tools-check-refuses-unknown-and-usage",
+          r_glob.returncode == 2 and "unknown tool name: glob" in r_glob.stderr
+          and r_usage.returncode == 2 and "usage: tools.py check" in r_usage.stderr,
+          f"glob={r_glob.returncode}/{r_glob.stderr!r} "
+          f"usage={r_usage.returncode}/{r_usage.stderr!r}")
+
+    symlink_work = os.path.join(scratch, "symlink-workdir")
+    outside = os.path.join(scratch, "outside-dir")
+    os.makedirs(symlink_work)
+    os.makedirs(outside)
+    os.symlink(outside, os.path.join(symlink_work, "linkout"))
+    r_link = tools_check("worker", "read,shell", symlink_work)
+    check("tools-check-refuses-workdir-symlink-outside",
+          r_link.returncode == 2 and "symlink" in r_link.stderr
+          and "resolving outside" in r_link.stderr,
+          f"exit {r_link.returncode}, stderr={r_link.stderr!r}")
+
+    message = os.path.join(scratch, "message.md")
+    with open(message, "w") as f:
+        f.write("Do the fake task.\n")
+
+    def start(name, args, cwd=clean_work, extra=None):
+        log = os.path.join(scratch, name + ".log")
+        env = dict(base_env)
+        env["FAKE_CODEX_LOG"] = log
+        if extra:
+            env.update(extra)
+        result = subprocess.run([START, *args, message], cwd=cwd, env=env,
+                                capture_output=True, text=True, timeout=20)
+        entries = []
+        if os.path.isfile(log):
+            entries = [json.loads(line) for line in open(log) if line.strip()]
+        return result, entries
+
+    def has_sandbox_fresh(argv, value):
+        return ("-s" in argv
+                and argv.index("-s") + 1 < len(argv)
+                and argv[argv.index("-s") + 1] == value
+                and not any(arg.startswith("sandbox_mode=") for arg in argv))
+
+    def has_sandbox_resume(argv, value):
+        return (f'sandbox_mode="{value}"' in argv and "-s" not in argv)
+
+    r, log = start("worker-no-tools", ["--kind", "worker", "--model", "test-model"])
+    check("fresh-worker-without-tools-workspace-write",
+          r.returncode == 0 and len(log) == 1
+          and has_sandbox_fresh(log[0], "workspace-write"),
+          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+
+    r, log = start("worker-read-shell", ["--kind", "worker", "--model", "test-model",
+                                         "--tools", "read,shell"])
+    check("fresh-worker-read-shell-read-only",
+          r.returncode == 0 and len(log) == 1
+          and has_sandbox_fresh(log[0], "read-only"),
+          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+
+    r, log = start("worker-read-shell-edit",
+                   ["--kind", "worker", "--model", "test-model",
+                    "--tools", "read,shell,edit"])
+    check("fresh-worker-with-edit-workspace-write",
+          r.returncode == 0 and len(log) == 1
+          and has_sandbox_fresh(log[0], "workspace-write"),
+          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+
+    r, log = start("challenger-read-shell",
+                   ["--kind", "challenger", "--model", "test-model",
+                    "--tools", "read,shell"])
+    check("challenger-read-shell-stays-workspace-write",
+          r.returncode == 0 and len(log) == 1
+          and has_sandbox_fresh(log[0], "workspace-write"),
+          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+
+    r, log = start("resume-worker-read-shell",
+                   ["--kind", "worker", "--model", "test-model",
+                    "--resume", "thread-old", "--tools", "read,shell"])
+    check("resumed-worker-read-shell-read-only",
+          r.returncode == 0 and len(log) == 1 and "resume" in log[0]
+          and has_sandbox_resume(log[0], "read-only"),
+          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+
+    r, log = start("fork-worker-read-shell-edit",
+                   ["--kind", "worker", "--model", "test-model",
+                    "--resume", "thread-old", "--fork", "--tools", "read,shell,edit"])
+    check("forked-worker-with-edit-workspace-write",
+          r.returncode == 0 and len(log) == 1 and "fork" in log[0]
+          and has_sandbox_resume(log[0], "workspace-write"),
+          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+
+    r_qa, log_qa = start("qa-read-shell", ["--kind", "qa", "--model", "test-model",
+                                           "--tools", "read,shell"])
+    r_chief, log_chief = start("chief-read-shell",
+                               ["--kind", "chief", "--model", "test-model",
+                                "--tools", "read,shell"])
+    check("qa-and-chief-stay-read-only",
+          r_qa.returncode == 0 and len(log_qa) == 1
+          and has_sandbox_fresh(log_qa[0], "read-only")
+          and r_chief.returncode == 0 and len(log_chief) == 1
+          and has_sandbox_fresh(log_chief[0], "read-only"),
+          f"qa=({r_qa.returncode},{log_qa!r},{r_qa.stderr!r}) "
+          f"chief=({r_chief.returncode},{log_chief!r},{r_chief.stderr!r})")
+
+    r, log = start("worker-no-shell", ["--kind", "worker", "--model", "test-model",
+                                       "--tools", "read,edit"])
+    check("start-refuses-list-without-shell-before-launch",
+          r.returncode == 2 and "shell" in r.stderr and not log,
+          f"exit={r.returncode} stderr={r.stderr!r} log={log!r}")
+
+    project = os.path.join(scratch, "project")
+    os.makedirs(project)
+    subprocess.run(["git", "init", "-q", project], check=True)
+    task = os.path.join(scratch, "task.md")
+    with open(task, "w") as f:
+        f.write("Run the fake task.\n")
+
+    def launch(name, args, extra=None):
+        log = os.path.join(scratch, name + ".log")
+        env = dict(base_env)
+        env["FAKE_CODEX_LOG"] = log
+        if extra:
+            env.update(extra)
+        result = subprocess.run([AGENT, *args, "--no-pulse"], cwd=project, env=env,
+                                capture_output=True, text=True, timeout=30)
+        run = result.stdout.strip() if result.returncode == 0 else ""
+        if run:
+            run_sh = os.path.join(run, "run.sh")
+            deadline = time.time() + 15
+            while os.path.exists(run_sh) and time.time() < deadline:
+                time.sleep(0.05)
+            try:
+                os.remove(os.path.join(run, "alive"))
+            except OSError:
+                pass
+        entries = []
+        if os.path.isfile(log):
+            entries = [json.loads(line) for line in open(log) if line.strip()]
+        return result, run, entries
+
+    result, fresh_run, fresh_log = launch(
+        "agent-worker-read-shell",
+        ["worker", project, task, "--tools", "read,shell"])
+    fresh_prompt = ""
+    fresh_progress = True
+    fresh_meta = ""
+    if fresh_run:
+        fresh_progress = os.path.exists(os.path.join(fresh_run, "PROGRESS.md"))
+        try:
+            fresh_prompt = open(os.path.join(fresh_run, "prompt.md")).read()
+        except OSError:
+            pass
+        try:
+            fresh_meta = open(os.path.join(fresh_run, "meta")).read()
+        except OSError:
+            pass
+    check("agent-fresh-worker-read-shell-read-only-no-progress",
+          result.returncode == 0 and fresh_run and len(fresh_log) == 1
+          and has_sandbox_fresh(fresh_log[0], "read-only")
+          and "tools=read,shell" in fresh_meta
+          and not fresh_progress
+          and "Write your progress" not in fresh_prompt,
+          f"exit={result.returncode} run={fresh_run} stderr={result.stderr!r} "
+          f"argv={fresh_log!r} meta={fresh_meta!r} progress={fresh_progress} "
+          f"prompt_has_progress={'Write your progress' in fresh_prompt}")
+
+    result, plain_run, plain_log = launch(
+        "agent-worker-no-tools", ["worker", project, task])
+    plain_progress = False
+    plain_prompt = ""
+    if plain_run:
+        plain_progress = os.path.exists(os.path.join(plain_run, "PROGRESS.md"))
+        try:
+            plain_prompt = open(os.path.join(plain_run, "prompt.md")).read()
+        except OSError:
+            pass
+    check("agent-worker-without-tools-workspace-write-and-progress",
+          result.returncode == 0 and plain_run and len(plain_log) == 1
+          and has_sandbox_fresh(plain_log[0], "workspace-write")
+          and plain_progress and "Write your progress" in plain_prompt,
+          f"exit={result.returncode} run={plain_run} stderr={result.stderr!r} "
+          f"argv={plain_log!r} progress={plain_progress}")
+
+    result, edit_run, edit_log = launch(
+        "agent-worker-read-shell-edit",
+        ["worker", project, task, "--tools", "read,shell,edit"])
+    edit_progress = False
+    if edit_run:
+        edit_progress = os.path.exists(os.path.join(edit_run, "PROGRESS.md"))
+    check("agent-worker-with-edit-workspace-write-and-progress",
+          result.returncode == 0 and edit_run and len(edit_log) == 1
+          and has_sandbox_fresh(edit_log[0], "workspace-write")
+          and edit_progress,
+          f"exit={result.returncode} run={edit_run} stderr={result.stderr!r} "
+          f"argv={edit_log!r} progress={edit_progress}")
+
+    continuation_task = os.path.join(scratch, "continuation-task.md")
+    with open(continuation_task, "w") as f:
+        f.write("Continue the fake task.\n")
+    result, continued_run, continued_log = launch(
+        "agent-continuation",
+        ["continue", "worker", fresh_run, continuation_task] if fresh_run else
+        ["continue", "worker", os.path.join(scratch, "missing-run"), continuation_task])
+    continued_meta = ""
+    continued_progress = True
+    continued_prompt = ""
+    if continued_run:
+        continued_progress = os.path.exists(os.path.join(continued_run, "PROGRESS.md"))
+        try:
+            continued_meta = open(os.path.join(continued_run, "meta")).read()
+        except OSError:
+            pass
+        try:
+            continued_prompt = open(os.path.join(continued_run, "prompt.md")).read()
+        except OSError:
+            pass
+    check("agent-continuation-inherits-tools-read-only",
+          result.returncode == 0 and continued_run and len(continued_log) == 1
+          and "fork" in continued_log[0]
+          and has_sandbox_resume(continued_log[0], "read-only")
+          and "tools=read,shell" in continued_meta
+          and not continued_progress
+          and "Write your progress" not in continued_prompt,
+          f"exit={result.returncode} run={continued_run} stderr={result.stderr!r} "
+          f"argv={continued_log!r} meta={continued_meta!r} progress={continued_progress}")
+
+    result, retry_run, retry_log = launch(
+        "agent-retry", ["worker", project, task, "--tools", "read,shell"],
+        {"FAKE_CODEX_RETRY": "1"})
+    retry_report = {}
+    if retry_run:
+        try:
+            retry_report = json.load(open(os.path.join(retry_run, "report.json")))
+        except (OSError, ValueError):
+            pass
+    retry_structured = retry_report.get("structured_output") \
+        if isinstance(retry_report, dict) else None
+    check("agent-report-retry-keeps-tools-read-only",
+          result.returncode == 0 and retry_run and len(retry_log) == 2
+          and has_sandbox_fresh(retry_log[0], "read-only")
+          and "resume" in retry_log[1]
+          and "thread-check-1" in retry_log[1]
+          and has_sandbox_resume(retry_log[1], "read-only")
+          and isinstance(retry_structured, dict)
+          and retry_structured.get("task_as_i_read_it") == "fake report",
+          f"exit={result.returncode} run={retry_run} stderr={result.stderr!r} "
+          f"argv={retry_log!r} report={retry_report!r}")
+
+    result, refused_run, refused_log = launch(
+        "agent-refused-no-shell",
+        ["worker", project, task, "--tools", "read,edit"])
+    check("agent-refuses-list-without-shell",
+          result.returncode == 2 and not refused_run and not refused_log
+          and "shell" in result.stderr,
+          f"exit={result.returncode} out={result.stdout!r} err={result.stderr!r} "
+          f"argv={refused_log!r}")
+finally:
+    finish()
+
+if failed:
+    sys.exit(1)
+sys.exit(0)

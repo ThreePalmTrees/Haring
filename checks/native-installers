@@ -166,15 +166,17 @@ try:
     for worker in ("claude", "codex", "copilot-cli"):
         r = run_install(worker)
         present = {kind: os.path.exists(agent_path(worker, kind)) for kind in roles_for(worker)}
-        wanted = {kind: kind in ("worker", "qa", "supervisor") for kind in roles_for(worker)}
+        saved_roles = {"worker", "qa"} | ({"supervisor"} if worker == "claude" else set())
+        wanted = {kind: kind in saved_roles for kind in roles_for(worker)}
         if r.returncode != 0 or present != wanted:
             partial_ok = False
             details.append(f"{worker}: exit {r.returncode}, present {present}, out {r.stdout!r}, err {r.stderr!r}")
             continue
         worker_text = open(agent_path(worker, "worker")).read()
         qa_text = open(agent_path(worker, "qa")).read()
-        supervisor_text = open(agent_path(worker, "supervisor")).read()
+        supervisor_ok = True
         if worker == "claude":
+            supervisor_text = open(agent_path(worker, "supervisor")).read()
             worker_ok = worker_text.count("model: auto") >= 1 and "haring source:" in worker_text
             qa_ok = "model: qa-model" in qa_text
             supervisor_ok = ("name: haring-supervisor" in supervisor_text
@@ -183,27 +185,40 @@ try:
         elif worker == "codex":
             worker_ok = 'model = "auto"' in worker_text
             qa_ok = 'model = "qa-model"' in qa_text
-            supervisor_ok = ('name = "haring-supervisor"' in supervisor_text
-                             and 'model = "codex-supervisor-model"' in supervisor_text
-                             and "Haring cannot identify this supervisor" in supervisor_text
-                             and "You are a haring supervisor." in supervisor_text)
+            supervisor_ok = not os.path.exists(agent_path(worker, "supervisor"))
         else:
             worker_ok = "reasoning-effort: high" in worker_text \
                 and "model: auto" not in worker_text and "model: " not in worker_text
             qa_ok = "model: qa-model" in qa_text
-            supervisor_ok = ("name: haring-supervisor" in supervisor_text
-                             and "model: copilot-supervisor-model" in supervisor_text
-                             and 'tools: ["read", "search", "shell"]' in supervisor_text
-                             and "Haring cannot identify this supervisor" in supervisor_text
-                             and "You are a haring supervisor." in supervisor_text)
+            supervisor_ok = not os.path.exists(agent_path(worker, "supervisor"))
         skip_lines = [line for line in r.stdout.splitlines() if "no model saved" in line]
         if not worker_ok or not qa_ok or not supervisor_ok \
-                or len(skip_lines) != len(roles_for(worker)) - 3:
+                or len(skip_lines) != len(roles_for(worker)) - len(saved_roles):
             partial_ok = False
             details.append(f"{worker}: worker_ok {worker_ok}, qa_ok {qa_ok}, "
                            f"supervisor_ok {supervisor_ok}, skips {skip_lines!r}")
     check("partial saved models including explicit auto install only their roles and keep Copilot effort",
           partial_ok, "; ".join(details))
+
+    # Case 2b: install removes an earlier native supervisor copy for Codex and Copilot.
+    reset()
+    retired_ok = True
+    details = []
+    for worker in ("codex", "copilot-cli"):
+        path = agent_path(worker, "supervisor")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            source = os.path.join(copy, "workers", worker, "agents", "supervisor.md")
+            if worker == "codex":
+                f.write(f"# haring source: {source}\n\nname = \"haring-supervisor\"\n")
+            else:
+                f.write(f"<!-- haring source: {source} -->\nname: haring-supervisor\n")
+        r = run_install(worker)
+        if r.returncode != 0 or os.path.exists(path):
+            retired_ok = False
+            details.append(f"{worker}: exit {r.returncode}, exists {os.path.exists(path)}, out {r.stdout!r}, err {r.stderr!r}")
+    check("install-removes-earlier-native-codex-and-copilot-supervisor-copies",
+          retired_ok, "; ".join(details))
 
     # Case 3: removing models removes generated copies and own Claude link, leaving foreign entries.
     reset()

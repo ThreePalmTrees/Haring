@@ -245,6 +245,8 @@ remove_generated() {  # remove_generated <source> <destination>
 do_install() {
   mkdir -p "$AGENTS"
   failed=0
+  # The native Codex supervisor is withdrawn; remove an earlier installed copy this worker made.
+  remove_generated "$HERE/agents/supervisor.md" "$AGENTS/haring-supervisor.toml"
   for f in "$HERE"/agents/*.md; do
     [ -f "$f" ] || continue
     kind=$(basename "$f" .md)

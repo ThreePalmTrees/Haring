@@ -20,6 +20,8 @@ Private paths outside the project include `~/.claude/`, `~/.codex/`, `~/.copilot
 
 Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.txt` without `PROGRESS.md`.
 
+A headless run's stream reports only `outputTokens` on each `assistant.message`, not input tokens, so the driver sums those once per message id and reports no input token count.
+A headless Copilot run can reach only its workdir, the `.haring` folder named by its message path, and the temp folder, so its workdir must be the worktree it edits.
 The installer installs a role only with a saved `copilot-cli` model, counting an explicit `auto`, and otherwise prints a skip line and removes only its own generated copy.
 There is no built-in default model.
 With `strict-tools-list` true, the chief gets only `read` and `search`, no shell or edits.

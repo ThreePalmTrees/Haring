@@ -187,6 +187,9 @@ def adopt(project, known):
         data = started.get("data") if isinstance(started.get("data"), dict) else {}
         agent_type = data.get("agentType") or ""
         kind = haring_adopt.agent_kind(agent_type)
+        if kind == "supervisor":
+            # Native Copilot supervisors are withdrawn; only native Claude carries the supervisor kind.
+            continue
         began = haring_adopt.epoch_seconds(started.get("timestamp"))
         if began is None:
             continue
@@ -207,6 +210,7 @@ def adopt(project, known):
                 ("workdir", f"'{project}'"),
                 ("model", data.get("model") or ""),
                 ("worker", "copilot-cli"),
+                ("launch", "native"),
                 ("parent_run_id", haring_adopt.parent_id(run)),
                 ("agent_id", agent_id),
                 ("agent_type", agent_type),

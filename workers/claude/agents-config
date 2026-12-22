@@ -18,7 +18,7 @@
 #
 # remove deletes links that point into this directory's agents/, and regular files whose marker points there, so a plain file and a link to somewhere else are left alone.
 # A marker whose path no longer exists but ends in /workers/claude/agents/<kind>.md is a stale copy of this worker's source left by a deleted checkout; install replaces it and remove deletes it.
-# check exits 0 when claude is on PATH and the kind's agent is installed with a saved model, and 1 with the reason when either is missing.
+# check exits 0 when claude is on PATH and the kind's source agent file exists, and 1 with the reason when either is missing. The headless start program reads the source file and carries the rules and schema in the prompt; the installed copy is for the native Agent tool.
 set -e
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -170,15 +170,11 @@ do_remove() {
 
 do_check() {  # do_check <kind>
   kind=$1
-  model_of "$kind"
-  [ -n "$model_of_value" ] || {
-    echo "haring-agent: haring-$kind: no model saved; run haring-model --driver claude --kind $kind --model <model>" >&2
-    exit 1; }
   command -v claude >/dev/null 2>&1 || {
     echo "haring-agent: claude is not on PATH. Install Claude Code, then run ./install.sh again." >&2; exit 1; }
-  [ -e "$AGENTS/haring-$kind.md" ] || {
-    echo "haring-agent: the haring-$kind agent is not installed in ~/.claude/agents." >&2
-    echo "  Run ./install.sh in $HARING, which links it there." >&2; exit 1; }
+  [ -f "$HERE/agents/$kind.md" ] || {
+    echo "haring-agent: there is no claude agent file for $kind at $HERE/agents/$kind.md." >&2
+    exit 1; }
 }
 
 [ $# -ge 1 ] || usage

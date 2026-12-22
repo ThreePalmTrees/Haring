@@ -40,13 +40,13 @@
 # A failed reinstall exits 1 after saying the models file was written.
 #
 # --kind <kind> --model <model> [--effort <level>] without --driver uses <kind>'s driver from <haring-root>/drivers, writes only the models line and no drivers file, and reinstalls that driver's agents.
-# A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists; a supervisor model write for any other driver is refused with exit 2 and writes nothing.
+# A driver carries the supervisor kind exactly when lib/haring_driver.py says so; a supervisor model write for any other driver is refused with exit 2 and writes nothing.
 # When the current project's .haring/drivers names another driver for the kind, the line printed after the write says so and names that file.
 # When <haring-root>/drivers names no driver for the kind, the write is refused with exit 2 saying the kind's driver is not set.
 #
 # A level must be one the driver takes for that model: the levels printed by an executable workers/<name>/variants, or workers/<name>/efforts when that program is absent or fails.
 # A driver with no such levels takes no effort, and --effort for it is refused.
-# --effort orchestrator-decides saves that policy for claude and for a driver with an executable workers/<name>/start (opencode, codex-cli), and is refused for codex and copilot-cli, whose spawn tools take no level per launch.
+# --effort orchestrator-decides saves that policy for a driver lib/haring_driver.py says takes a per-launch effort policy, and is refused for codex and copilot-cli, whose spawn tools take no level per launch.
 # A driver name with no folder under workers/ is refused.
 # A model write needs at least one kind and a model, and an effort only beside a model.
 # A --driver flag needs a driver name.

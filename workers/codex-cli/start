@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """start — run one Codex CLI turn in the foreground and stream its events.
 
-    start --kind <kind> --model <model> [--effort <level>]
+    start --kind <kind> --model <model> [--effort <level>] [--tools <list>]
           [--resume <session> [--fork]] [--session-file <path>] <message-file>
 
 Codex has no agent directory to read a kind's limits from: the rules and the schema
 travel in the prompt, and the kind's sandbox is a flag on this command. The prompt is
 the core's message file, sent as it is: it already carries the kind's rules and the
-report schema, as workers/codex/agents-config renders them for a subagent.
+report schema, as workers/codex/agents-config renders them for a subagent. With --tools it
+checks the kept set and uses the read-only sandbox for a worker when edit was removed,
+on fresh and resumed turns alike; other kinds keep their kind's sandbox.
 
 `codex exec --json` prints one JSON object per line. Every line is passed through to
 standard output unchanged as it arrives. A fresh turn writes the thread id to
@@ -24,6 +26,7 @@ import json, os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(os.path.dirname(HERE))
+import tools
 
 # The sandbox is the kind's limit, enforced by Codex rather than by the prompt. A
 # resumed or forked turn takes no -s flag, so it carries the same policy as a config
@@ -35,8 +38,20 @@ SANDBOX = {"qa": "read-only", "worker": "workspace-write", "challenger": "worksp
            "chief": "read-only"}
 
 
+def sandbox_for(kind, kept):
+    """The sandbox for this kind and kept tool list.
+
+    Only the worker kind falls to read-only when edit was removed; qa and chief stay
+    read-only, and a challenger keeps workspace-write so haring-ask can write questions.
+    """
+    if kind == "worker" and kept is not None and "edit" not in kept:
+        return "read-only"
+    return SANDBOX[kind]
+
+
 def usage():
-    print("usage: start --kind <kind> --model <model> [--effort <level>]", file=sys.stderr)
+    print("usage: start --kind <kind> --model <model> [--effort <level>] [--tools <list>]",
+          file=sys.stderr)
     print("       [--resume <session> [--fork]] [--session-file <path>] <message-file>",
           file=sys.stderr)
     sys.exit(2)
@@ -44,7 +59,7 @@ def usage():
 
 def parse(argv):
     args = {"kind": "", "model": "", "effort": "", "resume": "", "fork": False,
-            "session_file": ""}
+            "session_file": "", "tools": "", "tools_set": False}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -52,6 +67,12 @@ def parse(argv):
             if i + 1 >= len(argv) or not argv[i + 1]:
                 usage()
             args[arg[2:].replace("-", "_")] = argv[i + 1]
+            i += 2
+        elif arg == "--tools":
+            if i + 1 >= len(argv) or not argv[i + 1]:
+                usage()
+            args["tools"] = argv[i + 1]
+            args["tools_set"] = True
             i += 2
         elif arg == "--fork":
             args["fork"] = True
@@ -105,7 +126,7 @@ def schema_for(kind):
     return path
 
 
-def command(args, schema_file):
+def command(args, schema_file, sandbox):
     """The codex argv for this turn; its prompt is read from standard input."""
     cmd = ["codex", "exec"]
     if args["resume"]:
@@ -115,9 +136,9 @@ def command(args, schema_file):
             "--disable", "apps"]
     if args["resume"]:
         # resume and fork accept no -s flag; the same policy arrives as a config value.
-        cmd += ["-c", f'sandbox_mode="{SANDBOX[args["kind"]]}"']
+        cmd += ["-c", f'sandbox_mode="{sandbox}"']
     else:
-        cmd += ["-s", SANDBOX[args["kind"]]]
+        cmd += ["-s", sandbox]
     if args["effort"]:
         cmd += ["-c", f'model_reasoning_effort={args["effort"]}']
     if args["resume"]:
@@ -128,11 +149,19 @@ def command(args, schema_file):
 
 def main():
     args = parse(sys.argv[1:])
+    kept = None
+    if args["tools_set"]:
+        try:
+            kept = tools.check(args["kind"], args["tools"], os.getcwd())
+        except tools.Refused as exc:
+            print(f"start: {exc}", file=sys.stderr)
+            sys.exit(2)
     with open(args["message_file"]) as f:
         prompt = f.read()
     schema_file = schema_for(args["kind"])
+    sandbox = sandbox_for(args["kind"], kept)
     try:
-        run(args, prompt, schema_file)
+        run(args, prompt, schema_file, sandbox)
     finally:
         try:
             os.unlink(schema_file)
@@ -140,8 +169,8 @@ def main():
             pass
 
 
-def run(args, prompt, schema_file):
-    proc = subprocess.Popen(command(args, schema_file), stdin=subprocess.PIPE,
+def run(args, prompt, schema_file, sandbox):
+    proc = subprocess.Popen(command(args, schema_file, sandbox), stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=None)
     try:
         proc.stdin.write(prompt.encode())

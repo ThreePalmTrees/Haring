@@ -934,7 +934,7 @@ try:
         and fill_command in r_incomplete.stderr
         and '--use "Incomplete" again' in r_incomplete.stderr
         and r_bad_supervisor.returncode == 2
-        and "supervisor is not supported by codex-cli" in r_bad_supervisor.stderr
+        and "Codex sandbox, which has no network" in r_bad_supervisor.stderr
         and r_bad_effort_switch.returncode == 2
         and "unknown effort level" in r_bad_effort_switch.stderr
         and r_unknown_use.returncode == 2

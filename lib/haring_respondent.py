@@ -506,6 +506,15 @@ def copilot_answer(p):
             message = data.get("message")
             error = message if isinstance(message, str) else json.dumps(message or data)
             error = error[:500]
+        elif e.get("type") == "result":
+            session = session or e.get("sessionId") or data.get("sessionId")
+            message = e.get("error") or data.get("error")
+            exit_code = e.get("exitCode", data.get("exitCode"))
+            if message:
+                error = message if isinstance(message, str) else json.dumps(message)
+                error = error[:500]
+            elif isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0:
+                error = f"copilot exited with code {exit_code}"
     return texts, error, session
 
 
@@ -528,9 +537,11 @@ def ask_copilot(meta, text, raw_path):
     if failure:
         return Answer(None, failure, None, model)
     texts, error, new_session = copilot_answer(p)
-    if not texts and model and error and "is not available" in error:
+    if (not texts and model and not target_is_headless(meta)
+            and error and "is not available" in error):
         # The run's model names one Copilot will not run. The refused turn made an empty
         # session, so it goes with the model, and the turn runs again without either.
+        # A headless run keeps its pinned model and never retries on another.
         if new_session and new_session != session:
             remove_copilot_session(new_session)
         model = ""
@@ -696,6 +707,22 @@ def claude_answer(p):
     return texts, error, session
 
 
+def target_is_headless(meta):
+    """Whether the run being replayed was started headless rather than adopted."""
+    if str(meta.get("target_headless") or "") == "1":
+        return True
+    target = meta.get("target")
+    if not target:
+        return False
+    try:
+        with open(os.path.join(target, "meta")) as f:
+            fields = dict(line.rstrip("\n").split("=", 1)
+                          for line in f if "=" in line)
+    except OSError:
+        return False
+    return fields.get("launch") == "headless"
+
+
 def ask_claude(meta, text, raw_path):
     session = meta.get("respondent_session")
     model = meta.get("target_model")
@@ -704,9 +731,11 @@ def ask_claude(meta, text, raw_path):
     if failure:
         return Answer(None, failure, None, model)
     texts, error, new_session = claude_answer(p)
-    if not texts and model and model_refused(error or p.stderr.strip()[:500]):
+    if (not texts and model and not target_is_headless(meta)
+            and model_refused(error or p.stderr.strip()[:500])):
         # The run's model names one Claude will not run. The refused turn made an empty
         # session, so it goes with the model, and the turn runs again without either.
+        # A headless run keeps its pinned model and never retries on another.
         if new_session and new_session != session:
             remove_claude_session(new_session, folder)
         model = ""

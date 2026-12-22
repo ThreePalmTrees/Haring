@@ -374,6 +374,8 @@ def start(args):
                          "challenge_target": binding["target"]})
         if worker in haring_respondent.REPLAYABLE:
             meta["respondent"] = "replay"
+            if rmeta.get("launch") == "headless":
+                meta["target_headless"] = "1"
         else:
             meta["target_session"] = run_report(run)["session_id"]
         tag = os.path.basename(run).split("-", 4)[-1] if os.path.basename(run).count("-") >= 4 \

@@ -18,7 +18,6 @@ Keep execution state separate from your validation result.
 For a small understood defect in a finished worker item, choose the cheaper path: fix it yourself with one commit that holds only that fix and then run the item's check, or send the item back to its worker with a task saying what must change.
 You may change files yourself only when your run has `edit`, the item's latest attempt has `edit`, the queue is a worker queue, and the queue is not untrusted.
 Record your fix with `haring-agent queue result <queue> <item> done --detail <text> --fixed <commit>`: the commit is on the workdir's current branch, made after the attempt started, and it is the only commit you make.
-A fix commit is the only commit a supervisor makes.
 Say what is different before a second round.
 A failed check is a run whose report the task's own validation refuses (for example a script that must exit 0, or a missing or unparsable report) and that still fails after its correction rounds. Validate each finished item yourself.
 Record `failed_check` and continue a confirmed task defect with `queue continue`; the correction task file states what must change. If `queue result` is refused, report the item in `problems` instead.

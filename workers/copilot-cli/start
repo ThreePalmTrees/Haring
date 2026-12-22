@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""start — run one Copilot CLI headless turn and stream its JSON events.
+
+    start --kind <kind> --model <model> [--effort <level>] [--tools <list>]
+          [--resume <session> [--fork]] [--session-file <path>] <message-file>
+
+The prompt is the message text as a -p argument. When it is longer than the system
+argument limit allows, a short prompt names the message file to read instead. A fresh
+turn names its own session with --session-id and records it in --session-file; a
+continued turn and a report retry both use --resume=<session>. Copilot has no fork, so
+--fork from a continuation is ignored and the same session resumes. File access is
+limited with --add-dir to the .haring folder named by the message file's path and to the
+workdir, and private paths are denied with --deny-tool read and write rules from the
+shared path list. The child environment drops COPILOT_AGENT_SESSION_ID and keeps
+HARING_NESTED.
+"""
+import json, os, subprocess, sys, threading, uuid
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+HARING = os.path.dirname(os.path.dirname(HERE))
+import tools
+
+# One argument stays below the 128 KiB Linux limit and the smaller of the shell limits.
+PROMPT_LIMIT = 100_000
+
+
+def usage():
+    print("usage: start --kind <kind> --model <model> [--effort <level>] [--tools <list>]",
+          file=sys.stderr)
+    print("       [--resume <session> [--fork]] [--session-file <path>] <message-file>",
+          file=sys.stderr)
+    sys.exit(2)
+
+
+def parse(argv):
+    args = {"kind": "", "model": "", "effort": "", "resume": "", "fork": False,
+            "session_file": "", "tools": "", "tools_set": False}
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg in ("--kind", "--model", "--effort", "--resume", "--session-file"):
+            if i + 1 >= len(argv) or not argv[i + 1]:
+                usage()
+            args[arg[2:].replace("-", "_")] = argv[i + 1]
+            i += 2
+        elif arg == "--tools":
+            if i + 1 >= len(argv):
+                usage()
+            args["tools"] = argv[i + 1]
+            args["tools_set"] = True
+            i += 2
+        elif arg == "--fork":
+            args["fork"] = True
+            i += 1
+        elif arg.startswith("-"):
+            print(f"start: unknown option: {arg}", file=sys.stderr)
+            usage()
+        else:
+            break
+    if len(argv) - i != 1 or not args["kind"] or not args["model"]:
+        usage()
+    args["message_file"] = argv[i]
+    if not os.path.isfile(args["message_file"]):
+        print(f"start: no such message file: {args['message_file']}", file=sys.stderr)
+        sys.exit(2)
+    if args["fork"] and not args["resume"]:
+        usage()
+    if args["kind"] not in tools.KIND_NEUTRAL:
+        print(f"start: unknown kind: {args['kind']}", file=sys.stderr)
+        usage()
+    return args
+
+
+def child_env():
+    """The environment without the calling Copilot session id, keeping HARING_NESTED."""
+    env = dict(os.environ)
+    env.pop("COPILOT_AGENT_SESSION_ID", None)
+    return env
+
+
+def haring_dir(message_file, workdir):
+    """The project .haring folder the run belongs to, found from the message file path."""
+    current = os.path.dirname(os.path.abspath(message_file))
+    while True:
+        if os.path.basename(current) == ".haring":
+            return current
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return os.path.join(os.path.abspath(workdir), ".haring")
+
+
+def prompt_argument(message_file, prompt):
+    if len(prompt.encode("utf-8")) > PROMPT_LIMIT:
+        path = os.path.abspath(message_file)
+        return f"Read and follow the instructions in this message file: {path}"
+    return prompt
+
+
+def command(args, kept, session_id, prompt_arg, workdir, message_file):
+    available = tools.available_tools(args["kind"], kept)
+    cmd = ["copilot", "-p", prompt_arg, "--output-format", "json",
+           "--model", args["model"]]
+    if args["effort"]:
+        cmd += ["--reasoning-effort", args["effort"]]
+    if args["resume"]:
+        cmd += [f"--resume={args['resume']}"]
+    else:
+        cmd += ["--session-id", session_id]
+    cmd += ["--available-tools", available,
+            "--allow-all-tools", "--no-ask-user", "--no-auto-update",
+            "--disable-builtin-mcps",
+            "--add-dir", haring_dir(message_file, workdir),
+            "--add-dir", os.path.abspath(workdir)]
+    for rule in tools.deny_tools():
+        cmd += ["--deny-tool", rule]
+    return cmd
+
+
+def emit_synthetic_error(reason, session):
+    event = {"type": "result", "sessionId": session, "exitCode": 1,
+             "error": reason, "usage": {}}
+    sys.stdout.write(json.dumps(event) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    args = parse(sys.argv[1:])
+    workdir = os.path.abspath(os.getcwd())
+    kept = None
+    if args["tools_set"]:
+        try:
+            kept = tools.check(args["kind"], args["tools"], workdir)
+        except tools.Refused as exc:
+            print(f"start: {exc}", file=sys.stderr)
+            sys.exit(2)
+    session_id = args["resume"] or str(uuid.uuid4())
+    if not args["resume"] and args["session_file"]:
+        try:
+            with open(args["session_file"], "w") as f:
+                f.write(session_id + "\n")
+        except OSError as exc:
+            print(f"start: could not write the session file {args['session_file']}: {exc}",
+                  file=sys.stderr)
+            sys.exit(1)
+    with open(args["message_file"], encoding="utf-8", errors="replace") as f:
+        prompt = f.read()
+    prompt_arg = prompt_argument(args["message_file"], prompt)
+    cmd = command(args, kept, session_id, prompt_arg, workdir, args["message_file"])
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                errors="replace", bufsize=1, env=child_env())
+    except OSError as exc:
+        print(f"start: could not launch copilot: {exc}", file=sys.stderr)
+        sys.exit(1)
+    stderr_lines = []
+
+    def pump_stderr():
+        for line in proc.stderr:
+            stderr_lines.append(line)
+            sys.stderr.write(line)
+            sys.stderr.flush()
+
+    err_thread = threading.Thread(target=pump_stderr, daemon=True)
+    err_thread.start()
+    saw_result = False
+    saw_error = False
+    for raw in proc.stdout:
+        sys.stdout.write(raw)
+        sys.stdout.flush()
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            saw_result = True
+        elif isinstance(event, dict) and event.get("type") in ("error", "session.error"):
+            saw_error = True
+    rc = proc.wait()
+    err_thread.join(timeout=5)
+    if rc != 0 and not saw_result and not saw_error:
+        reason = "".join(stderr_lines).strip()
+        if not reason:
+            reason = f"copilot exited with status {rc}"
+        emit_synthetic_error(reason, session_id)
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()

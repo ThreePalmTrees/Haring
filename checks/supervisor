@@ -962,9 +962,10 @@ try:
           f"audit_err={audit_result.stderr!r} mismatch_rc={mismatch.returncode} "
           f"mismatch_out={mismatch.stdout!r} mismatch_err={mismatch.stderr!r}")
 
-    # 5. A driver supports supervisor exactly when its supervisor agent file exists.
-    supported_drivers = ("claude", "codex", "copilot-cli", "opencode")
-    unsupported_drivers = ("codex-cli",)
+    # 5. A driver supports supervisor according to the driver facts table; Codex and
+    #    codex-cli supervisors are refused because their workers inherit Codex's sandbox.
+    supported_drivers = ("antigravity-cli", "claude", "copilot-cli", "opencode")
+    unsupported_drivers = ("codex", "codex-cli")
     driver_tool = os.path.join(tree, "bin", "haring-agent-driver")
     model_tool = os.path.join(tree, "bin", "haring-model")
     agent_tool = os.path.join(tree, "bin", "haring-agent")
@@ -983,8 +984,8 @@ try:
         ok = (r.returncode == 2
               and "refused" in r.stderr
               and driver in r.stderr
-              and "drivers that support supervisor" in r.stderr
-              and all(name in r.stderr for name in supported_drivers)
+              and "Codex sandbox" in r.stderr
+              and "no network" in r.stderr
               and not os.path.exists(os.path.join(refusal_project, ".haring"))
               and open(os.path.join(tree, "drivers")).read() == drivers_before
               and open(os.path.join(tree, "models")).read() == models_before)
@@ -1025,8 +1026,8 @@ try:
               and len(skip_lines) == 1
               and "skipped" in skip_lines[0]
               and driver in skip_lines[0]
-              and "drivers that support supervisor" in skip_lines[0]
-              and all(name in skip_lines[0] for name in supported_drivers))
+              and "Codex sandbox" in skip_lines[0]
+              and "no network" in skip_lines[0])
         all_results.append(ok)
         if not ok:
             details.append(f"{driver}: exit {r.returncode}, out {r.stdout!r}, "
@@ -1064,10 +1065,8 @@ try:
         r_saved.returncode == 2 and r_worker.returncode == 2
         and "refused" in r_saved.stderr and "codex-cli" in r_saved.stderr
         and "refused" in r_worker.stderr and "codex-cli" in r_worker.stderr
-        and all(name in r_saved.stderr for name in supported_drivers)
-        and all(name in r_worker.stderr for name in supported_drivers)
-        and "drivers that support supervisor" in r_saved.stderr
-        and "drivers that support supervisor" in r_worker.stderr
+        and "Codex sandbox" in r_saved.stderr and "no network" in r_saved.stderr
+        and "Codex sandbox" in r_worker.stderr and "no network" in r_worker.stderr
         and open(os.path.join(tree, "models")).read() == models_before)
     check("model-supervisor-refuses-unsupported-driver-without-writing",
           model_refused,
@@ -1091,8 +1090,7 @@ try:
                            capture_output=True, text=True, timeout=30)
         ok = (r.returncode == 2 and not r.stdout.strip()
               and "refused" in r.stderr and driver in r.stderr
-              and "drivers that support supervisor" in r.stderr
-              and all(name in r.stderr for name in supported_drivers)
+              and "Codex sandbox" in r.stderr and "no network" in r.stderr
               and open(drivers_file).read() == before_drivers
               and sorted(os.listdir(os.path.join(project, ".haring"))) == ["drivers"])
         launch_refusals.append(ok)
@@ -2346,9 +2344,9 @@ try:
     models_path = os.path.join(tree, "models")
     models_before = open(models_path).read()
     with open(models_path, "a") as f:
-        f.write("claude challenger claude-model high\n")
+        f.write("codex challenger claude-model high\n")
     try:
-        challenge_drivers(project, "worker-only", "always", challenger_driver="claude")
+        challenge_drivers(project, "worker-only", "always", challenger_driver="codex")
         q_nodriver = policy_queue("q-nodriver")
         r_nodriver = run_agent(["queue", "challenge", q_nodriver, "item-1", "1"],
                                project, nested=sup_run)
@@ -2377,7 +2375,7 @@ try:
           and always_skip_challenge is None
           and r_nodriver.returncode == 0
           and nodriver_payload.get("state") == "unavailable"
-          and "launch checks refused" in (nodriver_payload.get("reason") or "")
+          and "not usable under this orchestrator" in (nodriver_payload.get("reason") or "")
           and not job_challenger_runs(job),
           f"skip=({r_skip.returncode},{r_skip.stderr!r},{r_skip.stdout!r}) "
           f"ondemand=({r_ondemand.returncode},{r_ondemand.stdout!r}) "
@@ -3187,74 +3185,52 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           f"{r_qa_close.returncode},{r_qa_close.stderr!r}) "
           f"{rec_qa_closed.get('state')!r})")
 
-    # 30. Native Codex and Copilot supervisors have no attested live identity: early
-    #     supervisor launch refusal is explicit and actionable while OpenCode and native
-    #     Claude remain enabled, and their prompts state the limitation and stop rule.
-    project = make_project("challenge-native-launch")
-    challenge_drivers(project, "worker-only", "always")
-    prompt = task_file("native-supervisor-task.md", "Run a worker batch.\n")
-    native_reasons = {}
-    for driver in ("codex", "copilot-cli"):
-        r_native = run_agent(["supervisor", project, prompt,
-                              "--driver", driver, "--worker-tools", "read,glob",
-                              "--no-pulse"],
-                             project)
+    # 30. Native Codex and Copilot supervisors are withdrawn. A Codex supervisor is
+    #     refused with the sandbox reason, its native supervisor files are gone, the
+    #     old unattested-challenge helper is gone, and native Claude stays.
+    project = make_project("withdrawn-native-supervisors")
+    prompt = task_file("withdrawn-supervisor-task.md", "Run a worker batch.\n")
+    withdrawn = {}
+    for driver in ("codex", "codex-cli"):
+        r = run_agent(["supervisor", project, prompt, "--driver", driver,
+                       "--worker-tools", "read,glob", "--no-pulse"], project)
         metas = glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta"))
-        native_reasons[driver] = (r_native.returncode, r_native.stderr, len(metas))
+        withdrawn[driver] = (r.returncode, r.stderr, len(metas))
     policy_reasons = {}
-    for driver in ("codex", "copilot-cli", "opencode", "claude"):
+    for driver in ("codex", "codex-cli"):
         r_policy = subprocess.run(
             [sys.executable, os.path.join(tree, "lib", "haring_driver.py"),
-             "supervisor-challenge-reason", project, driver],
+             "supervisor-reason", driver],
             cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
         policy_reasons[driver] = (r_policy.returncode, r_policy.stdout.strip(),
                                   r_policy.stderr.strip())
-    challenge_drivers(project, "orchestrator-only", "always")
-    exempt_reason = subprocess.run(
+    old_helper = subprocess.run(
         [sys.executable, os.path.join(tree, "lib", "haring_driver.py"),
          "supervisor-challenge-reason", project, "codex"],
         cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
-    challenge_drivers(project, "worker-only", "on-demand")
-    ondemand_reason = subprocess.run(
-        [sys.executable, os.path.join(tree, "lib", "haring_driver.py"),
-         "supervisor-challenge-reason", project, "copilot-cli"],
-        cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
-    native_texts = {}
-    for driver in ("codex", "copilot-cli"):
-        native_texts[driver] = open(
-            os.path.join(tree, "workers", driver, "agents", "supervisor.md")).read()
-    skill_text = open(os.path.join(tree, "skills", "haring", "SKILL.md")).read()
+    removed = (not os.path.exists(os.path.join(tree, "workers", "codex", "agents",
+                                               "supervisor.md"))
+               and not os.path.exists(os.path.join(tree, "workers", "copilot-cli",
+                                                   "agents", "supervisor.md")))
+    claude_agent = open(os.path.join(tree, "workers", "claude", "agents",
+                                     "supervisor.md")).read()
     rules_text = open(os.path.join(tree, "kinds", "supervisor", "rules.md")).read()
-    check("supervisor-native-challenge-launch-refused-and-instructions-explicit",
-          all(native_reasons[d][0] == 2
-              and "no attested live supervisor identity" in native_reasons[d][1]
-              and "queue challenge refuses it" in native_reasons[d][1]
-              and "worker-only" in native_reasons[d][1]
-              and "always" in native_reasons[d][1]
-              and "opencode headless supervisor or a native Claude supervisor" in native_reasons[d][1]
-              and native_reasons[d][2] == 0
-              for d in ("codex", "copilot-cli"))
-          and policy_reasons["codex"][0] == 0
-          and "no attested live supervisor identity" in policy_reasons["codex"][1]
-          and policy_reasons["copilot-cli"][0] == 0
-          and "no attested live supervisor identity" in policy_reasons["copilot-cli"][1]
-          and policy_reasons["opencode"] == (0, "", "")
-          and policy_reasons["claude"] == (0, "", "")
-          and exempt_reason.returncode == 0 and exempt_reason.stdout.strip() == ""
-          and ondemand_reason.returncode == 0 and ondemand_reason.stdout.strip() == ""
-          and all("no attested live supervisor identity" in native_texts[d]
-                  and "do not start workers" in native_texts[d]
-                  and "Never silently finish a worker batch" in native_texts[d]
-                  and "Use `haring-agent queue challenge" not in native_texts[d]
-                  for d in ("codex", "copilot-cli"))
-          and "Do not start a native Codex or Copilot CLI supervisor for a worker batch" in skill_text
-          and "`haring-agent supervisor` refuses an early launch" in skill_text
+    check("supervisor-withdrawn-native-codex-and-copilot-and-claude-kept",
+          all(withdrawn[d][0] == 2 and "Codex sandbox" in withdrawn[d][1]
+              and "no network" in withdrawn[d][1] and withdrawn[d][2] == 0
+              for d in ("codex", "codex-cli"))
+          and all(policy_reasons[d][0] == 0 and "Codex sandbox" in policy_reasons[d][1]
+                  and "no network" in policy_reasons[d][1] for d in ("codex", "codex-cli"))
+          and old_helper.returncode == 2
+          and removed
+          and "You are a haring supervisor." in claude_agent
+          and "You lack Write and Edit." in claude_agent
           and "mini orchestrator" in rules_text
           and "required challenges are missing" in open(
               os.path.join(tree, "lib", "haring_queue.py")).read(),
-          f"native={native_reasons!r} policy={policy_reasons!r} "
-          f"exempt={exempt_reason.returncode!r}/{exempt_reason.stdout!r} "
-          f"ondemand={ondemand_reason.returncode!r}/{ondemand_reason.stdout!r}")
+          f"withdrawn={withdrawn!r} policy={policy_reasons!r} "
+          f"old_helper=({old_helper.returncode},{old_helper.stderr!r}) removed={removed}")
+
     # 31. A supervisor-bound queue defaults to in-order, saves the choice and shows it
     #     in status; parallel mode skips the gate; the dispatcher and queued-verify
     #     both enforce the earlier-item result and challenge gate.

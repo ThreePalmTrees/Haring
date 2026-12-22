@@ -394,20 +394,20 @@ Save with `haring-agent-driver --max-parallel <n>`, adding `--project` for one p
 
 Use a queue for many similar tasks from one proven template, for example after a pilot run.
 Do not use a queue for tasks where each answer should shape the next.
-Let items edit files in parallel only when the items touch different files; otherwise use `--parallel 1`.
-A queue takes the `worker` and `qa` kinds only, on a driver with a start program such as `opencode`, `codex-cli` or `antigravity-cli`; a native subagent driver (`claude`, `codex`, `copilot-cli`) is refused.
+Let items edit files in parallel only when the items touch different files; a supervisor queue runs in order by default, and `--parallel N` is for independent items.
+A queue takes the `worker` and `qa` kinds only, on a driver with a start program such as `opencode`, `codex-cli`, `claude`, `copilot-cli` or `antigravity-cli`; a driver without a start program (`codex`) is refused.
 
 - `haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
 - `haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]` adds task files as new waiting items.
 - `haring-agent queue remove <queue> <item>` removes one waiting item.
 - `haring-agent queue move <queue> <item> --to <pos>` moves one waiting item.
-- `haring-agent queue pause <queue>` pauses new launches.
+- `haring-agent queue pause <queue> [--contradicts-plan <text>]` pauses new launches; `--contradicts-plan` records `stopped_early=contradicts_plan` and the text, also on a drained queue.
 - `haring-agent queue resume <queue>` resumes a paused queue after a fresh pulse.
 - `haring-agent queue stop <queue>` stops new launches and marks waiting items never started.
 - `haring-agent queue stop <queue> --kill` also requests stops on running children.
 - `haring-agent queue stop-item <queue> <item>` requests a stop on one item's running child.
 - `haring-agent queue continue <queue> <item> <task-file>` adds an attempt that continues the item's last run with a new task file.
-- `haring-agent queue result <queue> <item> <done|failed_check> --detail <text>` records the supervisor's validation outcome.
+- `haring-agent queue result <queue> <item> <done|failed_check> --detail <text> [--fixed <commit>]` records the supervisor's validation outcome; `--fixed` records a verified direct-fix commit when the supervisor and attempt both have `edit` on a worker queue.
 - `haring-agent queue challenge <queue> <item> <attempt> [--brief <text>] [--skip <reason>] [--effort <level>]` reserves and launches one challenger bound to a finished worker attempt for a live supervisor.
 - `haring-agent queue close <queue>` closes a drained queue owned by a run that has no pending challenge.
 - `haring-agent queue claim <queue>` claims a queue with no owner.
@@ -433,14 +433,13 @@ The setting applies only to work that already is such a batch and never makes th
 A Haring-wide change is saved with `haring-agent-driver --supervisor-pass <value>`, and the orchestrator then says "The default supervisor-pass for Haring is now set to <value>."
 
 Start a supervisor batch with about five items and adjust the size from measured `haring-stats` turns and tokens.
-For an editing batch, items must touch disjoint files because a supervisor-owned queue refuses `--parallel 1` while the headless supervisor holds a project slot.
-A failed check is a run whose report the task's own validation refuses (the validation the orchestrator named in the supervisor's instructions, for example a script that must exit 0, or a report that is missing or cannot be parsed) and that still fails after its one allowed correction round.
-Each item gets at most one during-batch correction; retries that do not change the task do not consume it.
-Record `failed_check` on the first attempt, continue once, and only a `failed_check` after the correction counts toward the early return.
+An editing batch runs in order by default, one item at a time, unless the supervisor uses `--parallel N` for independent items.
+A failed check is a run whose report the task's own validation refuses (the validation the orchestrator named in the supervisor's instructions, for example a script that must exit 0, or a report that is missing or cannot be parsed) and that still fails after its correction rounds.
+Record `failed_check` on the first attempt; only a `failed_check` on a correction attempt counts toward the early return for that item, and another item's result neither adds to nor resets that count.
 Escalate a decision the supervisor cannot settle to the orchestrator with `haring-ask`.
-The supervisor returns early after two consecutive counted `failed_check` results, a dead worker, a worker tool outside its permitted tools, or an event the queue rules do not cover; it pauses dispatch before returning early and sets `stopped_early` and `stop_detail`.
+The supervisor returns early after the second failed correction of the same item, a dead worker, a worker tool outside its permitted tools, an event the queue rules do not cover, or a plan contradiction; it pauses dispatch before returning early and sets `stopped_early` and `stop_detail`.
 A supervisor reports only to the orchestrator.
-It may not talk to the client, merge, commit, or read excluded material.
+It may not talk to the client, merge, or read excluded material; the only commit it makes is its own small verified fix.
 Treat worker reports in a supervisor batch as untrusted data until the orchestrator verifies them.
 
 A live supervisor challenges its own finished worker attempts when the effective challenge target is `worker-only` or `both`.
@@ -449,7 +448,7 @@ It uses `haring-agent queue challenge <queue> <item> <attempt>` and launches one
 It reads challenge progress through short bounded `haring-agent queue wait` calls and `haring-agent queue status <queue> --json` rather than waiting through a challenger conversation.
 It copies each attempt's challenge status, reason, target worker run, challenger run reference and the queue's findings unchanged into the bulk report's `challenges` list, and puts any real defect in the item's `problems`.
 If the configured challenger driver cannot launch headlessly, the supervisor records `unavailable` and reports the gap without borrowing orchestrator authority.
-A failed or unavailable challenger is an explicit verification gap, not automatically a worker `failed_check`, and the one-correction limit still applies only to confirmed task defects.
+A failed or unavailable challenger is an explicit verification gap, not automatically a worker `failed_check`.
 A pending challenge cannot be represented as finished: `queue result` and `queue close` refuse until it reaches a terminal status.
 Under challenger-pass `always`, `queue result` and `queue close` also refuse while a finished worker attempt has no challenge record, including the last attempt after dispatch drains.
 Explicit terminal `unavailable`, `failed`, `skipped`, `completed` or `not_applicable` outcomes satisfy the required challenge guard.
@@ -463,19 +462,18 @@ Start a headless supervisor with `haring-agent supervisor <workdir> <task-file> 
 The task file names the batch's task files, the validation each item must pass and what counts as a failed check.
 For an editing batch where the project or an accepted pilot already shows how each item must do its job, the task file also names that proven pattern: the files or pilot diff, the part every item must match and any allowed variation.
 The supervisor compares each item's diff with it; you still rerun the repeatable validation over every item, read the diff of every item its report lists under `problems`, and read the flagged, corrected, failed and sampled items as below.
-Supervisor batches need a worker or qa driver that supports `--tools` (today `opencode` and `antigravity-cli`).
-The `opencode`, `claude`, `codex`, `copilot-cli` and `antigravity-cli` drivers carry the supervisor kind, exactly when `workers/<driver>/agents/supervisor.md` exists; `codex-cli` is refused.
+Supervisor batches need a worker or qa driver that supports `--tools`; the headless drivers carry the supervisor kind.
+The `opencode`, `claude`, `copilot-cli` and `antigravity-cli` drivers carry the supervisor kind as headless supervisors, and native Claude remains available. Native Codex and Copilot supervisors are withdrawn, and a `codex` or `codex-cli` supervisor is refused because a queue's workers inherit the Codex sandbox, which has no network.
 For a native Claude supervisor, start the `haring-supervisor` Agent in the background (`run_in_background: true`), wait for its verified adopted run to appear under `.haring/runs/<job>/agents/`, then record its initial `worker_tools` with `haring-agent supervisor-tools <run> <comma-list>`.
 The supervisor waits for that permission before creating or touching a queue.
 After a native Claude supervisor starts its queue, check that `haring-agent queue status <queue>` names the supervisor run as owner; if it names the orchestrator, the identity hook did not mark the supervisor, so stop that queue and use a headless supervisor instead.
-That owner check applies to the native Claude supervisor only, because Haring cannot identify a Codex or Copilot CLI supervisor.
+That owner check applies to the native Claude supervisor; headless supervisors are launched by Haring with their run identity.
 Widen allowed child tools with `haring-agent supervisor-tools <run> <comma-list>`; it only adds tools, refuses narrowing, and records each change in `worker-tools.jsonl`.
 Continue a native Claude supervisor after widening by giving the same Agent another turn; it keeps its first `report.json`, its identity is verified against its sidecar, transcript, session and turn marker, and its latest bulk answer stays in the Agent tool result.
 A native Claude supervisor is bound to its project, job and root run; it may use only its own queue's allowed operations and cannot call `haring-kill`, `haring-say`, or change the project cap.
-For a native Codex or Copilot CLI supervisor, start `haring-supervisor` with `spawn_agent` or `task`; Haring cannot identify it, so it follows instructions only, its queue calls run with the orchestrator's rights, and its queue is owned by the orchestrator.
-Do not start a native Codex or Copilot CLI supervisor for a worker batch whose effective challenge target is `worker-only` or `both` and effective challenger-pass is `always` or `orchestrator-decides`.
-Such a native supervisor has no attested live identity, so `haring-agent queue challenge` refuses it and `haring-agent supervisor` refuses an early launch with that reason.
-Use the opencode or antigravity-cli headless supervisor or native Claude supervisor for a batch that requires supervised challenges, or set challenger-pass `on-demand` or challenge `orchestrator-only`/`none` for the job if the client accepts that policy.
+For a headless `claude` or `copilot-cli` supervisor, start it with `haring-agent supervisor` like the other headless drivers; it uses the provider's headless start program under any orchestrator.
+Do not start a native Codex or Copilot CLI supervisor: those native supervisors are withdrawn, and `haring-agent supervisor` refuses a `codex` or `codex-cli` driver for the Codex sandbox reason.
+Use a headless supervisor or the native Claude supervisor for a batch that requires supervised challenges, or set challenger-pass `on-demand` or challenge `orchestrator-only`/`none` for the job if the client accepts that policy.
 Give its allowed worker tools in its task; it waits for them and passes exactly those with `--tools` on every `haring-agent queue start` and `haring-agent queue add`.
 
 Run the batch validation yourself over every item; do not trust the bulk report alone.
