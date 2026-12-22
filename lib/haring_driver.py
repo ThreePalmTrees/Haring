@@ -18,7 +18,7 @@ DRIVER_FACTS = {
     "codex-cli": {"launch": "headless", "supervisor": False, "effort_policy": True},
     "claude": {"launch": "both", "supervisor": True, "effort_policy": True},
     "codex": {"launch": "native", "supervisor": True, "effort_policy": False},
-    "copilot-cli": {"launch": "native", "supervisor": True, "effort_policy": False},
+    "copilot-cli": {"launch": "both", "supervisor": True, "effort_policy": False},
 }
 
 
@@ -139,8 +139,8 @@ def supervisor_challenge_required(root, haring):
 
 
 def supervisor_challenge_unsupported_reason(root, haring, driver):
-    """Why a native driver without attested identity cannot run a challenge-required batch."""
-    if driver not in ("codex", "copilot-cli"):
+    """Why a native-only driver without attested identity cannot run a challenge-required batch."""
+    if launch_mode(driver, haring) != "native":
         return None
     required = supervisor_challenge_required(root, haring)
     if not required:

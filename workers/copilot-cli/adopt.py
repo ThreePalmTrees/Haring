@@ -207,6 +207,7 @@ def adopt(project, known):
                 ("workdir", f"'{project}'"),
                 ("model", data.get("model") or ""),
                 ("worker", "copilot-cli"),
+                ("launch", "native"),
                 ("parent_run_id", haring_adopt.parent_id(run)),
                 ("agent_id", agent_id),
                 ("agent_type", agent_type),

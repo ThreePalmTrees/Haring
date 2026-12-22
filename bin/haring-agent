@@ -899,7 +899,7 @@ tools_arg=""
 # that resume and needs it to keep its sandbox; opencode and antigravity-cli refuse
 # --tools on a resume without --fork and keep the session's stored narrowing without it.
 retry_tools_arg=""
-if [ -n "$tools_arg" ] && { [ "$worker" = codex-cli ] || [ "$worker" = claude ]; }; then
+if [ -n "$tools_arg" ] && { [ "$worker" = codex-cli ] || [ "$worker" = claude ] || [ "$worker" = copilot-cli ]; }; then
   retry_tools_arg=$tools_arg
 fi
 "$HARING/workers/$worker/agents-config" check "$kind" || exit 1

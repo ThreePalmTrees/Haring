@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""checks/copilot-headless — prove the headless Copilot CLI driver and its narrowing.
+
+    checks/copilot-headless
+
+It copies this checkout into a temporary folder, puts a fake `copilot` program that
+records its arguments, environment and empty standard input first on PATH, and proves:
+- the tools file and tools.py check: accepted lists, refusal of edit for read-only kinds,
+  refusal of unknown names and malformed calls, and the shared workdir symlink check;
+- start's command flags, per-kind tool lists, narrowed lists on fresh, continued and
+  retried turns, effort, no-fork resume, short prompt for a long message file, the two
+  --add-dir entries, private-path read/write deny rules from the shared path list, and the
+  cleaned child environment keeping HARING_NESTED;
+- a refused model's error stream and report, and the report and token totals from the
+  stream through lib/haring_report.py;
+- haring-agent's direct-launch refusal text, the headless meta marker, supervisor and
+  continued-headless launches through start, and the refusal to continue an adopted run;
+- a headless report and challenge replay through lib/haring_question.py, and a headless
+  challenge replay not retrying on another model;
+- haring-kill working on a headless Copilot run with no stop program.
+
+It prints one line per case — ok, or FAIL and why — and exits 0 only when all pass,
+1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
+"""
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/copilot-headless", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = tempfile.mkdtemp(prefix="haring-copilot-headless.")
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+try:
+    haring = os.path.join(scratch, "haring")
+    for name in ("bin", "lib", "workers", "kinds"):
+        shutil.copytree(os.path.join(ROOT, name), os.path.join(haring, name),
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    WORKER = os.path.join(haring, "workers", "copilot-cli")
+    AGENT = os.path.join(haring, "bin", "haring-agent")
+    KILL = os.path.join(haring, "bin", "haring-kill")
+    START = os.path.join(WORKER, "start")
+    TOOLS_PY = os.path.join(WORKER, "tools.py")
+    REPORT = os.path.join(haring, "lib", "haring_report.py")
+    MODEL_SCHEMA = os.path.join(haring, "kinds", "worker", "schema.json")
+
+    home = os.path.join(scratch, "home")
+    fake_bin = os.path.join(scratch, "fake-bin")
+    os.makedirs(home)
+    os.makedirs(fake_bin)
+    codex_home = os.path.join(scratch, "codex-home")
+    copilot_home = os.path.join(scratch, "copilot-home")
+    ag_home = os.path.join(scratch, "ag-home")
+    for path in (codex_home, copilot_home, ag_home):
+        os.makedirs(path)
+    fake_copilot = r'''#!/usr/bin/env python3
+import json, os, sys, time, uuid
+
+argv = sys.argv[1:]
+
+
+def value_of(name):
+    try:
+        index = argv.index(name)
+    except ValueError:
+        for item in argv:
+            if item.startswith(name + "="):
+                return item[len(name) + 1:]
+        return ""
+    return argv[index + 1] if index + 1 < len(argv) else ""
+
+
+prompt = value_of("-p")
+log = os.environ.get("FAKE_COPILOT_LOG")
+record = {
+    "argv": argv,
+    "cwd": os.getcwd(),
+    "prompt": prompt,
+    "stdin": sys.stdin.read() if not sys.stdin.closed else "",
+    "env": {k: os.environ.get(k) for k in (
+        "COPILOT_AGENT_SESSION_ID", "COPILOT_HOME", "HARING_NESTED")},
+}
+if log:
+    with open(log, "a") as f:
+        f.write(json.dumps(record) + "\n")
+if os.environ.get("FAKE_COPILOT_SLEEP_SECONDS"):
+    time.sleep(float(os.environ["FAKE_COPILOT_SLEEP_SECONDS"]))
+if os.environ.get("FAKE_COPILOT_STDERR_ONLY"):
+    sys.stderr.write("model " + value_of("--model") + " is not available\n")
+    sys.exit(1)
+
+model = value_of("--model") or "test-model"
+sid = value_of("--resume") or value_of("--session-id") or str(uuid.uuid4())
+
+
+def emit(value):
+    print(json.dumps(value), flush=True)
+
+
+emit({"type": "session.start", "data": {"sessionId": sid, "model": model}})
+if os.environ.get("FAKE_COPILOT_REFUSE_MODEL"):
+    emit({"type": "result", "sessionId": sid, "exitCode": 1,
+          "error": "model " + model + " is not available", "usage": {}})
+    sys.exit(0)
+
+report = {
+    "task_as_i_read_it": "fake report",
+    "narrowest_reading": "",
+    "followups": [],
+    "answers": [],
+    "files_changed": [],
+    "verification": [],
+    "one_true_thing": "none",
+    "environment": {"ok": True, "what_failed": ""},
+    "commit": "",
+    "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+    "redacted": False,
+}
+good = "Your final message was not the report" in prompt
+if os.environ.get("FAKE_COPILOT_RETRY") == "1" and not good:
+    final_text = "not a report"
+else:
+    final_text = json.dumps(report)
+emit({"type": "assistant.reasoning",
+      "data": {"reasoningId": "r-" + str(os.getpid()),
+               "content": "checking the fake task"}})
+emit({"type": "tool.execution_start",
+      "data": {"toolCallId": "t-" + str(os.getpid()), "toolName": "bash",
+               "arguments": {"command": "echo hi"}}})
+emit({"type": "assistant.message",
+      "data": {"messageId": "m1-" + str(os.getpid()), "content": "worker speech"}})
+emit({"type": "assistant.message",
+      "data": {"messageId": "m2-" + str(os.getpid()), "content": final_text}})
+emit({"type": "assistant.turn_end"})
+emit({"type": "session.usage_record", "id": "u-" + str(os.getpid()),
+      "data": {"usage": {"inputTokens": 40, "outputTokens": 8,
+                         "reasoningTokens": 2, "cacheReadTokens": 1,
+                         "cacheWriteTokens": 1}}})
+result = {"type": "result", "sessionId": sid, "exitCode": 0, "total_cost_usd": 0.0123}
+if not os.environ.get("FAKE_COPILOT_NO_RESULT_USAGE"):
+    result["usage"] = {"inputTokens": 100, "outputTokens": 20,
+                       "reasoningTokens": 4, "cacheReadTokens": 7,
+                       "cacheWriteTokens": 3}
+emit(result)
+'''
+    copilot_path = os.path.join(fake_bin, "copilot")
+    with open(copilot_path, "w") as f:
+        f.write(fake_copilot)
+    os.chmod(copilot_path, 0o755)
+
+    base_env = {k: v for k, v in os.environ.items()
+                if k not in ("HARING_NESTED", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID",
+                             "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT",
+                             "CODEX_SESSION_ID", "CODEX_THREAD_ID",
+                             "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID",
+                             "ANTIGRAVITY_CONVERSATION_ID",
+                             "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+                             "HARING_CLAUDE_PROJECTS")}
+    base_env.update({
+        "HOME": home,
+        "CODEX_HOME": codex_home,
+        "COPILOT_HOME": copilot_home,
+        "HARING_ANTIGRAVITY_HOME": ag_home,
+        "PATH": fake_bin + os.pathsep + base_env.get("PATH", ""),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    })
+    agent_env = dict(base_env)
+    agent_env.update({
+        "COPILOT_AGENT_SESSION_ID": "check-copilot-headless-orchestrator",
+        "CLAUDE_CODE_SESSION_ID": "",
+        "CODEX_SESSION_ID": "",
+        "OPENCODE_SESSION_ID": "",
+        "ANTIGRAVITY_CONVERSATION_ID": "",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
+    })
+
+    check("tools-file-lists-read-glob-grep-shell-edit",
+          open(os.path.join(WORKER, "tools")).read().split()
+          == ["read", "glob", "grep", "shell", "edit"],
+          f"tools file: {open(os.path.join(WORKER, 'tools')).read()!r}")
+
+    project = os.path.join(scratch, "project")
+    workdir = os.path.join(project, "work")
+    os.makedirs(workdir)
+    subprocess.run(["git", "init", "-q", project], check=True)
+    project_real = os.path.realpath(project)
+    workdir_real = os.path.realpath(workdir)
+
+    def tools_check(kind, tools, target=workdir):
+        return subprocess.run([sys.executable, TOOLS_PY, "check", kind, tools, target],
+                              env=base_env, capture_output=True, text=True, timeout=10)
+
+    r_all = tools_check("worker", "read,glob,grep,shell,edit")
+    r_worker = tools_check("worker", "shell,read")
+    r_qa = tools_check("qa", "read,glob,grep,shell")
+    check("tools-check-accepts-offered-tools",
+          r_all.returncode == 0 and r_worker.returncode == 0 and r_qa.returncode == 0,
+          f"all={r_all.returncode}/{r_all.stderr!r} "
+          f"worker={r_worker.returncode}/{r_worker.stderr!r} "
+          f"qa={r_qa.returncode}/{r_qa.stderr!r}")
+    r_qa_edit = tools_check("qa", "read,edit")
+    r_chief_edit = tools_check("chief", "read,glob,grep,shell,edit")
+    r_chal_edit = tools_check("challenger", "edit")
+    r_sup_edit = tools_check("supervisor", "read,edit")
+    check("tools-check-refuses-edit-for-read-only-kinds",
+          all(r.returncode == 2 and "lacks kept tool" in r.stderr
+              for r in (r_qa_edit, r_chief_edit, r_chal_edit, r_sup_edit)),
+          f"qa={r_qa_edit.returncode}/{r_qa_edit.stderr!r} "
+          f"chief={r_chief_edit.returncode}/{r_chief_edit.stderr!r} "
+          f"challenger={r_chal_edit.returncode}/{r_chal_edit.stderr!r} "
+          f"supervisor={r_sup_edit.returncode}/{r_sup_edit.stderr!r}")
+    r_bad = tools_check("worker", "read,write")
+    r_usage = subprocess.run([sys.executable, TOOLS_PY, "check"], env=base_env,
+                             capture_output=True, text=True, timeout=10)
+    check("tools-check-refuses-unknown-and-usage",
+          r_bad.returncode == 2 and "unknown tool name: write" in r_bad.stderr
+          and r_usage.returncode == 2 and "usage: tools.py check" in r_usage.stderr,
+          f"bad={r_bad.returncode}/{r_bad.stderr!r} "
+          f"usage={r_usage.returncode}/{r_usage.stderr!r}")
+
+    symlink_work = os.path.join(scratch, "symlink-workdir")
+    outside = os.path.join(scratch, "outside-dir")
+    os.makedirs(symlink_work)
+    os.makedirs(outside)
+    os.symlink(outside, os.path.join(symlink_work, "linkout"))
+    r_link = tools_check("worker", "read,shell", symlink_work)
+    check("tools-check-refuses-workdir-symlink-outside",
+          r_link.returncode == 2 and "symlink" in r_link.stderr
+          and "resolving outside" in r_link.stderr,
+          f"exit {r_link.returncode}, stderr={r_link.stderr!r}")
+
+    message = os.path.join(scratch, "message.md")
+    with open(message, "w") as f:
+        f.write("Do the fake task.\n")
+
+    def start(name, args, extra=None, env_override=None, message_file=message):
+        log = os.path.join(scratch, name + ".log")
+        env = dict(env_override if env_override is not None else base_env)
+        env["FAKE_COPILOT_LOG"] = log
+        if extra:
+            env.update(extra)
+        result = subprocess.run([START, *args, message_file], cwd=workdir, env=env,
+                                capture_output=True, text=True, timeout=20)
+        entries = []
+        if os.path.isfile(log):
+            entries = [json.loads(line) for line in open(log) if line.strip()]
+        return result, entries
+
+    def arg(argv, name):
+        try:
+            i = argv.index(name)
+        except ValueError:
+            return None
+        return argv[i + 1] if i + 1 < len(argv) else None
+
+    def all_args(argv, name):
+        return [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == name]
+
+    fresh_env = dict(agent_env)
+    fresh_env["HARING_NESTED"] = "parent-run"
+    fresh_name = "fresh-worker-default"
+    session_file = os.path.join(scratch, "fresh.session")
+    r, log = start(fresh_name, ["--kind", "worker", "--model", "test-model",
+                                "--session-file", session_file],
+                   env_override=fresh_env)
+    argv = log[0]["argv"] if log else []
+    fresh_session = open(session_file).read().strip() if os.path.isfile(session_file) else ""
+    try:
+        expected_deny = json.loads(subprocess.run(
+            [sys.executable, "-c",
+             "import importlib.util, json, sys; "
+             "spec = importlib.util.spec_from_file_location('ct', sys.argv[1]); "
+             "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+             "print(json.dumps(m.deny_tools()))", TOOLS_PY],
+            env=base_env, capture_output=True, text=True, timeout=10).stdout)
+    except (ValueError, OSError):
+        expected_deny = []
+    sent_deny = all_args(argv, "--deny-tool")
+    add_dirs = all_args(argv, "--add-dir")
+    check("fresh-worker-command-flags-and-default-tools",
+          r.returncode == 0 and len(log) == 1
+          and argv[:7] == ["-p", "Do the fake task.\n", "--output-format", "json",
+                           "--model", "test-model", "--session-id"]
+          and bool(re.fullmatch(r"[0-9a-f-]{36}", fresh_session))
+          and arg(argv, "--session-id") == fresh_session
+          and arg(argv, "--available-tools")
+          == "view,glob,grep,bash,read_bash,write_bash,stop_bash,edit,create"
+          and "--allow-all-tools" in argv and "--no-ask-user" in argv
+          and "--no-auto-update" in argv and "--disable-builtin-mcps" in argv
+          and "--resume" not in argv and "--fork-session" not in argv
+          and log[0]["stdin"] == ""
+          and os.path.realpath(log[0]["cwd"]) == workdir_real
+          and "--reasoning-effort" not in argv,
+          f"exit={r.returncode} stderr={r.stderr!r} argv={argv!r} "
+          f"session={fresh_session!r} stdin={log[0]['stdin'] if log else None!r}")
+
+    check("add-dir-covers-only-project-haring-folder-and-workdir",
+          len(add_dirs) == 2
+          and os.path.realpath(add_dirs[0]) == os.path.join(project_real, ".haring")
+          and os.path.realpath(add_dirs[1]) == workdir_real,
+          f"add_dirs={add_dirs!r} wanted={[os.path.join(project_real, '.haring'), workdir_real]!r}")
+
+    check("private-path-deny-rules-use-shared-list",
+          bool(expected_deny)
+          and all(rule in sent_deny for rule in expected_deny)
+          and any(rule.startswith("read(/") and rule.endswith("/**)")
+                  for rule in sent_deny)
+          and any(rule.startswith("write(/") and rule.endswith("/**)")
+                  for rule in sent_deny),
+          f"sent={sent_deny[:12]!r} wanted_count={len(expected_deny)}")
+
+    check("child-environment-drops-copilot-session-marker-keeps-haring-nested",
+          log and log[0]["env"].get("COPILOT_AGENT_SESSION_ID") is None
+          and log[0]["env"].get("COPILOT_HOME") == copilot_home
+          and log[0]["env"].get("HARING_NESTED") == "parent-run",
+          f"env={log[0]['env'] if log else None!r}")
+
+    kind_checks = {}
+    for kind, expected_tools in (
+            ("qa", "view,glob,grep,bash,read_bash,write_bash,stop_bash"),
+            ("challenger", "view,glob,grep,bash,read_bash,write_bash,stop_bash"),
+            ("chief", "view,glob,grep,bash,read_bash,write_bash,stop_bash"),
+            ("supervisor", "view,glob,grep,bash,read_bash,write_bash,stop_bash")):
+        r_k, log_k = start("kind-" + kind, ["--kind", kind, "--model", "test-model"])
+        argv_k = log_k[0]["argv"] if log_k else []
+        kind_checks[kind] = (r_k.returncode == 0 and len(log_k) == 1
+                             and arg(argv_k, "--available-tools") == expected_tools
+                             and "edit" not in (arg(argv_k, "--available-tools") or "")
+                             and "create" not in (arg(argv_k, "--available-tools") or ""))
+        if not kind_checks[kind]:
+            kind_checks[kind] = (r_k.returncode, argv_k, r_k.stderr)
+    check("per-kind-tool-lists-leave-out-edit-and-create", all(kind_checks.values()),
+          f"{kind_checks!r}")
+
+    r_eff, log_eff = start("effort", ["--kind", "worker", "--model", "test-model",
+                                      "--effort", "high"])
+    check("effort-is-passed-as-reasoning-effort",
+          r_eff.returncode == 0 and log_eff
+          and arg(log_eff[0]["argv"], "--reasoning-effort") == "high",
+          f"exit={r_eff.returncode} argv={log_eff[0]['argv'] if log_eff else None!r}")
+
+    r_fresh_narrow, log_fresh_narrow = start(
+        "fresh-narrow", ["--kind", "worker", "--model", "test-model",
+                         "--tools", "shell,read"])
+    r_cont_narrow, log_cont_narrow = start(
+        "continue-narrow", ["--kind", "worker", "--model", "test-model",
+                            "--resume", "11111111-2222-3333-4444-555555555555", "--fork",
+                            "--tools", "read,shell"])
+    r_retry_narrow, log_retry_narrow = start(
+        "retry-narrow", ["--kind", "worker", "--model", "test-model",
+                         "--resume", "11111111-2222-3333-4444-555555555555",
+                         "--tools", "read,shell"])
+    narrowed_tools = "view,bash,read_bash,write_bash,stop_bash"
+    check("narrowed-tools-on-fresh-continued-and-retried-turns-with-resume-equals",
+          r_fresh_narrow.returncode == 0 and log_fresh_narrow
+          and arg(log_fresh_narrow[0]["argv"], "--available-tools") == narrowed_tools
+          and r_cont_narrow.returncode == 0 and log_cont_narrow
+          and "--resume=11111111-2222-3333-4444-555555555555" in log_cont_narrow[0]["argv"]
+          and "--session-id" not in log_cont_narrow[0]["argv"]
+          and "--fork-session" not in log_cont_narrow[0]["argv"]
+          and arg(log_cont_narrow[0]["argv"], "--available-tools") == narrowed_tools
+          and r_retry_narrow.returncode == 0 and log_retry_narrow
+          and "--resume=11111111-2222-3333-4444-555555555555" in log_retry_narrow[0]["argv"]
+          and "--session-id" not in log_retry_narrow[0]["argv"]
+          and arg(log_retry_narrow[0]["argv"], "--available-tools") == narrowed_tools,
+          f"fresh=({r_fresh_narrow.returncode},{log_fresh_narrow!r}) "
+          f"cont=({r_cont_narrow.returncode},{log_cont_narrow!r}) "
+          f"retry=({r_retry_narrow.returncode},{log_retry_narrow!r})")
+
+    r_bad_narrow, log_bad_narrow = start(
+        "bad-narrow", ["--kind", "qa", "--model", "test-model", "--tools", "read,edit"])
+    check("start-refuses-tool-kind-lacks-before-launch",
+          r_bad_narrow.returncode == 2 and "lacks kept tool" in r_bad_narrow.stderr
+          and not log_bad_narrow,
+          f"exit={r_bad_narrow.returncode} stderr={r_bad_narrow.stderr!r} log={log_bad_narrow!r}")
+
+    long_prompt = "x" * 150000
+    long_file = os.path.join(scratch, "long-message.md")
+    with open(long_file, "w") as f:
+        f.write(long_prompt)
+    r_long, log_long = start(
+        "long-prompt", ["--kind", "worker", "--model", "test-model"], message_file=long_file)
+    long_arg = log_long[0]["argv"][1] if log_long and len(log_long[0]["argv"]) > 1 else ""
+    check("long-prompt-names-message-file-instead",
+          r_long.returncode == 0 and log_long
+          and long_arg != long_prompt
+          and len(long_arg.encode()) < 1000
+          and long_prompt not in long_arg
+          and os.path.abspath(long_file) in long_arg
+          and "read" in long_arg.lower(),
+          f"exit={r_long.returncode} prompt_arg={long_arg!r}")
+
+    # The stream and report.
+    r_stream, log_stream = start("report-stream", ["--kind", "worker", "--model", "test-model"])
+    run = os.path.join(scratch, "report-run")
+    os.makedirs(run)
+    with open(os.path.join(run, "events.jsonl"), "w") as f:
+        f.write(r_stream.stdout)
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker=copilot-cli\nmodel=test-model\nworkdir='{workdir}'\n"
+                "launch=headless\n")
+    with open(os.path.join(run, "prompt.md"), "w") as f:
+        f.write("Do the fake task.\n")
+    spec = importlib.util.spec_from_file_location("copilot_events_check",
+                                                  os.path.join(WORKER, "events.py"))
+    events = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(events)
+    stream_rows = [json.loads(line) for line in r_stream.stdout.splitlines() if line.strip()]
+    seen = set()
+    entry_rows = []
+    for row in stream_rows:
+        entry_rows.extend(events.entries(row, seen))
+    summary = events.summary(stream_rows)
+    stream_session = arg(log_stream[0]["argv"], "--session-id") if log_stream else ""
+    check("events-reads-session-entries-result-and-usage-totals",
+          r_stream.returncode == 0
+          and events.session(stream_rows[0]) == stream_session
+          and events.session(stream_rows[-1]) == stream_session
+          and any(e["kind"] == "thinking" and e["text"] for e in entry_rows)
+          and any(e["kind"] == "says" and e["text"] == "worker speech" for e in entry_rows)
+          and any(e["kind"] == "tool" and e["name"] == "Bash" for e in entry_rows)
+          and summary["session"] == stream_session
+          and summary["tokens"] == {"input": 100, "output": 20, "reasoning": 4,
+                                    "cache_read": 7, "cache_write": 3}
+          and summary["steps"] == 1 and summary["cost"] == 0.0123
+          and summary["error"] is None
+          and json.loads(summary["final"]).get("task_as_i_read_it") == "fake report",
+          f"exit={r_stream.returncode} summary={summary!r} entries={entry_rows!r}")
+
+    r_usage_only, _ = start("usage-fallback", ["--kind", "worker", "--model", "test-model"],
+                            {"FAKE_COPILOT_NO_RESULT_USAGE": "1"})
+    usage_rows = [json.loads(line) for line in r_usage_only.stdout.splitlines() if line.strip()]
+    usage_summary = events.summary(usage_rows)
+    check("usage-events-supply-totals-when-result-has-none",
+          r_usage_only.returncode == 0
+          and usage_summary["tokens"] == {"input": 40, "output": 8, "reasoning": 2,
+                                          "cache_read": 1, "cache_write": 1},
+          f"summary={usage_summary!r}")
+
+    r_report = subprocess.run([sys.executable, REPORT, run, MODEL_SCHEMA],
+                              env=base_env, capture_output=True, text=True, timeout=20)
+    report = {}
+    try:
+        report = json.load(open(os.path.join(run, "report.json")))
+    except (OSError, ValueError):
+        pass
+    check("haring-report-accepts-headless-copilot-run",
+          r_report.returncode == 0 and report.get("session_id") == stream_session
+          and report.get("is_error") is False
+          and report.get("num_turns") == 1
+          and (report.get("structured_output") or {}).get("task_as_i_read_it") == "fake report"
+          and (report.get("usage") or {}).get("input_tokens") == 100
+          and (report.get("usage") or {}).get("output_tokens") == 20
+          and (report.get("modelUsage") or {}).get("test-model", {}).get("reasoningTokens") == 4
+          and (report.get("modelUsage") or {}).get("test-model", {}).get("cacheReadInputTokens") == 7
+          and (report.get("modelUsage") or {}).get("test-model", {}).get("cacheCreationInputTokens") == 3
+          and (report.get("modelUsage") or {}).get("test-model", {}).get("costUSD") == 0.0123,
+          f"exit={r_report.returncode} stderr={r_report.stderr!r} report={report!r}")
+
+    # A refused model.
+    r_ref, log_ref = start("refuse-model", ["--kind", "worker", "--model", "refused-model"],
+                           {"FAKE_COPILOT_REFUSE_MODEL": "1"})
+    ref_rows = [json.loads(line) for line in r_ref.stdout.splitlines() if line.strip()]
+    ref_summary = events.summary(ref_rows)
+    r_ref_err, log_ref_err = start(
+        "refuse-stderr", ["--kind", "worker", "--model", "stderr-model"],
+        {"FAKE_COPILOT_STDERR_ONLY": "1"})
+    err_rows = [json.loads(line) for line in r_ref_err.stdout.splitlines() if line.strip()]
+    err_summary = events.summary(err_rows)
+    check("refused-model-ends-with-its-reason-and-no-other-model",
+          r_ref.returncode == 0 and len(log_ref) == 1
+          and arg(log_ref[0]["argv"], "--model") == "refused-model"
+          and ref_summary["error"] and "model refused-model is not available" in ref_summary["error"]
+          and not ref_summary["final"]
+          and r_ref_err.returncode == 1 and len(log_ref_err) == 1
+          and arg(log_ref_err[0]["argv"], "--model") == "stderr-model"
+          and err_summary["error"] and "stderr-model is not available" in err_summary["error"],
+          f"ref=({r_ref.returncode},{ref_summary!r},{log_ref!r}) "
+          f"stderr=({r_ref_err.returncode},{err_summary!r},{log_ref_err!r})")
+
+    # haring-agent: direct refusal, headless continuation and retry, adopted refusal.
+    with open(os.path.join(haring, "drivers"), "w") as f:
+        f.write("worker copilot-cli\nqa copilot-cli\nchallenger copilot-cli\n"
+                "chief copilot-cli\nsupervisor copilot-cli\n")
+    with open(os.path.join(haring, "models"), "w") as f:
+        f.write("copilot-cli worker test-model\ncopilot-cli qa test-model\n"
+                "copilot-cli challenger test-model\ncopilot-cli chief test-model\n"
+                "copilot-cli supervisor test-model\n")
+    task = os.path.join(scratch, "task.md")
+    with open(task, "w") as f:
+        f.write("Run the fake task.\n")
+
+    def launch_agent(name, args, extra=None):
+        log = os.path.join(scratch, name + ".log")
+        env = dict(agent_env)
+        env["FAKE_COPILOT_LOG"] = log
+        if extra:
+            env.update(extra)
+        result = subprocess.run([AGENT, *args, "--no-pulse"], cwd=project, env=env,
+                                capture_output=True, text=True, timeout=30)
+        if result.returncode == 0 and result.stdout.strip() and \
+                not env.get("FAKE_COPILOT_SLEEP_SECONDS"):
+            run_sh = os.path.join(result.stdout.strip(), "run.sh")
+            deadline = time.time() + 15
+            while os.path.exists(run_sh) and time.time() < deadline:
+                time.sleep(0.05)
+            try:
+                os.remove(os.path.join(result.stdout.strip(), "alive"))
+            except OSError:
+                pass
+        entries = []
+        if os.path.isfile(log):
+            entries = [json.loads(line) for line in open(log) if line.strip()]
+        return result, entries
+
+    direct, direct_log = launch_agent("direct-worker", ["worker", project, task])
+    direct_qa, qa_log = launch_agent("direct-qa", ["qa", project, task])
+    check("direct-copilot-launch-keeps-today-refusal-and-launches-nothing",
+          direct.returncode == 2
+          and "the copilot-cli worker has no start program" in direct.stderr
+          and "Start it with the task tool (agent_type haring-worker)." in direct.stderr
+          and direct_qa.returncode == 2
+          and "Start it with the task tool (agent_type haring-qa)." in direct_qa.stderr
+          and not direct_log and not qa_log,
+          f"worker=({direct.returncode},{direct.stderr!r},{direct_log!r}) "
+          f"qa=({direct_qa.returncode},{direct_qa.stderr!r},{qa_log!r})")
+
+    old_job = os.path.join(project, ".haring", "runs", "check-old-job")
+    old_run = os.path.join(old_job, "agents", "2026-01-01-000000-worker-old")
+    os.makedirs(old_run)
+    with open(os.path.join(old_job, "orchestrator"), "w") as f:
+        f.write("id=check-old-job\nlabel=check\nharness=copilot-cli\nsession=\ncreated=0\n")
+    old_session = "11111111-2222-3333-4444-555555555555"
+    with open(os.path.join(old_run, "meta"), "w") as f:
+        f.write(f"kind=worker\nworkdir='{project}'\nmodel=test-model\nworker=copilot-cli\n"
+                "launch=headless\ntools=read,shell\n")
+    with open(os.path.join(old_run, "report.json"), "w") as f:
+        json.dump({"session_id": old_session, "is_error": False}, f)
+    with open(os.path.join(old_run, "events.jsonl"), "w") as f:
+        f.write(r_stream.stdout)
+
+    cont, cont_log = launch_agent(
+        "continue-headless", ["continue", "worker", old_run, task],
+        {"FAKE_COPILOT_RETRY": "1"})
+    cont_run = cont.stdout.strip() if cont.returncode == 0 else ""
+    cont_meta = open(os.path.join(cont_run, "meta")).read() if cont_run else ""
+    cont_report = {}
+    if cont_run:
+        try:
+            cont_report = json.load(open(os.path.join(cont_run, "report.json")))
+        except (OSError, ValueError):
+            pass
+    check("continue-headless-copilot-passes-tools-on-continuation-and-retry",
+          cont.returncode == 0 and cont_run and len(cont_log) == 2
+          and "launch=headless" in cont_meta and "headless=1" not in cont_meta
+          and "tools=read,shell" in cont_meta
+          and "--resume=" + old_session in cont_log[0]["argv"]
+          and "--session-id" not in cont_log[0]["argv"]
+          and arg(cont_log[0]["argv"], "--available-tools") == narrowed_tools
+          and "--resume=" + old_session in cont_log[1]["argv"]
+          and "--session-id" not in cont_log[1]["argv"]
+          and arg(cont_log[1]["argv"], "--available-tools") == narrowed_tools
+          and (cont_report.get("structured_output") or {}).get("task_as_i_read_it") == "fake report",
+          f"exit={cont.returncode} stderr={cont.stderr!r} run={cont_run!r} "
+          f"meta={cont_meta!r} argv={[e['argv'] for e in cont_log]!r} report={cont_report!r}")
+
+    adopted_run = os.path.join(project, ".haring", "runs", "check-old-job",
+                               "agents", "2026-01-01-000001-worker-adopted")
+    os.makedirs(adopted_run)
+    with open(os.path.join(adopted_run, "meta"), "w") as f:
+        f.write(f"kind=worker\nworkdir='{project}'\nmodel=test-model\nworker=copilot-cli\n"
+                "launch=native\nagent_id=check-adopted\n")
+    with open(os.path.join(adopted_run, "report.json"), "w") as f:
+        json.dump({"session_id": old_session, "is_error": False}, f)
+    adopted_cont, adopted_log = launch_agent(
+        "continue-adopted", ["continue", "worker", adopted_run, task])
+    check("continue-adopted-copilot-keeps-today-refusal",
+          adopted_cont.returncode == 2
+          and "the copilot-cli worker has no start program" in adopted_cont.stderr
+          and not adopted_log,
+          f"exit={adopted_cont.returncode} stderr={adopted_cont.stderr!r} log={adopted_log!r}")
+
+    sup, sup_log = launch_agent("supervisor", ["supervisor", project, task])
+    sup_run = sup.stdout.strip() if sup.returncode == 0 else ""
+    sup_meta = open(os.path.join(sup_run, "meta")).read() if sup_run else ""
+    sup_argv = sup_log[0]["argv"] if sup_log else []
+    check("supervisor-kind-uses-headless-start-with-no-edit",
+          sup.returncode == 0 and sup_run and sup_log
+          and "launch=headless" in sup_meta and "worker=copilot-cli" in sup_meta
+          and arg(sup_argv, "--available-tools")
+          == "view,glob,grep,bash,read_bash,write_bash,stop_bash",
+          f"exit={sup.returncode} stderr={sup.stderr!r} run={sup_run!r} "
+          f"meta={sup_meta!r} argv={sup_argv!r}")
+
+    # Question acceptance and challenge replay: headless replay no model fallback.
+    def load_module(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    sys.path.insert(0, os.path.join(haring, "lib"))
+    q = load_module("haring_question_check", os.path.join(haring, "lib", "haring_question.py"))
+    meta_headless = {"kind": "worker", "worker": "copilot-cli", "model": "test-model",
+                     "workdir": project, "launch": "headless"}
+    ok_q, why_q = q.questionable(old_run, meta_headless)
+    refused_log = os.path.join(scratch, "respondent-refused.log")
+    replay_script = (
+        "import importlib.util, json, os, sys\n"
+        "haring, run, raw = sys.argv[1:4]\n"
+        "sys.path.insert(0, os.path.join(haring, 'lib'))\n"
+        "spec = importlib.util.spec_from_file_location('hr', os.path.join(haring, 'lib', 'haring_respondent.py'))\n"
+        "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+        "a = m.ask_copilot({'target': run, 'target_headless': '1', 'target_worker': 'copilot-cli',"
+        " 'target_model': 'pinned-model', 'workdir': os.path.dirname(run)}, 'Why?', raw)\n"
+        "print(json.dumps({'answer': a.answer, 'error': a.error, 'model': a.model,"
+        " 'session': a.session}))\n")
+    replay_env = dict(base_env)
+    replay_env["FAKE_COPILOT_LOG"] = refused_log
+    replay_env["FAKE_COPILOT_REFUSE_MODEL"] = "1"
+    replay_result = subprocess.run(
+        [sys.executable, "-c", replay_script, haring, old_run,
+         os.path.join(scratch, "respondent.raw")],
+        env=replay_env, capture_output=True, text=True, timeout=20)
+    try:
+        replay_answer = json.loads(replay_result.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        replay_answer = {"raw": replay_result.stdout, "error": replay_result.stderr}
+    refused_replay = []
+    if os.path.isfile(refused_log):
+        refused_replay = [json.loads(line) for line in open(refused_log) if line.strip()]
+    replay_argv = refused_replay[0]["argv"] if refused_replay else []
+    check("question-accepts-headless-copilot-and-replay-does-not-retry-model",
+          replay_result.returncode == 0 and ok_q and why_q == ""
+          and replay_answer.get("answer") is None
+          and replay_answer.get("model") == "pinned-model"
+          and len(refused_replay) == 1
+          and arg(replay_argv, "--model") == "pinned-model",
+          f"questionable=({ok_q},{why_q!r}) replay={replay_answer!r} "
+          f"rc={replay_result.returncode} stderr={replay_result.stderr!r} "
+          f"log={refused_replay!r}")
+
+    # haring-kill on a live headless Copilot run with no stop program.
+    kill_log = os.path.join(scratch, "kill.log")
+    kill_env = dict(agent_env)
+    kill_env["FAKE_COPILOT_LOG"] = kill_log
+    kill_env["FAKE_COPILOT_SLEEP_SECONDS"] = "15"
+    launcher = subprocess.run([AGENT, "continue", "worker", old_run, task, "--no-pulse"],
+                              cwd=project, env=kill_env, capture_output=True, text=True,
+                              timeout=20)
+    kill_run = launcher.stdout.strip() if launcher.returncode == 0 else ""
+    deadline = time.time() + 10
+    while time.time() < deadline and not os.path.isfile(kill_log):
+        time.sleep(0.05)
+    if kill_run:
+        for _ in range(50):
+            if os.path.isfile(os.path.join(kill_run, "alive")) and \
+                    os.path.isfile(os.path.join(kill_run, "meta")) and \
+                    "pid=" in open(os.path.join(kill_run, "meta")).read():
+                break
+            time.sleep(0.1)
+        killed = subprocess.run([KILL, kill_run], cwd=project, env=base_env,
+                                capture_output=True, text=True, timeout=25)
+        stop_ok = (killed.returncode == 0 and "stopped" in killed.stderr
+                   and os.path.isfile(os.path.join(kill_run, "stopped")))
+    else:
+        killed = launcher
+        stop_ok = False
+    check("haring-kill-stops-headless-copilot-run-without-stop-program",
+          stop_ok,
+          f"launch=({launcher.returncode},{launcher.stderr!r}) run={kill_run!r} "
+          f"kill=({killed.returncode},{killed.stdout!r},{killed.stderr!r})")
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+if failed:
+    sys.exit(1)
+sys.exit(0)
