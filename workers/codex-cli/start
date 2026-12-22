@@ -8,8 +8,8 @@ Codex has no agent directory to read a kind's limits from: the rules and the sch
 travel in the prompt, and the kind's sandbox is a flag on this command. The prompt is
 the core's message file, sent as it is: it already carries the kind's rules and the
 report schema, as workers/codex/agents-config renders them for a subagent. With --tools it
-checks the kept set and uses the read-only sandbox when edit was removed, on fresh and
-resumed turns alike.
+checks the kept set and uses the read-only sandbox for a worker when edit was removed,
+on fresh and resumed turns alike; other kinds keep their kind's sandbox.
 
 `codex exec --json` prints one JSON object per line. Every line is passed through to
 standard output unchanged as it arrives. A fresh turn writes the thread id to
@@ -39,8 +39,12 @@ SANDBOX = {"qa": "read-only", "worker": "workspace-write", "challenger": "worksp
 
 
 def sandbox_for(kind, kept):
-    """The sandbox for this kind and kept tool list; a list without edit is read-only."""
-    if kept is not None and "edit" not in kept:
+    """The sandbox for this kind and kept tool list.
+
+    Only the worker kind falls to read-only when edit was removed; qa and chief stay
+    read-only, and a challenger keeps workspace-write so haring-ask can write questions.
+    """
+    if kind == "worker" and kept is not None and "edit" not in kept:
         return "read-only"
     return SANDBOX[kind]
 

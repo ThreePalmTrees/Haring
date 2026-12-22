@@ -11,8 +11,8 @@ its arguments first on PATH, and proves:
 - start's sandbox for: a worker without --tools (workspace-write); a worker with
   read,shell on a fresh turn, a resumed turn, a forked turn, a haring-agent continuation
   and a haring-agent report retry (read-only); a worker with read,shell,edit
-  (workspace-write); qa and chief (read-only); and refusal before launch of a list
-  without shell;
+  (workspace-write); qa and chief (read-only); a challenger narrowed to read,shell
+  (workspace-write); and refusal before launch of a list without shell;
 - a narrowed worker without edit gets no PROGRESS.md or writing instruction, while an
   unnarrowed worker and one with edit do.
 
@@ -233,6 +233,14 @@ emit({"type": "item.completed",
                    ["--kind", "worker", "--model", "test-model",
                     "--tools", "read,shell,edit"])
     check("fresh-worker-with-edit-workspace-write",
+          r.returncode == 0 and len(log) == 1
+          and has_sandbox_fresh(log[0], "workspace-write"),
+          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+
+    r, log = start("challenger-read-shell",
+                   ["--kind", "challenger", "--model", "test-model",
+                    "--tools", "read,shell"])
+    check("challenger-read-shell-stays-workspace-write",
           r.returncode == 0 and len(log) == 1
           and has_sandbox_fresh(log[0], "workspace-write"),
           f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
