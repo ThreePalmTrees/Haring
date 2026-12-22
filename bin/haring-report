@@ -638,7 +638,11 @@ def report_queue_mismatches(structured, record, queue_dir):
                             f"wrong challenge reason {entry.get('reason')!r}, queue reason "
                             f"is {expected_reason!r}")
         got_worker = entry.get("worker")
-        if not same_run_reference(expected_worker, got_worker, project):
+        null_not_applicable_worker = (not_applicable_allowed
+                                      and expected_status == "not_applicable"
+                                      and got_worker is None)
+        if (not null_not_applicable_worker
+                and not same_run_reference(expected_worker, got_worker, project)):
             problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
                             f"wrong challenge worker {got_worker!r}, queue worker is "
                             f"{expected_worker!r}")

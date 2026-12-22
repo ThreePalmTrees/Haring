@@ -4641,20 +4641,37 @@ sys.exit(1)
             [os.path.join(tree, "bin", "haring-report"), sup_run],
             cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
 
+    bulk_na_null = json.loads(json.dumps(bulk_na))
+    for entry in bulk_na_null["challenges"]:
+        entry["worker"] = None
+    bulk_na_wrong = json.loads(json.dumps(bulk_na))
+    bulk_na_wrong["challenges"][0]["worker"] = "/wrong/worker"
     write_na_report(bulk_na)
     r_na_optional = read_na_report()
+    write_na_report(bulk_na_null)
+    r_na_null = read_na_report()
+    write_na_report(bulk_na_wrong)
+    r_na_wrong = read_na_report()
     challenge_drivers(project, "worker-only", "always")
     write_na_report(bulk_na)
     r_na_required = read_na_report()
     check("report-accepts-not-applicable-unless-challenge-required-for-attempt",
           r_na_optional.returncode == 0
           and "WARNING: supervisor report mismatches" not in r_na_optional.stderr
+          and r_na_null.returncode == 0
+          and "WARNING: supervisor report mismatches" not in r_na_null.stderr
+          and r_na_wrong.returncode == 0
+          and "WARNING: supervisor report mismatches" in r_na_wrong.stderr
+          and "item-1 attempt 1 has wrong challenge worker '/wrong/worker'" in r_na_wrong.stderr
+          and "item-2" not in r_na_wrong.stderr
           and r_na_required.returncode == 0
           and "WARNING: supervisor report mismatches" in r_na_required.stderr
           and "item-1 attempt 1 has wrong challenge status 'not_applicable', "
               "queue status is 'missing'" in r_na_required.stderr
           and "item-2" not in r_na_required.stderr,
           f"optional=({r_na_optional.returncode},{r_na_optional.stderr!r}) "
+          f"null=({r_na_null.returncode},{r_na_null.stderr!r}) "
+          f"wrong=({r_na_wrong.returncode},{r_na_wrong.stderr!r}) "
           f"required=({r_na_required.returncode},{r_na_required.stderr!r})")
 
 finally:
