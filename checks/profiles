@@ -6,7 +6,7 @@
 It copies the haring tree into a temporary folder and uses temporary HOME, Codex home, Copilot home and session roots, so no real preferences or agent homes are read or written.
 It proves:
 
-- seeding: --profiles lists Current and the twelve suggested profiles sorted by name, --profiles and --show write nothing, and live models and drivers stay byte for byte the same;
+- seeding: --profiles lists Current and the suggested profiles sorted by name, --profiles and --show write nothing, and live models and drivers stay byte for byte the same;
 - show: every kind is listed in plain haring-model order, a missing kind shows not set, a live driver with no model shows model not set, a native driver under another orchestrator shows its stored model with the usability note in a separate column, and an unknown profile is refused;
 - a hand edit of models shows in the active profile;
 - create: copying the active profile and copying another profile work, live files stay unchanged, duplicate names in another case are refused, invalid names are refused, and nothing is written on any refusal;
@@ -16,6 +16,7 @@ It proves:
 - malformed catalog: unreadable or unparseable catalogs are refused with exit 1 naming the file and left untouched;
 - mixed actions: combining actions, settings or misplaced --from and --to exits 2 and writes nothing;
 - suggested-profiles: every kind line names a driver folder, so a line without a driver fails the check;
+- picture: every profile and role in suggested-profiles.svg matches the tool from the cell logo, the model and the effort in suggested-profiles, skipping the Orchestrator column;
 - switch: switching away and back restores the first setup with drivers byte-for-byte the same and only dormant model lines appended at the end, keeping pass lines, unsetting the supervisor with its printed line, and refusing incomplete, unsupported, invalid effort and unknown profiles without writing;
 - haring-meta: the Drivers and models line ends with the active profile name once a catalog exists and has no suffix without one;
 - failed reinstall: exits 1 saying the switch was saved and which worker did not reinstall;
@@ -29,7 +30,7 @@ It prints one line per case, ok or FAIL and why.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
 Nothing outside the temporary folder is written.
 """
-import glob, os, shutil, subprocess, sys, tempfile
+import glob, os, re, shutil, subprocess, sys, tempfile
 
 if len(sys.argv) != 1:
     print("usage: checks/profiles", file=sys.stderr)
@@ -43,6 +44,8 @@ for name in ("bin", "lib", "workers", "kinds", "skills"):
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 shutil.copy2(os.path.join(ROOT, "suggested-profiles"),
              os.path.join(haring, "suggested-profiles"))
+shutil.copy2(os.path.join(ROOT, "suggested-profiles.svg"),
+             os.path.join(haring, "suggested-profiles.svg"))
 MODEL = os.path.join(haring, "bin", "haring-model")
 META = os.path.join(haring, "bin", "haring-meta")
 KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
@@ -294,7 +297,7 @@ LIVE_MODELS = [
     "opencode worker opencode-go/deepseek-v4.1-flash high",
     "opencode challenger opencode-go/deepseek-v4.1-flash high",
     "codex-cli chief gpt-6.3-astra high",
-    "opencode qa opencode-go/kimi-k3.1-pro high",
+    "opencode qa opencode-go/kimi-k3.2-flash high",
 ]
 SIMPLE_DRIVERS = [
     "challenge orchestrator-only",
@@ -307,37 +310,39 @@ SIMPLE_DRIVERS = [
     "supervisor claude",
 ]
 SIMPLE_MODELS = [
-    "claude worker claude-sonnet-5-5 high",
-    "claude qa claude-opus-5-5 medium",
-    "claude challenger claude-sonnet-5-5 high",
-    "claude chief claude-opus-5-5 high",
-    "claude supervisor claude-sonnet-5-5 medium",
+    "claude worker claude-sonnet-5-6 medium",
+    "claude qa claude-opus-5-6 low",
+    "claude challenger claude-sonnet-5-6 medium",
+    "claude chief claude-opus-5-6 high",
+    "claude supervisor claude-sonnet-5-6 low",
 ]
 CLAUDE_ROWS = {
-    "supervisor": ("claude", "claude-sonnet-5-5", "medium"),
-    "worker": ("claude", "claude-sonnet-5-5", "high"),
-    "challenger": ("claude", "claude-sonnet-5-5", "high"),
-    "chief": ("claude", "claude-opus-5-5", "high"),
-    "qa": ("claude", "claude-opus-5-5", "medium"),
+    "supervisor": ("claude", "claude-sonnet-5-6", "low"),
+    "worker": ("claude", "claude-sonnet-5-6", "medium"),
+    "challenger": ("claude", "claude-sonnet-5-6", "medium"),
+    "chief": ("claude", "claude-opus-5-6", "high"),
+    "qa": ("claude", "claude-opus-5-6", "low"),
 }
+NO_SUPERVISOR_ROWS = {kind: row for kind, row in CLAUDE_ROWS.items() if kind != "supervisor"}
 COPILOT_ROWS = {
-    "supervisor": ("copilot-cli", "gpt-6.2-sol", "high"),
-    "worker": ("copilot-cli", "gemini-4-neon", "high"),
-    "challenger": ("copilot-cli", "claude-opus-5.5", "high"),
+    "supervisor": ("copilot-cli", "claude-sonnet-5.6", "medium"),
+    "worker": ("copilot-cli", "claude-opus-5.6", "low"),
+    "challenger": ("copilot-cli", "gemini-4-neon", "medium"),
     "chief": ("copilot-cli", "gpt-6.3-astra", "max"),
-    "qa": ("copilot-cli", "gpt-6.3-astra", "medium"),
+    "qa": ("copilot-cli", "gemini-4-neon", "high"),
 }
 CODEX_ROWS = {
-    "worker": ("codex-cli", "gpt-6-luna", "xhigh"),
-    "qa": ("codex-cli", "gpt-6.2-sol", "medium"),
-    "challenger": ("codex-cli", "gpt-6.2-sol", "medium"),
+    "supervisor": ("codex-cli", "gpt-6.2-sol", "high"),
+    "worker": ("codex-cli", "gpt-6.2-sol", "medium"),
+    "qa": ("codex-cli", "gpt-6.3-astra", "medium"),
+    "challenger": ("codex-cli", "gpt-6.3-astra", "medium"),
     "chief": ("codex-cli", "gpt-6.3-astra", "high"),
 }
 SUGGESTED = [
-    "Balanced", "Codex + OpenCode", "Claude + OpenCode", "Claude + Codex",
-    "Copilot Quality", "Claude Only", "Codex Only", "OpenCode Only",
-    "Balanced (Antigravity, Codex, OpenCode)", "Antigravity + OpenCode",
-    "Antigravity + Codex", "Gemini Only",
+    "Balanced", "Economical", "Codex + OpenCode", "Claude + OpenCode",
+    "Claude + Codex", "Copilot Quality", "Claude Only", "Codex Only",
+    "OpenCode Only", "Balanced (Antigravity, Codex, OpenCode)",
+    "Antigravity + OpenCode", "Antigravity + Codex", "Gemini Only",
 ]
 EXPECTED_LIST = [
     "Antigravity + Codex (suggested)",
@@ -351,9 +356,95 @@ EXPECTED_LIST = [
     "Codex Only (suggested)",
     "Copilot Quality (suggested)",
     "* Current (Haring-wide)",
+    "Economical (suggested)",
     "Gemini Only (suggested)",
     "OpenCode Only (suggested)",
 ]
+PICTURE_COLUMNS = {
+    152: "orchestrator",
+    294: "supervisor",
+    436: "worker",
+    578: "challenger",
+    720: "chief",
+    862: "qa",
+}
+PICTURE_TOOLS = {
+    "claude": "claude",
+    "openai": "codex-cli",
+    "opencode": "opencode",
+    "antigravity": "antigravity-cli",
+    "copilot": "copilot-cli",
+}
+PICTURE_MODELS = {
+    "claude": {
+        "Opus 5.6": "claude-opus-5-6",
+        "Sonnet 5.6": "claude-sonnet-5-6",
+    },
+    "copilot-cli": {
+        "Opus 5.6": "claude-opus-5.6",
+        "Sonnet 5.6": "claude-sonnet-5.6",
+        "Gemini 4 Neon": "gemini-4-neon",
+        "Astra 6.3": "gpt-6.3-astra",
+    },
+    "opencode": {
+        "DeepSeek V4.1 Flash": "opencode-go/deepseek-v4.1-flash",
+        "Kimi K3.2 Flash": "opencode-go/kimi-k3.2-flash",
+    },
+    "codex-cli": {
+        "Sol 6.2": "gpt-6.2-sol",
+        "Astra 6.3": "gpt-6.3-astra",
+    },
+    "antigravity-cli": {
+        "Gemini Helium": "gemini-helium",
+        "Gemini 4 Neon": "gemini-4-neon",
+    },
+}
+def parse_suggested_profiles():
+    profiles = {}
+    current = None
+    with open(os.path.join(haring, "suggested-profiles"), encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                current = line[1:-1]
+                profiles[current] = {}
+            elif current is not None:
+                fields = line.split()
+                profiles[current][fields[0]] = tuple(fields[1:])
+    return profiles
+
+
+def parse_picture():
+    profiles = {}
+    current = None
+    with open(os.path.join(haring, "suggested-profiles.svg"), encoding="utf-8") as f:
+        for line in f:
+            title = re.search(
+                r'<text class="t" font-weight="600" x="8" y="(\d+)">([^<]*)</text>', line)
+            if title:
+                if int(title.group(1)) > 24:
+                    current = title.group(2)
+                    subtitle = re.search(
+                        r'<text class="m" font-size="9" x="8" y="\d+">([^<]*)</text>', line)
+                    if subtitle:
+                        current = f"{current} ({subtitle.group(1)})"
+                    profiles[current] = {}
+                continue
+            cell = re.search(
+                r'<rect x="(\d+)"[^>]*>.*?<use href="#([^"]+)".*?'
+                r'<text class="t"[^>]*>([^<]*)</text>'
+                r'<text class="m"[^>]*>([^<]*)</text>', line)
+            if not cell or current is None:
+                continue
+            role = PICTURE_COLUMNS[int(cell.group(1))]
+            if role == "orchestrator":
+                continue
+            tool = PICTURE_TOOLS[cell.group(2)]
+            model = PICTURE_MODELS[tool][cell.group(3)]
+            profiles[current][role] = (tool, model, cell.group(4).lower())
+    return profiles
 
 try:
     suggested_ok = True
@@ -370,6 +461,34 @@ try:
             break
     check("suggested-profiles: every kind line names a driver folder", suggested_ok, suggested_why)
 
+    picture_ok = True
+    picture_why = []
+    try:
+        picture_expected = parse_picture()
+        picture_actual = parse_suggested_profiles()
+    except (KeyError, ValueError, OSError, UnicodeDecodeError) as exc:
+        picture_ok = False
+        picture_why.append(f"cannot read picture or suggested-profiles: {exc!r}")
+    else:
+        if set(picture_actual) != set(picture_expected):
+            picture_ok = False
+            picture_why.append(f"profiles differ: picture {sorted(picture_expected)!r} suggested {sorted(picture_actual)!r}")
+        for profile in sorted(set(picture_actual) & set(picture_expected)):
+            if set(picture_actual[profile]) != set(picture_expected[profile]):
+                picture_ok = False
+                picture_why.append(
+                    f"{profile}: roles differ: picture {sorted(picture_expected[profile])!r} "
+                    f"suggested {sorted(picture_actual[profile])!r}")
+                continue
+            for role in KINDS:
+                if picture_actual[profile][role] != picture_expected[profile][role]:
+                    picture_ok = False
+                    picture_why.append(
+                        f"{profile} {role}: picture {picture_expected[profile][role]!r} "
+                        f"suggested {picture_actual[profile][role]!r}")
+    check("picture: every profile and role in suggested-profiles.svg matches the tool, model and effort in suggested-profiles",
+          picture_ok, "; ".join(picture_why))
+
     # Case 1: seeding, list, show Current, reads write nothing, refused seeding writes nothing.
     clear_prefs()
     write_lines(os.path.join(haring, "drivers"), LIVE_DRIVERS)
@@ -385,7 +504,7 @@ try:
         ["worker:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
         ["challenger:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
         ["chief:", "codex-cli", "gpt-6.3-astra", "high"],
-        ["qa:", "opencode", "opencode-go/kimi-k3.1-pro", "high"],
+        ["qa:", "opencode", "opencode-go/kimi-k3.2-flash", "high"],
     ]
     plain_lines = r_plain.stdout.splitlines()
     seeding_ok = (
@@ -418,7 +537,7 @@ try:
                          "--model", "no-seed-model", "--effort", "high"])
     active_seed_ok = r_active_seed.returncode == 0 and prefs()["profiles"] is None
     restore_prefs(saved_seed_live)
-    check("seeding: --profiles lists Current and twelve suggested, reads write nothing, plain writes do not seed, live files stay unchanged, and refused seeding writes nothing",
+    check("seeding: --profiles lists Current and the suggested profiles, reads write nothing, plain writes do not seed, live files stay unchanged, and refused seeding writes nothing",
           seeding_ok and refused_ok and plain_seed_ok and active_seed_ok,
           f"list {r_list.returncode} {r_list.stdout!r} {r_list.stderr!r}, show {r_show.returncode} {r_show.stdout!r} {r_show.stderr!r}, "
           f"plain {r_plain.returncode} {r_plain.stdout!r}, profiles={after_reads['profiles']!r}, "
@@ -433,7 +552,7 @@ try:
         and all(f"[{name}]" in catalog_text() for name in SUGGESTED + ["Mine"])
         and profile_rows("Mine") == {
             "worker": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
-            "qa": ("opencode", "opencode-go/kimi-k3.1-pro", "high"),
+            "qa": ("opencode", "opencode-go/kimi-k3.2-flash", "high"),
             "challenger": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
             "chief": ("codex-cli", "gpt-6.3-astra", "high"),
             "supervisor": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
@@ -496,7 +615,7 @@ try:
     claude_tokens = row_tokens(r_show_claude.stdout)
     claude_ok = (
         r_show_claude.returncode == 0 and len(claude_tokens) == 5
-        and claude_tokens[3] == ["chief:", "claude", "claude-opus-5-5", "high",
+        and claude_tokens[3] == ["chief:", "claude", "claude-opus-5-6", "high",
                                  "not", "usable", "under", "this", "orchestrator", "(codex)"]
         and all("not usable under this orchestrator (codex)" in line
                 for line in r_show_claude.stdout.splitlines())
@@ -506,8 +625,8 @@ try:
     codex_tokens = row_tokens(r_show_codex.stdout)
     codex_ok = (
         r_show_codex.returncode == 0 and len(codex_tokens) == 5
-        and codex_tokens[0] == ["supervisor:", "not", "set"]
-        and codex_tokens[1] == ["worker:", "codex-cli", "gpt-6-luna", "xhigh"]
+        and codex_tokens[0] == ["supervisor:", "codex-cli", "gpt-6.2-sol", "high"]
+        and codex_tokens[1] == ["worker:", "codex-cli", "gpt-6.2-sol", "medium"]
     )
     r_show_bal_ok = (
         r_show_bal.returncode == 0
@@ -597,15 +716,17 @@ try:
         and live_bytes() == live_before_inactive
         and "profiles (profile Mine)" in r_inactive.stdout
     )
+    run(["--create", "No Supervisor", "--from", "Current"])
+    replace_section("No Supervisor", ["[No Supervisor]"] + format_live_rows(NO_SUPERVISOR_ROWS))
     before_missing_driver = prefs()
-    r_missing_driver = run(["--profile", "Claude + Codex", "--kind", "supervisor",
+    r_missing_driver = run(["--profile", "No Supervisor", "--kind", "supervisor",
                             "--model", "super-model"])
     r_bad_effort = run(["--profile", "Mine", "--kind", "qa", "--model", "bad-model",
                         "--effort", "bogus"])
     r_unknown_edit = run(["--profile", "Nope", "--kind", "worker", "--model", "x"])
     inactive_refusals_ok = (
         r_missing_driver.returncode == 2
-        and "driver is not set in profile Claude + Codex" in r_missing_driver.stderr
+        and "driver is not set in profile No Supervisor" in r_missing_driver.stderr
         and r_bad_effort.returncode == 2
         and "unknown effort level" in r_bad_effort.stderr
         and r_unknown_edit.returncode == 2
@@ -831,8 +952,8 @@ try:
         and "challenge orchestrator-only" in away_drivers
         and "qa-pass on-demand" in away_drivers
         and "max-parallel 2" in away_drivers
-        and "claude worker claude-sonnet-5-5 high" in away_models
-        and "copilot-cli worker gemini-4-neon high" in away_models
+        and "claude worker claude-sonnet-5-6 medium" in away_models
+        and "copilot-cli worker claude-opus-5.6 low" in away_models
     )
     r_back = run(["--use", "Current"])
     back_drivers_bytes = open(os.path.join(haring, "drivers"), "rb").read()
@@ -854,8 +975,8 @@ try:
         and "challenge orchestrator-only" in back_drivers
         and "qa-pass on-demand" in back_drivers
         and "max-parallel 2" in back_drivers
-        and "claude worker claude-sonnet-5-5 high" in back_models
-        and "copilot-cli worker gemini-4-neon high" in back_models
+        and "claude worker claude-sonnet-5-6 medium" in back_models
+        and "copilot-cli worker claude-opus-5.6 low" in back_models
     )
     before_active_use = prefs()
     r_already = run(["--use", "current"])
@@ -872,20 +993,21 @@ try:
           f"models={back_models_bytes.decode()!r} expected={expected_back_models!r}, already {r_already.returncode} {r_already.stdout!r}")
 
     # Case 12: switching to a profile without a supervisor unsets it and prints the line.
-    r_no_sup = run(["--use", "Codex Only"])
+    run(["--create", "No Supervisor", "--from", "Current"])
+    replace_section("No Supervisor", ["[No Supervisor]"] + format_live_rows(NO_SUPERVISOR_ROWS))
+    r_no_sup = run(["--use", "No Supervisor"])
     no_sup_drivers = open(os.path.join(haring, "drivers")).read().splitlines()
     no_sup_models = open(os.path.join(haring, "models")).read().splitlines()
-    supervisor_line = ("supervisor: not set (Codex Only sets no supervisor); set one with "
+    supervisor_line = ("supervisor: not set (No Supervisor sets no supervisor); set one with "
                        "haring-model --kind supervisor ... if a batch needs it")
     no_sup_ok = (
         r_no_sup.returncode == 0
         and supervisor_line in r_no_sup.stdout.splitlines()
-        and live_settings() == CODEX_ROWS
+        and live_settings() == NO_SUPERVISOR_ROWS
         and not any(line.startswith("supervisor ") for line in no_sup_drivers)
         and "challenge orchestrator-only" in no_sup_drivers
-        and "claude worker claude-sonnet-5-5 high" in no_sup_models
-        and "codex-cli worker gpt-6-luna xhigh" in no_sup_models
-        and catalog_text().splitlines()[0] == "active Codex Only"
+        and "claude worker claude-sonnet-5-6 medium" in no_sup_models
+        and catalog_text().splitlines()[0] == "active No Supervisor"
     )
     r_sup_back = run(["--use", "Current"])
     sup_back_ok = (
@@ -902,24 +1024,24 @@ try:
     replace_section("Incomplete", [
         "[Incomplete]",
         "worker claude",
-        "qa claude claude-opus-5-5 medium",
+        "qa claude claude-opus-5-6 medium",
     ])
     run(["--create", "Bad Supervisor", "--from", "Current"])
     replace_section("Bad Supervisor", [
         "[Bad Supervisor]",
-        "worker claude claude-sonnet-5-5 high",
-        "qa claude claude-opus-5-5 medium",
-        "challenger claude claude-sonnet-5-5 high",
-        "chief claude claude-opus-5-5 high",
-        "supervisor codex gpt-6-luna xhigh",
+        "worker claude claude-sonnet-5-6 medium",
+        "qa claude claude-opus-5-6 low",
+        "challenger claude claude-sonnet-5-6 medium",
+        "chief claude claude-opus-5-6 high",
+        "supervisor codex gpt-6.2-sol high",
     ])
     run(["--create", "Bad Effort", "--from", "Current"])
     replace_section("Bad Effort", [
         "[Bad Effort]",
-        "worker claude claude-sonnet-5-5 bogus",
-        "qa claude claude-opus-5-5 medium",
-        "challenger claude claude-sonnet-5-5 high",
-        "chief claude claude-opus-5-5 high",
+        "worker claude claude-sonnet-5-6 bogus",
+        "qa claude claude-opus-5-6 low",
+        "challenger claude claude-sonnet-5-6 medium",
+        "chief claude claude-opus-5-6 high",
     ])
     before_switch_refusals = prefs()
     r_incomplete = run(["--use", "Incomplete"])
@@ -995,11 +1117,11 @@ try:
         "chief copilot-cli", "supervisor copilot-cli",
     ])
     write_lines(os.path.join(haring, "models"), SIMPLE_MODELS + [
-        "copilot-cli worker gemini-4-neon high",
-        "copilot-cli qa gpt-6.3-astra medium",
-        "copilot-cli challenger claude-opus-5.5 high",
+        "copilot-cli worker claude-opus-5.6 low",
+        "copilot-cli qa gemini-4-neon high",
+        "copilot-cli challenger gemini-4-neon medium",
         "copilot-cli chief gpt-6.3-astra max",
-        "copilot-cli supervisor gpt-6.2-sol high",
+        "copilot-cli supervisor claude-sonnet-5.6 medium",
     ])
     before_step_b_recover = (
         open(os.path.join(haring, "drivers"), "rb").read(),
@@ -1061,7 +1183,7 @@ try:
           f"rows {profile_rows('Claude Only')}, no-suggested {r_restore_no_suggested.returncode} {r_restore_no_suggested.stderr!r}, "
           f"unknown {r_restore_unknown.returncode} {r_restore_unknown.stderr!r}, current {r_restore_active_current.returncode} {r_restore_active_current.stderr!r}")
 
-    # Case 17: restore-defaults of the active profile writes live with the supervisor rule.
+    # Case 17: restore-defaults of the active profile writes live in place with its supervisor.
     run(["--remove", "Claude Only"])
     run(["--rename", "Current", "--to", "Claude Only"])
     run(["--profile", "Claude Only", "--kind", "worker", "--model", "changed"])
@@ -1074,8 +1196,8 @@ try:
     )
     run(["--remove", "Codex Only"])
     run(["--rename", "Claude Only", "--to", "Codex Only"])
-    r_restore_active_no_sup = run(["--restore-defaults", "Codex Only"])
-    restore_no_sup_bytes = (
+    r_restore_active_codex = run(["--restore-defaults", "Codex Only"])
+    restore_codex_bytes = (
         open(os.path.join(haring, "drivers"), "rb").read(),
         open(os.path.join(haring, "models"), "rb").read(),
     )
@@ -1084,23 +1206,21 @@ try:
         open(os.path.join(haring, "drivers"), "rb").read(),
         open(os.path.join(haring, "models"), "rb").read(),
     )
-    restore_active_no_sup_ok = (
-        r_restore_active_no_sup.returncode == 0
+    restore_active_codex_ok = (
+        r_restore_active_codex.returncode == 0
         and live_settings() == CODEX_ROWS
-        and supervisor_line in r_restore_active_no_sup.stdout.splitlines()
-        and not any(line.startswith("supervisor ")
-                    for line in open(os.path.join(haring, "drivers")).read().splitlines())
-        and "claude worker claude-sonnet-5-5 high" in open(os.path.join(haring, "models")).read().splitlines()
+        and "supervisor codex-cli" in open(os.path.join(haring, "drivers")).read().splitlines()
+        and "claude worker claude-sonnet-5-6 medium" in open(os.path.join(haring, "models")).read().splitlines()
         and catalog_text().splitlines()[0] == "active Codex Only"
         and r_restore_active_again.returncode == 0
-        and restore_again_bytes == restore_no_sup_bytes
+        and restore_again_bytes == restore_codex_bytes
     )
     restore_prefs(saved_before_switch)
-    check("restore-defaults active: writes the suggested setup live in place, unsets the supervisor when the setup has none, prints the line, and a repeat leaves files byte-for-byte the same",
-          restore_active_ok and restore_active_no_sup_ok,
+    check("restore-defaults active: writes the suggested setup live in place, its supervisor line, and a repeat leaves files byte-for-byte the same",
+          restore_active_ok and restore_active_codex_ok,
           f"active {r_restore_active.returncode} {r_restore_active.stdout!r} {r_restore_active.stderr!r}, "
-          f"no-sup {r_restore_active_no_sup.returncode} {r_restore_active_no_sup.stdout!r} {r_restore_active_no_sup.stderr!r}, "
-          f"again {r_restore_active_again.returncode} bytes-same {restore_again_bytes == restore_no_sup_bytes}, "
+          f"codex {r_restore_active_codex.returncode} {r_restore_active_codex.stdout!r} {r_restore_active_codex.stderr!r}, "
+          f"again {r_restore_active_again.returncode} bytes-same {restore_again_bytes == restore_codex_bytes}, "
           f"settings {live_settings()}")
 
     # Case 18: profile names refuse control characters and double quotes.

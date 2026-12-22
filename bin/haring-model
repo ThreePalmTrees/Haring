@@ -53,7 +53,7 @@
 #
 # The live Haring-wide settings are the active profile, read from <haring-root>/drivers and <haring-root>/models only.
 # A named profile in <haring-root>/profiles holds the driver, model and effort per kind for inactive profiles.
-# When that catalog is missing, profile commands seed it in memory with active Current and the eight suggested profiles from <haring-root>/suggested-profiles.
+# When that catalog is missing, profile commands seed it in memory with active Current and the suggested profiles from <haring-root>/suggested-profiles.
 # --profiles lists every profile, sorted by name, with * before the active one and (suggested) after a suggested name.
 # --show "<profile>" prints the stored rows of that profile in the plain table layout, with the full model id and a separate usability note column.
 # --create "<profile>" [--from "<other>"] copies the active profile or <other> into a new inactive profile without switching.
