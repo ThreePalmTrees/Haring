@@ -11,14 +11,16 @@
 set -e
 HARING=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
-# The orchestrator flavors this install covers. Each owns a skills folder and a worker:
-# claude owns ~/.claude/skills and workers/claude, codex owns ~/.agents/skills and
-# workers/codex, copilot owns <copilot home>/skills (lib/haring_homes.py) and workers/copilot-cli. The other
-# workers and the bin/ scripts are shared by every orchestrator.
+# The orchestrator flavors this install covers. Each owns a skills folder; claude, codex
+# and copilot also own a worker: claude owns ~/.claude/skills and workers/claude, codex
+# owns ~/.agents/skills and workers/codex, copilot owns <copilot home>/skills
+# (lib/haring_homes.py) and workers/copilot-cli, and antigravity owns
+# ~/.gemini/config/skills (lib/haring_homes.py). The other workers and the bin/ scripts
+# are shared by every orchestrator.
 flavors=""
-usage() { echo "usage: install.sh [--flavor claude,codex,copilot]" >&2; exit 2; }
+usage() { echo "usage: install.sh [--flavor claude,codex,copilot,antigravity]" >&2; exit 2; }
 case $# in
-  0) flavors="claude codex copilot" ;;
+  0) flavors="claude codex copilot antigravity" ;;
   2)
     [ "$1" = "--flavor" ] || usage
     case $2 in
@@ -28,7 +30,7 @@ case $# in
     IFS=,
     for f in $2; do
       case $f in
-        claude|codex|copilot) : ;;
+        claude|codex|copilot|antigravity) : ;;
         *) IFS=$old_ifs; usage ;;
       esac
       flavors="$flavors $f"
@@ -50,6 +52,7 @@ skill_dir() {  # skill_dir <flavor>
     claude) printf '%s\n' "$HOME/.claude/skills" ;;
     codex) printf '%s\n' "$HOME/.agents/skills" ;;
     copilot) printf '%s/skills\n' "$(python3 "$HARING/lib/haring_homes.py" copilot)" ;;
+    antigravity) printf '%s/config/skills\n' "$(python3 "$HARING/lib/haring_homes.py" antigravity)" ;;
   esac
 }
 
@@ -117,7 +120,7 @@ flavor_failed() {  # flavor_failed <flavor>
 echo "haring: $HARING"
 echo
 echo "skill:"
-for flavor in claude codex copilot; do
+for flavor in claude codex copilot antigravity; do
   chosen "$flavor" || continue
   dir=$(skill_dir "$flavor")
   printf '  %s\n' "$dir"
@@ -173,14 +176,14 @@ esac
 # its skill links and its own worker installed, and no shared part failed. A flavor from an
 # earlier run and not chosen now stays in the record, because its links are still in place.
 chosen_list=""
-for flavor in claude codex copilot; do
+for flavor in claude codex copilot antigravity; do
   if chosen "$flavor"; then
     chosen_list="${chosen_list}${chosen_list:+,}$flavor"
   fi
 done
 flavors_recorded=""
 left_out=""
-for flavor in claude codex copilot; do
+for flavor in claude codex copilot antigravity; do
   if chosen "$flavor"; then
     if [ "$shared_failed" = 0 ] && ! flavor_failed "$flavor"; then
       flavors_recorded="${flavors_recorded}${flavors_recorded:+

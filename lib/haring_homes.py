@@ -1,9 +1,9 @@
-"""The folder Codex CLI or Copilot CLI keeps its files in.
+"""The folder Codex CLI, Copilot CLI or Antigravity CLI keeps its files in.
 
 CODEX_HOME and COPILOT_HOME are each tool's own alternative to ~/.codex and ~/.copilot,
-and no command prints the folder, so the variable is the only source. The installers run
-this file, and bin/haring-pulse imports it, so every reader of a home folder agrees.
-It also names a project's Claude Code folder.
+and no command prints the folder, so the variable is the only source. Antigravity CLI
+keeps its files in ~/.gemini. The installers run this file, and bin/haring-pulse imports
+it, so every reader of a home folder agrees. It also names a project's Claude Code folder.
 """
 import os, re, sys
 
@@ -23,11 +23,15 @@ def copilot():
         os.environ.get("COPILOT_HOME") or "~/.copilot"))
 
 
-HOMES = {"codex": codex, "copilot": copilot}
+def antigravity():
+    return os.path.abspath(os.path.expanduser("~/.gemini"))
+
+
+HOMES = {"codex": codex, "copilot": copilot, "antigravity": antigravity}
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in HOMES:
-        print("usage: haring_homes.py codex|copilot", file=sys.stderr)
+        print("usage: haring_homes.py codex|copilot|antigravity", file=sys.stderr)
         sys.exit(2)
     print(HOMES[sys.argv[1]]())

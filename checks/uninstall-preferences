@@ -3,8 +3,8 @@
 #
 #     checks/uninstall-preferences
 #
-# It copies this checkout to temporary folders and uses temporary HOME, CODEX_HOME, COPILOT_HOME and a stubbed opencode on PATH, so no real checkout or home is touched.
-# Seven cases, one line each — ok, or FAIL and why:
+# It copies this checkout to temporary folders and uses temporary HOME, CODEX_HOME, COPILOT_HOME and HARING_ANTIGRAVITY_HOME, with a stubbed opencode on PATH and no agy, so no real checkout or home is touched.
+# Eight cases, one line each — ok, or FAIL and why:
 #   1. update: install.sh on a copy holding models, drivers, profiles and profiles.lock leaves them byte-for-byte unchanged.
 #   2. remove: a full uninstall deletes all four files, says so in one line each, and leaves a project's .haring/drivers alone.
 #   3. preserve: uninstall --preserve-preferences keeps all four files and names them in one line.
@@ -12,6 +12,7 @@
 #   5. worker: uninstall --worker keeps all four files.
 #   6. worker-preserve: --worker with --preserve-preferences exits 2 with usage in either order and changes no preference file.
 #   7. missing: a full uninstall with no preference files succeeds and reports each missing file without error.
+#   8. antigravity: plain install covers all four flavors, the shared antigravity-cli files install under any flavor, uninstall removes them, and haring-root --check names the missing flavor and Antigravity CLI.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly.
 set -u
 
@@ -36,6 +37,14 @@ for name in opencode claude codex copilot; do
   fi
   chmod +x "$fakebin/$name"
 done
+# Keep any real agy off PATH, as on a machine without Antigravity CLI installed.
+path_without_agy=""
+saved_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+  [ -x "$dir/agy" ] || path_without_agy="${path_without_agy:+$path_without_agy:}$dir"
+done
+IFS=$saved_ifs
 failed=0
 
 show() {  # show <file> — its lines on one line for a FAIL message
@@ -51,14 +60,15 @@ no() {
   failed=1
 }
 
-make_case() {  # make_case <name> — make an isolated copy and homes, setting base, copy, home, codex_home, copilot_home, opencode_log
+make_case() {  # make_case <name> — make an isolated copy and homes, setting base, copy, home, codex_home, copilot_home, antigravity_home, opencode_log
   base=$scratch/$1
   copy=$base/haring
   home=$base/home
   codex_home=$base/codex
   copilot_home=$base/copilot
+  antigravity_home=$base/antigravity
   opencode_log=$base/opencode.log
-  if ! mkdir -p "$home" "$codex_home" "$copilot_home" ||
+  if ! mkdir -p "$home" "$codex_home" "$copilot_home" "$antigravity_home" ||
      ! rsync -a --exclude .git --exclude .haring --exclude models --exclude drivers --exclude profiles --exclude profiles.lock \
          --exclude installed-links --exclude installed-flavor "$root/" "$copy/"; then
     no "setup-$1" "cannot make the temporary copy in $base"
@@ -89,7 +99,8 @@ prefs_unchanged() {
 run_env() {  # run_env <dir> <out> <err> <program> [args...]
   dir=$1; out=$2; err=$3; shift 3
   (cd "$dir" && env HOME="$home" CODEX_HOME="$codex_home" COPILOT_HOME="$copilot_home" \
-      PATH="$fakebin:$PATH" OPENCODE_LOG="$opencode_log" \
+      HARING_ANTIGRAVITY_HOME="$antigravity_home" \
+      PATH="$fakebin:$path_without_agy" OPENCODE_LOG="$opencode_log" \
       CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
       OPENCODE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID= \
       ANTIGRAVITY_ROOT_CONVERSATION_ID= "$@") >"$out" 2>"$err"
@@ -102,6 +113,15 @@ run_install() {  # run_install <out> <err>
 run_uninstall() {  # run_uninstall <dir> <out> <err> [args...]
   dir=$1; out=$2; err=$3; shift 3
   run_env "$dir" "$out" "$err" "$copy/uninstall.sh" "$@"
+}
+
+run_haring_root() {  # run_haring_root <out> <err> <antigravity session id>
+  (cd "$copy" && env HOME="$home" CODEX_HOME="$codex_home" COPILOT_HOME="$copilot_home" \
+      HARING_ANTIGRAVITY_HOME="$antigravity_home" \
+      PATH="$fakebin:$path_without_agy" \
+      CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
+      OPENCODE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID="$3" \
+      ANTIGRAVITY_ROOT_CONVERSATION_ID= "$copy/bin/haring-root" --check) >"$1" 2>"$2"
 }
 
 # 1. update
@@ -220,6 +240,83 @@ if [ "$missing_rc" -eq 0 ] && [ ! -e "$copy/models" ] && [ ! -e "$copy/drivers" 
   ok "missing: a full uninstall with no preference files succeeds and reports each missing file"
 else
   no "missing" "exit $missing_rc err=$(show "$base/missing.err") out=$(show "$base/missing.out")"
+fi
+
+# 8. antigravity flavor, shared antigravity-cli files and haring-root --check
+make_case antigravity
+write_prefs
+run_install "$base/install.out" "$base/install.err"
+install_rc=$?
+antigravity_skill=$home/.gemini/config/skills/haring
+claude_skill=$home/.claude/skills/haring
+codex_skill=$home/.agents/skills/haring
+copilot_skill=$copilot_home/skills/haring
+antigravity_worker=$antigravity_home/config/agents/haring-worker.md
+antigravity_settings=$antigravity_home/antigravity-cli/settings.json
+plain_ok=1
+[ "$([ -f "$copy/installed-flavor" ] && show "$copy/installed-flavor")" = "claude;codex;copilot;antigravity;" ] || plain_ok=0
+for path in "$claude_skill" "$codex_skill" "$copilot_skill" "$antigravity_skill"; do
+  [ -L "$path" ] || plain_ok=0
+done
+[ -f "$antigravity_worker" ] && [ -f "$antigravity_settings" ] || plain_ok=0
+run_haring_root "$base/root-installed.out" "$base/root-installed.err" check-antigravity
+root_installed_rc=$?
+[ "$root_installed_rc" -eq 0 ] && [ ! -s "$base/root-installed.out" ] &&
+  [ ! -s "$base/root-installed.err" ] || plain_ok=0
+run_uninstall "$copy" "$base/antigravity-remove.out" "$base/antigravity-remove.err"
+remove_rc=$?
+gone_ok=1
+for path in "$claude_skill" "$codex_skill" "$copilot_skill" "$antigravity_skill" "$antigravity_worker" "$antigravity_settings"; do
+  if [ -e "$path" ] || [ -L "$path" ]; then gone_ok=0; fi
+done
+run_env "$copy" "$base/claude-only.out" "$base/claude-only.err" "$copy/install.sh" --flavor claude
+claude_rc=$?
+claude_only_ok=1
+[ "$claude_rc" -eq 0 ] || claude_only_ok=0
+[ -L "$claude_skill" ] || claude_only_ok=0
+if [ -e "$antigravity_skill" ] || [ -L "$antigravity_skill" ]; then claude_only_ok=0; fi
+[ -f "$antigravity_worker" ] && [ -f "$antigravity_settings" ] || claude_only_ok=0
+[ "$([ -f "$copy/installed-flavor" ] && show "$copy/installed-flavor")" = "claude;" ] || claude_only_ok=0
+run_haring_root "$base/root-missing.out" "$base/root-missing.err" check-antigravity
+root_missing_rc=$?
+missing_ok=1
+[ "$root_missing_rc" -eq 1 ] || missing_ok=0
+grep -Fq 'not for `antigravity`' "$base/root-missing.out" || missing_ok=0
+grep -Fq "./install.sh --flavor claude,antigravity" "$base/root-missing.out" || missing_ok=0
+mkdir -p "$base/unknown/bin" "$base/unknown/lib"
+cp "$copy/bin/haring-root" "$base/unknown/bin/haring-root"
+: > "$base/unknown/lib/haring_driver.py"
+(cd "$base/unknown" && env HOME="$home" CODEX_HOME="$codex_home" COPILOT_HOME="$copilot_home" \
+    HARING_ANTIGRAVITY_HOME="$antigravity_home" PATH="$fakebin:$path_without_agy" \
+    CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
+    OPENCODE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID= \
+    ANTIGRAVITY_ROOT_CONVERSATION_ID= "$base/unknown/bin/haring-root" --check) \
+  >"$base/root-unknown.out" 2>"$base/root-unknown.err"
+root_unknown_rc=$?
+unknown_ok=1
+[ "$root_unknown_rc" -eq 1 ] || unknown_ok=0
+grep -Fq "Antigravity CLI" "$base/root-unknown.err" || unknown_ok=0
+run_uninstall "$copy" "$base/claude-remove.out" "$base/claude-remove.err"
+claude_remove_rc=$?
+run_env "$copy" "$base/antigravity-only.out" "$base/antigravity-only.err" "$copy/install.sh" --flavor antigravity
+antigravity_rc=$?
+antigravity_only_ok=1
+[ "$antigravity_rc" -eq 0 ] || antigravity_only_ok=0
+[ -L "$antigravity_skill" ] || antigravity_only_ok=0
+if [ -e "$claude_skill" ] || [ -L "$claude_skill" ]; then antigravity_only_ok=0; fi
+[ -f "$antigravity_worker" ] && [ -f "$antigravity_settings" ] || antigravity_only_ok=0
+[ "$([ -f "$copy/installed-flavor" ] && show "$copy/installed-flavor")" = "antigravity;" ] || antigravity_only_ok=0
+run_haring_root "$base/root-antigravity.out" "$base/root-antigravity.err" check-antigravity
+root_antigravity_rc=$?
+[ "$root_antigravity_rc" -eq 0 ] && [ ! -s "$base/root-antigravity.out" ] &&
+  [ ! -s "$base/root-antigravity.err" ] || antigravity_only_ok=0
+if [ "$install_rc" -eq 0 ] && [ "$plain_ok" -eq 1 ] && [ "$remove_rc" -eq 0 ] &&
+   [ "$gone_ok" -eq 1 ] && [ "$claude_only_ok" -eq 1 ] && [ "$missing_ok" -eq 1 ] &&
+   [ "$unknown_ok" -eq 1 ] && [ "$claude_remove_rc" -eq 0 ] &&
+   [ "$antigravity_only_ok" -eq 1 ]; then
+  ok "antigravity: plain install covers all four flavors, the shared antigravity-cli files install under any flavor, uninstall removes them, and haring-root --check names the missing flavor and Antigravity CLI"
+else
+  no "antigravity" "install $install_rc $(show "$base/install.err") flavor=$([ -f "$copy/installed-flavor" ] && show "$copy/installed-flavor" || echo missing) plain $plain_ok root-installed $root_installed_rc remove $remove_rc $(show "$base/antigravity-remove.err") gone $gone_ok claude $claude_rc $(show "$base/claude-only.err") claude-only $claude_only_ok missing $root_missing_rc $(show "$base/root-missing.out") missing-ok $missing_ok unknown $root_unknown_rc $(show "$base/root-unknown.err") unknown-ok $unknown_ok claude-remove $claude_remove_rc antigravity $antigravity_rc $(show "$base/antigravity-only.err") antigravity-only $antigravity_only_ok root-antigravity $root_antigravity_rc $(show "$base/root-antigravity.err")"
 fi
 
 exit $failed

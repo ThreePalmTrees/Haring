@@ -3,7 +3,9 @@
 
     checks/native-installers
 
-It copies the haring tree into a temporary folder and uses temporary HOME, CODEX_HOME and COPILOT_HOME, so no real homes or preferences are read or written.
+It copies the haring tree into a temporary folder and uses temporary HOME, CODEX_HOME,
+COPILOT_HOME and HARING_ANTIGRAVITY_HOME, so no real homes or preferences are read or
+written.
 It proves, for the claude, codex and copilot-cli installers:
 
 - with no saved models, install prints a skip line for every role, installs no agent file, and keeps the Codex profile and the OpenCode respondent;
@@ -11,6 +13,8 @@ It proves, for the claude, codex and copilot-cli installers:
 - removing the model lines removes the generated copies, removes Claude's own source link, and leaves foreign files and foreign links alone;
 - installing again keeps the lines and writable folders the user added to the Codex profile and restores Haring's own settings;
 - with a saved model, a foreign file or foreign link at the destination is skipped and left alone.
+
+It also proves that antigravity-cli installs its agent files, settings and GEMINI.md copy into its data folder without agy, and remove deletes only its files.
 
 It prints one line per case, ok or FAIL and why.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
@@ -31,14 +35,18 @@ for name in ("bin", "lib", "workers", "kinds", "skills"):
 home = os.path.join(scratch, "home")
 codex_home = os.path.join(scratch, "codex")
 copilot_home = os.path.join(scratch, "copilot")
+antigravity_home = os.path.join(scratch, "antigravity")
 fake_bin = os.path.join(scratch, "fake-bin")
-for path in (home, codex_home, copilot_home, fake_bin):
+for path in (home, codex_home, copilot_home, antigravity_home, fake_bin):
     os.makedirs(path, exist_ok=True)
 for name in ("claude", "codex", "copilot"):
     path = os.path.join(fake_bin, name)
     with open(path, "w") as f:
         f.write("#!/bin/sh\nexit 0\n")
     os.chmod(path, 0o755)
+# Keep any real agy off PATH, as on a machine without Antigravity CLI installed.
+path_dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep)
+             if d and not os.access(os.path.join(d, "agy"), os.X_OK)]
 env = {k: v for k, v in os.environ.items()
        if k not in ("HARING_NESTED", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
                     "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID",
@@ -47,13 +55,14 @@ env.update({
     "HOME": home,
     "CODEX_HOME": codex_home,
     "COPILOT_HOME": copilot_home,
+    "HARING_ANTIGRAVITY_HOME": antigravity_home,
     "CLAUDE_CODE_SESSION_ID": "",
     "CODEX_SESSION_ID": "",
     "COPILOT_AGENT_SESSION_ID": "",
     "OPENCODE_SESSION_ID": "",
     "ANTIGRAVITY_CONVERSATION_ID": "",
     "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
-    "PATH": fake_bin + os.pathsep + os.environ.get("PATH", ""),
+    "PATH": fake_bin + os.pathsep + os.pathsep.join(path_dirs),
 })
 failed = []
 ROLES = ("worker", "qa", "challenger", "chief")
@@ -114,6 +123,9 @@ def reset():
         folder = agents_dir(worker)
         if os.path.isdir(folder):
             shutil.rmtree(folder)
+    if os.path.isdir(antigravity_home):
+        shutil.rmtree(antigravity_home)
+    os.makedirs(antigravity_home, exist_ok=True)
     write_models(None)
 
 
@@ -326,6 +338,39 @@ hide_rate_limit_model_nudge = true
           and again.returncode == 0 and f"same    {profile}" in again.stdout
           and open(profile).read() == merged,
           f"fresh {fresh!r}, merged {merged!r}, again {again.stdout!r} {again.stderr!r}")
+
+    # Case 6: antigravity-cli installs its files into its data folder without agy.
+    reset()
+    gemini_source = os.path.join(home, ".gemini", "GEMINI.md")
+    os.makedirs(os.path.dirname(gemini_source), exist_ok=True)
+    with open(gemini_source, "w") as f:
+        f.write("# user gemini\n")
+    antigravity_files = [
+        os.path.join(antigravity_home, "antigravity-cli", "settings.json"),
+        os.path.join(antigravity_home, "GEMINI.md"),
+    ] + [os.path.join(antigravity_home, "config", "agents", f"haring-{kind}.md")
+         for kind in KINDS]
+    foreign = os.path.join(antigravity_home, "keep.txt")
+    with open(foreign, "w") as f:
+        f.write("keep\n")
+    installed = run_install("antigravity-cli")
+    antigravity_present = all(os.path.isfile(path) for path in antigravity_files)
+    gemini_path = os.path.join(antigravity_home, "GEMINI.md")
+    gemini_copied = (os.path.isfile(gemini_path) and not os.path.islink(gemini_path)
+                     and open(gemini_path).read() == "# user gemini\n")
+    removed = subprocess.run([installer("antigravity-cli"), "remove"], env=env,
+                             capture_output=True, text=True)
+    antigravity_gone = all(not os.path.lexists(path) for path in antigravity_files)
+    foreign_kept = os.path.isfile(foreign) and open(foreign).read() == "keep\n"
+    source_kept = (os.path.isfile(gemini_source)
+                   and open(gemini_source).read() == "# user gemini\n")
+    check("antigravity-cli installs its files without agy and remove deletes only its files",
+          installed.returncode == 0 and removed.returncode == 0 and antigravity_present
+          and gemini_copied and antigravity_gone and foreign_kept and source_kept,
+          f"install {installed.returncode} {installed.stdout!r} {installed.stderr!r}, "
+          f"remove {removed.returncode} {removed.stdout!r} {removed.stderr!r}, "
+          f"present {antigravity_present}, copied {gemini_copied}, "
+          f"gone {antigravity_gone}, foreign_kept {foreign_kept}, source_kept {source_kept}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

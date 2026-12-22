@@ -92,7 +92,7 @@ You can also choose who the challenger questions: `orchestrator-only`, `worker-o
 
 ## Install Haring
 
-Haring works with Claude Code, Codex CLI and GitHub Copilot CLI. Workers can also run on OpenCode.
+Haring works with Claude Code, Codex CLI, GitHub Copilot CLI and Antigravity CLI. Workers can also run on OpenCode.
 
 1. Clone this repository.
 2. Run the installer from inside it:

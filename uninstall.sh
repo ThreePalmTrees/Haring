@@ -59,6 +59,7 @@ skill_dir() {  # skill_dir <flavor>
     claude) printf '%s\n' "$HOME/.claude/skills" ;;
     codex) printf '%s\n' "$HOME/.agents/skills" ;;
     copilot) printf '%s/skills\n' "$(python3 "$HARING/lib/haring_homes.py" copilot)" ;;
+    antigravity) printf '%s/config/skills\n' "$(python3 "$HARING/lib/haring_homes.py" antigravity)" ;;
   esac
 }
 
@@ -139,7 +140,7 @@ else
 fi
 
 # A stale link can be in any flavor's skill folder, not only a recorded flavor's.
-for flavor in claude codex copilot; do
+for flavor in claude codex copilot antigravity; do
   dir=$(skill_dir "$flavor")
   [ -d "$dir" ] || continue
   remove_stale_skills "$dir"

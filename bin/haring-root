@@ -36,20 +36,21 @@ case "$orchestrator" in
   claude) flavor=claude ;;
   codex) flavor=codex ;;
   copilot-cli) flavor=copilot ;;
+  antigravity-cli) flavor=antigravity ;;
   *)
-    echo "haring: cannot tell which orchestrator is running. Run this from a Claude Code, Codex CLI or Copilot CLI session." >&2
+    echo "haring: cannot tell which orchestrator is running. Run this from a Claude Code, Codex CLI, Copilot CLI or Antigravity CLI session." >&2
     exit 1
     ;;
 esac
 
-installed=$(grep -E '^(claude|codex|copilot)$' "$root/installed-flavor" 2>/dev/null || :)
+installed=$(grep -E '^(claude|codex|copilot|antigravity)$' "$root/installed-flavor" 2>/dev/null || :)
 if printf '%s\n' "$installed" | grep -Fqx "$flavor"; then
   exit 0
 fi
 
 installed_list=""
 install_list=""
-for name in claude codex copilot; do
+for name in claude codex copilot antigravity; do
   if printf '%s\n' "$installed" | grep -Fqx "$name"; then
     installed_list="${installed_list}${installed_list:+,}$name"
     install_list="${install_list}${install_list:+,}$name"
