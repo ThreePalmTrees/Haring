@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(HERE)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import haring_driver
 import haring_events
 import haring_identity
 import haring_runs
@@ -221,6 +222,13 @@ def plan(worker_run):
     if not reported(newest):
         raise Refused(f"supervisor {newest} never reported: its report.json is missing or "
                       "empty; use --no-supervisor to continue the worker directly")
+    driver = sup_meta.get("worker") or ""
+    if driver and sup_meta.get("launch") != "headless" \
+            and haring_driver.launch_mode(driver, HARING) == "both":
+        raise Refused(
+            f"supervisor {newest} is a native {driver} Agent and cannot be resumed with "
+            "haring-agent continue supervisor; give the haring-supervisor Agent another "
+            "turn, or use --no-supervisor to continue the worker directly")
     return job, newest, record
 
 
@@ -232,23 +240,24 @@ def continue_supervised(worker_run, task_file, data=False, untrusted=False, no_p
     if os.environ.get("HARING_QUEUE_ITEM"):
         return NOT_APPLICABLE
     try:
-        plan(worker_run)
+        _, planned_supervisor, planned_record = plan(worker_run)
     except NotApplicable:
         return NOT_APPLICABLE
     except Refused as exc:
         print(f"haring-agent: refused — {exc}", file=sys.stderr)
         return 2
-    # Lock per worker run across the decision and the supervisor launch.
+    # Lock per supervisor chain root across the decision and the supervisor launch.
     worker_run = canonical(worker_run)
     meta = haring_identity.read_meta(worker_run)
     project = canonical(haring_runs.project_of_run(worker_run)
                         or haring_runs.project_of(worker_run))
-    _, record = queue_record_for(worker_run, meta, project)
-    binding = record.get("supervisor_binding") if isinstance(record, dict) else {}
-    job = canonical(binding.get("job") or record.get("job"))
+    binding = planned_record.get("supervisor_binding") \
+        if isinstance(planned_record, dict) else {}
+    root = canonical((binding or {}).get("supervisor_root")
+                     or (binding or {}).get("supervisor_run") or planned_supervisor)
     lock_path = os.path.join(
         project, ".haring",
-        "supervised-continue-" + uuid.uuid5(uuid.NAMESPACE_URL, worker_run).hex[:16] + ".lock")
+        "supervised-continue-" + uuid.uuid5(uuid.NAMESPACE_URL, root).hex[:16] + ".lock")
     os.makedirs(os.path.dirname(lock_path), exist_ok=True)
     with open(lock_path, "a+") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)

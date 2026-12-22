@@ -466,8 +466,8 @@ Independent tasks may run together with `--parallel <N>` and must touch separate
 It reviews each result and records it.
 For rework it chooses the cheaper way: a small fix in its own commit, recorded on the item, or a correction by the item's existing worker.
 It returns early after two failed corrections of the same item, a dead worker, a worker tool outside its list, or an event its rules do not cover.
-When something it learns contradicts the plan, it pauses the queue with `stopped_early=contradicts_plan` and returns to you.
-Revise the plan, then continue the same supervisor with the decision; it takes its queue back, replaces waiting tasks that no longer apply and resumes.
+When something it learns contradicts the plan, it pauses the queue with `stopped_early=contradicts_plan`, lets any running item finish and records its result and challenge, then returns to you.
+Revise the plan, then continue the same supervisor with the decision; it first claims its queue with `haring-agent queue claim`, replaces waiting tasks that no longer apply and resumes.
 It asks smaller questions with `haring-ask`.
 It never talks to the client and never merges.
 

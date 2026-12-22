@@ -18,7 +18,7 @@ native Claude supervisor identity and hook behaviour, and queued qa workflow iso
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
 """
-import datetime, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
+import datetime, fcntl, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 if len(sys.argv) != 1:
     print("usage: checks/supervisor", file=sys.stderr)
@@ -961,6 +961,186 @@ try:
           f"audit_rc={audit_result.returncode} audit_out={audit_result.stdout!r} "
           f"audit_err={audit_result.stderr!r} mismatch_rc={mismatch.returncode} "
           f"mismatch_out={mismatch.stdout!r} mismatch_err={mismatch.stderr!r}")
+
+    # 4b. A tool notice names only what a run lacks: without shell the four shell
+    #     rules, without edit changing files, and with both no notice.
+    notice_project = make_project("tool-notice")
+    notice_task = task_file("tool-notice-task.md", "Check the tool notice.\n")
+
+    def notice_prompt(kind, extra):
+        r = run_agent([kind, notice_project, notice_task, "--driver", "stub",
+                       "--model", "stub-model", *extra, "--no-pulse"], notice_project)
+        run_dir = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
+        path = os.path.join(run_dir, "prompt.md") if run_dir else ""
+        return r, open(path).read() if path and os.path.isfile(path) else ""
+
+    r_n_no_shell, p_n_no_shell = notice_prompt("worker", ["--tools", "read"])
+    r_n_no_edit, p_n_no_edit = notice_prompt("worker", ["--tools", "read,shell"])
+    r_n_both, p_n_both = notice_prompt("worker", ["--tools", "read,shell,edit"])
+    r_n_default, p_n_default = notice_prompt("worker", [])
+    r_n_qa, p_n_qa = notice_prompt("qa", [])
+    check("tool-notice-names-only-missing-shell-or-edit",
+          r_n_no_shell.returncode == 0
+          and "Rules needing shell (commits, tests, progress, haring-ask) do not apply" in p_n_no_shell
+          and "changing files" not in p_n_no_shell
+          and r_n_no_edit.returncode == 0
+          and "Rules needing edit (changing files) do not apply" in p_n_no_edit
+          and "commits, tests, progress, haring-ask" not in p_n_no_edit
+          and r_n_both.returncode == 0 and "do not apply" not in p_n_both
+          and r_n_default.returncode == 0 and "do not apply" not in p_n_default
+          and r_n_qa.returncode == 0
+          and "Rules needing edit (changing files) do not apply" in p_n_qa
+          and "commits, tests, progress, haring-ask" not in p_n_qa,
+          f"no_shell=({r_n_no_shell.returncode},{p_n_no_shell!r},{r_n_no_shell.stderr!r}) "
+          f"no_edit=({r_n_no_edit.returncode},{p_n_no_edit!r},{r_n_no_edit.stderr!r}) "
+          f"both=({r_n_both.returncode},{p_n_both!r}) "
+          f"default=({r_n_default.returncode},{p_n_default!r}) "
+          f"qa=({r_n_qa.returncode},{p_n_qa!r},{r_n_qa.stderr!r})")
+
+    # 4c. The report check accepts a folder-name run reference, an unambiguous short
+    #     fixed commit, and challenge reasons/findings the queue leaves empty, absent,
+    #     pending or prefixed with Transcript:, while real mismatches still report.
+    tolerant_project = make_project("tolerant-report")
+    with open(os.path.join(tolerant_project, "fix.txt"), "w") as f:
+        f.write("fixed\n")
+    subprocess.run(["git", "-C", tolerant_project, "add", "fix.txt"], check=True)
+    subprocess.run(["git", "-C", tolerant_project, "-c", "user.name=Check",
+                    "-c", "user.email=check@example.com", "commit", "-q", "-m", "fix"],
+                   check=True)
+    fixed_full = subprocess.run(["git", "-C", tolerant_project, "rev-parse", "HEAD"],
+                                capture_output=True, text=True, check=True).stdout.strip()
+    tolerant_job = fixture_job(tolerant_project, "tolerant-job")
+    tolerant_sup = fixture_supervisor(
+        tolerant_project, tolerant_job, name="2026-01-01-000000-supervisor-tolerant",
+        live=False)
+    tolerant_agents = os.path.join(tolerant_job, "agents")
+    tc = []
+    for index, name in enumerate(("worker-one", "worker-two", "worker-three",
+                                  "worker-four", "challenger-one")):
+        path = os.path.join(tolerant_agents, f"2026-01-01-00000{index}-{name}")
+        os.makedirs(path, exist_ok=True)
+        tc.append(path)
+    c1, c2, c3, c4, c_chal = tc
+    tolerant_transcript = write_transcript(tolerant_project, "tolerant")
+    tolerant_queue_id = "q-tolerant"
+    tolerant_queue_dir = os.path.join(tolerant_job, "queues", tolerant_queue_id)
+    os.makedirs(tolerant_queue_dir, exist_ok=True)
+    tolerant_record = {
+        "id": tolerant_queue_id, "revision": 3, "owner": tolerant_sup,
+        "state": "drained", "kind": "worker", "workdir": tolerant_project,
+        "project": tolerant_project, "job": tolerant_job,
+        "settings": {"driver": "stub", "model": "stub-model", "effort": "high",
+                     "tools": "read,glob"},
+        "items": [
+            {"id": "item-1", "state": "done", "validation_result": "done",
+             "attempts": [{"id": 1, "state": "done", "run": c1, "result": "done",
+                           "tools": "read,glob", "validation_result": "done",
+                           "fixed_commit": fixed_full, "fixed_files": ["fix.txt"],
+                           "challenge": {
+                               "state": "completed", "decision": "challenge", "reason": "",
+                               "target": c1, "launch_id": "tolerant-1",
+                               "challenger": c_chal,
+                               "findings": "Transcript: " + tolerant_transcript}}]},
+            {"id": "item-2", "state": "done", "validation_result": "done",
+             "attempts": [{"id": 1, "state": "done", "run": c2, "result": "done",
+                           "tools": "read,glob", "validation_result": "done"}]},
+            {"id": "item-3", "state": "running",
+             "attempts": [{"id": 1, "state": "running", "run": c3, "tools": "read,glob",
+                           "challenge": {
+                               "state": "running", "decision": "challenge", "reason": "",
+                               "target": c3, "launch_id": "tolerant-3",
+                               "challenger": c_chal, "findings": None}}]},
+            {"id": "item-4", "state": "done", "validation_result": "done",
+             "attempts": [{"id": 1, "state": "done", "run": c4, "result": "done",
+                           "tools": "read,glob", "validation_result": "done",
+                           "challenge": {
+                               "state": "failed", "decision": "challenge",
+                               "reason": "challenger failed: crashed",
+                               "target": c4, "launch_id": "tolerant-4",
+                               "challenger": None, "findings": None}}]},
+        ],
+        "events": [],
+        "supervisor_binding": {"project": tolerant_project, "job": tolerant_job,
+                               "supervisor_run": tolerant_sup,
+                               "supervisor_root": tolerant_sup},
+    }
+    with open(os.path.join(tolerant_queue_dir, "queue.json"), "w") as f:
+        json.dump(tolerant_record, f)
+    good_tolerant = {
+        "queue": tolerant_queue_id, "task_as_i_read_it": "Tolerant report.",
+        "items": [
+            {"queue": tolerant_queue_id, "item": "item-1", "attempt": 1,
+             "task": "tasks/item-1.md", "run": os.path.basename(c1), "result": "done",
+             "summary": "one", "problems": [], "decisions": [],
+             "untrusted": False, "fixed_commit": fixed_full[:8]},
+            {"queue": tolerant_queue_id, "item": "item-2", "attempt": 1,
+             "task": "tasks/item-2.md", "run": os.path.basename(c2), "result": "done",
+             "summary": "two", "problems": [], "decisions": [],
+             "untrusted": False, "fixed_commit": None},
+            {"queue": tolerant_queue_id, "item": "item-3", "attempt": 1,
+             "task": "tasks/item-3.md", "run": os.path.basename(c3),
+             "result": "not_started", "summary": "three", "problems": [],
+             "decisions": [], "untrusted": False, "fixed_commit": None},
+            {"queue": tolerant_queue_id, "item": "item-4", "attempt": 1,
+             "task": "tasks/item-4.md", "run": os.path.basename(c4), "result": "done",
+             "summary": "four", "problems": [], "decisions": [],
+             "untrusted": False, "fixed_commit": None},
+        ],
+        "challenges": [
+            {"queue": tolerant_queue_id, "item": "item-1", "attempt": 1,
+             "status": "completed", "reason": "supervisor's empty-reason paraphrase",
+             "worker": os.path.basename(c1), "challenger": os.path.basename(c_chal),
+             "findings": tolerant_transcript},
+            {"queue": tolerant_queue_id, "item": "item-2", "attempt": 1,
+             "status": "missing", "reason": "supervisor says absent",
+             "worker": os.path.basename(c2), "challenger": None, "findings": ""},
+            {"queue": tolerant_queue_id, "item": "item-3", "attempt": 1,
+             "status": "running", "reason": "challenger still working",
+             "worker": os.path.basename(c3), "challenger": os.path.basename(c_chal),
+             "findings": ""},
+            {"queue": tolerant_queue_id, "item": "item-4", "attempt": 1,
+             "status": "failed", "reason": "challenger failed: crashed",
+             "worker": os.path.basename(c4), "challenger": None, "findings": ""},
+        ],
+        "stopped_early": "none", "stop_detail": "",
+        "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+    }
+    tolerant_report_path = os.path.join(tolerant_sup, "report.json")
+
+    def tolerant_report(bulk):
+        with open(tolerant_report_path, "w") as f:
+            json.dump({"type": "result", "subtype": "success", "is_error": False,
+                       "structured_output": bulk}, f)
+        return subprocess.run(
+            [os.path.join(tree, "bin", "haring-report"), tolerant_sup],
+            cwd=tolerant_project, env=env_for(), capture_output=True, text=True,
+            timeout=30)
+
+    good_tolerant_run = tolerant_report(good_tolerant)
+    bad_tolerant = json.loads(json.dumps(good_tolerant))
+    bad_tolerant["items"][0]["run"] = "/wrong/run/one"
+    bad_tolerant["items"][0]["fixed_commit"] = "f" * 40
+    bad_tolerant["challenges"][0]["worker"] = "/wrong/worker"
+    bad_tolerant["challenges"][0]["findings"] = "/wrong/transcript"
+    bad_tolerant["challenges"][1]["status"] = "completed"
+    bad_tolerant["challenges"][3]["reason"] = "wrong real reason"
+    bad_tolerant_run = tolerant_report(bad_tolerant)
+    good_err = good_tolerant_run.stderr
+    bad_err = bad_tolerant_run.stderr
+    check("report-mismatch-accepts-project-basename-short-commit-and-loose-challenge-fields",
+          good_tolerant_run.returncode == 0
+          and "WARNING: supervisor report mismatches" not in good_err
+          and bad_tolerant_run.returncode == 0
+          and "wrong run folder" in bad_err
+          and "wrong fixed_commit" in bad_err
+          and "item-2" in bad_err and "wrong challenge status" in bad_err
+          and "item-1" in bad_err and "wrong challenge worker" in bad_err
+          and "item-1" in bad_err and "wrong challenge findings" in bad_err
+          and "item-4" in bad_err and "wrong challenge reason" in bad_err
+          and "item-1 attempt 1 has wrong challenge reason" not in bad_err
+          and "item-3" not in bad_err,
+          f"good=({good_tolerant_run.returncode},{good_err!r}) "
+          f"bad=({bad_tolerant_run.returncode},{bad_err!r})")
 
     # 5. A driver supports supervisor according to the driver facts table; Codex and
     #    codex-cli supervisors are refused because their workers inherit Codex's sandbox.
@@ -2663,6 +2843,8 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
         [os.path.join(tree, "bin", "haring-report"), sup_run],
         cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
     bad_bulk = json.loads(json.dumps(bulk))
+    bad_attempt2 = dict(bad_bulk["challenges"][1])
+    bad_attempt2["reason"] = "wrong reason"
     bad_bulk["challenges"] = [
         {"queue": queue_id, "item": "item-1", "attempt": 1,
          "status": "failed", "reason": "wrong reason", "worker": w5,
@@ -2670,7 +2852,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
         {"queue": queue_id, "item": "item-1", "attempt": 1,
          "status": "completed", "reason": "", "worker": w1,
          "challenger": c1, "findings": status_findings},
-        bad_bulk["challenges"][1],
+        bad_attempt2,
         bad_bulk["challenges"][3],
         bad_bulk["challenges"][4],
         {"queue": queue_id, "item": "item-9", "attempt": 1,
@@ -2749,8 +2931,15 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
                            "state": "running", "decision": "challenge", "reason": "",
                            "target": w_running,
                            "launch_id": "pending-shared-launch",
-                           "challenger": c_running, "findings": None}}]},
+                           "challenger": c_running, "findings": None,
+                           "started_at": time.time() - 12}}]},
     ], state="drained", settings_tools="read,glob")
+    r_pending_wait = run_agent(["queue", "wait", q_dir, "--timeout", "0.2"],
+                               project, nested=sup_run)
+    r_pending_wait_compact = run_agent(
+        ["queue", "wait", q_dir, "--compact", "--timeout", "0.2"], project, nested=sup_run)
+    pending_wait_re = re.compile(
+        r"pending challenge: item item-2 attempt 2 challenger .+ alive for 1[0-9]\.\d+s")
     r_failed_gap = run_agent(["queue", "result", q_dir, "item-1", "done",
                               "--detail", "accepted with a challenger gap"],
                              project, nested=sup_run)
@@ -2777,6 +2966,8 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
     rec_closed = read_queue(q_dir)
     check("supervisor-challenge-pending-blocks-result-close-and-failed-gap-separate",
           r_failed_gap.returncode == 0
+          and bool(pending_wait_re.search(r_pending_wait.stdout or ""))
+          and bool(pending_wait_re.search(r_pending_wait_compact.stdout or ""))
           and item_gap.get("validation_result") == "done"
           and attempt_gap.get("validation_result") == "done"
           and attempt_gap.get("result") == "done"
@@ -3618,6 +3809,8 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
          "task_content": "QUEUE_TEST=report\nold task\n"}],
         state="paused", settings_tools="read,glob", parallel=1, cap=4, in_order=True)
     fresh_pulse(project)
+    r_change_before_claim = run_agent(["queue", "remove", q_paused, "item-1"],
+                                      project, nested=cont_run)
     r_claim_paused = run_agent(["queue", "claim", q_paused], project, nested=cont_run)
     rec_claim_paused = read_queue(q_paused)
     new_task = task_file("handover-new.md", "QUEUE_TEST=report\nreplacement\n")
@@ -3655,6 +3848,8 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           and "already has an owner" in r_claim_noreport.stderr
           and r_claim_other.returncode == 2
           and "bound root or an authorized continuation" in r_claim_other.stderr
+          and r_change_before_claim.returncode == 2
+          and "haring-agent queue claim q-paused-handover" in r_change_before_claim.stderr
           and r_claim_paused.returncode == 0
           and rec_claim_paused.get("owner") == cont_run
           and rec_claim_paused.get("state") == "paused"
@@ -3677,6 +3872,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           f"noreport=({r_claim_noreport.returncode},{r_claim_noreport.stderr!r}) "
           f"other=({r_claim_other.returncode},{r_claim_other.stderr!r}) "
           f"claim=({r_claim_paused.returncode},{r_claim_paused.stderr!r}) "
+          f"before=({r_change_before_claim.returncode},{r_change_before_claim.stderr!r}) "
           f"rec={rec_claim_paused!r} drop=({r_drop.returncode},{r_drop.stderr!r}) "
           f"rec={rec_dropped.get('items')!r} add=({r_add.returncode},{r_add.stderr!r}) "
           f"state={rec_added.get('state')!r} resume=({r_resume.returncode},"
@@ -3813,6 +4009,19 @@ sys.exit(1)
         f.write("supervisor opencode\nworker stub\nqa stub\n")
     prompt = task_file("supervisor-edit-prompt.md", "Supervisor edit check.\n")
 
+    def last_opencode_prompt():
+        if not os.path.isfile(fake_log):
+            return ""
+        runs = []
+        for line in open(fake_log):
+            try:
+                argv = json.loads(line)
+            except ValueError:
+                continue
+            if argv and argv[0] == "run":
+                runs.append(argv[-1])
+        return runs[-1] if runs else ""
+
     def launch_opencode_supervisor(worker_tools, untrusted=False):
         words = ["supervisor", project, prompt, "--driver", "opencode",
                  "--model", "stub-model", "--worker-tools", worker_tools, "--no-pulse"]
@@ -3850,15 +4059,27 @@ sys.exit(1)
                                               and rule.get("effect") == "deny" for rule in rules)
 
     r_edit, run_edit = launch_opencode_supervisor("read,glob,grep,shell,edit")
+    prompt_edit = last_opencode_prompt()
     meta_edit = open(os.path.join(run_edit, "meta")).read() if run_edit else ""
     rules_edit = session_rules_for(run_edit)
     r_noedit, run_noedit = launch_opencode_supervisor("read,glob,grep,shell")
+    prompt_noedit = last_opencode_prompt()
     meta_noedit = open(os.path.join(run_noedit, "meta")).read() if run_noedit else ""
     rules_noedit = session_rules_for(run_noedit)
     r_untrusted, run_untrusted = launch_opencode_supervisor(
         "read,glob,grep,shell", untrusted=True)
+    prompt_untrusted = last_opencode_prompt()
     meta_untrusted = open(os.path.join(run_untrusted, "meta")).read() if run_untrusted else ""
     rules_untrusted = session_rules_for(run_untrusted)
+    check("supervisor-tool-notice-names-only-missing-edit",
+          "do not apply" not in prompt_edit
+          and "Rules needing shell" not in prompt_edit
+          and "Rules needing edit (changing files) do not apply" in prompt_noedit
+          and "commits, tests, progress, haring-ask" not in prompt_noedit
+          and "Rules needing edit (changing files) do not apply" in prompt_untrusted
+          and "commits, tests, progress, haring-ask" not in prompt_untrusted,
+          f"edit={prompt_edit!r} noedit={prompt_noedit!r} "
+          f"untrusted={prompt_untrusted!r}")
     # Widen worker_tools after the untrusted launch: the untrusted chain still never
     # regains edit on a continue, even two continuations later.
     r_widen_u = run_agent(["supervisor-tools", run_untrusted,
@@ -4285,6 +4506,10 @@ sys.exit(1)
         and "launch another role on your own initiative" in qual_rules
         and "private paths" in qual_rules and "untrusted" in qual_rules
         and "worker_tools" in qual_rules
+        and "let the running item finish" in qual_rules and "with its challenge" in qual_rules
+        and "only the queue decides that a run died" in qual_rules
+        and "never kill or signal a process" in qual_rules
+        and "queue claim" in qual_rules
         and "Codex" not in qual_rules and "Copilot" not in qual_rules)
     check("supervisor-contradicts-plan-pause-schema-report-check-and-rules",
           r_contra.returncode == 0 and rec_contra.get("state") == "paused"

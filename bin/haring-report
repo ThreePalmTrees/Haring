@@ -60,7 +60,7 @@ no warning.
 Exits 2 when called wrongly — no argument, a path that is not a run folder — and 1
 when it was called rightly but the run has no report worth reading yet.
 """
-import sys, json, os
+import sys, json, os, re, subprocess
 
 USAGE = "usage: haring-report <run-folder> | haring-report --audit <job-folder or job-name>"
 HAIRING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
@@ -433,10 +433,69 @@ def expected_report_result(item, attempt):
     return str(state)
 
 
+def same_run_reference(expected, got, project):
+    """Whether a report run reference names the queue's run in this project."""
+    if expected in (None, "") and got in (None, ""):
+        return True
+    if not (isinstance(expected, str) and isinstance(got, str) and expected and got):
+        return False
+    if canonical_path(expected) == canonical_path(got):
+        return True
+    if os.sep not in got and got == os.path.basename(expected.rstrip(os.sep)):
+        if project:
+            try:
+                real_expected = os.path.realpath(os.path.abspath(expected))
+                real_project = os.path.realpath(os.path.abspath(project))
+                return real_expected.startswith(real_project.rstrip(os.sep) + os.sep)
+            except OSError:
+                return False
+    return False
+
+
+def transcript_path(value):
+    """A findings path with any queue Transcript: prefix removed."""
+    text = str(value or "").strip()
+    if text.startswith("Transcript: "):
+        text = text[len("Transcript: "):]
+    return text.strip()
+
+
+def fixed_commit_matches(expected, got, workdir):
+    """Whether got is the queue's full fixed_commit or an unambiguous short id for it."""
+    if got == expected:
+        return True
+    if not (isinstance(expected, str) and isinstance(got, str) and expected and got):
+        return False
+    short = got.strip()
+    full = expected.strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{4,40}", short):
+        return False
+    if not full.lower().startswith(short.lower()) or not workdir or not os.path.isdir(workdir):
+        return False
+    try:
+        disambiguate = subprocess.run(
+            ["git", "-C", workdir, "rev-parse", "--disambiguate=" + short],
+            capture_output=True, text=True, timeout=10)
+        if disambiguate.returncode == 0:
+            candidates = [line.strip() for line in disambiguate.stdout.splitlines() if line.strip()]
+            if candidates:
+                return candidates == [full]
+        resolved = subprocess.run(
+            ["git", "-C", workdir, "rev-parse", "--verify", "--quiet", short + "^{commit}"],
+            capture_output=True, text=True, timeout=10)
+        if resolved.returncode == 0 and resolved.stdout.strip():
+            return resolved.stdout.strip() == full
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return len(short) >= 7 and full.lower().startswith(short.lower())
+
+
 def report_queue_mismatches(structured, record, queue_dir):
     """Every way a supervisor bulk report disagrees with one settled queue record."""
     problems = []
     queue_id = str(record.get("id") or os.path.basename(queue_dir))
+    binding = record.get("supervisor_binding")
+    project = record.get("project") or (binding.get("project") if isinstance(binding, dict) else None)
     if not isinstance(structured, dict):
         return [f"queue {queue_id}: report has no structured output to compare"]
     report_queue = structured.get("queue")
@@ -471,12 +530,7 @@ def report_queue_mismatches(structured, record, queue_dir):
             continue
         expected_run = latest.get("run") if latest else None
         got_run = chosen.get("run")
-        same_run = False
-        if expected_run in (None, "") and got_run in (None, ""):
-            same_run = True
-        elif isinstance(expected_run, str) and isinstance(got_run, str) and expected_run and got_run:
-            same_run = canonical_path(expected_run) == canonical_path(got_run)
-        if not same_run:
+        if not same_run_reference(expected_run, got_run, project):
             problems.append(f"queue {queue_id}: item {item_id} has wrong run folder "
                             f"{got_run!r}, queue run is {expected_run!r}")
         expected_result = expected_report_result(item, latest)
@@ -486,7 +540,7 @@ def report_queue_mismatches(structured, record, queue_dir):
                             f"{got_result!r}, queue state implies {expected_result!r}")
         expected_fixed = (latest or {}).get("fixed_commit")
         got_fixed = chosen.get("fixed_commit")
-        if got_fixed != expected_fixed:
+        if not fixed_commit_matches(expected_fixed, got_fixed, record.get("workdir")):
             fixed_files = ",".join((latest or {}).get("fixed_files") or []) or "-"
             problems.append(f"queue {queue_id}: item {item_id} has wrong fixed_commit "
                             f"{got_fixed!r}, queue fixed_commit is {expected_fixed!r} "
@@ -547,7 +601,8 @@ def report_queue_mismatches(structured, record, queue_dir):
                             f"attempt {attempt_id}")
             continue
         challenge = attempt.get("challenge")
-        if isinstance(challenge, dict):
+        challenge_recorded = isinstance(challenge, dict)
+        if challenge_recorded:
             expected_status = challenge.get("state") or "missing"
             expected_reason = challenge.get("reason") or ""
             expected_worker = challenge.get("target") or attempt.get("run")
@@ -568,33 +623,24 @@ def report_queue_mismatches(structured, record, queue_dir):
             problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} "
                             f"challenge is {expected_status} and cannot be reported "
                             f"finished as result {result_by_key.get(key)!r}")
-        if (entry.get("reason") or "") != expected_reason:
+        compare_reason = (challenge_recorded
+                          and expected_status not in ("starting", "running")
+                          and bool(expected_reason))
+        if compare_reason and (entry.get("reason") or "") != expected_reason:
             problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
                             f"wrong challenge reason {entry.get('reason')!r}, queue reason "
                             f"is {expected_reason!r}")
         got_worker = entry.get("worker")
-        same_worker = False
-        if expected_worker in (None, "") and got_worker in (None, ""):
-            same_worker = True
-        elif isinstance(expected_worker, str) and isinstance(got_worker, str) \
-                and expected_worker and got_worker:
-            same_worker = canonical_path(expected_worker) == canonical_path(got_worker)
-        if not same_worker:
+        if not same_run_reference(expected_worker, got_worker, project):
             problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
                             f"wrong challenge worker {got_worker!r}, queue worker is "
                             f"{expected_worker!r}")
         got_challenger = entry.get("challenger")
-        same_challenger = False
-        if expected_challenger in (None, "") and got_challenger in (None, ""):
-            same_challenger = True
-        elif isinstance(expected_challenger, str) and isinstance(got_challenger, str) \
-                and expected_challenger and got_challenger:
-            same_challenger = canonical_path(expected_challenger) == canonical_path(got_challenger)
-        if not same_challenger:
+        if not same_run_reference(expected_challenger, got_challenger, project):
             problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
                             f"wrong challenger run {got_challenger!r}, queue challenger is "
                             f"{expected_challenger!r}")
-        if (entry.get("findings") or "") != expected_findings:
+        if transcript_path(entry.get("findings")) != transcript_path(expected_findings):
             problems.append(f"queue {queue_id}: item {item_id} attempt {attempt_id} has "
                             f"wrong challenge findings {entry.get('findings')!r}, queue "
                             f"findings are {expected_findings!r}")

@@ -8,7 +8,7 @@ records its arguments and environment first on PATH, and proves:
 - the tools file and tools.py check: accepted lists, refusal of edit for read-only kinds,
   refusal of unknown names and malformed calls, and the shared workdir symlink check;
 - start's exact command flags, per-kind tool lists, narrowed lists on fresh, continued
-  and retried turns, effort, private-path Read and Bash deny rules from the shared
+  and retried turns, effort, private-path Read, Edit and Bash deny rules from the shared
   antigravity-cli list, and the cleaned child environment keeping HARING_NESTED;
 - a refused model's error stream and report, and the report and token totals from an
   assistant/result stream through lib/haring_report.py;
@@ -328,16 +328,24 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           f"exit={r.returncode} stderr={r.stderr!r} argv={argv!r} session={fresh_session!r}")
 
     home_text = os.path.realpath(home)
+    expected_edit_rules = [rule.replace("Read(", "Edit(", 1)
+                           for rule in expected_disallowed if rule.startswith("Read(")]
     check("private-path-deny-rules-use-shared-list",
           bool(expected_disallowed)
           and all(rule in sent_disallowed for rule in expected_disallowed)
           and any(rule.startswith("Read(//") and rule.endswith("/**)")
                   for rule in sent_disallowed)
+          and bool(expected_edit_rules)
+          and all(rule in sent_disallowed for rule in expected_edit_rules)
+          and any(rule.startswith("Edit(//") and rule.endswith("/**)")
+                  for rule in sent_disallowed)
+          and not any(rule.startswith("Write(") for rule in sent_disallowed)
           and "Bash(*/.ssh*)" in sent_disallowed
           and "Bash(*/.config/gcloud*)" in sent_disallowed
           and "Bash(*.zsh_history*)" in sent_disallowed
           and f"Bash(*{home_text}/.ssh*)" not in sent_disallowed,
-          f"sent={sent_disallowed[:12]!r} wanted_count={len(expected_disallowed)}")
+          f"sent={sent_disallowed[:20]!r} edit={expected_edit_rules[:4]!r} "
+          f"wanted_count={len(expected_disallowed)}")
 
     check("child-environment-drops-claude-markers-keeps-haring-nested",
           log and log[0]["env"].get("CLAUDECODE") is None

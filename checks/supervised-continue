@@ -163,6 +163,10 @@ if kind == "qa":
 if kind != "supervisor":
     sys.exit(2)
 
+delay = os.environ.get("STUB_SUPERVISOR_DELAY")
+if delay:
+    time.sleep(float(delay))
+
 line = next((ln for ln in text.splitlines()
              if ln.strip().startswith("haring-agent queue start ")), None)
 if not line:
@@ -371,6 +375,19 @@ def make_fixture(name, current_job="queue-job"):
             "worker": worker, "task": task, "selected": selected}
 
 
+def meta_fields(run):
+    fields = {}
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            for line in f:
+                key, sep, value = line.rstrip("\n").partition("=")
+                if sep:
+                    fields[key] = value.strip().strip("'")
+    except OSError:
+        pass
+    return fields
+
+
 def supervisor_runs(project):
     found = []
     for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta")):
@@ -480,6 +497,27 @@ try:
           and agent_runs(project) == before_runs
           and sorted(os.listdir(job)) == before_files,
           f"rc={r_never.returncode} out={r_never.stdout!r} err={r_never.stderr!r}")
+
+    # 3d. A finished native Claude supervisor cannot be resumed by haring-agent continue
+    #     supervisor; refuse and name the Agent another turn or --no-supervisor.
+    fx_native = make_fixture("native-supervisor")
+    for run in (fx_native["sup_root"], fx_native["sup_cont"]):
+        meta_path = os.path.join(run, "meta")
+        meta_text = open(meta_path).read().replace("worker=stub\n", "worker=claude\n")
+        open(meta_path, "w").write(meta_text)
+    before_native_runs = agent_runs(fx_native["project"])
+    before_native_files = sorted(os.listdir(fx_native["job"]))
+    r_native = run_agent(["continue", "worker", fx_native["worker"], fx_native["task"],
+                          "--no-pulse"], fx_native["project"], {"STUB_LOG": log})
+    check("native-claude-supervisor-refuses-naming-agent-turn-or-no-supervisor",
+          r_native.returncode == 2 and "native claude Agent" in r_native.stderr
+          and "cannot be resumed" in r_native.stderr
+          and "haring-supervisor Agent another turn" in r_native.stderr
+          and "--no-supervisor" in r_native.stderr
+          and agent_runs(fx_native["project"]) == before_native_runs
+          and sorted(os.listdir(fx_native["job"])) == before_native_files,
+          f"rc={r_native.returncode} out={r_native.stdout!r} err={r_native.stderr!r} "
+          f"runs={agent_runs(fx_native['project'])!r} files={os.listdir(fx_native['job'])!r}")
 
     # 3c. A queue in another job than the current one is refused with the --job command.
     other_job = os.path.join(project, ".haring", "runs", "other-job")
@@ -712,6 +750,68 @@ try:
           f"rc1={p1.returncode} out1={out1!r} err1={err1!r} "
           f"rc2={p2.returncode} out2={out2!r} err2={err2!r} "
           f"new_supers={race_new!r} generated={race_gen!r}")
+    # 7. Two workers of one supervisor share the chain-root lock: the second waits,
+    #    rechecks after the lock and refuses the now-live newer supervisor.
+    fx7 = make_fixture("chain-race")
+    project7 = fx7["project"]
+    worker2 = os.path.join(fx7["job"], "agents", "2026-01-01-000003-worker-old2")
+    meta_write(worker2, [
+        ("kind", "worker"), ("workdir", f"'{project7}'"), ("model", "stub-model"),
+        ("worker", "stub"), ("effort", "high"), ("effort_policy", "high"),
+        ("tools", "read,shell"), ("parent_run_id", "queue-job"),
+        ("queue", fx7["queue_id"]), ("queue_item", "item-2"), ("queue_attempt", "1"),
+        ("pid", "888889"),
+    ])
+    report_write(worker2, {
+        "type": "result", "subtype": "success", "is_error": False,
+        "session_id": "ses-worker-old2",
+        "structured_output": {
+            "task_as_i_read_it": "old stub worker 2", "answers": [],
+            "files_changed": [], "verification": [], "one_true_thing": "old",
+            "environment": {"ok": True, "what_failed": ""}, "commit": "",
+            "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+            "redacted": False,
+        },
+    })
+    log7 = os.path.join(scratch, "chain-race.log")
+    env7 = clean_env({"STUB_LOG": log7, "STUB_SUPERVISOR_DELAY": "2.0"})
+    agent_real = os.path.join(tree, "bin", "haring-agent")
+    agent_saved = agent_real + ".saved-chain"
+    os.replace(agent_real, agent_saved)
+    try:
+        with open(agent_real, "w") as f:
+            f.write("#!/usr/bin/env python3\n"
+                    "import os, sys, time\n"
+                    "if sys.argv[1:3] == ['continue', 'supervisor']:\n"
+                    "    time.sleep(0.8)\n"
+                    "os.execv(%r, [%r] + sys.argv[1:])\n" % (agent_saved, agent_saved))
+        os.chmod(agent_real, 0o755)
+        cmd_a = [agent_real, "continue", "worker", fx7["worker"], fx7["task"], "--no-pulse"]
+        cmd_b = [agent_real, "continue", "worker", worker2, fx7["task"], "--no-pulse"]
+        p_a = subprocess.Popen(cmd_a, cwd=project7, env=env7, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+        p_b = subprocess.Popen(cmd_b, cwd=project7, env=env7, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+        out_a, err_a = p_a.communicate(timeout=40)
+        out_b, err_b = p_b.communicate(timeout=40)
+    finally:
+        os.replace(agent_saved, agent_real)
+    new7 = [run for run in supervisor_runs(project7)
+            if run not in (fx7["sup_root"], fx7["sup_cont"])]
+    if new7:
+        wait_until(lambda: os.path.exists(os.path.join(new7[0], "report.json"))
+                   and os.path.getsize(os.path.join(new7[0], "report.json")) > 0, timeout=10)
+    pair7 = sorted([(p_a.returncode, err_a), (p_b.returncode, err_b)], key=lambda row: row[0])
+    check("two-workers-of-one-supervisor-share-chain-lock-and-recheck-live",
+          [p_a.returncode, p_b.returncode].count(0) == 1
+          and [p_a.returncode, p_b.returncode].count(2) == 1
+          and "still live" in (err_a if p_a.returncode == 2 else err_b)
+          and len(new7) == 1
+          and len(generated_tasks(fx7["job"])) == 1,
+          f"a=({p_a.returncode},{out_a!r},{err_a!r}) "
+          f"b=({p_b.returncode},{out_b!r},{err_b!r}) new={new7!r} "
+          f"generated={generated_tasks(fx7['job'])!r}")
+
     # 7. haring_supervised passes HARING_NESTED to the child haring-agent unchanged.
     fx_nested = make_fixture("nested-env")
     nested_log = os.path.join(scratch, "nested-env.txt")

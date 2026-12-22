@@ -97,14 +97,20 @@ def shell_part(root):
 
 
 def deny_rules(roots=None):
-    """Claude Code --disallowedTools rules denying reads and shell text for private paths."""
+    """Claude Code --disallowedTools rules denying private path reads, edits and shell text.
+
+    Claude Code applies an Edit rule to all its built-in file-editing tools, so matching
+    Edit rules cover Write and NotebookEdit too.
+    """
     rules = []
     for root in roots if roots is not None else private_roots():
         root = os.path.normpath(os.path.abspath(str(root)))
         tail = root.lstrip("/")
         rules.append(f"Read(//{tail}/**)")
+        rules.append(f"Edit(//{tail}/**)")
         if os.path.basename(root) in (".zsh_history", ".bash_history"):
             rules.append(f"Read(//{tail})")
+            rules.append(f"Edit(//{tail})")
         rules.append(f"Bash({shell_part(root)})")
     return rules
 

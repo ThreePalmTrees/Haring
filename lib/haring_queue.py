@@ -293,6 +293,16 @@ def queue_supervisor_worker_tools(record):
     raise QueueError("supervisor binding has no worker_tools permission")
 
 
+def continuation_claim_hint(record, identity):
+    """A refusal hint naming queue claim for an entitled supervisor continuation."""
+    if identity == "orchestrator" or not isinstance(record.get("supervisor_binding"), dict):
+        return ""
+    if not owner_entitled(record, identity):
+        return ""
+    queue_name = record.get("id") or "queue"
+    return f" A continued supervisor must first run: haring-agent queue claim {queue_name}"
+
+
 def check_owner(record, command, identity):
     """Refuse a control the caller does not own; pause, resume, stop and claim keep orchestrator power."""
     owner = record.get("owner")
@@ -308,7 +318,8 @@ def check_owner(record, command, identity):
             raise QueueError(f"only the queue owner can run {command}; this queue is owned by {owner or 'nobody'}.")
         return
     if ownerless or not owner_matches(owner, identity):
-        raise QueueError(f"only the queue owner can run {command}; this queue is owned by {owner or 'nobody'}.")
+        raise QueueError(f"only the queue owner can run {command}; this queue is owned by {owner or 'nobody'}."
+                         + continuation_claim_hint(record, identity))
 
 
 @contextlib.contextmanager
@@ -2389,13 +2400,37 @@ def changed_item_ids(new_events):
     return ids
 
 
+def pending_challenge_wait_lines(record, now=None):
+    """One line per pending challenge naming the item, live challenger and elapsed time."""
+    if now is None:
+        now = time.time()
+    lines = []
+    for item in record.get("items", []):
+        for attempt in item.get("attempts", []):
+            challenge = attempt.get("challenge")
+            if not isinstance(challenge, dict) or challenge.get("state") not in PENDING_CHALLENGE_STATES:
+                continue
+            started = challenge.get("started_at") or challenge.get("created_at") or now
+            try:
+                elapsed = max(0.0, now - float(started))
+            except (TypeError, ValueError):
+                elapsed = 0.0
+            challenger = challenge.get("challenger") or "starting"
+            lines.append(
+                f"pending challenge: item {item.get('id')} attempt {attempt.get('id')} "
+                f"challenger {challenger} alive for {elapsed:.1f}s")
+    return lines
+
+
 def wait_header(queue_dir, record, cursor, new_events, compact=False):
     """The full header and item snapshot, or only new events and changed items."""
+    now = time.time()
     if compact:
         lines = [f"state: {record.get('state')}", f"cursor: {cursor}"]
         wait_reason = order_wait_reason(record)
         if wait_reason:
             lines.append(f"waiting for: {wait_reason}")
+        lines.extend(pending_challenge_wait_lines(record, now))
         if new_events:
             lines.append(f"events: {len(new_events)}")
             for event in new_events:
@@ -2414,7 +2449,6 @@ def wait_header(queue_dir, record, cursor, new_events, compact=False):
         else:
             lines.append("items: none")
         return "\n".join(lines)
-    now = time.time()
     alive_path = os.path.join(queue_dir, "alive")
     if os.path.exists(alive_path):
         try:
@@ -2436,6 +2470,7 @@ def wait_header(queue_dir, record, cursor, new_events, compact=False):
     wait_reason = order_wait_reason(record)
     if wait_reason:
         lines.append(f"waiting for: {wait_reason}")
+    lines.extend(pending_challenge_wait_lines(record, now))
     if new_events:
         lines.append(f"events: {len(new_events)}")
         for event in new_events:
