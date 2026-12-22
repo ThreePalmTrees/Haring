@@ -459,7 +459,7 @@ A supervisor run, including a continuation, is never a challenge target.
 Pulse output and `haring-report --audit` hide supervisor-launched challenger steps, endings, question dialogue and shell text while keeping evidence counts, violations, artifact references, supervisor status and independent worker asks visible.
 A post-queue orchestrator challenge prompt is not printed while a live supervisor owns the batch.
 
-Start a headless supervisor with `haring-agent supervisor <workdir> <task-file> --tools <comma-list>`.
+Start a headless supervisor with `haring-agent supervisor <workdir> <task-file> --worker-tools <comma-list>`, which names the tools its workers may receive.
 The task file names the batch's task files, the validation each item must pass and what counts as a failed check.
 For an editing batch where the project or an accepted pilot already shows how each item must do its job, the task file also names that proven pattern: the files or pilot diff, the part every item must match and any allowed variation.
 The supervisor compares each item's diff with it; you still rerun the repeatable validation over every item, read the diff of every item its report lists under `problems`, and read the flagged, corrected, failed and sampled items as below.
@@ -770,7 +770,7 @@ When a kind's effort shows `orchestrator-decides` on `haring-meta`'s Drivers and
 A one-launch `--model` skips the saved setting, and a continue keeps the level of the run it continues.
 Choose `low` only for one fact from one file, `high` for code changes, checks and QA, and the highest level the model takes for a hard change or one costly to undo.
 
-`--tools` keeps only the named tools (`read`, `glob`, `grep`, `shell`, `edit`) for one launch, can only remove tools, and refuses a tool the kind denies.
+`--tools` keeps only the named tools (`read`, `glob`, `grep`, `shell`, `edit`) for one launch, can only remove tools, and refuses a tool the kind denies; a supervisor launch takes `--worker-tools` instead.
 Use it when the worker reads untrusted material such as downloaded code or text from the web; `--tools read,glob,grep` gives a reader that cannot run commands, write files or read outside its workdir.
 A narrowed launch is refused when the workdir holds a symlink pointing outside it; hard links are not detected, so a workdir must not contain hard links to private files.
 A narrowed run without `shell` and `edit` writes no `PROGRESS.md` and cannot ask questions.

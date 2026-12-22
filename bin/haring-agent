@@ -5,6 +5,7 @@
 #
 #   haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L]
 #                [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]
+#   haring-agent supervisor <workdir> <prompt-file> [--worker-tools read,glob,grep,shell,edit] [...]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]
 #   haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
 #   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]
@@ -56,7 +57,10 @@
 # tools=<kept list>, and its session rules can only keep what the agent and global rules
 # already permit. A continue of a narrowed run keeps the same tools, and its start program
 # builds the named kind's rules for them on the fork; passing --tools on a continue is
-# refused. --no-pulse starts a run without a live haring-pulse watching the project, which
+# refused. A supervisor launch refuses --tools.
+# --worker-tools, on a fresh supervisor launch only, names the neutral tools its workers may
+# receive and is recorded in meta as worker_tools; supervisor-tools widens it later.
+# --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
 # --data gives the run its own <run>/schema.json with the kind's schema plus a required top-level data object of type object; the first message and every report check use that file.
 # --data needs the opencode driver, and meta records data=1.
@@ -307,6 +311,7 @@ fi
 
 usage() {
   echo "usage: haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]" >&2
+  echo "       haring-agent supervisor <workdir> <prompt-file> [--worker-tools read,glob,grep,shell,edit] [the options above except --tools]" >&2
   echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions]" >&2
   echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
@@ -348,6 +353,7 @@ prev_kind=""
 prev_data=""
 prev_worker_tools=""
 worker_tools=""
+worker_tools_set=""
 if [ "$1" = "continue" ]; then
   kind=$2; prev=$3; promptfile=$4
   [ -n "$kind" ] && [ -n "$prev" ] && [ -n "$promptfile" ] || usage
@@ -433,6 +439,7 @@ while [ $# -gt 0 ]; do
              fi ;;
     --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; effort_override=1; shift 2 ;;
     --tools) [ $# -ge 2 ] || usage; tools=$2; tools_set=1; shift 2 ;;
+    --worker-tools) [ $# -ge 2 ] || usage; worker_tools=$2; worker_tools_set=1; shift 2 ;;
     --data) data=1; shift ;;
     --untrusted-instructions) untrusted_instructions=1; shift ;;
     --no-pulse) no_pulse=1; shift ;;
@@ -451,6 +458,21 @@ fi
 
 if [ -n "$tools_set" ] && [ -n "$resume_id" ]; then
   echo "haring-agent: --tools is only for a fresh run; a continue keeps the run it continues." >&2
+  exit 2
+fi
+
+if [ -n "$worker_tools_set" ] && [ -n "$resume_id" ]; then
+  echo "haring-agent: --worker-tools is only for a fresh run; widen a supervisor's worker tools with haring-agent supervisor-tools." >&2
+  exit 2
+fi
+
+if [ -n "$tools_set" ] && [ "$kind" = "supervisor" ]; then
+  echo "haring-agent: a supervisor launch takes no --tools; name its workers' tools with --worker-tools." >&2
+  exit 2
+fi
+
+if [ -n "$worker_tools_set" ] && [ "$kind" != "supervisor" ]; then
+  echo "haring-agent: --worker-tools is only for a supervisor launch; use --tools to narrow this run." >&2
   exit 2
 fi
 
@@ -650,17 +672,24 @@ if [ "$kind" = "supervisor" ] && [ -z "$resume_id" ]; then
   fi
 fi
 
-# --tools takes a comma list of neutral names. Every kept name must be one this driver
+# --tools and --worker-tools take a comma list of neutral names. --worker-tools is recorded
+# for the supervisor's workers. Every name kept by --tools must be one this driver
 # declares in workers/<driver>/tools; OpenCode's helper then refuses a kept tool whose
 # inherited rules deny resource "*", or when the agent rules cannot be read. A continue
 # checks the previous run's tools again, since the kind named for it may deny one of them.
-if [ -n "$tools_set" ] || [ -n "$tools" ]; then
-  if [ -z "$tools" ]; then
-    echo "haring-agent: --tools needs a non-empty comma list of tool names: read, glob, grep, shell, edit." >&2
+if [ -n "$tools_set" ] || [ -n "$tools" ] || [ -n "$worker_tools_set" ]; then
+  tools_flag=--tools
+  tools_list=$tools
+  if [ -n "$worker_tools_set" ]; then
+    tools_flag=--worker-tools
+    tools_list=$worker_tools
+  fi
+  if [ -z "$tools_list" ]; then
+    echo "haring-agent: $tools_flag needs a non-empty comma list of tool names: read, glob, grep, shell, edit." >&2
     exit 2
   fi
   tools_kept=""
-  remaining=$tools
+  remaining=$tools_list
   while :; do
     case "$remaining" in
       *,*) tool_name=${remaining%%,*}; remaining=${remaining#*,}; more=1 ;;
@@ -668,8 +697,8 @@ if [ -n "$tools_set" ] || [ -n "$tools" ]; then
     esac
     case "$tool_name" in
       read|glob|grep|shell|edit) ;;
-      '') echo "haring-agent: --tools has an empty tool name in: $tools" >&2; exit 2 ;;
-      *) echo "haring-agent: unknown tool in --tools: $tool_name (known tools: read, glob, grep, shell, edit)" >&2; exit 2 ;;
+      '') echo "haring-agent: $tools_flag has an empty tool name in: $tools_list" >&2; exit 2 ;;
+      *) echo "haring-agent: unknown tool in $tools_flag: $tool_name (known tools: read, glob, grep, shell, edit)" >&2; exit 2 ;;
     esac
     case ",$tools_kept," in
       *",$tool_name,"*) ;;
@@ -677,13 +706,11 @@ if [ -n "$tools_set" ] || [ -n "$tools" ]; then
     esac
     [ -n "$more" ] || break
   done
-  tools=$tools_kept
-  if [ "$kind" = "supervisor" ]; then
-    # For a supervisor, --tools names what its children may receive; the supervisor
-    # itself keeps its shell and read tools to control and inspect the queue.
-    worker_tools=$tools
-    tools=""
+  if [ -n "$worker_tools_set" ]; then
+    # The supervisor itself keeps its shell and read tools to control and inspect the queue.
+    worker_tools=$tools_kept
   else
+    tools=$tools_kept
     tools_file="$HARING/workers/$worker/tools"
     if [ ! -f "$tools_file" ]; then
       echo "haring-agent: the $worker driver does not support --tools." >&2

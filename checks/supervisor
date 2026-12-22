@@ -9,7 +9,7 @@ side writes a final report event, and runs against temporary git projects. It co
 three-item queue finishing with a valid bulk report, a queue pausing on a dead child,
 pulse filtering of a supervisor and its queue child, audit tool comparison with a
 supervisor report mismatch warning, refusals for drivers without a supervisor agent,
-supervisor queue tool authority, refused direct commands and workflow writes, queue
+the supervisor launch flag --worker-tools and its refusals, supervisor queue tool authority, refused direct commands and workflow writes, queue
 binding isolation, cap and parallel refusals, supervisor-tools widening and history,
 correction inheritance and the one-correction limit, two failed checks pausing and a done
 resetting the count, native Claude supervisor identity and hook behaviour, and queued qa
@@ -374,7 +374,7 @@ def launch(project, case, extra=None):
         env.update(extra)
     result = subprocess.run(
         [os.path.join(tree, "bin", "haring-agent"), "supervisor", project, prompt,
-         "--tools", "read,glob,grep"],
+         "--worker-tools", "read,glob,grep"],
         cwd=project, env=env, capture_output=True, text=True, timeout=30)
     run_dir = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
     if run_dir:
@@ -618,8 +618,10 @@ try:
     meta_pinned = all(attempt.get("run") and
                       "tools=read,glob,grep" in open(os.path.join(attempt["run"], "meta")).read()
                       for attempt in attempts)
+    launch_recorded = bool(run_dir) and "worker_tools=read,glob,grep\n" in open(
+        os.path.join(run_dir, "meta")).read()
     check("supervisor-runs-three-items-and-returns-valid-bulk-report",
-          result.returncode == 0 and bool(run_dir)
+          result.returncode == 0 and bool(run_dir) and launch_recorded
           and isinstance(report, dict) and report.get("is_error") is False
           and not schema_problems
           and isinstance(bulk, dict) and bulk.get("stopped_early") == "none"
@@ -1069,7 +1071,7 @@ try:
         with open(prompt, "w") as f:
             f.write("Refused supervisor.\n")
         r = subprocess.run([agent_tool, "supervisor", project, prompt,
-                            "--tools", "read,glob,grep", "--no-pulse"],
+                            "--worker-tools", "read,glob,grep", "--no-pulse"],
                            cwd=project, env=env_for(),
                            capture_output=True, text=True, timeout=30)
         ok = (r.returncode == 2 and not r.stdout.strip()
@@ -1090,6 +1092,39 @@ try:
     with open(os.path.join(tree, "models"), "w") as f:
         f.write("stub supervisor stub-model high\nstub worker stub-model high\n"
                 "stub qa stub-model high\nstub challenger stub-model high\n")
+
+    #    A supervisor launch names its workers' tools with --worker-tools only.
+    project = make_project("worker-tools-flag")
+    job = fixture_job(project, "worker-tools-job")
+    old_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-flag")
+    with open(os.path.join(old_run, "report.json"), "w") as f:
+        json.dump({"session_id": "ses_stub", "structured_output": {}}, f)
+    prompt = task_file("worker-tools-prompt.md", "Refused launch.\n")
+    files_before = sorted(glob.glob(os.path.join(project, ".haring", "**"), recursive=True))
+    flag_failures = []
+    for label, args, wanted in (
+            ("tools-on-supervisor", ["supervisor", project, prompt, "--tools", "read"],
+             "takes no --tools; name its workers' tools with --worker-tools"),
+            ("worker-tools-on-worker", ["worker", project, prompt, "--worker-tools", "read"],
+             "--worker-tools is only for a supervisor launch"),
+            ("worker-tools-on-continue",
+             ["continue", "supervisor", old_run, prompt, "--worker-tools", "read"],
+             "--worker-tools is only for a fresh run"),
+            ("worker-tools-on-worker-continue",
+             ["continue", "worker", old_run, prompt, "--worker-tools", "read"],
+             "--worker-tools is only for a fresh run"),
+            ("empty-list", ["supervisor", project, prompt, "--worker-tools", ""],
+             "--worker-tools needs a non-empty comma list"),
+            ("empty-name", ["supervisor", project, prompt, "--worker-tools", "read,,grep"],
+             "--worker-tools has an empty tool name in: read,,grep"),
+            ("unknown-name", ["supervisor", project, prompt, "--worker-tools", "read,write"],
+             "unknown tool in --worker-tools: write")):
+        r = run_agent(args + ["--no-pulse"], project)
+        if not (r.returncode == 2 and wanted in r.stderr and not r.stdout.strip()):
+            flag_failures.append(f"{label}: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+    files_after = sorted(glob.glob(os.path.join(project, ".haring", "**"), recursive=True))
+    check("supervisor-launch-takes-worker-tools-only",
+          not flag_failures and files_after == files_before, "; ".join(flag_failures))
 
     # 6. Supervisor queue start needs an explicit tool list inside worker_tools, and a
     #    permitted subset on queue add is pinned on the new item.
@@ -1139,7 +1174,7 @@ try:
     guard_commands = [
         ("direct-worker", "haring-agent", ["worker", project, prompt]),
         ("direct-supervisor", "haring-agent",
-         ["supervisor", project, prompt, "--tools", "read,glob,grep"]),
+         ["supervisor", project, prompt, "--worker-tools", "read,glob,grep"]),
         ("kill", "haring-kill", [child_run]),
         ("say", "haring-say", [child_run, "hello"]),
         ("step", "haring-agent", ["--step", "planning.research=completed", project]),
@@ -1207,7 +1242,7 @@ try:
     with open(os.path.join(project, ".haring", "drivers"), "w") as f:
         f.write("max-parallel 1\n")
     prompt = task_file("cap-one-prompt.md", "Refused supervisor at cap one.\n")
-    r_cap = run_agent(["supervisor", project, prompt, "--tools", "read,glob,grep",
+    r_cap = run_agent(["supervisor", project, prompt, "--worker-tools", "read,glob,grep",
                        "--no-pulse"], project)
     cap_metas = glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta"))
     project = make_project("parallel-one")
@@ -3104,7 +3139,8 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
     native_reasons = {}
     for driver in ("codex", "copilot-cli"):
         r_native = run_agent(["supervisor", project, prompt,
-                              "--driver", driver, "--tools", "read,glob", "--no-pulse"],
+                              "--driver", driver, "--worker-tools", "read,glob",
+                              "--no-pulse"],
                              project)
         metas = glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta"))
         native_reasons[driver] = (r_native.returncode, r_native.stderr, len(metas))
