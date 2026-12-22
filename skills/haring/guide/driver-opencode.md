@@ -12,7 +12,6 @@ A level is checked against the model's own levels, read from the OpenCode server
 When the server cannot answer, `workers/opencode/efforts` is used with a warning.
 
 For QA run `haring-agent qa <workdir> <prompt-file>` and follow the pulse as usual.
-On `haring-agent` continuations, name the kind to set tools even if it differs from the original.
 The new run folder keeps its own fork so you can continue the original again.
 Without fork support both runs share the resumed session's transcript.
 Continue a claim check for directly related changes to retain unreported findings.
@@ -55,7 +54,7 @@ A killed run retains its questions, progress and events.
 `haring-agent --data` (opencode only) gives the run its own `schema.json` with the kind's schema plus a required top-level `data` object, checked and retried like the report; `haring-report` prints it whole (machine location `structured_output.data`).
 
 For a slow run, read `PROGRESS.md` first, then the live `events.jsonl` stream the pulse reads.
-API retries are silent and calls appear only on completion, so silence often means a long command.
+API retries appear as `api_retry` lines, and calls appear only on completion, so silence often means a long command.
 
 - Repeated identical calls mean a loop.
   Stop with `haring-kill` and restate the task in a fresh run, naming the loop.
