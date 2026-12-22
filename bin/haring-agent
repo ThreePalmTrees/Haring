@@ -1338,18 +1338,26 @@ if [ -n "$tools" ]; then
   esac
 fi
 
-# Name only the rules this narrowed run really lacks. A run without --tools keeps its
-# driver's usual tools and gets no limitation sentence.
+# Name only the rules this narrowed run really lacks. A codex-cli worker without edit
+# runs in a read-only sandbox, so it also lacks commits, progress and haring-ask. A run
+# without --tools keeps its driver's usual tools and gets no limitation sentence.
 tool_notice=""
 if [ -n "$tools" ]; then
-  case ",$tools," in
-    *,shell,*)
-      case ",$tools," in
-        *,edit,*) ;;
-        *) tool_notice="Rules needing edit (changing files) do not apply and must be reported as not done." ;;
-      esac ;;
-    *) tool_notice="Rules needing shell (commits, tests, progress, haring-ask) do not apply and must be reported as not done." ;;
-  esac
+  missing_shell=""
+  missing_edit=""
+  case ",$tools," in *,shell,*) ;; *) missing_shell=1 ;; esac
+  case ",$tools," in *,edit,*) ;; *) missing_edit=1 ;; esac
+  if [ -n "$missing_shell" ] && [ -n "$missing_edit" ]; then
+    tool_notice="Rules needing shell (commits, tests, progress, haring-ask) do not apply and must be reported as not done. Rules needing edit (changing files) do not apply and must be reported as not done."
+  elif [ -n "$missing_shell" ]; then
+    tool_notice="Rules needing shell (commits, tests, progress, haring-ask) do not apply and must be reported as not done."
+  elif [ -n "$missing_edit" ]; then
+    if [ "$kind" = worker ] && [ "$worker" = codex-cli ]; then
+      tool_notice="Rules needing edit (changing files) do not apply and must be reported as not done; commits, progress and haring-ask also do not apply in this read-only sandbox and must be reported as not done."
+    else
+      tool_notice="Rules needing edit (changing files) do not apply and must be reported as not done."
+    fi
+  fi
 fi
 {
   [ -z "$meta_block" ] || printf '%s\n' "$meta_block"

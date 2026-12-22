@@ -962,8 +962,8 @@ try:
           f"audit_err={audit_result.stderr!r} mismatch_rc={mismatch.returncode} "
           f"mismatch_out={mismatch.stdout!r} mismatch_err={mismatch.stderr!r}")
 
-    # 4b. A tool notice names only what a run lacks: without shell the four shell
-    #     rules, without edit changing files, and with both no notice.
+    # 4b. A tool notice names only what a run lacks: without shell or edit both rule
+    #     types, without edit changing files, and with both no notice.
     notice_project = make_project("tool-notice")
     notice_task = task_file("tool-notice-task.md", "Check the tool notice.\n")
 
@@ -982,7 +982,7 @@ try:
     check("tool-notice-names-only-missing-shell-or-edit",
           r_n_no_shell.returncode == 0
           and "Rules needing shell (commits, tests, progress, haring-ask) do not apply" in p_n_no_shell
-          and "changing files" not in p_n_no_shell
+          and "Rules needing edit (changing files) do not apply" in p_n_no_shell
           and r_n_no_edit.returncode == 0
           and "Rules needing edit (changing files) do not apply" in p_n_no_edit
           and "commits, tests, progress, haring-ask" not in p_n_no_edit
