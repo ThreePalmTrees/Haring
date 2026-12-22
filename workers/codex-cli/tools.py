@@ -6,7 +6,11 @@
 The neutral tool names this driver offers are read, shell and edit. check exits 2 when
 the list is malformed, omits read or shell (Codex cannot drop its shell), names a tool
 the kind lacks, or the workdir holds a symlink resolving outside it or unresolvable;
-otherwise it exits 0. Start maps a kept list without edit to Codex's read-only sandbox.
+otherwise it exits 0. An adopted native run's events.jsonl link at exactly
+<workdir>/.haring/runs/<job>/agents/<run>/events.jsonl is not refused when the meta
+beside it is a regular file naming the same target and the target is a .jsonl file in
+~/.claude, ~/.codex or ~/.copilot, or in CODEX_HOME or COPILOT_HOME when set. Start maps
+a kept list without edit to Codex's read-only sandbox.
 """
 import os, sys
 

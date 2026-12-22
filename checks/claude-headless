@@ -6,7 +6,8 @@
 It copies this checkout into a temporary folder, puts a fake `claude` program that
 records its arguments and environment first on PATH, and proves:
 - the tools file and tools.py check: accepted lists, refusal of edit for read-only kinds,
-  refusal of unknown names and malformed calls, and the shared workdir symlink check;
+  refusal of unknown names and malformed calls, and the shared workdir symlink check
+  including an adopted native run's accepted events.jsonl link and its refusals;
 - start's exact command flags, per-kind tool lists, narrowed lists on fresh, continued
   and retried turns, effort, private-path Read, Edit and Bash deny rules from the shared
   antigravity-cli list, and the cleaned child environment keeping HARING_NESTED;
@@ -261,6 +262,70 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           r_link.returncode == 2 and "symlink" in r_link.stderr
           and "resolving outside" in r_link.stderr,
           f"exit {r_link.returncode}, stderr={r_link.stderr!r}")
+
+    def adopted_chat(name, link_rel, target, meta_transcript=None, meta=True):
+        wd = os.path.join(scratch, "adopted-" + name)
+        os.makedirs(wd)
+        link = os.path.join(wd, link_rel)
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        os.symlink(target, link)
+        if meta:
+            with open(os.path.join(os.path.dirname(link), "meta"), "w") as f:
+                if meta_transcript is not None:
+                    f.write(f"transcript={meta_transcript}\n")
+        return tools_check("worker", "read,shell", wd)
+
+    claude_transcript = os.path.join(home, ".claude", "projects", "true.jsonl")
+    other_transcript = os.path.join(home, ".claude", "projects", "other.jsonl")
+    home_codex_transcript = os.path.join(home, ".codex", "sessions", "true.jsonl")
+    home_copilot_transcript = os.path.join(home, ".copilot", "logs", "true.jsonl")
+    codex_home_transcript = os.path.join(codex_home, "sessions", "true.jsonl")
+    copilot_home_transcript = os.path.join(copilot_home, "logs", "true.jsonl")
+    for folder, path in (
+            (os.path.dirname(claude_transcript), claude_transcript),
+            (os.path.dirname(other_transcript), other_transcript),
+            (os.path.dirname(home_codex_transcript), home_codex_transcript),
+            (os.path.dirname(home_copilot_transcript), home_copilot_transcript),
+            (os.path.dirname(codex_home_transcript), codex_home_transcript),
+            (os.path.dirname(copilot_home_transcript), copilot_home_transcript)):
+        os.makedirs(folder, exist_ok=True)
+        with open(path, "w") as f:
+            f.write("{}\n")
+    not_jsonl = os.path.join(home, ".claude", "projects", "true.txt")
+    with open(not_jsonl, "w") as f:
+        f.write("{}\n")
+    outside_transcript = os.path.join(outside, "true.jsonl")
+    with open(outside_transcript, "w") as f:
+        f.write("{}\n")
+    rel_ok = os.path.join(".haring", "runs", "job-1", "agents", "run-1", "events.jsonl")
+    accepted = [adopted_chat("claude", rel_ok, claude_transcript, claude_transcript),
+                adopted_chat("codexhome", rel_ok, codex_home_transcript, codex_home_transcript),
+                adopted_chat("copilothome", rel_ok, copilot_home_transcript,
+                             copilot_home_transcript),
+                adopted_chat("homecodex", rel_ok, home_codex_transcript,
+                             home_codex_transcript),
+                adopted_chat("homecopilot", rel_ok, home_copilot_transcript,
+                             home_copilot_transcript)]
+    check("tools-check-accepts-adopted-native-events-link",
+          all(r.returncode == 0 for r in accepted),
+          f"results={[(r.returncode, r.stderr) for r in accepted]!r}")
+    refused = {
+        "no-meta": adopted_chat("no-meta", rel_ok, claude_transcript, meta=False),
+        "meta-other": adopted_chat("meta-other", rel_ok, claude_transcript, other_transcript),
+        "not-jsonl": adopted_chat("not-jsonl", rel_ok, not_jsonl, not_jsonl),
+        "outside-folders": adopted_chat("outside-folders", rel_ok, outside_transcript,
+                                        outside_transcript),
+        "other-path-root": adopted_chat("other-path-root", "events.jsonl",
+                                        claude_transcript, claude_transcript),
+        "other-path-name": adopted_chat("other-path-name",
+                                        os.path.join(".haring", "runs", "job-1", "agents",
+                                                     "run-1", "other.jsonl"),
+                                        claude_transcript, claude_transcript),
+    }
+    check("tools-check-refuses-other-workdir-symlink-outside",
+          all(r.returncode == 2 and "symlink" in r.stderr and "resolving outside" in r.stderr
+              for r in refused.values()),
+          f"results={[(k, r.returncode, r.stderr) for k, r in refused.items()]!r}")
 
     message = os.path.join(scratch, "message.md")
     with open(message, "w") as f:

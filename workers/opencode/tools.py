@@ -15,7 +15,11 @@ therefore can only remove tools and inherited path denies still win. `check` ref
 before launch when the inherited rules deny a kept tool for resource "*"; `create`
 creates the session, then reads it back and stops if the stored rules differ from what
 was sent. Every narrowed check, create and fork refuses a workdir holding a symlink whose
-target, existing or not, resolves outside the workdir or cannot be resolved. `fork` with kind and tools
+target, existing or not, resolves outside the workdir or cannot be resolved. An adopted
+native run's events.jsonl link at exactly <workdir>/.haring/runs/<job>/agents/<run>/events.jsonl
+is not refused when the meta beside it is a regular file naming the same target and the
+target is a .jsonl file in ~/.claude, ~/.codex or ~/.copilot, or in CODEX_HOME or
+COPILOT_HOME when set. `fork` with kind and tools
 builds fresh rules from that agent's current rules, forks through the API, applies the
 rules and reads them back. `fork` without tools prints nothing for an unnarrowed session
 and refuses a session that stores permissions. `instructions` refuses a workdir whose
