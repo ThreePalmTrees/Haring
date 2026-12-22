@@ -310,6 +310,11 @@ def report_antigravity():
         if isinstance(model, str) and model and model not in models:
             models.append(model)
     launches = queued_launches(haring_runs.project_of(proj), "antigravity-cli", sid)
+    for key in order:
+        for call in responses[key].get("tool_calls") or []:
+            arguments = call.get("args") if isinstance(call, dict) else None
+            if isinstance(arguments, dict) and launches_worker(arguments.get("CommandLine", "")):
+                launches += 1
     print_session(sid, path, counts, launches, model=", ".join(models) or "unknown")
 
 

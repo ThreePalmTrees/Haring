@@ -213,7 +213,7 @@ write_lines(os.path.join(scratch, "copilot", "state", copilot_sid, "events.jsonl
 ])
 
 # Antigravity CLI: four PLANNER_RESPONSE lines plus one repeated step_index that must count
-# once, with generic and user lines ignored, and one model named beside its token counts.
+# once, with generic and user lines ignored, one worker launch, and one model named beside its token counts.
 ag_path = os.path.join(home, ".gemini", "antigravity-cli", "brain", antigravity_sid,
                        ".system_generated", "logs", "transcript.jsonl")
 write_lines(ag_path, [
@@ -232,7 +232,10 @@ write_lines(ag_path, [
      "cache_read_tokens": 3465, "output_tokens": 138},
     {"step_index": 9, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
      "created_at": stamp, "model": "gemini-helium-low", "input_tokens": 2352,
-     "cache_read_tokens": 4110, "output_tokens": 59},
+     "cache_read_tokens": 4110, "output_tokens": 59,
+     "tool_calls": [{"name": "run_command", "args": {
+                        "CommandLine": "\"haring-agent worker /p task.md\""}},
+                    {"name": "run_command", "args": {"CommandLine": "\"echo hi\""}}]},
     {"step_index": 11, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
      "created_at": stamp, "model": "gemini-helium-low", "input_tokens": 2143,
      "cache_read_tokens": 4413, "output_tokens": 202},
@@ -380,17 +383,17 @@ verify copilot "api calls    2" "fresh input  300" "output       60" \
 run_case antigravity "$antigravity_project"
 verify antigravity "model        gemini-helium-low" "api calls    4" \
                    "fresh input  12,882" "output       693" \
-                   "cache read   11,988" "cache write  0" "workers      0 launched"
+                   "cache read   11,988" "cache write  0" "workers      1 launched"
 
 run_case antigravity-root "$antigravity_project"
 verify antigravity-root "model        gemini-helium-low" "api calls    4" \
                         "fresh input  12,882" "output       693" \
-                        "cache read   11,988" "cache write  0" "workers      0 launched"
+                        "cache read   11,988" "cache write  0" "workers      1 launched"
 
 run_case antigravity-opencode "$antigravity_project"
 verify antigravity-opencode "model        gemini-helium-low" "api calls    4" \
                              "fresh input  12,882" "output       693" \
-                             "cache read   11,988" "cache write  0" "workers      0 launched"
+                             "cache read   11,988" "cache write  0" "workers      1 launched"
 
 run_case antigravity-missing "$antigravity_project"
 missing_path="$scratch/home/.gemini/antigravity-cli/brain/check-session-antigravity-missing/.system_generated/logs/transcript.jsonl"
