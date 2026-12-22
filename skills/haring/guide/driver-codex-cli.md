@@ -14,9 +14,13 @@ A saved `<worker> <kind>` line in `<haring-root>/models` supplies the model; the
 `--effort` accepts only `minimal`, `low`, `medium`, `high` or `xhigh` from `workers/codex-cli/efforts`.
 Its effort levels come from `workers/codex-cli/efforts` only.
 
-Codex enforces `workspace-write` for `worker` and `read-only` for `qa` and `chief`, regardless of prompt.
+Codex enforces `workspace-write` for `worker` and `supervisor` and `read-only` for `qa` and `chief`, regardless of prompt.
 `--tools` narrows a run to the neutral tools `read`, `shell` and `edit`; a list must keep both `read` and `shell` because Codex cannot drop its shell.
 A narrowed run without `edit` uses the read-only sandbox on fresh and resumed turns, while one with `edit` uses `workspace-write`; `qa` and `chief` stay read-only.
+A headless supervisor keeps `workspace-write` without network even without `edit`, because its queue requests and `haring-ask` questions need writes.
+With `edit`, `start` adds only the run folder and the project's `.haring` as writable roots when they lie outside the workdir.
+Without `edit`, `start` starts Codex with its working folder set to the project's `.haring` folder on fresh, resumed and forked turns, in the same workspace-write sandbox without network, so requests and questions can be written while project files stay read-only; the prompt names the project folder.
+`workers/codex-cli/start` stays outside the sandbox while `codex exec` runs inside it. For the supervisor kind it serves a queue request bridge in the run folder: `haring-agent queue ...` called inside the sandbox writes its arguments and folder there as a request file, and `start` runs the same queue command with the supervisor's identity and environment. Every queue command, including a blocking `queue wait`, goes this way and runs side by side. Only queue commands passed as an argument list are accepted, never through a shell. Requests fail clearly when the start program is gone, and the dispatcher and running workers outlive the supervisor.
 The chief's shell is for reading only.
 Fresh turns use `-s` and resumed or forked turns use `sandbox_mode` because `resume` lacks `-s`.
 The sandbox and `--tools` restrict tools.

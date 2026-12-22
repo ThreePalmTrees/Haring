@@ -14,7 +14,12 @@ its arguments first on PATH, and proves:
   (workspace-write); qa and chief (read-only); a challenger narrowed to read,shell
   (workspace-write); and refusal before launch of a list without shell;
 - a narrowed worker without edit gets no PROGRESS.md or writing instruction, while an
-  unnarrowed worker and one with edit do.
+  unnarrowed worker and one with edit do;
+- the supervisor kind's tools, sandbox settings and queue request bridge: workspace-write
+  without network, writable roots outside workdir, Codex started in .haring without edit
+  instead of `-C` on fresh, resumed and forked turns, queue start with the supervisor's
+  identity, two side-by-side requests, refused non-queue requests, a request after start
+  is gone, and the dispatcher outliving its supervisor.
 
 It prints one line per case — ok, or FAIL and why — and exits 0 only when all pass,
 1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
@@ -50,30 +55,39 @@ try:
     START = os.path.join(WORKER, "start")
     TOOLS_PY = os.path.join(WORKER, "tools.py")
     with open(os.path.join(haring, "drivers"), "w") as f:
-        f.write("worker codex-cli\nqa codex-cli\nchief codex-cli\n")
+        f.write("worker codex-cli\nqa codex-cli\nchief codex-cli\nsupervisor codex-cli\n")
     with open(os.path.join(haring, "models"), "w") as f:
         f.write("codex-cli worker test-model\n"
                 "codex-cli qa test-model\n"
-                "codex-cli chief test-model\n")
+                "codex-cli chief test-model\n"
+                "codex-cli supervisor test-model\n")
 
     home = os.path.join(scratch, "home")
     fake_bin = os.path.join(scratch, "fake-bin")
     os.makedirs(home)
     os.makedirs(fake_bin)
     fake_codex = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys, threading, time
 argv = sys.argv[1:]
 log = os.environ.get("FAKE_CODEX_LOG")
 if log:
     with open(log, "a") as f:
         f.write(json.dumps(argv) + "\n")
+if "-C" in argv and ("resume" in argv or "fork" in argv):
+    print("codex: -C is not accepted with resume or fork", file=sys.stderr)
+    sys.exit(2)
 prompt = sys.stdin.read()
+prompt_log = os.environ.get("FAKE_CODEX_PROMPT_LOG")
+if prompt_log:
+    with open(prompt_log, "a") as f:
+        f.write(json.dumps({"argv": argv, "prompt": prompt, "cwd": os.getcwd()}) + "\n")
 thread = os.environ.get("FAKE_CODEX_THREAD", "thread-check-1")
 if "fork" in argv:
     thread = os.environ.get("FAKE_CODEX_FORK_THREAD", "thread-check-2")
 elif "resume" in argv:
     thread = argv[-2] if len(argv) >= 2 and argv[-1] == "-" else thread
-report = {
+is_supervisor = "You are a supervisor" in prompt or "You are a haring supervisor." in prompt
+worker_report = {
     "task_as_i_read_it": "fake report",
     "narrowest_reading": "",
     "followups": [],
@@ -86,6 +100,110 @@ report = {
     "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
     "redacted": False,
 }
+supervisor_report = {
+    "queue": "none",
+    "task_as_i_read_it": "fake supervisor report",
+    "items": [],
+    "challenges": [],
+    "stopped_early": "none",
+    "stop_detail": "",
+    "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+}
+if not is_supervisor and os.environ.get("FAKE_CODEX_WORKER_SLEEP"):
+    time.sleep(float(os.environ["FAKE_CODEX_WORKER_SLEEP"]))
+report = supervisor_report if is_supervisor else worker_report
+
+def codex_cwd():
+    return os.getcwd()
+
+def run_supervisor_action(action, saved):
+    def subst(value):
+        for key, text in saved.items():
+            value = value.replace("${" + key + "}", text)
+        return value
+
+    if "sleep" in action:
+        time.sleep(float(action["sleep"]))
+        return {"slept": action["sleep"]}
+    if "raw_args" in action:
+        run_dir = os.environ.get("HARING_CODEX_QUEUE_BRIDGE")
+        request_id = "raw" + str(int(time.time() * 1000000))
+        request_path = os.path.join(run_dir, "queue-request-" + request_id + ".json")
+        response_path = os.path.join(run_dir, "queue-response-" + request_id + ".json")
+        with open(request_path, "w") as f:
+            json.dump({"args": action["raw_args"], "folder": codex_cwd()}, f)
+        deadline = time.time() + 5
+        while not os.path.isfile(response_path) and time.time() < deadline:
+            time.sleep(0.05)
+        try:
+            with open(response_path) as f:
+                response = json.load(f)
+        except (OSError, ValueError) as exc:
+            response = {"returncode": None, "stdout": "", "stderr": str(exc)}
+        return response
+    if "argv" in action:
+        run_argv = [subst(str(part)) for part in action["argv"]]
+        started = time.time()
+        proc = subprocess.run(run_argv, cwd=codex_cwd(), env=os.environ,
+                              capture_output=True, text=True, timeout=30)
+        result = {"returncode": proc.returncode, "stdout": proc.stdout,
+                  "stderr": proc.stderr, "elapsed": time.time() - started}
+        if action.get("save"):
+            lines = proc.stdout.strip().splitlines()
+            saved[action["save"]] = lines[-1] if lines else ""
+        return result
+    if "parallel" in action:
+        results = [None] * len(action["parallel"])
+
+        def one(index, item):
+            results[index] = run_supervisor_action(item, saved)
+
+        threads = [threading.Thread(target=one, args=(index, item))
+                   for index, item in enumerate(action["parallel"])]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        started = time.time()
+        return {"results": results}
+    if "background" in action:
+        spec = action["background"]
+        bg_argv = [subst(str(part)) for part in spec["argv"]]
+        code = (
+            "import json, os, subprocess, sys, time\n"
+            "delay, out, argv = float(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])\n"
+            "time.sleep(delay)\n"
+            "started = time.time()\n"
+            "proc = subprocess.run(argv, env=os.environ, capture_output=True, text=True)\n"
+            "with open(out, 'w') as f:\n"
+            "    json.dump({'returncode': proc.returncode, 'stdout': proc.stdout,\n"
+            "               'stderr': proc.stderr, 'elapsed': time.time() - started}, f)\n"
+        )
+        subprocess.Popen([sys.executable, "-c", code, str(spec.get("delay", 1.0)),
+                          spec["output"], json.dumps(bg_argv)],
+                         cwd=codex_cwd(), env=os.environ, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        return {"background": True}
+    raise ValueError("unknown supervisor action: " + repr(action))
+
+actions_path = os.environ.get("FAKE_CODEX_SUPERVISOR_ACTIONS")
+if is_supervisor and actions_path:
+    with open(actions_path) as f:
+        actions = json.load(f)
+    saved = {}
+    action_results = []
+    for action in actions:
+        try:
+            result = run_supervisor_action(action, saved)
+        except Exception as exc:
+            result = {"error": str(exc)}
+        action_results.append({"action": action, "result": result})
+    action_log = os.environ.get("FAKE_CODEX_ACTION_LOG")
+    if action_log:
+        with open(action_log, "w") as f:
+            json.dump(action_results, f, indent=2)
+
 good = "Your final message was not the report" in prompt
 if os.environ.get("FAKE_CODEX_RETRY") == "1" and not good:
     text = "not a report"
@@ -117,7 +235,8 @@ emit({"type": "item.completed",
                              "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
     base_env.update({
         "HOME": home,
-        "PATH": fake_bin + os.pathsep + base_env.get("PATH", ""),
+        "PATH": fake_bin + os.pathsep + os.path.join(haring, "bin") + os.pathsep
+                + base_env.get("PATH", ""),
         "PYTHONDONTWRITEBYTECODE": "1",
         "CLAUDE_CODE_SESSION_ID": "check-codex-cli",
         "ANTIGRAVITY_CONVERSATION_ID": "",
@@ -173,11 +292,21 @@ emit({"type": "item.completed",
     r_glob = tools_check("worker", "read,shell,glob")
     r_usage = subprocess.run([sys.executable, TOOLS_PY, "check"], env=base_env,
                              capture_output=True, text=True, timeout=10)
+    r_sup_edit = tools_check("supervisor", "read,shell,edit")
+    r_sup_plain = tools_check("supervisor", "read,shell")
+    r_agent_check = subprocess.run(
+        [os.path.join(WORKER, "agents-config"), "check", "supervisor"],
+        env=base_env, capture_output=True, text=True, timeout=10)
     check("tools-check-refuses-unknown-and-usage",
           r_glob.returncode == 2 and "unknown tool name: glob" in r_glob.stderr
-          and r_usage.returncode == 2 and "usage: tools.py check" in r_usage.stderr,
+          and r_usage.returncode == 2 and "usage: tools.py check" in r_usage.stderr
+          and r_sup_edit.returncode == 0 and r_sup_plain.returncode == 0
+          and r_agent_check.returncode == 0,
           f"glob={r_glob.returncode}/{r_glob.stderr!r} "
-          f"usage={r_usage.returncode}/{r_usage.stderr!r}")
+          f"usage={r_usage.returncode}/{r_usage.stderr!r} "
+          f"sup-edit={r_sup_edit.returncode}/{r_sup_edit.stderr!r} "
+          f"sup-plain={r_sup_plain.returncode}/{r_sup_plain.stderr!r} "
+          f"agent-check={r_agent_check.returncode}/{r_agent_check.stderr!r}")
 
     symlink_work = os.path.join(scratch, "symlink-workdir")
     outside = os.path.join(scratch, "outside-dir")
@@ -426,6 +555,361 @@ emit({"type": "item.completed",
           and "shell" in result.stderr,
           f"exit={result.returncode} out={result.stdout!r} err={result.stderr!r} "
           f"argv={refused_log!r}")
+
+    # Supervisor kind: sandbox settings, queue bridge, and persistence after it ends.
+    os.makedirs(os.path.join(project, ".haring"), exist_ok=True)
+    project_haring = os.path.realpath(os.path.join(project, ".haring"))
+
+    def has_supervisor_config(argv, expected):
+        return expected in argv
+
+    # A resumed supervisor turn without edit starts Codex in .haring without -C.
+    sup_resume_message = os.path.join(scratch, "supervisor-resume-message.md")
+    with open(sup_resume_message, "w") as f:
+        f.write("You are a supervisor.\nContinue the fake supervisor task.\n")
+    resume_sup_log_path = os.path.join(scratch, "resumed-supervisor-read-shell.log")
+    resume_sup_prompt_path = os.path.join(scratch, "resumed-supervisor-prompts.jsonl")
+    resume_sup_env = dict(base_env)
+    resume_sup_env["FAKE_CODEX_LOG"] = resume_sup_log_path
+    resume_sup_env["FAKE_CODEX_PROMPT_LOG"] = resume_sup_prompt_path
+    result_resume_sup = subprocess.run(
+        [START, "--kind", "supervisor", "--model", "test-model",
+         "--resume", "thread-old", "--tools", "read,shell", sup_resume_message],
+        cwd=project, env=resume_sup_env, capture_output=True, text=True, timeout=20)
+    resume_sup_log = [json.loads(line) for line in open(resume_sup_log_path)
+                      if line.strip()] if os.path.isfile(resume_sup_log_path) else []
+    resume_sup_prompts = [json.loads(line) for line in open(resume_sup_prompt_path)
+                          if line.strip()] if os.path.isfile(resume_sup_prompt_path) else []
+    resume_sup_argv = resume_sup_log[0] if resume_sup_log else []
+    resume_sup_prompt = resume_sup_prompts[-1].get("prompt", "") \
+        if resume_sup_prompts else ""
+    resume_sup_cwd = os.path.realpath(resume_sup_prompts[-1].get("cwd", "")) \
+        if resume_sup_prompts else ""
+    check("resumed-supervisor-without-edit-runs-in-haring-folder",
+          result_resume_sup.returncode == 0 and len(resume_sup_log) == 1
+          and "resume" in resume_sup_argv and "fork" not in resume_sup_argv
+          and "-C" not in resume_sup_argv
+          and has_sandbox_resume(resume_sup_argv, "workspace-write")
+          and has_supervisor_config(resume_sup_argv,
+                                    "sandbox_workspace_write.network_access=false")
+          and resume_sup_cwd == project_haring
+          and f"Project folder: {os.path.realpath(project)}" in resume_sup_prompt,
+          f"exit={result_resume_sup.returncode} stderr={result_resume_sup.stderr!r} "
+          f"argv={resume_sup_argv!r} cwd={resume_sup_cwd!r} prompt={resume_sup_prompt!r}")
+
+    def fresh_pulse():
+        pulse = os.path.join(project, ".haring", "pulse")
+        with open(pulse, "a"):
+            pass
+        os.utime(pulse, None)
+
+    def wait_for(predicate, timeout=10.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if predicate():
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.05)
+        return False
+
+    def launch_supervisor(name, worker_tools, actions=None, extra=None, workdir=None):
+        actions_path = os.path.join(scratch, name + "-actions.json")
+        action_log = os.path.join(scratch, name + "-actions-log.json")
+        if actions is not None:
+            with open(actions_path, "w") as f:
+                json.dump(actions, f)
+        log = os.path.join(scratch, name + ".log")
+        prompt_log = os.path.join(scratch, name + "-prompts.jsonl")
+        env = dict(base_env)
+        env["FAKE_CODEX_LOG"] = log
+        env["FAKE_CODEX_PROMPT_LOG"] = prompt_log
+        env["FAKE_CODEX_ACTION_LOG"] = action_log
+        if actions is not None:
+            env["FAKE_CODEX_SUPERVISOR_ACTIONS"] = actions_path
+        if extra:
+            env.update(extra)
+        fresh_pulse()
+        result = subprocess.run(
+            [AGENT, "supervisor", workdir or project, task,
+             "--worker-tools", worker_tools, "--no-pulse"],
+            cwd=project, env=env, capture_output=True, text=True, timeout=40)
+        run = result.stdout.strip() if result.returncode == 0 else ""
+        if run:
+            wait_for(lambda: not os.path.exists(os.path.join(run, "run.sh")), timeout=20)
+            try:
+                os.remove(os.path.join(run, "alive"))
+            except OSError:
+                pass
+        entries = []
+        if os.path.isfile(log):
+            entries = [json.loads(line) for line in open(log) if line.strip()]
+        action_results = []
+        if os.path.isfile(action_log):
+            try:
+                action_results = json.load(open(action_log))
+            except ValueError:
+                action_results = []
+        prompts = []
+        if os.path.isfile(prompt_log):
+            prompts = [json.loads(line) for line in open(prompt_log) if line.strip()]
+        return result, run, entries, action_results, prompts
+
+    result, sup_edit_run, sup_edit_log, _, _ = launch_supervisor(
+        "supervisor-edit-config", "read,shell,edit")
+    sup_edit_argv = sup_edit_log[0] if sup_edit_log else []
+    check("supervisor-with-edit-uses-workspace-write-without-network",
+          result.returncode == 0 and sup_edit_run and len(sup_edit_log) == 1
+          and has_sandbox_fresh(sup_edit_argv, "workspace-write")
+          and has_supervisor_config(sup_edit_argv,
+                                    "sandbox_workspace_write.network_access=false")
+          and "-C" not in sup_edit_argv
+          and not any(arg.startswith("sandbox_workspace_write.writable_roots=")
+                      for arg in sup_edit_argv),
+          f"exit={result.returncode} stderr={result.stderr!r} run={sup_edit_run!r} "
+          f"argv={sup_edit_argv!r}")
+
+    result, sup_noedit_run, sup_noedit_log, _, sup_noedit_prompts = launch_supervisor(
+        "supervisor-no-edit-config", "read,shell")
+    sup_noedit_argv = sup_noedit_log[0] if sup_noedit_log else []
+    sup_noedit_prompt = sup_noedit_prompts[-1]["prompt"] if sup_noedit_prompts else ""
+    sup_noedit_cwd = os.path.realpath(sup_noedit_prompts[-1].get("cwd", "")) \
+        if sup_noedit_prompts else ""
+    check("supervisor-without-edit-runs-in-haring-folder-and-names-project",
+          result.returncode == 0 and sup_noedit_run and len(sup_noedit_log) == 1
+          and has_sandbox_fresh(sup_noedit_argv, "workspace-write")
+          and has_supervisor_config(sup_noedit_argv,
+                                    "sandbox_workspace_write.network_access=false")
+          and "-C" not in sup_noedit_argv
+          and sup_noedit_cwd == project_haring
+          and f"Project folder: {os.path.realpath(project)}" in sup_noedit_prompt,
+          f"exit={result.returncode} stderr={result.stderr!r} run={sup_noedit_run!r} "
+          f"argv={sup_noedit_argv!r} cwd={sup_noedit_cwd!r} prompt={sup_noedit_prompt!r}")
+
+    # Continuing a no-edit supervisor forks the same session and still starts
+    # Codex in .haring without -C.
+    sup_continue_task = os.path.join(scratch, "supervisor-continue-task.md")
+    with open(sup_continue_task, "w") as f:
+        f.write("Continue the fake supervisor.\n")
+    cont_log_path = os.path.join(scratch, "supervisor-no-edit-continue.log")
+    cont_prompt_path = os.path.join(scratch, "supervisor-no-edit-continue-prompts.jsonl")
+    cont_env = dict(base_env)
+    cont_env["FAKE_CODEX_LOG"] = cont_log_path
+    cont_env["FAKE_CODEX_PROMPT_LOG"] = cont_prompt_path
+    fresh_pulse()
+    if sup_noedit_run:
+        wait_for(lambda: os.path.isfile(os.path.join(sup_noedit_run, "report.json"))
+                 and os.path.getsize(os.path.join(sup_noedit_run, "report.json")) > 0,
+                 timeout=10)
+        result_cont = subprocess.run(
+            [AGENT, "continue", "supervisor", sup_noedit_run,
+             sup_continue_task, "--no-pulse"],
+            cwd=project, env=cont_env, capture_output=True, text=True, timeout=40)
+    else:
+        result_cont = subprocess.CompletedProcess([], 1, "", "fresh supervisor did not start")
+    cont_run = result_cont.stdout.strip().splitlines()[-1] \
+        if result_cont.returncode == 0 and result_cont.stdout.strip() else ""
+    if cont_run:
+        wait_for(lambda: not os.path.exists(os.path.join(cont_run, "run.sh")), timeout=20)
+        try:
+            os.remove(os.path.join(cont_run, "alive"))
+        except OSError:
+            pass
+    cont_log = [json.loads(line) for line in open(cont_log_path)
+                if line.strip()] if os.path.isfile(cont_log_path) else []
+    cont_prompts = [json.loads(line) for line in open(cont_prompt_path)
+                    if line.strip()] if os.path.isfile(cont_prompt_path) else []
+    cont_argv = cont_log[0] if cont_log else []
+    cont_prompt = cont_prompts[-1].get("prompt", "") if cont_prompts else ""
+    cont_cwd = os.path.realpath(cont_prompts[-1].get("cwd", "")) \
+        if cont_prompts else ""
+    cont_report = os.path.join(cont_run, "report.json") if cont_run else ""
+    cont_meta = open(os.path.join(cont_run, "meta")).read() \
+        if cont_run and os.path.isfile(os.path.join(cont_run, "meta")) else ""
+    check("continued-supervisor-without-edit-runs-in-haring-folder",
+          result_cont.returncode == 0 and cont_run and len(cont_log) == 1
+          and "fork" in cont_argv and "-C" not in cont_argv
+          and has_sandbox_resume(cont_argv, "workspace-write")
+          and has_supervisor_config(cont_argv,
+                                    "sandbox_workspace_write.network_access=false")
+          and cont_cwd == project_haring
+          and f"Project folder: {os.path.realpath(project)}" in cont_prompt
+          and "tools=read,shell" in cont_meta
+          and os.path.isfile(cont_report)
+          and os.path.getsize(cont_report) > 0,
+          f"exit={result_cont.returncode} stderr={result_cont.stderr!r} run={cont_run!r} "
+          f"argv={cont_argv!r} cwd={cont_cwd!r} prompt={cont_prompt!r} meta={cont_meta!r}")
+
+    subwork = os.path.join(project, "subwork")
+    os.makedirs(subwork, exist_ok=True)
+    result, sup_outer_run, sup_outer_log, _, _ = launch_supervisor(
+        "supervisor-edit-outer-roots", "read,shell,edit", workdir=subwork)
+    sup_outer_argv = sup_outer_log[0] if sup_outer_log else []
+    outer_roots = []
+    for arg in sup_outer_argv:
+        if arg.startswith("sandbox_workspace_write.writable_roots="):
+            try:
+                outer_roots = json.loads(arg.split("=", 1)[1])
+            except ValueError:
+                outer_roots = []
+    wanted_roots = {os.path.realpath(os.path.join(project, ".haring"))}
+    if sup_outer_run:
+        wanted_roots.add(os.path.realpath(sup_outer_run))
+    check("supervisor-edit-adds-only-outside-working-folder-roots",
+          result.returncode == 0 and sup_outer_run and len(sup_outer_log) == 1
+          and has_sandbox_fresh(sup_outer_argv, "workspace-write")
+          and set(os.path.realpath(root) for root in outer_roots) == wanted_roots
+          and os.path.realpath(subwork) not in
+          {os.path.realpath(root) for root in outer_roots},
+          f"exit={result.returncode} stderr={result.stderr!r} run={sup_outer_run!r} "
+          f"argv={sup_outer_argv!r} roots={outer_roots!r} wanted={wanted_roots!r}")
+
+    queue_task = os.path.join(scratch, "supervisor-queue-task.md")
+    with open(queue_task, "w") as f:
+        f.write("QUEUE_TEST=report\nsupervisor task\n")
+
+    # Queue start inside the sandbox runs through the bridge outside it with the
+    # supervisor's own identity, and the dispatcher outlives the supervisor.
+    result, sup_run, _, action_results, _ = launch_supervisor(
+        "supervisor-queue-start", "read,shell,edit",
+        actions=[{"argv": ["haring-agent", "queue", "start", "worker", project,
+                           queue_task, "--tools", "read,shell"], "save": "queue"},
+                 {"sleep": 0.6}],
+        extra={"FAKE_CODEX_WORKER_SLEEP": "2.0"})
+    queue_dir = ""
+    if action_results:
+        first = action_results[0].get("result", {})
+        if first.get("returncode") == 0 and first.get("stdout", "").strip():
+            queue_dir = first["stdout"].strip().splitlines()[-1]
+    queue_json = os.path.join(queue_dir, "queue.json") if queue_dir else ""
+    queue_record = {}
+    if queue_json and os.path.isfile(queue_json):
+        queue_record = json.load(open(queue_json))
+    queue_done = bool(queue_dir) and wait_for(
+        lambda: (os.path.isfile(os.path.join(queue_dir, "queue.json"))
+                 and json.load(open(os.path.join(queue_dir, "queue.json")))
+                 .get("state") == "drained"
+                 and json.load(open(os.path.join(queue_dir, "queue.json")))
+                 ["items"][0].get("state") == "done"), timeout=10)
+    queue_after = {}
+    if queue_json and os.path.isfile(queue_json):
+        queue_after = json.load(open(queue_json))
+    queue_attempts = [attempt for item in queue_after.get("items", [])
+                      for attempt in item.get("attempts", [])]
+    worker_run = queue_attempts[-1].get("run") if queue_attempts else ""
+    check("supervisor-queue-start-runs-outside-with-identity-and-dispatcher-survives",
+          result.returncode == 0 and sup_run and action_results
+          and action_results[0]["result"].get("returncode") == 0
+          and action_results[0]["result"].get("stderr", "") == ""
+          and queue_done and worker_run and os.path.isfile(
+              os.path.join(worker_run, "report.json"))
+          and (queue_after.get("owner") == os.path.realpath(sup_run)
+               or queue_after.get("owner_lost_from") == os.path.realpath(sup_run))
+          and queue_after.get("supervisor_binding", {}).get("supervisor_run")
+          == os.path.realpath(sup_run)
+          and queue_after.get("supervisor_binding", {}).get("supervisor_root")
+          == os.path.realpath(sup_run),
+          f"exit={result.returncode} stderr={result.stderr!r} run={sup_run!r} "
+          f"actions={action_results!r} queue={queue_after!r} done={queue_done} "
+          f"worker_run={worker_run!r}")
+
+    # Two queue requests run side by side, so a quick status answer arrives while a
+    # blocking queue wait is still waiting.
+    result, sup_par_run, _, action_results, _ = launch_supervisor(
+        "supervisor-parallel-requests", "read,shell,edit",
+        actions=[{"argv": ["haring-agent", "queue", "start", "worker", project,
+                           queue_task, "--tools", "read,shell"], "save": "queue"},
+                 {"parallel": [
+                     {"argv": ["haring-agent", "queue", "wait", "${queue}",
+                               "--timeout", "1.5"]},
+                     {"argv": ["haring-agent", "queue", "status", "${queue}"]},
+                 ]}],
+        extra={"FAKE_CODEX_WORKER_SLEEP": "2.5"})
+    parallel_results = []
+    if len(action_results) > 1:
+        parallel_results = action_results[1].get("result", {}).get("results", [])
+    wait_result = parallel_results[0] if len(parallel_results) > 0 else {}
+    status_result = parallel_results[1] if len(parallel_results) > 1 else {}
+    par_queue = ""
+    if action_results:
+        par_queue = action_results[0].get("result", {}).get("stdout", "").strip().splitlines()[-1] \
+            if action_results[0].get("result", {}).get("stdout", "").strip() else ""
+    if par_queue:
+        wait_for(lambda: (os.path.isfile(os.path.join(par_queue, "queue.json"))
+                          and json.load(open(os.path.join(par_queue, "queue.json")))
+                          .get("state") == "drained"), timeout=10)
+    check("supervisor-queue-requests-run-side-by-side",
+          result.returncode == 0 and len(parallel_results) == 2
+          and wait_result.get("returncode") in (4, 0)
+          and status_result.get("returncode") == 0
+          and "state:" in status_result.get("stdout", "")
+          and wait_result.get("elapsed", 0) >= 1.2
+          and status_result.get("elapsed", 99) < 0.8,
+          f"exit={result.returncode} stderr={result.stderr!r} run={sup_par_run!r} "
+          f"actions={action_results!r}")
+
+    # Only queue requests pass the bridge; a raw non-queue request and a direct
+    # non-queue haring-agent call are both refused.
+    result, sup_nonq_run, _, action_results, _ = launch_supervisor(
+        "supervisor-refuse-non-queue", "read,shell,edit",
+        actions=[{"raw_args": ["worker", project, queue_task]},
+                 {"argv": ["haring-agent", "worker", project, queue_task]}])
+    raw_refusal = action_results[0].get("result", {}) if action_results else {}
+    direct_refusal = action_results[1].get("result", {}) if len(action_results) > 1 else {}
+    check("supervisor-refuses-non-queue-requests",
+          result.returncode == 0 and len(action_results) == 2
+          and raw_refusal.get("returncode") == 2
+          and "accepts only queue commands" in raw_refusal.get("stderr", "")
+          and direct_refusal.get("returncode") == 2
+          and "may act only through its own queue" in direct_refusal.get("stderr", ""),
+          f"exit={result.returncode} stderr={result.stderr!r} run={sup_nonq_run!r} "
+          f"raw={raw_refusal!r} direct={direct_refusal!r}")
+
+    # A request made after the start program is gone fails immediately and clearly.
+    gone_output = os.path.join(scratch, "gone-start-result.json")
+    result, sup_gone_run, _, action_results, _ = launch_supervisor(
+        "supervisor-gone-start", "read,shell,edit",
+        actions=[{"background": {
+            "argv": ["haring-agent", "queue", "status", "/no/such/queue"],
+            "delay": 1.5, "output": gone_output}}])
+    gone_ready = wait_for(lambda: os.path.isfile(gone_output), timeout=8)
+    gone = {}
+    if gone_ready:
+        try:
+            gone = json.load(open(gone_output))
+        except ValueError:
+            gone = {}
+    check("supervisor-request-fails-clearly-when-start-program-gone",
+          result.returncode == 0 and gone_ready
+          and gone.get("returncode") == 2
+          and "start program is gone" in gone.get("stderr", "")
+          and gone.get("elapsed", 99) < 2.0,
+          f"exit={result.returncode} stderr={result.stderr!r} run={sup_gone_run!r} "
+          f"gone={gone!r} actions={action_results!r}")
+
+    result, sup_bg_run, _, action_results, _ = launch_supervisor(
+        "supervisor-dispatcher-outlives", "read,shell,edit",
+        actions=[{"argv": ["haring-agent", "queue", "start", "worker", project,
+                           queue_task, "--tools", "read,shell"], "save": "queue"},
+                 {"sleep": 0.6}],
+        extra={"FAKE_CODEX_WORKER_SLEEP": "1.5"})
+    bg_queue = ""
+    if action_results and action_results[0].get("result", {}).get("returncode") == 0:
+        stdout = action_results[0].get("result", {}).get("stdout", "").strip()
+        if stdout:
+            bg_queue = stdout.splitlines()[-1]
+    bg_done = bool(bg_queue) and wait_for(
+        lambda: (os.path.isfile(os.path.join(bg_queue, "queue.json"))
+                 and json.load(open(os.path.join(bg_queue, "queue.json")))
+                 .get("state") == "drained"
+                 and json.load(open(os.path.join(bg_queue, "queue.json")))
+                 ["items"][0].get("state") == "done"), timeout=10)
+    check("supervisor-dispatcher-and-worker-outlive-ended-supervisor",
+          result.returncode == 0 and sup_bg_run and bg_done,
+          f"exit={result.returncode} stderr={result.stderr!r} run={sup_bg_run!r} "
+          f"queue={bg_queue!r} done={bg_done} actions={action_results!r}")
+
 finally:
     finish()
 

@@ -15,7 +15,7 @@ HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DRIVER_FACTS = {
     "opencode": {"launch": "headless", "supervisor": True, "effort_policy": True},
     "antigravity-cli": {"launch": "headless", "supervisor": True, "effort_policy": True},
-    "codex-cli": {"launch": "headless", "supervisor": False, "effort_policy": True},
+    "codex-cli": {"launch": "headless", "supervisor": True, "effort_policy": True},
     "claude": {"launch": "both", "supervisor": True, "effort_policy": True},
     "codex": {"launch": "native", "supervisor": False, "effort_policy": False},
     "copilot-cli": {"launch": "both", "supervisor": True, "effort_policy": False},
@@ -123,10 +123,10 @@ def supervisor_unsupported_reason(haring, driver):
     """Why a driver cannot run the supervisor kind, or None when it supports it."""
     if supports_supervisor(haring, driver):
         return None
-    if driver in ("codex", "codex-cli"):
-        return (f"{driver} cannot run the supervisor kind: a queue's workers inherit the "
-                "Codex sandbox, which has no network")
     supported = ", ".join(supervisor_drivers(haring)) or "none"
+    if driver == "codex":
+        return (f"native Codex supervisors are withdrawn; use codex-cli "
+                f"(drivers that support supervisor: {supported})")
     return (f"supervisor is not supported by {driver} "
             f"(drivers that support supervisor: {supported})")
 

@@ -11,6 +11,16 @@ report schema, as workers/codex/agents-config renders them for a subagent. With 
 checks the kept set and uses the read-only sandbox for a worker when edit was removed,
 on fresh and resumed turns alike; other kinds keep their kind's sandbox.
 
+The start program stays outside the sandbox while `codex exec` runs inside it. For the
+supervisor kind it also serves a request bridge in its run folder: a `haring-agent queue`
+call inside the sandbox writes its arguments and folder there, and this process runs the
+same queue command with the supervisor's environment. A supervisor with edit keeps the
+workdir and workspace-write with network disabled, adding only writable roots outside
+the workdir that it must use. A supervisor without edit starts Codex with its working
+folder set to the project's .haring folder on fresh, resumed and forked turns, so
+requests and haring-ask work while project files stay read-only; its prompt names the
+project folder.
+
 `codex exec --json` prints one JSON object per line. Every line is passed through to
 standard output unchanged as it arrives. A fresh turn writes the thread id to
 --session-file as soon as the stream's thread.started line names it. A continued turn
@@ -26,6 +36,10 @@ import json, os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(os.path.dirname(HERE))
+LIB = os.path.join(HARING, "lib")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+import haring_codex_queue
 import tools
 
 # The sandbox is the kind's limit, enforced by Codex rather than by the prompt. A
@@ -35,7 +49,7 @@ import tools
 # it needs the workspace; its rules keep it from changing anything else. The chief
 # changes nothing and writes nothing, so Codex enforces read-only.
 SANDBOX = {"qa": "read-only", "worker": "workspace-write", "challenger": "workspace-write",
-           "chief": "read-only"}
+           "chief": "read-only", "supervisor": "workspace-write"}
 
 
 def sandbox_for(kind, kept):
@@ -43,10 +57,56 @@ def sandbox_for(kind, kept):
 
     Only the worker kind falls to read-only when edit was removed; qa and chief stay
     read-only, and a challenger keeps workspace-write so haring-ask can write questions.
+    A supervisor keeps workspace-write without edit too, because its queue request files
+    and haring-ask questions need writes; start runs Codex in the project's .haring
+    folder then.
     """
     if kind == "worker" and kept is not None and "edit" not in kept:
         return "read-only"
     return SANDBOX[kind]
+
+
+def inside(path, base):
+    """Whether path is base or lies beneath it after resolving symlinks."""
+    real = os.path.realpath(path)
+    root = os.path.realpath(base)
+    return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def haring_folder(run_dir, workdir):
+    """The project's .haring folder for a run folder under .haring/runs/."""
+    current = os.path.realpath(os.path.abspath(run_dir))
+    while True:
+        if os.path.basename(current) == ".haring" and os.path.isdir(
+                os.path.join(current, "runs")):
+            return current
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return os.path.realpath(os.path.join(workdir, ".haring"))
+
+
+def supervisor_roots(run_dir, haring_dir, workdir):
+    """Writable roots outside workdir that a supervisor with edit needs."""
+    roots = []
+    for path in (run_dir, haring_dir):
+        real = os.path.realpath(os.path.abspath(path))
+        if not inside(real, workdir) and real not in roots:
+            roots.append(real)
+    return roots
+
+
+def supervisor_configuration(run_dir, workdir, has_edit):
+    """Codex config overrides and working directory for a supervisor turn."""
+    haring_dir = haring_folder(run_dir, workdir)
+    settings = ["sandbox_workspace_write.network_access=false"]
+    if has_edit:
+        roots = supervisor_roots(run_dir, haring_dir, workdir)
+        if roots:
+            settings.append("sandbox_workspace_write.writable_roots=" + json.dumps(roots))
+        return settings, None
+    return settings, haring_dir
 
 
 def usage():
@@ -126,7 +186,7 @@ def schema_for(kind):
     return path
 
 
-def command(args, schema_file, sandbox):
+def command(args, schema_file, sandbox, supervisor_config=()):
     """The codex argv for this turn; its prompt is read from standard input."""
     cmd = ["codex", "exec"]
     if args["resume"]:
@@ -134,6 +194,8 @@ def command(args, schema_file, sandbox):
     cmd += ["--json", "-m", args["model"],
             "--output-schema", schema_file,
             "--disable", "apps"]
+    for setting in supervisor_config:
+        cmd += ["-c", setting]
     if args["resume"]:
         # resume and fork accept no -s flag; the same policy arrives as a config value.
         cmd += ["-c", f'sandbox_mode="{sandbox}"']
@@ -160,18 +222,45 @@ def main():
         prompt = f.read()
     schema_file = schema_for(args["kind"])
     sandbox = sandbox_for(args["kind"], kept)
+    supervisor_config = ()
+    codex_cwd = None
+    codex_env = None
+    bridge = None
     try:
-        run(args, prompt, schema_file, sandbox)
+        if args["kind"] == "supervisor":
+            run_dir = os.path.dirname(os.path.abspath(args["message_file"]))
+            workdir = os.path.realpath(os.getcwd())
+            has_edit = kept is None or "edit" in kept
+            supervisor_config, codex_cwd = supervisor_configuration(
+                run_dir, workdir, has_edit)
+            if codex_cwd is not None:
+                prompt = (
+                    f"Project folder: {workdir}\n"
+                    f"Your shell starts in the project's .haring folder ({codex_cwd}), "
+                    "so use the project folder for files and queue work.\n\n" + prompt)
+            try:
+                bridge = haring_codex_queue.Server(run_dir, os.environ).start()
+            except (haring_codex_queue.BridgeError, OSError) as exc:
+                print(f"start: could not open the supervisor queue bridge: {exc}",
+                      file=sys.stderr)
+                sys.exit(1)
+            codex_env = dict(os.environ)
+            codex_env[haring_codex_queue.BRIDGE_ENV] = run_dir
+        run(args, prompt, schema_file, sandbox, supervisor_config=supervisor_config,
+            cwd=codex_cwd, env=codex_env)
     finally:
+        if bridge is not None:
+            bridge.close()
         try:
             os.unlink(schema_file)
         except OSError:
             pass
 
 
-def run(args, prompt, schema_file, sandbox):
-    proc = subprocess.Popen(command(args, schema_file, sandbox), stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=None)
+def run(args, prompt, schema_file, sandbox, supervisor_config=(), cwd=None, env=None):
+    proc = subprocess.Popen(command(args, schema_file, sandbox, supervisor_config),
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None,
+                            cwd=cwd, env=env)
     try:
         proc.stdin.write(prompt.encode())
         proc.stdin.close()

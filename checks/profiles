@@ -911,7 +911,7 @@ try:
         "qa claude claude-opus-5-5 medium",
         "challenger claude claude-sonnet-5-5 high",
         "chief claude claude-opus-5-5 high",
-        "supervisor codex-cli gpt-6-luna xhigh",
+        "supervisor codex gpt-6-luna xhigh",
     ])
     run(["--create", "Bad Effort", "--from", "Current"])
     replace_section("Bad Effort", [
@@ -934,7 +934,7 @@ try:
         and fill_command in r_incomplete.stderr
         and '--use "Incomplete" again' in r_incomplete.stderr
         and r_bad_supervisor.returncode == 2
-        and "Codex sandbox, which has no network" in r_bad_supervisor.stderr
+        and "use codex-cli" in r_bad_supervisor.stderr
         and r_bad_effort_switch.returncode == 2
         and "unknown effort level" in r_bad_effort_switch.stderr
         and r_unknown_use.returncode == 2

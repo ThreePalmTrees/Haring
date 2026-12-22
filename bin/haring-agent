@@ -125,6 +125,9 @@ supervisor_reason() {  # supervisor_reason <driver>
 caller_kind=$(python3 "$HARING/lib/haring_identity.py" kind 2>/dev/null || echo orchestrator)
 if [ "$caller_kind" = "supervisor" ]; then
   if [ "${1-}" = "queue" ]; then
+    if [ -n "${HARING_CODEX_QUEUE_BRIDGE-}" ]; then
+      exec python3 "$HARING/lib/haring_codex_queue.py" client "$HARING_CODEX_QUEUE_BRIDGE" "$@"
+    fi
     shift
     exec python3 "$HARING/lib/haring_queue.py" "$@"
   fi

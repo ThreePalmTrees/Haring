@@ -1141,10 +1141,10 @@ try:
           f"good=({good_tolerant_run.returncode},{good_err!r}) "
           f"bad=({bad_tolerant_run.returncode},{bad_err!r})")
 
-    # 5. A driver supports supervisor according to the driver facts table; Codex and
-    #    codex-cli supervisors are refused because their workers inherit Codex's sandbox.
-    supported_drivers = ("antigravity-cli", "claude", "copilot-cli", "opencode")
-    unsupported_drivers = ("codex", "codex-cli")
+    # 5. A driver supports supervisor according to the driver facts table; native
+    #    Codex is withdrawn and points at the supported headless codex-cli driver.
+    supported_drivers = ("antigravity-cli", "claude", "codex-cli", "copilot-cli", "opencode")
+    unsupported_drivers = ("codex",)
     driver_tool = os.path.join(tree, "bin", "haring-agent-driver")
     model_tool = os.path.join(tree, "bin", "haring-model")
     agent_tool = os.path.join(tree, "bin", "haring-agent")
@@ -1163,8 +1163,9 @@ try:
         ok = (r.returncode == 2
               and "refused" in r.stderr
               and driver in r.stderr
-              and "Codex sandbox" in r.stderr
-              and "no network" in r.stderr
+              and "use codex-cli" in r.stderr
+              and "sandbox" not in r.stderr
+              and "no network" not in r.stderr
               and not os.path.exists(os.path.join(refusal_project, ".haring"))
               and open(os.path.join(tree, "drivers")).read() == drivers_before
               and open(os.path.join(tree, "models")).read() == models_before)
@@ -1205,8 +1206,9 @@ try:
               and len(skip_lines) == 1
               and "skipped" in skip_lines[0]
               and driver in skip_lines[0]
-              and "Codex sandbox" in skip_lines[0]
-              and "no network" in skip_lines[0])
+              and "use codex-cli" in skip_lines[0]
+              and "sandbox" not in skip_lines[0]
+              and "no network" not in skip_lines[0])
         all_results.append(ok)
         if not ok:
             details.append(f"{driver}: exit {r.returncode}, out {r.stdout!r}, "
@@ -1231,21 +1233,22 @@ try:
           "; ".join(details) or f"results={all_results!r} supported={supported_all_ok}")
 
     with open(os.path.join(tree, "drivers"), "w") as f:
-        f.write("worker opencode\nqa claude\nsupervisor codex-cli\n")
+        f.write("worker opencode\nqa claude\nsupervisor codex\n")
     models_before = open(os.path.join(tree, "models")).read()
     r_saved = subprocess.run([model_tool, "--kind", "supervisor", "--model", "model-x"],
                              cwd=refusal_project, env=env_for(),
                              capture_output=True, text=True, timeout=30)
-    r_worker = subprocess.run([model_tool, "--driver", "codex-cli",
+    r_worker = subprocess.run([model_tool, "--driver", "codex",
                                "--kind", "supervisor", "--model", "model-x"],
                               cwd=refusal_project, env=env_for(),
                               capture_output=True, text=True, timeout=30)
     model_refused = (
         r_saved.returncode == 2 and r_worker.returncode == 2
-        and "refused" in r_saved.stderr and "codex-cli" in r_saved.stderr
-        and "refused" in r_worker.stderr and "codex-cli" in r_worker.stderr
-        and "Codex sandbox" in r_saved.stderr and "no network" in r_saved.stderr
-        and "Codex sandbox" in r_worker.stderr and "no network" in r_worker.stderr
+        and "refused" in r_saved.stderr and "codex" in r_saved.stderr
+        and "refused" in r_worker.stderr and "codex" in r_worker.stderr
+        and "use codex-cli" in r_saved.stderr and "use codex-cli" in r_worker.stderr
+        and "sandbox" not in r_saved.stderr and "no network" not in r_saved.stderr
+        and "sandbox" not in r_worker.stderr and "no network" not in r_worker.stderr
         and open(os.path.join(tree, "models")).read() == models_before)
     check("model-supervisor-refuses-unsupported-driver-without-writing",
           model_refused,
@@ -1269,7 +1272,8 @@ try:
                            capture_output=True, text=True, timeout=30)
         ok = (r.returncode == 2 and not r.stdout.strip()
               and "refused" in r.stderr and driver in r.stderr
-              and "Codex sandbox" in r.stderr and "no network" in r.stderr
+              and "use codex-cli" in r.stderr
+              and "sandbox" not in r.stderr and "no network" not in r.stderr
               and open(drivers_file).read() == before_drivers
               and sorted(os.listdir(os.path.join(project, ".haring"))) == ["drivers"])
         launch_refusals.append(ok)
@@ -3401,13 +3405,14 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           f"{r_qa_close.returncode},{r_qa_close.stderr!r}) "
           f"{rec_qa_closed.get('state')!r})")
 
-    # 30. Native Codex and Copilot supervisors are withdrawn. A Codex supervisor is
-    #     refused with the sandbox reason, its native supervisor files are gone, the
-    #     old unattested-challenge helper is gone, and native Claude stays.
+    # 30. Native Codex and Copilot supervisors are withdrawn, while the headless
+    #     codex-cli supervisor is supported. Native Codex refusal points at codex-cli,
+    #     its native supervisor files are gone, the old unattested-challenge helper is
+    #     gone, and native Claude stays.
     project = make_project("withdrawn-native-supervisors")
     prompt = task_file("withdrawn-supervisor-task.md", "Run a worker batch.\n")
     withdrawn = {}
-    for driver in ("codex", "codex-cli"):
+    for driver in ("codex",):
         r = run_agent(["supervisor", project, prompt, "--driver", driver,
                        "--worker-tools", "read,glob", "--no-pulse"], project)
         metas = glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta"))
@@ -3428,17 +3433,24 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
                                                "supervisor.md"))
                and not os.path.exists(os.path.join(tree, "workers", "copilot-cli",
                                                    "agents", "supervisor.md")))
+    codex_cli_agent = open(os.path.join(tree, "workers", "codex-cli", "agents",
+                                        "supervisor.md")).read()
     claude_agent = open(os.path.join(tree, "workers", "claude", "agents",
                                      "supervisor.md")).read()
     rules_text = open(os.path.join(tree, "kinds", "supervisor", "rules.md")).read()
     check("supervisor-withdrawn-native-codex-and-copilot-and-claude-kept",
-          all(withdrawn[d][0] == 2 and "Codex sandbox" in withdrawn[d][1]
-              and "no network" in withdrawn[d][1] and withdrawn[d][2] == 0
-              for d in ("codex", "codex-cli"))
-          and all(policy_reasons[d][0] == 0 and "Codex sandbox" in policy_reasons[d][1]
-                  and "no network" in policy_reasons[d][1] for d in ("codex", "codex-cli"))
+          withdrawn["codex"][0] == 2 and "use codex-cli" in withdrawn["codex"][1]
+          and "sandbox" not in withdrawn["codex"][1]
+          and "no network" not in withdrawn["codex"][1]
+          and withdrawn["codex"][2] == 0
+          and policy_reasons["codex"][0] == 0
+          and "use codex-cli" in policy_reasons["codex"][1]
+          and "sandbox" not in policy_reasons["codex"][1]
+          and policy_reasons["codex-cli"][0] == 0
+          and policy_reasons["codex-cli"][1] == ""
           and old_helper.returncode == 2
           and removed
+          and "You are a haring supervisor." in codex_cli_agent
           and "You are a haring supervisor." in claude_agent
           and "You lack Write and Edit." in claude_agent
           and "mini orchestrator" in rules_text

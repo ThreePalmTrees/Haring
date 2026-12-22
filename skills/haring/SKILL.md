@@ -447,8 +447,8 @@ The supervisor launches no other role on its own initiative; its workers' challe
 Start it with `haring-agent supervisor <workdir> <task-file> --worker-tools <comma-list>`, which names the tools its workers may receive.
 With `edit` in that list the supervisor may also fix a small defect itself; without it, or with `--untrusted-instructions`, it cannot change files.
 Leave `edit` out when the workers read untrusted material.
-The drivers `opencode`, `antigravity-cli`, `claude` and `copilot-cli` carry the supervisor kind.
-`codex` and `codex-cli` do not, because a queue's workers would inherit the Codex sandbox, which has no network; both a Codex worker (`codex-cli`) and the other headless drivers can work under a supervisor.
+The drivers `opencode`, `antigravity-cli`, `claude`, `copilot-cli` and `codex-cli` carry the supervisor kind.
+The native `codex` supervisor is withdrawn and refused with a message to use `codex-cli`.
 Widen the workers' tools later with `haring-agent supervisor-tools <run> <comma-list>`; it only adds tools.
 
 The supervisor's task file names, in order:
