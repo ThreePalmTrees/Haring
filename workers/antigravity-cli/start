@@ -1,26 +1,21 @@
 #!/usr/bin/env python3
 """start — run one Antigravity CLI turn over ACP and write haring's event stream.
 
-    start --kind <kind> --model <model> [--effort <level>]
+    start --kind <kind> --model <model> [--effort <level>] [--tools <list>]
           [--resume <session> [--fork]] [--session-file <path>] <message-file>
 
 start refreshes the Haring-owned Antigravity files, launches
-`agy acp --gemini-dir <data folder> --agent haring-<kind>`, opens, resumes or forks the
+`agy acp --gemini-dir <data folder> --agent <agent name>`, opens, resumes or forks the
 session, sets the model and effort, sends the message and answers every permission
-question itself. It prints one timestamped JSON object per line on stdout and removes
-ANTIGRAVITY_* from the child's environment.
+question itself. With --tools it uses a narrowed agent file for the kept set and records
+that set for the session. It prints one timestamped JSON object per line on stdout and
+removes ANTIGRAVITY_* from the child's environment.
 """
 import collections, json, os, queue, subprocess, sys, threading, time, uuid
 from datetime import datetime, timezone
 import common
+import tools
 
-ALLOWED = {
-    "worker": {"read_file", "run_command", "write_file", "edit_file"},
-    "qa": {"read_file", "run_command"},
-    "challenger": {"read_file", "run_command"},
-    "chief": {"read_file"},
-    "supervisor": {"read_file", "run_command"},
-}
 FOLLOWUP = "That call stays refused. Go on with the rest of the task."
 
 
@@ -64,7 +59,8 @@ def error_message(error, method):
 
 
 def usage():
-    print("usage: start --kind <kind> --model <model> [--effort <level>]", file=sys.stderr)
+    print("usage: start --kind <kind> --model <model> [--effort <level>] [--tools <list>]",
+          file=sys.stderr)
     print("       [--resume <session> [--fork]] [--session-file <path>] <message-file>",
           file=sys.stderr)
     sys.exit(2)
@@ -72,7 +68,7 @@ def usage():
 
 def parse(argv):
     args = {"kind": "", "model": "", "effort": "", "resume": "", "fork": False,
-            "session_file": ""}
+            "session_file": "", "tools": "", "tools_set": False}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -80,6 +76,12 @@ def parse(argv):
             if i + 1 >= len(argv) or not argv[i + 1]:
                 usage()
             args[arg[2:].replace("-", "_")] = argv[i + 1]
+            i += 2
+        elif arg == "--tools":
+            if i + 1 >= len(argv):
+                usage()
+            args["tools"] = argv[i + 1]
+            args["tools_set"] = True
             i += 2
         elif arg == "--fork":
             args["fork"] = True
@@ -97,7 +99,10 @@ def parse(argv):
         sys.exit(2)
     if args["fork"] and not args["resume"]:
         usage()
-    if args["kind"] not in ALLOWED:
+    if args["tools_set"] and args["resume"] and not args["fork"]:
+        print("start: --tools on a continue requires --fork", file=sys.stderr)
+        sys.exit(2)
+    if args["kind"] not in common.KINDS:
         print(f"start: unknown kind: {args['kind']}", file=sys.stderr)
         usage()
     return args
@@ -137,7 +142,7 @@ def project_agent_override(workdir):
 
 
 class Client:
-    def __init__(self, args, message, workdir):
+    def __init__(self, args, message, workdir, kept, agent_name):
         self.kind = args["kind"]
         self.model = args["model"]
         self.effort = args["effort"]
@@ -146,6 +151,9 @@ class Client:
         self.session_file = args["session_file"]
         self.message = message
         self.workdir = workdir
+        self.kept = kept
+        self.agent_name = agent_name
+        self.allowed = tools.allowed_antigravity(self.kind, kept)
         self.sid = None
         self.proc = None
         self.q = queue.Queue()
@@ -176,7 +184,7 @@ class Client:
 
     def start_child(self, data):
         env = {k: v for k, v in os.environ.items() if not k.startswith("ANTIGRAVITY_")}
-        cmd = ["agy", "acp", "--gemini-dir", data, "--agent", f"haring-{self.kind}"]
+        cmd = ["agy", "acp", "--gemini-dir", data, "--agent", self.agent_name]
         try:
             self.proc = subprocess.Popen(
                 cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -401,7 +409,7 @@ class Client:
             if str(action or "").lower() == "send_input" and self.private_input(value):
                 raise Failure(f"manage_task send_input names a private path: {value}")
             return
-        if name not in ALLOWED[self.kind]:
+        if name not in self.allowed:
             raise Failure(f"the {self.kind} role does not have the {name} tool")
 
     def private_input(self, value):
@@ -423,7 +431,7 @@ class Client:
             if str(action or "").lower() == "send_input" and self.private_input(value):
                 return "stop", f"manage_task send_input names a private path: {value}"
             return "allow", ""
-        if name not in ALLOWED[self.kind]:
+        if name not in self.allowed:
             return "deny", f"the {self.kind} role does not have the {name} tool"
         if name == "read_file":
             path = first_arg(args, ("path", "file_path", "filepath", "file"))
@@ -431,7 +439,7 @@ class Client:
                 return "deny", "read_file names no path"
             if common.path_is_private(path, self.workdir):
                 return "deny", f"reading a private path is refused: {path}"
-            if "run_command" not in ALLOWED[self.kind] \
+            if "run_command" not in self.allowed \
                     and common.outside_workdir(path, self.workdir):
                 return "deny", f"reading outside the workspace is refused for the {self.kind} role: {path}"
             return "allow", ""
@@ -651,6 +659,11 @@ class Client:
         self.sid = str(sid)
         if not common.valid_session(self.sid):
             raise Failure(f"{method} returned an invalid sessionId: {self.sid}")
+        if self.kept is not None:
+            try:
+                tools.write_record(self.sid, self.kept)
+            except OSError as exc:
+                raise Failure(f"could not record the kept tools for session {self.sid}: {exc}")
         self.emit({"type": "session", "ts": now_ts(), "session": self.sid})
         self.write_session_file()
         try:
@@ -700,6 +713,21 @@ class Client:
             common.remove_mailbox(self.sid)
 
 
+def resolve_tools(args, workdir):
+    kept = None
+    if args["tools_set"]:
+        kept = tools.check(args["kind"], args["tools"], workdir)
+    elif args["resume"]:
+        kept = tools.read_record(args["resume"])
+        if kept is not None:
+            kept = tools.check(args["kind"], ",".join(kept), workdir)
+    if kept is None:
+        agent_name = f"haring-{args['kind']}"
+    else:
+        agent_name = tools.agent_name(args["kind"], kept)
+    return kept, agent_name
+
+
 def main():
     args = parse(sys.argv[1:])
     workdir = os.getcwd()
@@ -711,11 +739,18 @@ def main():
     with open(args["message_file"], encoding="utf-8", errors="replace") as f:
         message = f.read()
     try:
+        kept, agent_name = resolve_tools(args, workdir)
+    except tools.Refused as exc:
+        print(f"start: {exc}", file=sys.stderr)
+        sys.exit(2)
+    try:
         common.install_files()
+        if kept is not None:
+            tools.ensure_agent(args["kind"], kept)
     except OSError as exc:
         print(f"start: could not write the Antigravity files: {exc}", file=sys.stderr)
         sys.exit(1)
-    client = Client(args, message, workdir)
+    client = Client(args, message, workdir, kept, agent_name)
     status = 0
     try:
         status = client.run(common.data_dir())

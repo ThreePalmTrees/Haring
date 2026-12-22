@@ -111,6 +111,9 @@ def install_files():
         with open(source, "rb") as f:
             body = f.read()
         out.append((write_if_changed(gemini_copy(), body), gemini_copy()))
+    elif os.path.lexists(gemini_copy()):
+        os.remove(gemini_copy())
+        out.append(("removed", gemini_copy()))
     else:
         out.append(("skip", gemini_copy()))
     return out
@@ -120,6 +123,18 @@ def remove_files():
     out = []
     paths = [settings_path(), gemini_copy()]
     paths += [agent_target(kind) for kind in KINDS]
+    for kind in KINDS:
+        folder = os.path.dirname(agent_target(kind))
+        if not os.path.isdir(folder):
+            continue
+        prefix = f"haring-{kind}-"
+        for name in sorted(os.listdir(folder)):
+            if not (name.startswith(prefix) and name.endswith(".md")):
+                continue
+            parts = name[len(prefix):-3].split("-")
+            if parts and all(p in ("read", "shell", "edit") for p in parts) \
+                    and len(set(parts)) == len(parts):
+                paths.append(os.path.join(folder, name))
     for path in paths:
         if os.path.lexists(path):
             try:

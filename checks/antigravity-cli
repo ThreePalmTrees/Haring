@@ -5,9 +5,12 @@
 
 It puts a fake `agy` first on PATH, uses a temporary HOME and data folder, and proves:
 - agents-config install/remove/check, the data folder override, atomic rewrites, settings
-  deny paths, the kind agent files and the GEMINI.md copy;
+  deny paths, the kind agent files and the GEMINI.md copy, including its removal when
+  the source file is gone;
 - start's argv, ACP open/resume/fork, model and thought_level setting, session file,
   stripped ANTIGRAVITY_* environment, joined text/thought chunks, tool fields and usage;
+- the --tools file, tools.py check, narrowed agent files, per-session records, resume
+  and fork from a record, unreadable record refusal and the shared symlink check;
 - start errors and the agy login hint on sign-in errors;
 - permission questions, refusals with the follow-up, private paths, outside reads
   without a shell, unrecognized tools, manage_task private send_input and tool calls
@@ -35,6 +38,8 @@ STEER = os.path.join(WORKER, "steer")
 STOP = os.path.join(WORKER, "stop")
 AGENTS_CONFIG = os.path.join(WORKER, "agents-config")
 VARIANTS = os.path.join(WORKER, "variants")
+TOOLS_PY = os.path.join(WORKER, "tools.py")
+OPENCODE_TOOLS_PY = os.path.join(ROOT, "workers", "opencode", "tools.py")
 FAKE_AGY = r'''#!/usr/bin/env python3
 import json, os, sys, time
 
@@ -426,8 +431,38 @@ def tool_names_in_file(path):
     return tools
 
 
+def record_path(session):
+    return os.path.join(data, "haring-sessions", session + ".json")
+
+
+def read_record_file(session):
+    try:
+        return json.load(open(record_path(session)))
+    except (OSError, ValueError):
+        return None
+
+
+def launch_agent(name):
+    entries = read_log(log_path(name))
+    launches = [e for e in entries if e.get("type") == "launch"]
+    argv = launches[0].get("argv") if launches else []
+    if "--agent" in argv and argv.index("--agent") + 1 < len(argv):
+        return argv[argv.index("--agent") + 1]
+    return None
+
+
 try:
     # --------------------------------------------------------------- agents-config/files
+    check("tools-file-lists-read-shell-edit",
+          open(os.path.join(WORKER, "tools")).read().split() == ["read", "shell", "edit"],
+          f"tools file: {open(os.path.join(WORKER, 'tools')).read()!r}")
+    readme = open(os.path.join(ROOT, "workers", "README.md")).read()
+    check("readme-names-both-tools-drivers-and-offers",
+          "workers/opencode/tools" in readme
+          and "workers/antigravity-cli/tools" in readme
+          and "read glob grep shell edit" in readme
+          and "read shell edit" in readme,
+          "README tools offer paragraph is incomplete")
     source_gemini = os.path.join(home, ".gemini", "GEMINI.md")
     os.makedirs(os.path.dirname(source_gemini), exist_ok=True)
     with open(source_gemini, "w") as f:
@@ -507,6 +542,19 @@ try:
     check("install-refreshes-changed-gemini-copy",
           r.returncode == 0 and open(copy_file).read() == "changed global rules\n",
           f"exit {r.returncode}, copy={open(copy_file).read()!r}")
+    os.remove(source_gemini)
+    r = subprocess.run([AGENTS_CONFIG, "install"], env=env_for("install-no-gemini"),
+                       capture_output=True, text=True, cwd=project)
+    check("install-removes-gemini-copy-when-source-missing",
+          r.returncode == 0 and not os.path.exists(copy_file),
+          f"exit {r.returncode}, copy exists={os.path.exists(copy_file)}, stderr={r.stderr!r}")
+    with open(source_gemini, "w") as f:
+        f.write("changed global rules\n")
+    r = subprocess.run([AGENTS_CONFIG, "install"], env=env_for("install-gemini-back"),
+                       capture_output=True, text=True, cwd=project)
+    check("install-restores-gemini-copy-when-source-returns",
+          r.returncode == 0 and open(copy_file).read() == "changed global rules\n",
+          f"exit {r.returncode}, stderr={r.stderr!r}")
 
     r = subprocess.run([AGENTS_CONFIG, "check", "worker"], env=env_for("check-ok"),
                        capture_output=True, text=True, cwd=project)
@@ -643,8 +691,9 @@ try:
           and usages[0].get("reason") == "end_turn",
           f"usages={usages!r}")
 
-    # basic without effort sets no thought_level
+    # basic without effort sets no thought_level, and removes the copy when the source is gone
     msg2 = write_message("basic2-message.txt", "No effort.\n")
+    os.remove(source_gemini)
     r2 = run_start("basic-noeffort", ["--kind", "worker", "--model", "gemini-4-neon",
                                       msg2], FAKE_AGY_SCENARIO="basic_noeffort",
                    FAKE_SESSION_ID="sess-noeffort")
@@ -655,6 +704,11 @@ try:
           and configs2[0].get("configId") == "model"
           and configs2[0].get("value") == "gemini-4-neon",
           f"exit {r2.returncode}, configs={configs2!r}, stderr={r2.stderr!r}")
+    check("start-removes-gemini-copy-when-source-missing",
+          r2.returncode == 0 and not os.path.exists(copy_file),
+          f"exit {r2.returncode}, copy exists={os.path.exists(copy_file)}")
+    with open(source_gemini, "w") as f:
+        f.write("changed global rules\n")
 
     # --------------------------------------------------------------- errors and auth
     missing_env = env_for("missing-agy")
@@ -690,6 +744,57 @@ try:
     check("start-child-sign-in-exit-names-agy-login",
           r.returncode != 0 and "agy login" in r.stderr,
           f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    # --------------------------------------------------------------- tools.py check
+    tools_work = os.path.join(scratch, "tools-clean")
+    os.makedirs(tools_work, exist_ok=True)
+    r = subprocess.run([sys.executable, TOOLS_PY, "check", "worker", "read,shell,edit",
+                        tools_work], env=env_for("tools-check-ok"), capture_output=True,
+                       text=True, timeout=10)
+    check("tools-check-accepts-offered-tools", r.returncode == 0,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
+    r = subprocess.run([sys.executable, TOOLS_PY, "check", "chief", "read,shell",
+                        tools_work], env=env_for("tools-check-lacks"), capture_output=True,
+                       text=True, timeout=10)
+    check("tools-check-refuses-kept-tool-kind-lacks",
+          r.returncode == 2 and "shell" in r.stderr and "lack" in r.stderr,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
+    r = subprocess.run([sys.executable, TOOLS_PY, "check", "qa", "edit", tools_work],
+                       env=env_for("tools-check-qa-edit"), capture_output=True, text=True,
+                       timeout=10)
+    check("tools-check-refuses-edit-for-qa",
+          r.returncode == 2 and "edit" in r.stderr,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
+    r = subprocess.run([sys.executable, TOOLS_PY, "check", "worker", "glob", tools_work],
+                       env=env_for("tools-check-glob"), capture_output=True, text=True,
+                       timeout=10)
+    check("tools-check-refuses-glob-not-offered",
+          r.returncode == 2 and "glob" in r.stderr,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
+    r = subprocess.run([sys.executable, TOOLS_PY, "check"], env=env_for("tools-check-usage"),
+                       capture_output=True, text=True, timeout=10)
+    check("tools-check-usage-exits-2",
+          r.returncode == 2 and "usage: tools.py check" in r.stderr,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
+
+    symlink_work = os.path.join(scratch, "symlink-workdir")
+    outside_symlink_dir = os.path.join(scratch, "outside-symlink-dir")
+    os.makedirs(symlink_work, exist_ok=True)
+    os.makedirs(outside_symlink_dir, exist_ok=True)
+    if not os.path.islink(os.path.join(symlink_work, "linkout")):
+        os.symlink(outside_symlink_dir, os.path.join(symlink_work, "linkout"))
+    r = subprocess.run([sys.executable, TOOLS_PY, "check", "worker", "read", symlink_work],
+                       env=env_for("tools-check-symlink"), capture_output=True, text=True,
+                       timeout=10)
+    check("tools-check-refuses-workdir-symlink-outside",
+          r.returncode == 2 and "symlink" in r.stderr and "resolving outside" in r.stderr,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
+    r = subprocess.run([sys.executable, OPENCODE_TOOLS_PY, "check", "worker", "read",
+                        symlink_work], env=env_for("opencode-tools-symlink"),
+                       capture_output=True, text=True, timeout=10)
+    check("opencode-tools-check-uses-shared-symlink-refusal",
+          r.returncode == 2 and "symlink" in r.stderr and "resolving outside" in r.stderr,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
 
     # --------------------------------------------------------------- project override
     override_project = os.path.join(scratch, "override-project")
@@ -736,15 +841,18 @@ try:
     if not os.path.islink(link):
         os.symlink(os.path.join(home, ".ssh"), link)
 
-    def ask(name, kind, tool, args, followup=False, options=None, timeout=15):
+    def ask(name, kind, tool, args, followup=False, options=None, timeout=15, tools=None):
         extra = {"FAKE_AGY_SCENARIO": "ask", "FAKE_SESSION_ID": "sess-" + name,
                  "FAKE_ASK_TOOL": tool, "FAKE_ASK_ARGS": json.dumps(args)}
         if followup:
             extra["FAKE_FOLLOWUP"] = "1"
         if options is not None:
             extra["FAKE_ASK_OPTIONS"] = json.dumps(options)
-        result = run_start(name, ["--kind", kind, "--model", "gemini-4-neon", message_path],
-                           timeout=timeout, **extra)
+        command = ["--kind", kind, "--model", "gemini-4-neon"]
+        if tools is not None:
+            command += ["--tools", tools]
+        command.append(message_path)
+        result = run_start(name, command, timeout=timeout, **extra)
         entries = read_log(log_path(name))
         perms = permission_log(entries)
         return result, entries, perms
@@ -861,6 +969,169 @@ try:
     check("manage-task-tool-call-private-stops-run",
           r.returncode != 0 and "private path" in r.stderr,
           f"exit {r.returncode}, stderr {r.stderr!r}")
+
+    # --------------------------------------------------------------- narrowed --tools runs
+    if os.path.islink(link):
+        os.unlink(link)
+    narrow_msg = write_message("narrow-message.txt", "Narrow run.\n")
+    r = run_start("narrow-read-shell",
+                  ["--kind", "worker", "--model", "gemini-4-neon", "--tools", "read,shell",
+                   narrow_msg],
+                  FAKE_AGY_SCENARIO="basic", FAKE_SESSION_ID="sess-narrow-rs")
+    agent_rs = os.path.join(data, "config", "agents", "haring-worker-read-shell.md")
+    check("narrowed-run-uses-narrowed-agent-file-and-record",
+          r.returncode == 0 and launch_agent("narrow-read-shell") == "haring-worker-read-shell"
+          and os.path.isfile(agent_rs)
+          and "name: haring-worker-read-shell" in open(agent_rs).read()
+          and tool_names_in_file(agent_rs) == ["read_file", "run_command"]
+          and read_record_file("sess-narrow-rs") == {"tools": ["read", "shell"]},
+          f"exit {r.returncode}, agent={launch_agent('narrow-read-shell')!r}, "
+          f"agent file={open(agent_rs).read() if os.path.isfile(agent_rs) else 'missing'!r}, "
+          f"record={read_record_file('sess-narrow-rs')!r}, stderr={r.stderr!r}")
+
+    r = run_start("narrow-order",
+                  ["--kind", "worker", "--model", "gemini-4-neon", "--tools", "shell,read",
+                   narrow_msg],
+                  FAKE_AGY_SCENARIO="resume", FAKE_SESSION_ID="sess-narrow-order")
+    check("narrowed-tools-order-canonical",
+          r.returncode == 0 and launch_agent("narrow-order") == "haring-worker-read-shell"
+          and read_record_file("sess-narrow-order") == {"tools": ["read", "shell"]},
+          f"exit {r.returncode}, agent={launch_agent('narrow-order')!r}, "
+          f"record={read_record_file('sess-narrow-order')!r}, stderr={r.stderr!r}")
+
+    r = run_start("narrow-chief-read",
+                  ["--kind", "chief", "--model", "gemini-4-neon", "--tools", "read",
+                   narrow_msg],
+                  FAKE_AGY_SCENARIO="resume", FAKE_SESSION_ID="sess-narrow-chief")
+    agent_chief = os.path.join(data, "config", "agents", "haring-chief-read.md")
+    check("narrowed-chief-read-agent-and-record",
+          r.returncode == 0 and launch_agent("narrow-chief-read") == "haring-chief-read"
+          and os.path.isfile(agent_chief)
+          and tool_names_in_file(agent_chief) == ["read_file"]
+          and read_record_file("sess-narrow-chief") == {"tools": ["read"]},
+          f"exit {r.returncode}, agent={launch_agent('narrow-chief-read')!r}, "
+          f"record={read_record_file('sess-narrow-chief')!r}, stderr={r.stderr!r}")
+
+    r = run_start("narrow-kind-lacks",
+                  ["--kind", "qa", "--model", "gemini-4-neon", "--tools", "edit", narrow_msg],
+                  FAKE_AGY_SCENARIO="basic", FAKE_SESSION_ID="sess-narrow-lacks")
+    check("start-refuses-kept-tool-kind-lacks-before-launch",
+          r.returncode == 2 and "edit" in r.stderr and "lack" in r.stderr
+          and not os.path.exists(log_path("narrow-kind-lacks")),
+          f"exit {r.returncode}, stderr={r.stderr!r}, "
+          f"launched={os.path.exists(log_path('narrow-kind-lacks'))}")
+
+    r = run_start("narrow-symlink",
+                  ["--kind", "worker", "--model", "gemini-4-neon", "--tools", "read",
+                   narrow_msg], cwd=symlink_work,
+                  FAKE_AGY_SCENARIO="resume", FAKE_SESSION_ID="sess-narrow-symlink")
+    check("start-refuses-workdir-symlink-before-launch",
+          r.returncode == 2 and "symlink" in r.stderr
+          and not os.path.exists(log_path("narrow-symlink")),
+          f"exit {r.returncode}, stderr={r.stderr!r}, "
+          f"launched={os.path.exists(log_path('narrow-symlink'))}")
+
+    r, entries, perms = ask("narrow-deny-outside-read", "worker", "read_file",
+                            {"Path": outside_file}, followup=True, tools="read,edit")
+    agent_re = os.path.join(data, "config", "agents", "haring-worker-read-edit.md")
+    check("narrowed-run-without-shell-refuses-outside-read",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "deny"
+          and any("continued" in str(e.get("text")) for e in parse_events(r.stdout))
+          and tool_names_in_file(agent_re) == ["read_file", "write_file", "edit_file"]
+          and read_record_file("sess-narrow-deny-outside-read") == {"tools": ["read", "edit"]},
+          f"exit {r.returncode}, perms={perms!r}, record="
+          f"{read_record_file('sess-narrow-deny-outside-read')!r}, stderr={r.stderr!r}")
+
+    r, entries, perms = ask("narrow-deny-shell", "worker", "run_command",
+                            {"CommandLine": "echo hi"}, followup=True, tools="read,edit")
+    check("narrowed-permission-refuses-tool-not-kept",
+          r.returncode == 0 and perms and option_id(perms[0].get("result")) == "deny",
+          f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
+
+    r = run_start("narrow-outside-tool",
+                  ["--kind", "worker", "--model", "gemini-4-neon", "--tools", "read,edit",
+                   narrow_msg], FAKE_AGY_SCENARIO="outside_tool",
+                  FAKE_SESSION_ID="sess-narrow-tool",
+                  FAKE_TOOL_NAME="run_command", FAKE_TOOL_ARGS='{"CommandLine":"echo hi"}')
+    check("narrowed-tool-call-outside-kept-set-stops-run",
+          r.returncode != 0 and "does not have the run_command tool" in r.stderr,
+          f"exit {r.returncode}, stderr={r.stderr!r}")
+
+    record_sid = "sess-narrow-deny-outside-read"
+    with open(record_path(record_sid), "w") as f:
+        f.write("{not json\n")
+    r = run_start("narrow-record-corrupt",
+                  ["--kind", "worker", "--model", "gemini-4-neon",
+                   "--resume", record_sid, narrow_msg],
+                  FAKE_AGY_SCENARIO="resume", FAKE_SESSION_ID=record_sid)
+    check("narrowed-resume-refuses-unreadable-record",
+          r.returncode == 2 and "cannot read the kept tools record" in r.stderr
+          and not os.path.exists(log_path("narrow-record-corrupt")),
+          f"exit {r.returncode}, stderr={r.stderr!r}, "
+          f"launched={os.path.exists(log_path('narrow-record-corrupt'))}")
+    os.remove(record_path(record_sid))
+    r = run_start("narrow-record-missing",
+                  ["--kind", "worker", "--model", "gemini-4-neon",
+                   "--resume", record_sid, narrow_msg],
+                  FAKE_AGY_SCENARIO="resume", FAKE_SESSION_ID=record_sid)
+    check("narrowed-resume-refuses-missing-record",
+          r.returncode == 2 and "cannot read the kept tools record" in r.stderr
+          and not os.path.exists(log_path("narrow-record-missing")),
+          f"exit {r.returncode}, stderr={r.stderr!r}, "
+          f"launched={os.path.exists(log_path('narrow-record-missing'))}")
+    with open(record_path(record_sid), "w") as f:
+        json.dump({"tools": ["read", "edit"]}, f)
+    with open(agent_re, "w") as f:
+        f.write("corrupt narrowed agent\n")
+    r = run_start("narrow-resume-record",
+                  ["--kind", "worker", "--model", "gemini-4-neon",
+                   "--resume", record_sid, narrow_msg],
+                  FAKE_AGY_SCENARIO="ask", FAKE_SESSION_ID=record_sid,
+                  FAKE_ASK_TOOL="read_file", FAKE_ASK_ARGS=json.dumps({"Path": outside_file}),
+                  FAKE_FOLLOWUP="1")
+    perms_resume = permission_log(read_log(log_path("narrow-resume-record")))
+    check("narrowed-resume-without-tools-uses-record-and-rebuilds-agent",
+          r.returncode == 0 and launch_agent("narrow-resume-record") == "haring-worker-read-edit"
+          and perms_resume and option_id(perms_resume[0].get("result")) == "deny"
+          and tool_names_in_file(agent_re) == ["read_file", "write_file", "edit_file"]
+          and read_record_file(record_sid) == {"tools": ["read", "edit"]},
+          f"exit {r.returncode}, agent={launch_agent('narrow-resume-record')!r}, "
+          f"perms={perms_resume!r}, tools={tool_names_in_file(agent_re)!r}, "
+          f"stderr={r.stderr!r}")
+
+    r = run_start("narrow-fork-record",
+                  ["--kind", "worker", "--model", "gemini-4-neon",
+                   "--resume", record_sid, "--fork", narrow_msg],
+                  FAKE_AGY_SCENARIO="fork", FAKE_SESSION_ID=record_sid,
+                  FAKE_FORK_ID="sess-narrow-forked")
+    check("narrowed-fork-without-tools-inherits-record",
+          r.returncode == 0 and launch_agent("narrow-fork-record") == "haring-worker-read-edit"
+          and read_record_file("sess-narrow-forked") == {"tools": ["read", "edit"]}
+          and read_record_file(record_sid) == {"tools": ["read", "edit"]},
+          f"exit {r.returncode}, agent={launch_agent('narrow-fork-record')!r}, "
+          f"fork record={read_record_file('sess-narrow-forked')!r}, stderr={r.stderr!r}")
+
+    r = run_start("narrow-fork-tools",
+                  ["--kind", "worker", "--model", "gemini-4-neon", "--resume", record_sid,
+                   "--fork", "--tools", "read,shell", narrow_msg],
+                  FAKE_AGY_SCENARIO="fork", FAKE_SESSION_ID=record_sid,
+                  FAKE_FORK_ID="sess-narrow-forked2")
+    check("narrowed-fork-with-tools-writes-new-record",
+          r.returncode == 0 and launch_agent("narrow-fork-tools") == "haring-worker-read-shell"
+          and read_record_file("sess-narrow-forked2") == {"tools": ["read", "shell"]}
+          and read_record_file(record_sid) == {"tools": ["read", "edit"]},
+          f"exit {r.returncode}, agent={launch_agent('narrow-fork-tools')!r}, "
+          f"fork record={read_record_file('sess-narrow-forked2')!r}, stderr={r.stderr!r}")
+
+    r = run_start("narrow-resume-tools-no-fork",
+                  ["--kind", "worker", "--model", "gemini-4-neon", "--resume", record_sid,
+                   "--tools", "read", narrow_msg],
+                  FAKE_AGY_SCENARIO="resume", FAKE_SESSION_ID=record_sid)
+    check("narrowed-resume-with-tools-requires-fork",
+          r.returncode == 2 and "--tools on a continue requires --fork" in r.stderr
+          and not os.path.exists(log_path("narrow-resume-tools-no-fork")),
+          f"exit {r.returncode}, stderr={r.stderr!r}, "
+          f"launched={os.path.exists(log_path('narrow-resume-tools-no-fork'))}")
 
     # --------------------------------------------------------------- steer and stop
     steer_sid = "sess-steer-1"
@@ -984,8 +1255,11 @@ try:
           and not any("HISTORY REPLAY" in str(e) or "history-tool" in str(e)
                       for e in resume_events)
           and any(e.get("type") == "session" and e.get("session") == "sess-old"
-                  for e in resume_events),
-          f"exit {r.returncode}, events={resume_events!r}, stderr={r.stderr!r}")
+                  for e in resume_events)
+          and launch_agent("resume") == "haring-worker"
+          and not os.path.exists(record_path("sess-old")),
+          f"exit {r.returncode}, events={resume_events!r}, "
+          f"agent={launch_agent('resume')!r}, stderr={r.stderr!r}")
 
     r = run_start("fork", ["--kind", "worker", "--model", "gemini-4-neon",
                            "--resume", "sess-old", "--fork", message_path],

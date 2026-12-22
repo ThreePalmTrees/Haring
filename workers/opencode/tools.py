@@ -28,6 +28,12 @@ agent rule list or session cannot be read, created or forked.
 import fnmatch, json, os, sys, urllib.parse
 import api
 
+LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.realpath(__file__)))), "lib")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+import haring_tools
+
 NEUTRAL = {"read": "read", "glob": "glob", "grep": "grep", "shell": "shell", "edit": "edit"}
 
 
@@ -150,40 +156,6 @@ def valid_rules(rules):
         for rule in rules)
 
 
-def refuse_external_links(workdir):
-    root = os.path.abspath(workdir)
-    base = os.path.realpath(root)
-    bad = []
-    stack = [root]
-    try:
-        while stack:
-            directory = stack.pop()
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    path = entry.path
-                    if entry.is_symlink():
-                        rel = os.path.relpath(path, root)
-                        try:
-                            target = os.path.realpath(path)
-                        except OSError:
-                            bad.append((rel, None))
-                            continue
-                        prefix = base.rstrip(os.sep) + os.sep
-                        if target != base and not target.startswith(prefix):
-                            bad.append((rel, target))
-                    elif entry.is_dir(follow_symlinks=False):
-                        stack.append(path)
-    except OSError as exc:
-        raise Refused(f"could not scan workdir {workdir}: {exc}")
-    if bad:
-        shown = ", ".join(f"{rel} -> {target or 'unresolvable'}" for rel, target in bad[:5])
-        more = f", and {len(bad) - 5} more" if len(bad) > 5 else ""
-        noun = "symlink" if len(bad) == 1 else "symlinks"
-        raise Refused(
-            f"workdir {workdir} has {len(bad)} {noun} resolving outside it or unresolvable: "
-            f"{shown}{more}")
-
-
 def refuse_instructions(workdir):
     root = os.path.realpath(workdir)
     home = os.path.realpath(os.path.expanduser("~"))
@@ -228,7 +200,9 @@ def refuse_instructions(workdir):
 
 def narrowed_rules(kind, text, workdir):
     kept = parse_tools(text)
-    refuse_external_links(workdir)
+    problem = haring_tools.workdir_symlink_problem(workdir)
+    if problem:
+        raise Refused(problem)
     inherited = agent_rules(kind, workdir)
     denied = refused_tools(kept, inherited)
     if denied:

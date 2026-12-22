@@ -52,8 +52,10 @@ The core uses these files.
 - `variants` is optional.
   It prints a model's levels for the core to check; without it the efforts file is used.
 - `tools` is optional.
-  It lists the neutral tool names the driver supports for `haring-agent --tools`, one space-separated line; only `workers/opencode/tools` exists, listing `read glob grep shell edit`.
+  It lists the neutral tool names the driver supports for `haring-agent --tools`, one space-separated line.
+  Two drivers support `--tools`: `workers/opencode/tools` lists `read glob grep shell edit`, and `workers/antigravity-cli/tools` lists `read shell edit` because Antigravity has no glob or grep tool for these agents.
   `workers/opencode/tools.py` implements the opencode-only `instructions <workdir>` check for `haring-agent --untrusted-instructions`, refusing a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; other launches read those files and `--tools` does not remove them.
+  `workers/antigravity-cli/tools.py` implements `check <kind> <tools> <workdir>` for the antigravity-cli driver, refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start writes a narrowed agent file and records the kept set per session in the data folder.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
 - `adopt.py` is the module for a worker whose harness is also an orchestrator here.
@@ -317,8 +319,8 @@ The arguments are:
   An agent file's `model:` line is not a default.
 - `--effort`: a level the worker takes for the model, from its `variants` program or else its `efforts` file.
   The core passes the effort saved with the model for the kind, or the caller's one-run `--effort` when given.
-- `--tools`: the comma list of neutral tools a narrowed fresh run keeps; the run's session is created and its stored permissions verified before the harness starts.
-  A narrowed continue rebuilds the named kind's rules for the kept tools on its fork, verified before the harness starts on the new id.
+- `--tools`: the comma list of neutral tools a narrowed fresh run keeps; the driver writes its narrowed setup and verifies it before the harness starts.
+  A narrowed continue rebuilds the named kind's narrowed setup for the kept tools on its fork, verified before the harness starts on the new id.
 - `--session-file`: the path where a fresh run may record its session id.
 - `--resume`: the session to continue.
 - `--fork`: start a new session as a copy of the resumed one; a `start` that cannot fork ignores it and resumes the session.
