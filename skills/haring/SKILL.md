@@ -725,7 +725,7 @@ Write one self-contained task file in this order.
 8. Invitation to reject your framing.
 
 Include relevant git history for chiefs without a shell.
-Only codex-cli and codex chiefs have a shell.
+Only codex-cli, codex and antigravity-cli chiefs have a shell.
 Never send the full challenger brief, memories, credentials or unrelated messages.
 
 Check the `Chief:` line and chief model in `haring-meta`.

@@ -31,7 +31,7 @@ KIND_NEUTRAL = {
     "qa": ("read", "shell"),
     "challenger": ("read", "shell"),
     "supervisor": ("read", "shell"),
-    "chief": ("read",),
+    "chief": ("read", "shell"),
     "respondent": (),
 }
 RECORDS = common.RECORDS

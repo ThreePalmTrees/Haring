@@ -642,7 +642,7 @@ try:
         "worker": ["read_file", "run_command", "write_file", "edit_file"],
         "qa": ["read_file", "run_command"],
         "challenger": ["read_file", "run_command"],
-        "chief": ["read_file"],
+        "chief": ["read_file", "run_command"],
         "supervisor": ["read_file", "run_command"],
     }
     agent_ok = True
@@ -879,11 +879,11 @@ try:
                        text=True, timeout=10)
     check("tools-check-accepts-offered-tools", r.returncode == 0,
           f"exit {r.returncode}, stderr={r.stderr!r}")
-    r = subprocess.run([sys.executable, TOOLS_PY, "check", "chief", "read,shell",
+    r = subprocess.run([sys.executable, TOOLS_PY, "check", "chief", "read,edit",
                         tools_work], env=env_for("tools-check-lacks"), capture_output=True,
                        text=True, timeout=10)
     check("tools-check-refuses-kept-tool-kind-lacks",
-          r.returncode == 2 and "shell" in r.stderr and "lack" in r.stderr,
+          r.returncode == 2 and "edit" in r.stderr and "lack" in r.stderr,
           f"exit {r.returncode}, stderr={r.stderr!r}")
     r = subprocess.run([sys.executable, TOOLS_PY, "check", "qa", "edit", tools_work],
                        env=env_for("tools-check-qa-edit"), capture_output=True, text=True,
@@ -967,7 +967,8 @@ try:
     if not os.path.islink(link):
         os.symlink(os.path.join(home, ".ssh"), link)
 
-    def ask(name, kind, tool, args, followup=False, options=None, timeout=15, tools=None):
+    def ask(name, kind, tool, args, followup=False, options=None, timeout=15, tools=None,
+            cwd=project):
         extra = {"FAKE_AGY_SCENARIO": "ask", "FAKE_SESSION_ID": "sess-" + name,
                  "FAKE_ASK_TOOL": tool, "FAKE_ASK_ARGS": json.dumps(args)}
         if followup:
@@ -978,7 +979,7 @@ try:
         if tools is not None:
             command += ["--tools", tools]
         command.append(message_path)
-        result = run_start(name, command, timeout=timeout, **extra)
+        result = run_start(name, command, timeout=timeout, cwd=cwd, **extra)
         entries = read_log(log_path(name))
         perms = permission_log(entries)
         return result, entries, perms
@@ -1037,7 +1038,8 @@ try:
           f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
 
     r, entries, perms = ask("perm-deny-chief-outside", "chief", "read_file",
-                            {"Path": outside_file}, followup=True)
+                            {"Path": outside_file}, followup=True, tools="read",
+                            cwd=tools_work)
     check("permission-refuses-outside-read-without-shell",
           r.returncode == 0 and perms and option_id(perms[0].get("result")) == "deny",
           f"exit {r.returncode}, perms={perms!r}, stderr={r.stderr!r}")
