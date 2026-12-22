@@ -7,6 +7,10 @@ import json, os, re, shutil, sys, tempfile, time, uuid
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(os.path.dirname(HERE))
+LIB = os.path.join(HARING, "lib")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+import haring_tools
 KINDS = ("worker", "qa", "challenger", "chief", "supervisor", "respondent")
 RECORDS = "haring-sessions"
 
@@ -18,31 +22,10 @@ def data_dir():
     return os.path.join(os.path.expanduser("~"), ".local", "share", "haring-antigravity")
 
 
-def private_roots():
-    home = os.path.expanduser("~")
-    roots = [
-        os.path.join(home, ".ssh"),
-        os.path.join(home, ".aws"),
-        os.path.join(home, ".config", "gcloud"),
-        os.path.join(home, ".zsh_history"),
-        os.path.join(home, ".bash_history"),
-        os.path.join(home, ".claude"),
-        os.path.join(home, ".codex"),
-        os.path.join(home, ".copilot"),
-        os.path.join(home, ".gemini"),
-        data_dir(),
-    ]
-    for name in ("CODEX_HOME", "COPILOT_HOME"):
-        value = os.environ.get(name) or ""
-        if value:
-            roots.append(os.path.abspath(os.path.expanduser(value)))
-    return [os.path.normpath(root) for root in roots]
-
-
 def settings_text():
     dirs = []
     files = []
-    for root in private_roots():
+    for root in haring_tools.private_roots():
         if os.path.basename(root) in (".zsh_history", ".bash_history"):
             files.append(root)
         else:
@@ -278,7 +261,7 @@ def names_private_path(text):
     text = str(text)
     if not text:
         return False
-    for root in private_roots():
+    for root in haring_tools.private_roots():
         if root in text:
             return True
         real = os.path.realpath(root)
@@ -310,7 +293,7 @@ def resolved_path(path, workdir):
 
 def path_is_private(path, workdir):
     real = resolved_path(path, workdir)
-    for root in private_roots():
+    for root in haring_tools.private_roots():
         root_real = os.path.realpath(root)
         if real == root_real or real.startswith(root_real + os.sep):
             return True

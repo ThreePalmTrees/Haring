@@ -358,7 +358,6 @@ prev_kind=""
 prev_data=""
 prev_worker_tools=""
 prev_launch=""
-prev_headless_marker=""
 worker_tools=""
 worker_tools_set=""
 if [ "$1" = "continue" ]; then
@@ -394,11 +393,10 @@ if [ "$1" = "continue" ]; then
     IFS= read -r prev_data
     IFS= read -r prev_worker_tools
     IFS= read -r prev_launch
-    IFS= read -r prev_headless_marker
   } <<EOF
 $(python3 -c '
 import sys
-wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data", "worker_tools", "launch", "headless")
+wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data", "worker_tools", "launch")
 values = {key: "" for key in wanted}
 with open(sys.argv[1]) as meta:
     for line in meta:
@@ -544,7 +542,7 @@ fi
 # headless run. The meta records launch=headless on runs started this way.
 launch_mode=$(launch_mode_of "$worker")
 prev_was_headless=""
-if [ "$prev_launch" = "headless" ] || [ "$prev_headless_marker" = "1" ]; then
+if [ "$prev_launch" = "headless" ]; then
   prev_was_headless=1
 fi
 headless_context=""
@@ -1168,7 +1166,6 @@ fi
   echo "worker=$worker"
   echo "parent_run_id=$parent_id"
   echo "launch=headless"
-  echo "headless=1"
   [ -z "$tools" ] || echo "tools=$tools"
   [ -z "$worker_tools" ] || echo "worker_tools=$worker_tools"
   [ -z "$effort" ] || echo "effort=$effort"

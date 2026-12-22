@@ -1,12 +1,42 @@
-"""Shared checks for narrowed worker runs.
+"""Shared checks and path lists for worker runs.
 
     haring_tools.workdir_symlink_problem(workdir)
+    haring_tools.private_roots()
 
-Returns None when every symlink under workdir resolves to workdir or below it, or the
-refusal sentence when one resolves outside or cannot be resolved. The scan does not
-follow symlinked directories and reports a scan error as a refusal sentence too.
+workdir_symlink_problem returns None when every symlink under workdir resolves to
+workdir or below it, or the refusal sentence when one resolves outside or cannot be
+resolved. private_roots lists the folders and history files every harness must keep
+out of a worker's reach.
 """
 import os
+
+
+def antigravity_data_dir():
+    override = os.environ.get("HARING_ANTIGRAVITY_HOME") or ""
+    if override:
+        return os.path.abspath(os.path.expanduser(override))
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "haring-antigravity")
+
+
+def private_roots():
+    home = os.path.expanduser("~")
+    roots = [
+        os.path.join(home, ".ssh"),
+        os.path.join(home, ".aws"),
+        os.path.join(home, ".config", "gcloud"),
+        os.path.join(home, ".zsh_history"),
+        os.path.join(home, ".bash_history"),
+        os.path.join(home, ".claude"),
+        os.path.join(home, ".codex"),
+        os.path.join(home, ".copilot"),
+        os.path.join(home, ".gemini"),
+        antigravity_data_dir(),
+    ]
+    for name in ("CODEX_HOME", "COPILOT_HOME"):
+        value = os.environ.get(name) or ""
+        if value:
+            roots.append(os.path.abspath(os.path.expanduser(value)))
+    return [os.path.normpath(root) for root in roots]
 
 
 def workdir_symlink_problem(workdir):

@@ -6,10 +6,9 @@
 The neutral tool names this driver offers are read, glob, grep, shell and edit. check
 exits 2 when the list is malformed, names a tool the kind lacks, or the workdir holds a
 symlink resolving outside it or unresolvable; otherwise it exits 0. The private path
-list comes from workers/antigravity-cli/common.py, the shared one the antigravity-cli
-driver uses.
+list comes from lib/haring_tools.py, shared with the other drivers.
 """
-import importlib.util, os, sys
+import os, sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(os.path.dirname(HERE))
@@ -34,7 +33,6 @@ KIND_NEUTRAL = {
     "chief": ("read", "glob", "grep", "shell"),
 }
 USAGE = "usage: tools.py check <kind> <tools> <workdir>"
-_COMMON = None
 
 
 class Refused(Exception):
@@ -77,20 +75,25 @@ def claude_tools(kind, kept=None):
     return ",".join(names)
 
 
-def antigravity_common():
-    """workers/antigravity-cli/common.py, loaded once for the shared private path list."""
-    global _COMMON
-    if _COMMON is None:
-        path = os.path.join(HARING, "workers", "antigravity-cli", "common.py")
-        spec = importlib.util.spec_from_file_location("haring_antigravity_common", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _COMMON = module
-    return _COMMON
-
-
 def private_roots():
-    return antigravity_common().private_roots()
+    return haring_tools.private_roots()
+
+
+def shell_part(root):
+    """The shell-text portion matching a private path, including its folder part.
+
+    A folder under the home directory matches the way workers/opencode/agents/worker.md
+    writes its shell rules, such as */.ssh* or *.zsh_history*; any other root stays whole.
+    """
+    home = os.path.normpath(os.path.abspath(os.path.expanduser("~")))
+    root = os.path.normpath(os.path.abspath(str(root)))
+    prefix = home.rstrip(os.sep) + os.sep
+    if root.startswith(prefix):
+        relative = root[len(prefix):]
+        if os.path.basename(root) in (".zsh_history", ".bash_history"):
+            return "*" + relative + "*"
+        return "*/" + relative + "*"
+    return "*" + root + "*"
 
 
 def deny_rules(roots=None):
@@ -102,7 +105,7 @@ def deny_rules(roots=None):
         rules.append(f"Read(//{tail}/**)")
         if os.path.basename(root) in (".zsh_history", ".bash_history"):
             rules.append(f"Read(//{tail})")
-        rules.append(f"Bash(*{root}*)")
+        rules.append(f"Bash({shell_part(root)})")
     return rules
 
 

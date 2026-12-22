@@ -67,15 +67,26 @@ def parse(argv):
 
 
 def child_env():
-    """The environment without the calling Claude session's own markers."""
-    env = {}
-    for key, value in os.environ.items():
-        if (key == "CLAUDECODE" or key in ("CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID")
-                or key.startswith("CLAUDE_CODE_") or key.startswith("CLAUDE_AGENT_")
-                or key.startswith("CLAUDE_SUBAGENT_")):
-            continue
-        env[key] = value
-    return env
+    """The environment without the calling Claude session's own markers.
+
+    Provider and login settings such as CLAUDE_CODE_USE_BEDROCK and
+    CLAUDE_CODE_OAUTH_TOKEN are kept; only the markers naming the calling session go.
+    """
+    drop = {
+        "CLAUDECODE",
+        "CLAUDE_SESSION_ID",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_PARENT_SESSION_ID",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_SSE_PORT",
+        "CLAUDE_CODE_AGENT_ID",
+        "CLAUDE_CODE_AGENT_NAME",
+        "CLAUDE_CODE_AGENT_TYPE",
+        "CLAUDE_CODE_SUBAGENT_TYPE",
+        "CLAUDE_CODE_SUBAGENT_NAME",
+        "CLAUDE_CODE_PARENT_AGENT_ID",
+    }
+    return {key: value for key, value in os.environ.items() if key not in drop}
 
 
 def command(args, kept, session_id):

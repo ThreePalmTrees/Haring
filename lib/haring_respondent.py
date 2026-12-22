@@ -709,7 +709,7 @@ def target_is_headless(meta):
                           for line in f if "=" in line)
     except OSError:
         return False
-    return fields.get("launch") == "headless" or fields.get("headless") == "1"
+    return fields.get("launch") == "headless"
 
 
 def ask_claude(meta, text, raw_path):

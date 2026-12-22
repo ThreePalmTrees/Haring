@@ -87,7 +87,8 @@ record = {
     "stdin": prompt,
     "env": {k: os.environ.get(k) for k in (
         "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDE_CODE_SSE_PORT", "CLAUDE_AGENT_ID", "HARING_NESTED")},
+        "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_AGENT_ID", "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_OAUTH_TOKEN", "HARING_NESTED")},
 }
 if log:
     with open(log, "a") as f:
@@ -288,6 +289,10 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     session_file = os.path.join(scratch, "fresh.session")
     fresh_env = dict(agent_env)
     fresh_env["HARING_NESTED"] = "parent-run"
+    fresh_env["CLAUDE_CODE_SSE_PORT"] = "12345"
+    fresh_env["CLAUDE_CODE_AGENT_ID"] = "agent-check"
+    fresh_env["CLAUDE_CODE_USE_BEDROCK"] = "1"
+    fresh_env["CLAUDE_CODE_OAUTH_TOKEN"] = "dummy-token"
     r, log = start(fresh_name, ["--kind", "worker", "--model", "test-model",
                                 "--session-file", session_file],
                    env_override=fresh_env)
@@ -321,13 +326,16 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           and log[0]["stdin"] == "Do the fake task.\n",
           f"exit={r.returncode} stderr={r.stderr!r} argv={argv!r} session={fresh_session!r}")
 
+    home_text = os.path.realpath(home)
     check("private-path-deny-rules-use-shared-list",
           bool(expected_disallowed)
           and all(rule in sent_disallowed for rule in expected_disallowed)
           and any(rule.startswith("Read(//") and rule.endswith("/**)")
                   for rule in sent_disallowed)
-          and any(rule.startswith("Bash(*") and rule.endswith("*)")
-                  for rule in sent_disallowed),
+          and "Bash(*/.ssh*)" in sent_disallowed
+          and "Bash(*/.config/gcloud*)" in sent_disallowed
+          and "Bash(*.zsh_history*)" in sent_disallowed
+          and f"Bash(*{home_text}/.ssh*)" not in sent_disallowed,
           f"sent={sent_disallowed[:12]!r} wanted_count={len(expected_disallowed)}")
 
     check("child-environment-drops-claude-markers-keeps-haring-nested",
@@ -335,6 +343,9 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           and log[0]["env"].get("CLAUDE_CODE_SESSION_ID") is None
           and log[0]["env"].get("CLAUDE_CODE_ENTRYPOINT") is None
           and log[0]["env"].get("CLAUDE_CODE_SSE_PORT") is None
+          and log[0]["env"].get("CLAUDE_CODE_AGENT_ID") is None
+          and log[0]["env"].get("CLAUDE_CODE_USE_BEDROCK") == "1"
+          and log[0]["env"].get("CLAUDE_CODE_OAUTH_TOKEN") == "dummy-token"
           and log[0]["env"].get("HARING_NESTED") == "parent-run",
           f"env={log[0]['env'] if log else None!r}")
 
@@ -406,7 +417,7 @@ emit({"type": "result", "subtype": "success", "is_error": False,
         f.write(r_stream.stdout)
     with open(os.path.join(run, "meta"), "w") as f:
         f.write(f"kind=worker\nworker=claude\nmodel=test-model\nworkdir='{clean_work}'\n"
-                "launch=headless\nheadless=1\n")
+                "launch=headless\n")
     with open(os.path.join(run, "prompt.md"), "w") as f:
         f.write("Do the fake task.\n")
     spec = importlib.util.spec_from_file_location("claude_events_check",
@@ -534,7 +545,7 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     old_session = "11111111-2222-3333-4444-555555555555"
     with open(os.path.join(old_run, "meta"), "w") as f:
         f.write(f"kind=worker\nworkdir='{project}'\nmodel=test-model\nworker=claude\n"
-                "launch=headless\nheadless=1\ntools=read,shell\n")
+                "launch=headless\ntools=read,shell\n")
     with open(os.path.join(old_run, "report.json"), "w") as f:
         json.dump({"session_id": old_session, "is_error": False}, f)
     with open(os.path.join(old_run, "events.jsonl"), "w") as f:
@@ -553,7 +564,8 @@ emit({"type": "result", "subtype": "success", "is_error": False,
             pass
     check("continue-headless-claude-passes-tools-on-continuation-and-retry",
           cont.returncode == 0 and cont_run and len(cont_log) == 2
-          and "launch=headless" in cont_meta and "tools=read,shell" in cont_meta
+          and "launch=headless" in cont_meta and "headless=1" not in cont_meta
+          and "tools=read,shell" in cont_meta
           and arg(cont_log[0]["argv"], "--resume") == old_session
           and "--fork-session" in cont_log[0]["argv"]
           and "--session-id" not in cont_log[0]["argv"]
@@ -608,7 +620,7 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     q = load_module("haring_question_check", os.path.join(haring, "lib", "haring_question.py"))
     headless_run = old_run
     meta_headless = {"kind": "worker", "worker": "claude", "model": "test-model",
-                     "workdir": project, "launch": "headless", "headless": "1"}
+                     "workdir": project, "launch": "headless"}
     ok_q, why_q = q.questionable(headless_run, meta_headless)
     refused_log = os.path.join(scratch, "respondent-refused.log")
     replay_dir = os.path.join(scratch, "respondent-dir")
