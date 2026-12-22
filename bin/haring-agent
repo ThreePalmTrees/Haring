@@ -329,7 +329,7 @@ usage() {
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief|supervisor>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
   echo "       haring-agent supervisor-tools <run> <comma-list>" >&2
-  echo "       haring-agent queue <start|add|result|remove|move|pause|resume|stop|stop-item|continue|challenge|close|claim|status|wait> ..." >&2
+  echo "       haring-agent queue <start|add|result|remove|move|pause|resume|stop|stop-item|continue|challenge|say|pass-on|close|claim|status|wait> ..." >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
 }

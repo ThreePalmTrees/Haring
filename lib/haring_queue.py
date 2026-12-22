@@ -11,6 +11,9 @@
     python3 lib/haring_queue.py continue <queue> <item> <task-file>
     python3 lib/haring_queue.py result <queue> <item> <done|failed_check> --detail <text>
     python3 lib/haring_queue.py challenge <queue> <item> <attempt> [--brief <text>] [--skip <reason>] [--effort <level>]
+    python3 lib/haring_queue.py say <queue> <item> "<message>" [--answers <Qn>]
+    python3 lib/haring_queue.py say <queue> <item> --noted <Qn>
+    python3 lib/haring_queue.py pass-on <queue> <Qn> "<question>"
     python3 lib/haring_queue.py close <queue>
     python3 lib/haring_queue.py claim <queue>
     python3 lib/haring_queue.py status <queue> [--json]
@@ -25,8 +28,24 @@ the dispatcher when <queue>/progress is older than 300 seconds; the environment 
 HARING_QUEUE_PROGRESS_SECONDS overrides that limit. When a run-owned queue loses its
 owner, the dispatcher freezes dispatch and requests stops on running children after a
 grace period of 300 seconds; HARING_QUEUE_OWNER_GRACE_SECONDS overrides that grace.
+
+Questions asked by queued runs are read once into numbered queue questions (Q1, Q2, ...)
+with state open, passed_on, answered or noted, and each answer has delivery delivered,
+not_delivered or unknown. The dispatcher records recovered and final questions before an
+attempt turns terminal or the queue drains; queue wait and status show open and passed-on
+questions. queue say steers an item's latest attempt or answers/notes a question through
+the shared live delivery in lib/haring_say.py, and queue pass-on forwards a question to
+the supervisor's own ask.jsonl and pauses dispatch. After every change the queue writes
+questions.md from queue.json. An ordinary queue without a supervisor binding keeps its
+old question event, record and commands unchanged, with no numbered questions,
+questions.md or wait progress. A supervisor-bound queue is handled by a live supervisor
+only when supervisor_handles_queue() sees its recorded owner or a live continuation of
+it; an orchestrator guardian does not count. When no supervisor handles it, the
+orchestrator may use queue say. On wait timeout, queue wait prints up to three new steps
+per running item or how long it has been unchanged.
 """
-import contextlib, errno, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time, uuid
+
+import contextlib, errno, fcntl, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time, uuid
 
 import haring_driver
 import haring_events
@@ -35,6 +54,8 @@ import haring_ignore
 import haring_live
 import haring_question
 import haring_runs
+import haring_say
+import haring_view
 import haring_workflow
 
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -50,7 +71,7 @@ WAIT_POLL_INTERVAL = 0.5
 KNOWN_TOOLS = ("read", "glob", "grep", "shell", "edit")
 SUPERVISOR_OPERATIONS = ("start", "add", "remove", "continue", "result", "stop-item",
                          "pause", "resume", "stop", "wait", "status", "close", "claim",
-                         "challenge")
+                         "challenge", "say", "pass-on")
 USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]
        haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]
        haring-agent queue remove <queue> <item>
@@ -62,6 +83,9 @@ USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--dr
        haring-agent queue continue <queue> <item> <task-file>
        haring-agent queue result <queue> <item> <done|failed_check> --detail <text>
        haring-agent queue challenge <queue> <item> <attempt> [--brief <text>] [--skip <reason>] [--effort <level>]
+       haring-agent queue say <queue> <item> "<message>" [--answers <Qn>]
+       haring-agent queue say <queue> <item> --noted <Qn>
+       haring-agent queue pass-on <queue> <Qn> "<question>"
        haring-agent queue close <queue>
        haring-agent queue claim <queue>
        haring-agent queue status <queue> [--json]
@@ -278,6 +302,29 @@ def supervisor_bound_owner_live(record):
     return True
 
 
+def supervisor_handles_queue(record):
+    """Whether a live supervisor handles this queue: its recorded owner or a live continuation.
+
+    Ordinary queues and supervisor-bound queues held by an orchestrator guardian have no
+    live supervisor handling them. A recorded owner counts while it is an entitled
+    supervisor run that is alive or has a live continuation naming it.
+    """
+    if not isinstance(record.get("supervisor_binding"), dict):
+        return False
+    if supervisor_guardian_active(record):
+        return False
+    owner = record.get("owner")
+    if not owner or owner == "orchestrator":
+        return False
+    if not owner_entitled(record, owner):
+        return False
+    if owner_is_lost(record.get("project"), owner):
+        return False
+    if haring_identity.read_meta(owner).get("kind") != "supervisor":
+        return False
+    return True
+
+
 def queue_supervisor_worker_tools(record):
     """The worker_tools from the live entitled owner or the bound root."""
     binding = record.get("supervisor_binding")
@@ -403,7 +450,138 @@ def save_record_locked(queue_dir, record):
         except OSError:
             pass
         raise
+    if isinstance(record.get("supervisor_binding"), dict):
+        write_questions_md(queue_dir, record)
     return record
+
+
+QUESTION_STATES = ("open", "passed_on", "answered", "noted")
+DELIVERY_STATES = ("delivered", "not_delivered", "unknown")
+
+
+def iso_time(epoch):
+    """An epoch time in the UTC ISO form the queue files show."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(epoch)))
+
+
+def write_questions_md(queue_dir, record):
+    """Write <queue>/questions.md from the queue record after every change."""
+    lines = [f"# Questions for queue {record.get('id') or os.path.basename(queue_dir)}", ""]
+    questions = record.get("questions") or []
+    if not questions:
+        lines.append("No questions.")
+    for question in questions:
+        lines.append(f"## {question.get('id')}")
+        lines.append(f"- item: {question.get('item')}")
+        lines.append(f"- attempt: {question.get('attempt')}")
+        lines.append(f"- run: {question.get('run') or '-'}")
+        lines.append(f"- asked: {iso_time(question.get('asked_at') or 0)}")
+        lines.append(f"- source offset: {question.get('source_offset')}")
+        lines.append(f"- event: {question.get('event')}")
+        lines.append(f"- state: {question.get('state')}")
+        lines.append(f"- question: {question.get('question') or ''}")
+        if question.get("state") == "passed_on" or question.get("passed_on_at"):
+            passed = question.get("passed_question") or question.get("question") or ""
+            lines.append(f"- passed on: {iso_time(question.get('passed_on_at') or 0)} "
+                         f"by {question.get('passed_on_by') or 'unknown'}: {passed}")
+        else:
+            lines.append("- passed on: no")
+        if question.get("answer") is not None:
+            lines.append(f"- answer: {question.get('answer')}")
+            lines.append(f"- answered: {iso_time(question.get('answered_at') or 0)} "
+                         f"by {question.get('answered_by') or 'unknown'}")
+            lines.append(f"- delivery: {question.get('delivery') or '-'}")
+            if question.get("delivery_error"):
+                lines.append(f"- delivery error: {question.get('delivery_error')}")
+        else:
+            lines.append("- answer: -")
+            lines.append(f"- delivery: {question.get('delivery') or '-'}")
+        if question.get("noted_at") is not None:
+            lines.append(f"- noted: {iso_time(question.get('noted_at') or 0)} "
+                         f"by {question.get('noted_by') or 'unknown'}")
+        lines.append("")
+    steerings = record.get("steerings") or []
+    lines.append("## Steering messages")
+    if not steerings:
+        lines.append("None.")
+    for steering in steerings:
+        lines.append(f"- {iso_time(steering.get('at') or 0)} "
+                     f"item {steering.get('item')} attempt {steering.get('attempt')} "
+                     f"run {steering.get('run') or '-'}: {steering.get('message')}")
+    text = "\n".join(lines) + "\n"
+    path = os.path.join(queue_dir, "questions.md")
+    fd, tmp = tempfile.mkstemp(prefix=".questions.", suffix=".tmp", dir=queue_dir)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def find_question(record, ref):
+    """Find one queue question by its stable Qn id."""
+    wanted = str(ref or "").strip().upper()
+    for question in record.get("questions") or []:
+        if str(question.get("id") or "").upper() == wanted:
+            return question
+    raise QueueError(f"no such question: {ref}")
+
+
+def next_question_id(record):
+    """The next stable question id in the queue, Q1, Q2, ..."""
+    highest = 0
+    for question in record.get("questions") or []:
+        match = re.fullmatch(r"Q(\d+)", str(question.get("id") or ""))
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return f"Q{highest + 1}"
+
+
+def question_lines(record, states=("open", "passed_on")):
+    """Lines for every question in the given states, open and passed-on by default."""
+    lines = []
+    for question in record.get("questions") or []:
+        if question.get("state") not in states:
+            continue
+        line = (f"  {question.get('id')} item {question.get('item')} "
+                f"attempt {question.get('attempt')} {question.get('state')}: "
+                f"{question.get('question') or ''}")
+        if question.get("state") == "passed_on":
+            passed = question.get("passed_question") or ""
+            if passed and passed != question.get("question"):
+                line += f" (passed on as: {passed})"
+        lines.append(line)
+    return lines
+
+
+def open_or_passed_questions(record, item_id=None):
+    """Questions still open or passed on, optionally only for one item."""
+    found = []
+    for question in record.get("questions") or []:
+        if question.get("state") not in ("open", "passed_on"):
+            continue
+        if item_id is not None and str(question.get("item")) != str(item_id):
+            continue
+        found.append(question)
+    return found
+
+
+def question_label(question):
+    """A short label naming a question's id, item and state."""
+    return (f"{question.get('id')} ({question.get('item')} "
+            f"attempt {question.get('attempt')}, {question.get('state')})")
+
+
+def detail_names_question(detail, qid):
+    """Whether a result detail names one question id as a separate token."""
+    pattern = r"(?<![A-Za-z0-9])" + re.escape(str(qid)) + r"(?![A-Za-z0-9])"
+    return re.search(pattern, str(detail or ""), re.IGNORECASE) is not None
 
 
 def resolve_queue_arg(arg):
@@ -779,6 +957,9 @@ def cmd_start(args):
             "items": items,
             "events": [],
         }
+        if supervisor:
+            record["questions"] = []
+            record["steerings"] = []
         if supervisor:
             record["supervisor_binding"] = make_supervisor_binding(info)
         append_event(record, "created", f"created queue with {len(items)} item(s)",
@@ -1219,8 +1400,17 @@ def cmd_continue(args):
             if state in ("running", "drained"):
                 require_fresh_pulse(record["project"])
             item = find_item(record, args[1])
-            if reconcile_challenges_locked(queue_dir, record):
-                pass
+            changed = reconcile_challenges_locked(queue_dir, record)
+            if scan_questions_locked(queue_dir, record):
+                changed = True
+            if isinstance(record.get("supervisor_binding"), dict):
+                blocked = open_or_passed_questions(record, item.get("id"))
+                if blocked:
+                    if changed:
+                        save_record_locked(queue_dir, record)
+                    raise QueueError(f"cannot continue item {item.get('id')} while it has an "
+                                     "open or passed-on question: "
+                                     + ", ".join(question_label(question) for question in blocked))
             pending = item_pending_challenges(item)
             if pending:
                 save_record_locked(queue_dir, record)
@@ -1300,6 +1490,324 @@ def cmd_continue(args):
         raise
     if final_state == "running":
         start_dispatcher(queue_dir)
+    return 0
+
+
+def parse_say(args):
+    """Parse say arguments: a message with optional --answers, or --noted with no message."""
+    answers = None
+    noted = None
+    positional = []
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("--answers", "--noted"):
+            if index + 1 >= len(args):
+                raise QueueError(f"{arg} needs a question id")
+            value = args[index + 1]
+            if arg == "--answers":
+                answers = value
+            else:
+                noted = value
+            index += 2
+            continue
+        if arg.startswith("--"):
+            raise QueueError(f"unknown argument: {arg}")
+        positional.append(arg)
+        index += 1
+    if noted is not None:
+        if answers is not None:
+            raise QueueError("--noted and --answers cannot be combined")
+        if len(positional) != 2:
+            raise QueueError("say --noted needs a queue, one item and a question id")
+        if not str(noted).strip():
+            raise QueueError("--noted needs a question id")
+        return positional[0], positional[1], None, None, noted
+    if len(positional) != 3:
+        raise QueueError('say needs a queue, one item and a message')
+    message = positional[2]
+    if not message.strip():
+        raise QueueError("an empty message says nothing")
+    if answers is not None and not str(answers).strip():
+        raise QueueError("--answers needs a question id")
+    return positional[0], positional[1], message, answers, None
+
+
+def check_say_caller(record, info, command="say"):
+    """Allow the live exact supervisor, or the orchestrator when no supervisor handles the queue."""
+    if not isinstance(record.get("supervisor_binding"), dict):
+        raise QueueError(f"queue {command} applies only to a supervisor-bound queue")
+    if info.get("kind") == "supervisor":
+        return check_challenge_supervisor(record, info)
+    if info.get("kind") == "orchestrator":
+        if supervisor_handles_queue(record):
+            raise QueueError(f"only the live supervisor that owns this queue can run {command}; "
+                             "a supervisor still handles it")
+        return None
+    raise QueueError(f"queue {command} needs the queue's live supervisor, or the orchestrator "
+                     f"when no supervisor handles the queue; refused caller kind "
+                     f"{info.get('kind') or 'unknown'}")
+
+
+def say_target(record, item):
+    """The latest attempt's run for one item, checked against the queue job, ids and kind."""
+    attempts = item.get("attempts") or []
+    if not attempts:
+        raise QueueError(f"item {item.get('id')} has no attempt to receive a message")
+    attempt = attempts[-1]
+    run = attempt.get("run")
+    if not run or not os.path.isdir(run):
+        raise QueueError(f"item {item.get('id')} latest attempt {attempt.get('id')} has no run folder")
+    run = canonical(run)
+    job = canonical(record.get("job") or "")
+    if not job or canonical(os.path.dirname(os.path.dirname(run))) != job:
+        raise QueueError(f"target run {run} is not under the queue job")
+    if not os.path.isfile(os.path.join(run, "meta")):
+        raise QueueError(f"target run {run} has no meta")
+    meta = haring_identity.read_meta(run)
+    if str(meta.get("kind") or "") != str(record.get("kind") or ""):
+        raise QueueError(f"target run kind {meta.get('kind') or 'unknown'} does not match "
+                         f"queue kind {record.get('kind') or 'unknown'}")
+    for key, expected, label in (("queue", record.get("id"), "queue"),
+                                 ("queue_item", item.get("id"), "item"),
+                                 ("queue_attempt", attempt.get("id"), "attempt")):
+        if str(meta.get(key) or "") != str(expected):
+            raise QueueError(f"target run meta {key}={meta.get(key) or ''!r} does not match "
+                             f"{label} {expected!r}")
+    return attempt, run, meta
+
+
+def cmd_say(args):
+    """Steer an item's latest attempt, answer a question, or note a question with no answer."""
+    queue_arg, item_ref, message, answers, noted = parse_say(args)
+    queue_dir = resolve_queue_arg(queue_arg)
+    info = caller_info()
+    identity = current_identity()
+    if answers is not None:
+        question_id = None
+        run = None
+        meta = None
+        with queue_lock(queue_dir):
+            record = load_record(queue_dir)
+            check_say_caller(record, info)
+            changed = scan_questions_locked(queue_dir, record)
+            try:
+                item = find_item(record, item_ref)
+                attempt, run, meta = say_target(record, item)
+                question = find_question(record, answers)
+                if (str(question.get("item")) != str(item.get("id"))
+                        or str(question.get("attempt")) != str(attempt.get("id"))):
+                    raise QueueError(f"question {question.get('id')} belongs to "
+                                     f"{question.get('item')} attempt {question.get('attempt')}, "
+                                     f"not {item.get('id')} attempt {attempt.get('id')}")
+                if question.get("state") not in ("open", "passed_on"):
+                    raise QueueError(f"question {question.get('id')} is already "
+                                     f"{question.get('state')}; an answer is recorded once")
+            except QueueError:
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise
+            now = time.time()
+            question_id = question.get("id")
+            question["state"] = "answered"
+            question["answer"] = message
+            question["answered_at"] = now
+            question["answered_by"] = identity
+            question["delivery"] = "unknown"
+            question["delivery_at"] = None
+            question.pop("delivery_error", None)
+            append_event(record, "question_answered",
+                         f"{question_id} answered by {identity}; delivery pending",
+                         id=question_id, item=question.get("item"),
+                         attempt=question.get("attempt"),
+                         run=question.get("run") or run, state="answered",
+                         delivery="unknown", by=identity)
+            save_record_locked(queue_dir, record)
+        outcome = "delivered"
+        error = ""
+        try:
+            haring_say.deliver(run, message, meta)
+        except haring_say.SayError as exc:
+            outcome = "not_delivered"
+            error = str(exc)
+        with queue_lock(queue_dir):
+            record = load_record(queue_dir)
+            question = find_question(record, question_id)
+            if question.get("state") != "answered":
+                raise QueueError(f"question {question_id} changed to {question.get('state')} "
+                                 "during delivery")
+            question["delivery"] = outcome
+            question["delivery_at"] = time.time()
+            if error:
+                question["delivery_error"] = error
+            else:
+                question.pop("delivery_error", None)
+            message_text = (f"{question_id} answer delivered" if outcome == "delivered"
+                            else f"{question_id} answer not delivered: {error}")
+            append_event(record, "question_delivery", message_text,
+                         id=question_id, item=question.get("item"),
+                         attempt=question.get("attempt"),
+                         run=question.get("run") or run, state="answered",
+                         delivery=outcome)
+            save_record_locked(queue_dir, record)
+        if outcome != "delivered":
+            print(f"haring-agent: question {question_id} answer saved as not_delivered: {error}",
+                  file=sys.stderr)
+        return 0
+    if noted is not None:
+        with queue_lock(queue_dir):
+            record = load_record(queue_dir)
+            check_say_caller(record, info)
+            changed = scan_questions_locked(queue_dir, record)
+            try:
+                item = find_item(record, item_ref)
+                attempt, _, _ = say_target(record, item)
+                question = find_question(record, noted)
+                if (str(question.get("item")) != str(item.get("id"))
+                        or str(question.get("attempt")) != str(attempt.get("id"))):
+                    raise QueueError(f"question {question.get('id')} belongs to "
+                                     f"{question.get('item')} attempt {question.get('attempt')}, "
+                                     f"not {item.get('id')} attempt {attempt.get('id')}")
+                if question.get("state") not in ("open", "passed_on"):
+                    raise QueueError(f"question {question.get('id')} is already "
+                                     f"{question.get('state')}; only an open or passed-on "
+                                     "question can be noted")
+            except QueueError:
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise
+            now = time.time()
+            question["state"] = "noted"
+            question["noted_at"] = now
+            question["noted_by"] = identity
+            append_event(record, "question_noted", f"{question.get('id')} noted by {identity}",
+                         id=question.get("id"), item=question.get("item"),
+                         attempt=question.get("attempt"), run=question.get("run"),
+                         state="noted", by=identity)
+            save_record_locked(queue_dir, record)
+        return 0
+    attempt_id = None
+    expected_run = None
+    with queue_lock(queue_dir):
+        record = load_record(queue_dir)
+        check_say_caller(record, info)
+        changed = scan_questions_locked(queue_dir, record)
+        try:
+            item = find_item(record, item_ref)
+            attempt, run, meta = say_target(record, item)
+        except QueueError:
+            if changed:
+                save_record_locked(queue_dir, record)
+            raise
+        if changed:
+            save_record_locked(queue_dir, record)
+        attempt_id = attempt.get("id")
+        item_id = item.get("id")
+        expected_run = attempt.get("run")
+    try:
+        delivered_at = haring_say.deliver(run, message, meta)
+    except haring_say.SayError as exc:
+        raise QueueError(str(exc), 1)
+    with queue_lock(queue_dir):
+        record = load_record(queue_dir)
+        item = find_item(record, item_ref)
+        attempts = item.get("attempts") or []
+        if (not attempts or str(attempts[-1].get("id")) != str(attempt_id)
+                or attempts[-1].get("run") != expected_run):
+            raise QueueError(f"item {item_id} latest attempt changed before the message was recorded")
+        entry = {"at": time.time(), "item": item_id, "attempt": attempt_id,
+                 "run": run, "message": message, "by": identity, "delivery": "delivered"}
+        record.setdefault("steerings", []).append(entry)
+        append_event(record, "steering",
+                     f"{item_id} attempt {attempt_id} steered by {identity}",
+                     item=item_id, attempt=attempt_id, run=run, by=identity)
+        save_record_locked(queue_dir, record)
+    print(f"delivered to item {item_id} attempt {attempt_id} run {os.path.basename(run)} at {delivered_at}.",
+          file=sys.stderr)
+    return 0
+
+
+def cmd_pass_on(args):
+    """Pass a queue question to the supervisor's orchestrator and pause dispatch."""
+    if len(args) != 3:
+        raise QueueError('pass-on needs a queue, a question id and a question')
+    queue_arg, qref, question_text = args
+    if not question_text.strip():
+        raise QueueError("pass-on needs a non-empty question")
+    queue_dir = resolve_queue_arg(queue_arg)
+    info = caller_info()
+    identity = current_identity()
+    if info.get("kind") != "supervisor":
+        raise QueueError("queue pass-on is supervisor-only; refused caller kind "
+                         f"{info.get('kind') or 'orchestrator'}")
+    stops_supervisor = False
+    with queue_lock(queue_dir):
+        record = load_record(queue_dir)
+        if not isinstance(record.get("supervisor_binding"), dict):
+            raise QueueError("queue pass-on applies only to a supervisor-bound queue")
+        check_challenge_supervisor(record, info)
+        changed = scan_questions_locked(queue_dir, record)
+        try:
+            question = find_question(record, qref)
+            if question.get("state") == "passed_on":
+                raise QueueError(f"question {question.get('id')} is already passed_on; "
+                                 "it was not written to ask.jsonl again")
+            if question.get("state") != "open":
+                raise QueueError(f"question {question.get('id')} is {question.get('state')}; "
+                                 "only an open question can be passed on")
+            item = find_item(record, question.get("item"))
+            attempts = item.get("attempts") or []
+            attempt = next((entry for entry in attempts
+                            if str(entry.get("id")) == str(question.get("attempt"))), None)
+            if attempt is None:
+                raise QueueError(f"question {question.get('id')} names no attempt on "
+                                 f"{item.get('id')}")
+        except QueueError:
+            if changed:
+                save_record_locked(queue_dir, record)
+            raise
+        now = time.time()
+        question["state"] = "passed_on"
+        question["passed_on_at"] = now
+        question["passed_on_by"] = identity
+        question["passed_question"] = question_text
+        question["passed_on_to"] = canonical(info.get("run") or "")
+        append_event(record, "question_passed_on",
+                     f"{question.get('id')} passed on to the orchestrator",
+                     id=question.get("id"), item=question.get("item"),
+                     attempt=question.get("attempt"), run=question.get("run"),
+                     state="passed_on", passed_question=question_text, by=identity)
+        supervisor_worker = haring_identity.read_meta(info.get("run") or "").get("worker") or ""
+        stops_supervisor = supervisor_worker in ("claude", "copilot-cli")
+        if stops_supervisor:
+            set_early_stop_locked(
+                record, "not_covered",
+                f"question {question.get('id')} passed on to the orchestrator: {question_text}",
+                question.get("item"), question.get("attempt"))
+        if record.get("state") == "running":
+            record["state"] = "paused"
+            append_event(record, "paused",
+                         f"queue paused on passed-on question {question.get('id')}",
+                         reason="question_passed_on", question=question.get("id"))
+        save_record_locked(queue_dir, record)
+        ask_path = os.path.join(canonical(info.get("run") or ""), "ask.jsonl")
+        line = {
+            "content": f"{question.get('id')}: {question_text}",
+            "at": iso_time(now),
+            "id": question.get("id"),
+            "question": question_text,
+            "queue": record.get("id"),
+            "item": question.get("item"),
+            "attempt": question.get("attempt"),
+        }
+        try:
+            with open(ask_path, "a") as f:
+                f.write(json.dumps(line) + "\n")
+        except OSError as exc:
+            raise QueueError(f"could not write {ask_path}: {exc}", 1)
+    if stops_supervisor:
+        print("return now with stopped_early=not_covered; the orchestrator continues "
+              "this supervisor with the answer.")
     return 0
 
 
@@ -1573,7 +2081,17 @@ def cmd_result(args):
         if record.get("state") == "closed":
             raise QueueError("queue is closed; cannot record a result")
         changed = reconcile_challenges_locked(queue_dir, record)
+        if scan_questions_locked(queue_dir, record):
+            changed = True
         item = find_item(record, item_ref)
+        if isinstance(record.get("supervisor_binding"), dict) and outcome == "done":
+            blocked = open_or_passed_questions(record, item.get("id"))
+            if blocked:
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise QueueError(f"cannot record a done result while the item has an open "
+                                 "or passed-on question: "
+                                 + ", ".join(question_label(question) for question in blocked))
         attempts = item.get("attempts") or []
         if not attempts:
             raise QueueError(f"item {item.get('id')} has no attempt to record a result for")
@@ -1600,6 +2118,21 @@ def cmd_result(args):
                 save_record_locked(queue_dir, record)
             raise QueueError("cannot record a result while a required challenge is missing: "
                              + ", ".join(missing))
+        if isinstance(record.get("supervisor_binding"), dict) and outcome == "done":
+            undelivered = [
+                question for question in record.get("questions") or []
+                if str(question.get("item")) == str(item.get("id"))
+                and str(question.get("attempt")) == str(attempt.get("id"))
+                and question.get("state") == "answered"
+                and question.get("delivery") in ("not_delivered", "unknown")
+                and not detail_names_question(detail, question.get("id"))]
+            if undelivered:
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise QueueError(
+                    "cannot record a done result after an undelivered or unknown answer "
+                    "without --detail naming how the result already fits it: "
+                    + ", ".join(str(question.get("id")) for question in undelivered))
         fixed_info = None
         if fixed is not None:
             caller_run = info.get("run") or ""
@@ -2175,6 +2708,16 @@ def cmd_close(args):
         if not owner or owner == "orchestrator":
             raise QueueError("close applies only to a run-owned drained queue; an orchestrator-owned queue closes itself when drained")
         changed = reconcile_challenges_locked(queue_dir, record)
+        if scan_questions_locked(queue_dir, record):
+            changed = True
+        if isinstance(record.get("supervisor_binding"), dict):
+            blocked = open_or_passed_questions(record)
+            if blocked:
+                if changed:
+                    save_record_locked(queue_dir, record)
+                raise QueueError("cannot close queue while an item has an open or "
+                                 "passed-on question: "
+                                 + ", ".join(question_label(question) for question in blocked))
         pending = record_pending_challenges(record)
         if pending:
             if changed:
@@ -2352,7 +2895,11 @@ def cmd_status(args):
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
         check_supervisor_binding(record, caller_info(), "status")
-        if reconcile_challenges_locked(queue_dir, record):
+        changed = reconcile_challenges_locked(queue_dir, record)
+        if isinstance(record.get("supervisor_binding"), dict) \
+                and scan_questions_locked(queue_dir, record):
+            changed = True
+        if changed:
             save_record_locked(queue_dir, record)
     if as_json:
         output = json.loads(json.dumps(record))
@@ -2389,6 +2936,11 @@ def cmd_status(args):
     if record.get("stopped_early") and record.get("stopped_early") != "none":
         print(f"stopped early: {record.get('stopped_early')} - {record.get('stop_detail') or ''}")
     print(f"events: {len(record.get('events', []))}")
+    if isinstance(record.get("supervisor_binding"), dict):
+        q_lines = question_lines(record)
+        if q_lines:
+            print("questions:")
+            print("\n".join(q_lines))
     print("items:")
     print("\n".join(item_lines(record)))
     return 0
@@ -2444,6 +2996,81 @@ def pending_challenge_wait_lines(record, now=None):
     return lines
 
 
+WAIT_STEPS_FILE = "wait-steps.json"
+
+
+def wait_timeout_progress(queue_dir, record, now=None):
+    """Up to three new step rows per running item since the last wait timeout, or its unchanged age."""
+    if not isinstance(record.get("supervisor_binding"), dict):
+        return []
+    if now is None:
+        now = time.time()
+    state = {}
+    state_path = os.path.join(queue_dir, WAIT_STEPS_FILE)
+    try:
+        with open(state_path) as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            state = loaded
+    except (OSError, ValueError):
+        state = {}
+    lines = []
+    touched = False
+    for item in record.get("items", []):
+        if item.get("state") != "running":
+            continue
+        attempt = next((entry for entry in reversed(item.get("attempts") or [])
+                        if entry.get("state") == "running"), None)
+        if attempt is None:
+            continue
+        touched = True
+        key = f"{item.get('id')}:{attempt.get('id')}"
+        run = attempt.get("run")
+        events_path = os.path.join(run, "events.jsonl") if run else ""
+        try:
+            start = float(attempt.get("started_at") or attempt.get("created_at") or now)
+        except (TypeError, ValueError):
+            start = now
+        entries = []
+        pos = int(state.get(key) or 0)
+        if run and os.path.isfile(events_path):
+            reader = haring_events.RunReader()
+            reader.pos = pos
+            try:
+                entries = reader.read(events_path)
+            except Exception:
+                entries = []
+            state[key] = reader.pos
+        rows = haring_view.step_rows(start, entries, now) if entries else []
+        if rows:
+            for row in rows[-3:]:
+                lines.append(f"  {item.get('id')} attempt {attempt.get('id')} step: {row}")
+        else:
+            try:
+                changed_at = (os.path.getmtime(events_path)
+                              if run and os.path.exists(events_path) else start)
+            except OSError:
+                changed_at = start
+            unchanged = max(0.0, now - changed_at)
+            lines.append(f"  {item.get('id')} attempt {attempt.get('id')} unchanged for "
+                         f"{haring_view.fmt_elapsed(unchanged)}")
+    if touched:
+        fd, tmp = tempfile.mkstemp(prefix=".wait-steps.", suffix=".tmp", dir=queue_dir)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(state, f, indent=2)
+                f.write("\n")
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, state_path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    return lines
+
+
 def wait_header(queue_dir, record, cursor, new_events, compact=False):
     """The full header and item snapshot, or only new events and changed items."""
     now = time.time()
@@ -2453,6 +3080,11 @@ def wait_header(queue_dir, record, cursor, new_events, compact=False):
         if wait_reason:
             lines.append(f"waiting for: {wait_reason}")
         lines.extend(pending_challenge_wait_lines(record, now))
+        if isinstance(record.get("supervisor_binding"), dict):
+            q_lines = question_lines(record)
+            if q_lines:
+                lines.append("questions:")
+                lines.extend(q_lines)
         if new_events:
             lines.append(f"events: {len(new_events)}")
             for event in new_events:
@@ -2493,6 +3125,11 @@ def wait_header(queue_dir, record, cursor, new_events, compact=False):
     if wait_reason:
         lines.append(f"waiting for: {wait_reason}")
     lines.extend(pending_challenge_wait_lines(record, now))
+    if isinstance(record.get("supervisor_binding"), dict):
+        q_lines = question_lines(record)
+        if q_lines:
+            lines.append("questions:")
+            lines.extend(q_lines)
     if new_events:
         lines.append(f"events: {len(new_events)}")
         for event in new_events:
@@ -2579,6 +3216,11 @@ def cmd_wait(args):
     while True:
         record = load_record(queue_dir)
         check_supervisor_binding(record, info, "wait")
+        if isinstance(record.get("supervisor_binding"), dict):
+            with queue_lock(queue_dir):
+                record = load_record(queue_dir)
+                if scan_questions_locked(queue_dir, record):
+                    save_record_locked(queue_dir, record)
         events = record.get("events", [])
         if after is None:
             after = max([int(event.get("seq", 0)) for event in events] or [0])
@@ -2601,6 +3243,8 @@ def cmd_wait(args):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             print(wait_header(queue_dir, record, after, [], compact))
+            for line in wait_timeout_progress(queue_dir, record):
+                print(line)
             return 4
         time.sleep(min(WAIT_POLL_INTERVAL, remaining))
 
@@ -2776,8 +3420,15 @@ def find_run_meta(job, queue_id, item_id, attempt_id):
 
 
 def scan_questions_locked(queue_dir, record):
-    """Append a question event for each new ask.jsonl line of a starting or running attempt."""
+    """Read new ask.jsonl lines into question events, and into numbered queue questions.
+
+    A supervisor-bound queue gives each new question a stable queue id (Q1, Q2, ...),
+    state open and its source offset, event sequence and state in the same record the
+    caller saves under the lock. An ordinary queue keeps its question event unchanged.
+    """
     changed = False
+    supervised = isinstance(record.get("supervisor_binding"), dict)
+    questions = record.setdefault("questions", []) if supervised else None
     for item in record.get("items", []):
         for attempt in item.get("attempts", []):
             if attempt.get("state") not in ("starting", "running"):
@@ -2799,7 +3450,10 @@ def scan_questions_locked(queue_dir, record):
             complete = data[:end + 1]
             attempt["ask_pos"] = pos + len(complete)
             changed = True
+            line_offset = pos
             for raw in complete.split(b"\n")[:-1]:
+                start_offset = line_offset
+                line_offset += len(raw) + 1
                 if not raw.strip():
                     continue
                 text_line = raw.decode("utf-8", "replace")
@@ -2813,8 +3467,28 @@ def scan_questions_locked(queue_dir, record):
                 count = int(attempt.get("ask_count") or 0) + 1
                 attempt["ask_count"] = count
                 message = question or "(empty question)"
-                append_event(record, "question", message, item=item.get("id"),
-                             attempt=attempt.get("id"), run=run, question=question, n=count)
+                if not supervised:
+                    append_event(record, "question", message, item=item.get("id"),
+                                 attempt=attempt.get("id"), run=run, question=question, n=count)
+                    continue
+                qid = next_question_id(record)
+                event = append_event(record, "question", message, item=item.get("id"),
+                                     attempt=attempt.get("id"), run=run, question=question,
+                                     n=count, id=qid, state="open",
+                                     source_offset=start_offset)
+                entry = {
+                    "id": qid,
+                    "item": item.get("id"),
+                    "attempt": attempt.get("id"),
+                    "run": run,
+                    "question": question,
+                    "asked_at": event.get("at"),
+                    "source_offset": start_offset,
+                    "event": event.get("seq"),
+                    "state": "open",
+                    "delivery": None,
+                }
+                questions.append(entry)
     return changed
 
 
@@ -3525,21 +4199,8 @@ class Dispatcher:
                 changed = True
             if scan_questions_locked(self.queue_dir, record):
                 changed = True
-            if record.get("supervisor_binding"):
-                events = record.get("events", [])
-                boundary = max([int(event.get("seq", 0)) for event in events
-                                if event.get("type") in ("early_return", "resumed")] or [0])
-                question = next((event for event in reversed(events)
-                                 if event.get("type") == "question"
-                                 and int(event.get("seq", 0)) > boundary), None)
-                if question is not None:
-                    if set_early_stop_locked(
-                            record, "not_covered",
-                            f"item {question.get('item')} asked a question the queue protocol "
-                            f"does not cover: {question.get('message') or ''}",
-                            question.get("item"), question.get("attempt")):
-                        changed = True
             active = self.active_keys()
+            attached = False
             for item in record.get("items", []):
                 for attempt in item.get("attempts", []):
                     if attempt.get("state") != "starting":
@@ -3562,6 +4223,7 @@ class Dispatcher:
                             item["state"] = "running"
                             item["updated_at"] = time.time()
                             changed = True
+                            attached = True
                         else:
                             set_attempt_state(record, item, attempt, "abandoned",
                                               f"{item.get('id')} attempt {attempt.get('id')} abandoned")
@@ -3572,6 +4234,8 @@ class Dispatcher:
                             changed = True
                     finally:
                         release_lock_fd(fd)
+            if attached and scan_questions_locked(self.queue_dir, record):
+                changed = True
             for item in record.get("items", []):
                 for attempt in item.get("attempts", []):
                     if attempt.get("state") != "running":
@@ -3588,6 +4252,8 @@ class Dispatcher:
                     new_state, result = reconcile_run_outcome(attempt.get("run"))
                     if new_state == "running":
                         continue
+                    if scan_questions_locked(self.queue_dir, record):
+                        changed = True
                     attempt["result"] = result
                     attempt["ended_at"] = time.time()
                     if new_state == "killed" and attempt.get("stop_requested") is not None:
@@ -3613,6 +4279,8 @@ class Dispatcher:
             if record.get("state") not in ("drained", "closed"):
                 if check_owner_loss_locked(record, self.queue_dir, self.owner_grace, time.time()):
                     changed = True
+            if scan_questions_locked(self.queue_dir, record):
+                changed = True
             state = record.get("state")
             active = self.active_keys()
 
@@ -4195,6 +4863,8 @@ def main(argv):
         "continue": cmd_continue,
         "result": cmd_result,
         "challenge": cmd_challenge,
+        "say": cmd_say,
+        "pass-on": cmd_pass_on,
         "close": cmd_close,
         "claim": cmd_claim,
         "status": cmd_status,

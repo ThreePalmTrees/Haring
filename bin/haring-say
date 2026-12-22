@@ -11,7 +11,9 @@ A worker on the wrong task is still a matter for haring-kill.
 
 Delivery is said only when it happened: when the worker's own program has admitted the
 message into a session that is still working. Each delivered message is written to
-said.jsonl in the run folder, which haring-transcript joins with the stream.
+said.jsonl in the run folder, which haring-transcript joins with the stream. The delivery
+code lives in lib/haring_say.py and is shared with `haring-agent queue say`, so every
+said.jsonl line has the same format.
 
 The second form answers the question a challenger asked the orchestrator with
 haring-ask --to orchestrator: the conversation is the name the pulse's ask line carries, a folder
@@ -23,17 +25,16 @@ run has finished and reported, its session is no longer working, or the worker's
 program could not be reached. Exits 0 only
 when the message was handed to the worker.
 """
-import sys, os, time, json, subprocess
+import sys, os
 
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
-import haring_events
 import haring_identity
 import haring_question
 import haring_runs
+import haring_say
 
 USAGE = 'usage: haring-say <run-folder|conversation> "<message>"'
-STARTUP_WAIT = 5     # seconds to allow a just-started run to begin listening at all
 
 
 def die(message, code):
@@ -93,55 +94,10 @@ if not message.strip():
     die("an empty message says nothing", 2)
 
 meta = dict(l.strip().split("=", 1) for l in open(os.path.join(run, "meta")) if "=" in l)
-report = os.path.join(run, "report.json")
-
-
-def alive():
-    return haring_events.run_alive(run, meta)
-
-
-if os.path.exists(report) and os.path.getsize(report):
-    die("this run already finished and reported. There is no worker to say anything to.", 1)
-
-# A worker with no steer program cannot take a message, and saying so before waiting for
-# a liveness answer gives the orchestrator the route that does work instead of a timeout.
-worker_dir = haring_events.worker_dir(run)
-steer = os.path.join(worker_dir, "steer")
-if not (os.path.isfile(steer) and os.access(steer, os.X_OK)):
-    agent = meta.get("agent_id") or ""
-    die("this worker has no steer program; the orchestrator steers it with its own tools"
-        + (f" (agent {agent})" if agent else ""), 1)
-
-# A run started moments ago may not have its runner up yet; one whose runner is gone
-# will never answer, and is told apart by the shared liveness test rather than by waiting.
-deadline = time.time() + STARTUP_WAIT
-while True:
-    if alive():
-        break
-    if time.time() > deadline:
-        die(f"no worker is running for {run}", 1)
-    time.sleep(0.2)
-
-# Only a session that is working is told anything, and whether it is, and whether the
-# worker took the message, is its own program's to answer: that program talks to the
-# server that holds the session, and only it knows which request the server wants.
-session = haring_events.live_session(run)
-if not session:
-    die(f"the worker in {run} has not started its session yet; say it again in a moment.", 1)
 try:
-    sent = subprocess.run([steer, session, message], capture_output=True, text=True)
-except OSError as e:
-    die(f"could not deliver the message: {e}", 1)
-if sent.returncode != 0:
-    die(sent.stderr.strip() or f"the worker in {run} did not take the message", 1)
-
-# The stream shows what the worker did with the message, not the message itself, so it
-# is written to said.jsonl with the moment it landed, stamped the way the event stream's
-# moments are stamped, and haring-transcript joins the two.
-secs, frac = divmod(time.time(), 1)
-when = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(secs)) + ".%03dZ" % (frac * 1000)
-with open(os.path.join(run, "said.jsonl"), "a") as f:
-    f.write(json.dumps({"at": when, "content": message}) + "\n")
+    haring_say.deliver(run, message, meta)
+except haring_say.SayError as exc:
+    die(str(exc), 1)
 kind = meta.get("kind", "?")
 print(f"delivered to the {kind} run {os.path.basename(run)}.", file=sys.stderr)
 print(f"  It takes this at its next step and answers it before its run ends; watch", file=sys.stderr)

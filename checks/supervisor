@@ -13,7 +13,10 @@ the supervisor launch flag --worker-tools and its refusals, supervisor queue too
 binding isolation, cap and parallel refusals, supervisor-tools widening and history,
 correction inheritance and repeated corrections, per-item failed corrections pausing,
 in-order and parallel supervisor queues, supervisor hand-over and result lifecycle,
-native Claude supervisor identity and hook behaviour, and queued qa workflow isolation.
+native Claude supervisor identity and hook behaviour, queued qa workflow isolation,
+and part A queue questions: numbered states and delivery, status and wait listings,
+queue say and --noted through shared delivery, pass-on and early stops, guards,
+questions.md, recovered and restarted scans, and wait timeout progress.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
@@ -412,10 +415,10 @@ def fixture_job(project, name):
 
 def fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-sup",
                        worker_tools="read,glob,grep", live=True, kind="supervisor",
-                       resumed_from=None):
+                       resumed_from=None, worker="stub"):
     run = os.path.join(job, "agents", name)
     fields = [("kind", kind), ("workdir", f"'{project}'"), ("model", "stub-model"),
-              ("worker", "stub"), ("parent_run_id", os.path.basename(job)),
+              ("worker", worker), ("parent_run_id", os.path.basename(job)),
               ("effort", "high"), ("effort_policy", "high"),
               ("started", f"{time.time():.3f}")]
     if resumed_from:
@@ -607,6 +610,56 @@ def task_file(name, content="Stub task.\n"):
     with open(path, "w") as f:
         f.write(content)
     return path
+
+
+def queued_run(project, job, name, queue_id, item_id, attempt_id, worker="steerer",
+               alive=True, report=False, ask=None, events=None, session="ses_part_a",
+               queue_item=None, queue_attempt=None, queue_name=None, kind="worker"):
+    run = os.path.join(job, "agents", name)
+    write_meta(run, [("kind", kind), ("workdir", f"'{project}'"),
+                     ("model", "stub-model"), ("worker", worker),
+                     ("effort", "high"), ("effort_policy", "high"),
+                     ("queue", queue_name if queue_name is not None else queue_id),
+                     ("queue_item", queue_item if queue_item is not None else item_id),
+                     ("queue_attempt", str(queue_attempt if queue_attempt is not None else attempt_id)),
+                     ("tools", "read,glob"), ("pid", "999901")])
+    if session:
+        with open(os.path.join(run, "session"), "w") as f:
+            f.write(session + "\n")
+    if alive:
+        keep_alive(os.path.join(run, "alive"))
+    if ask is not None:
+        with open(os.path.join(run, "ask.jsonl"), "a") as f:
+            f.write(json.dumps({"content": ask, "at": "2026-01-01T00:00:00Z"}) + "\n")
+    if events is not None:
+        with open(os.path.join(run, "events.jsonl"), "w") as f:
+            for event in events:
+                f.write(json.dumps(event) + "\n")
+    if report:
+        with open(os.path.join(run, "report.json"), "w") as f:
+            json.dump({"type": "result", "subtype": "success", "is_error": False,
+                       "structured_output": {}, "session_id": "ses_part_a"}, f)
+    return run
+
+
+def part_a_workers(tree, scratch):
+    steer_log = os.path.join(scratch, "part-a-steer.log")
+    for name, body in (
+            ("steerer", "#!/bin/sh\nprintf '%s\\n' \"$2\" >> " + steer_log + "\nexit 0\n"),
+            ("slowsteer", "#!/bin/sh\nsleep 5\nprintf '%s\\n' \"$2\" >> " + steer_log + "\nexit 0\n")):
+        folder = os.path.join(tree, "workers", name)
+        os.makedirs(folder, exist_ok=True)
+        shutil.copyfile(os.path.join(tree, "workers", "stub", "events.py"),
+                        os.path.join(folder, "events.py"))
+        with open(os.path.join(folder, "steer"), "w") as f:
+            f.write(body)
+        os.chmod(os.path.join(folder, "steer"), 0o755)
+        for program in ("stop", "agents-config"):
+            path = os.path.join(folder, program)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(path, 0o755)
+    return steer_log
 
 
 try:
@@ -4728,6 +4781,646 @@ sys.exit(1)
           f"{r_recovery_pending.stderr!r}) pending_none="
           f"({r_recovery_pending_none.returncode},{r_recovery_pending_none.stdout!r},"
           f"{r_recovery_pending_none.stderr!r})")
+
+
+    # 42. Part A queue questions: stable ids and states, status/wait lists, shared
+    #     delivery through queue say, --noted, and questions.md.
+    sys.path.insert(0, os.path.join(tree, "lib"))
+    import haring_identity
+    steer_log = part_a_workers(tree, scratch)
+    project = make_project("part-a-questions")
+    job = fixture_job(project, "part-a-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-part-a",
+                                 live=True)
+    r1 = queued_run(project, job, "2026-01-01-000001-worker-pa1", "q-pa", "item-1", 1,
+                    ask="first worker question")
+    r2 = queued_run(project, job, "2026-01-01-000002-worker-pa2", "q-pa", "item-2", 1,
+                    ask="second worker question")
+    q_pa = fixture_queue(project, job, "q-pa", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "first task\n",
+         "attempts": [{"id": 1, "state": "running", "run": r1, "tools": "read,glob",
+                       "correction": False}]},
+        {"id": "item-2", "state": "running", "task_content": "second task\n",
+         "attempts": [{"id": 1, "state": "running", "run": r2, "tools": "read,glob",
+                       "correction": False}]},
+    ], state="running", settings_tools="read,glob", parallel=2, cap=4)
+    keep_alive(os.path.join(q_pa, "alive"))
+    r_pa_status = run_agent(["queue", "status", q_pa], project, nested=sup_run)
+    r_pa_json = queue_status_json(q_pa, project)
+    r_pa_wait = run_agent(["queue", "wait", q_pa, "--timeout", "0"], project, nested=sup_run)
+    r_pa_wait_compact = run_agent(["queue", "wait", q_pa, "--compact", "--timeout", "0"],
+                                  project, nested=sup_run)
+    md_pa = os.path.join(q_pa, "questions.md")
+    md_text = open(md_pa).read() if os.path.isfile(md_pa) else ""
+    rec_pa = read_queue(q_pa)
+    first_q = (rec_pa.get("questions") or [{}])[0]
+    first_event = next((event for event in rec_pa.get("events", [])
+                        if event.get("type") == "question"), {})
+    r_ans = run_agent(["queue", "say", q_pa, "item-1", "answer one", "--answers", "Q1"],
+                      project, nested=sup_run)
+    said1_path = os.path.join(r1, "said.jsonl")
+    said1 = [json.loads(line) for line in open(said1_path)] if os.path.isfile(said1_path) else []
+    r_steer = run_agent(["queue", "say", q_pa, "item-2", "steer now"],
+                        project, nested=sup_run)
+    said2_path = os.path.join(r2, "said.jsonl")
+    said2 = [json.loads(line) for line in open(said2_path)] if os.path.isfile(said2_path) else []
+    r_noted = run_agent(["queue", "say", q_pa, "item-2", "--noted", "Q2"],
+                        project, nested=sup_run)
+    r_ans_again = run_agent(["queue", "say", q_pa, "item-2", "too late", "--answers", "Q2"],
+                            project, nested=sup_run)
+    rec_pa_after = read_queue(q_pa)
+    q_after = {entry.get("id"): entry for entry in rec_pa_after.get("questions", [])}
+    md_after = open(md_pa).read() if os.path.isfile(md_pa) else ""
+    steer_lines = open(steer_log).read().splitlines() if os.path.isfile(steer_log) else []
+    r_pa_status_after = run_agent(["queue", "status", q_pa], project, nested=sup_run)
+    check("supervisor-queue-question-ids-states-wait-status-say-noted-questions-md",
+          r_pa_status.returncode == 0
+          and "questions:" in r_pa_status.stdout
+          and "Q1" in r_pa_status.stdout and "first worker question" in r_pa_status.stdout
+          and "Q2" in r_pa_status.stdout and "second worker question" in r_pa_status.stdout
+          and len(r_pa_json.get("questions", [])) == 2
+          and [q.get("id") for q in r_pa_json.get("questions", [])] == ["Q1", "Q2"]
+          and all(q.get("state") == "open" for q in r_pa_json.get("questions", []))
+          and [q.get("state") for q in r_pa_json.get("questions", [])] == ["open", "open"]
+          and r_pa_wait.returncode == 4
+          and "Q1" in r_pa_wait.stdout and "Q2" in r_pa_wait.stdout
+          and "questions:" in r_pa_wait.stdout
+          and "unchanged for" in r_pa_wait.stdout
+          and r_pa_wait_compact.returncode == 4
+          and "Q1" in r_pa_wait_compact.stdout and "Q2" in r_pa_wait_compact.stdout
+          and first_q.get("id") == "Q1"
+          and first_q.get("state") == "open"
+          and first_q.get("source_offset") == 0
+          and first_q.get("event") == first_event.get("seq")
+          and first_event.get("id") == "Q1"
+          and first_event.get("state") == "open"
+          and "source_offset" in first_event
+          and os.path.isfile(md_pa)
+          and "first worker question" in md_text
+          and "passed on: no" in md_text
+          and r_ans.returncode == 0
+          and q_after.get("Q1", {}).get("state") == "answered"
+          and q_after.get("Q1", {}).get("delivery") == "delivered"
+          and q_after.get("Q1", {}).get("answer") == "answer one"
+          and len(said1) == 1 and said1[0].get("content") == "answer one"
+          and said1[0].get("at", "").endswith("Z")
+          and "answer one" in steer_lines
+          and r_steer.returncode == 0
+          and len(said2) == 1 and said2[0].get("content") == "steer now"
+          and len(rec_pa_after.get("steerings", [])) == 1
+          and rec_pa_after["steerings"][0].get("message") == "steer now"
+          and r_noted.returncode == 0
+          and q_after.get("Q2", {}).get("state") == "noted"
+          and q_after.get("Q2", {}).get("delivery") is None
+          and r_ans_again.returncode == 2 and "already noted" in r_ans_again.stderr
+          and "answer one" in md_after and "delivery: delivered" in md_after
+          and "steer now" in md_after and "state: noted" in md_after
+          and r_pa_status_after.returncode == 0
+          and "questions:" not in r_pa_status_after.stdout,
+          f"status=({r_pa_status.returncode},{r_pa_status.stdout!r},{r_pa_status.stderr!r}) "
+          f"json={r_pa_json.get('questions')!r} wait=({r_pa_wait.returncode},{r_pa_wait.stdout!r}) "
+          f"compact=({r_pa_wait_compact.returncode},{r_pa_wait_compact.stdout!r}) "
+          f"first={first_q!r} event={first_event!r} md={md_text!r} "
+          f"ans=({r_ans.returncode},{r_ans.stderr!r}) qs={q_after!r} "
+          f"said1={said1!r} steer=({r_steer.returncode},{r_steer.stderr!r}) said2={said2!r} "
+          f"noted=({r_noted.returncode},{r_noted.stderr!r}) again=({r_ans_again.returncode},{r_ans_again.stderr!r}) "
+          f"md_after={md_after!r} steers={rec_pa_after.get('steerings')!r}")
+
+    # 43. Wrong callers, target mismatches, and an ordinary queue staying unchanged.
+    other_sup = fixture_supervisor(project, job, name="2026-01-01-000003-supervisor-other",
+                                   live=True)
+    worker_nested = r1
+    ordinary_q = fixture_queue(project, job, "q-ordinary-pa", sup_run, [
+        {"id": "item-1", "state": "waiting", "task_content": "QUEUE_TEST=report\n"}],
+        state="running")
+    ordinary_rec = read_queue(ordinary_q)
+    ordinary_rec.pop("supervisor_binding", None)
+    ordinary_rec["owner"] = "orchestrator"
+    write_queue(ordinary_q, ordinary_rec)
+    wrong_results = {
+        "other-supervisor": run_agent(["queue", "say", q_pa, "item-1", "hi"],
+                                      project, nested=other_sup),
+        "worker": run_agent(["queue", "say", q_pa, "item-1", "hi"],
+                            project, nested=worker_nested),
+        "orchestrator-live": run_agent(["queue", "say", q_pa, "item-1", "hi"], project),
+        "ordinary": run_agent(["queue", "say", ordinary_q, "item-1", "hi"], project),
+        "pass-on-orchestrator": run_agent(["queue", "pass-on", q_pa, "Q1", "passed?"], project),
+        "pass-on-other": run_agent(["queue", "pass-on", q_pa, "Q1", "passed?"],
+                                   project, nested=other_sup),
+        "noted-orchestrator-live": run_agent(["queue", "say", q_pa, "item-1", "--noted", "Q1"],
+                                             project),
+    }
+    wrong_ok = all(result.returncode == 2 for result in wrong_results.values())
+    mis_project = make_project("part-a-target-mismatch")
+    mis_job = fixture_job(mis_project, "part-a-mis-job")
+    mis_sup = fixture_supervisor(mis_project, mis_job, name="2026-01-01-000000-supervisor-mis",
+                                 live=True)
+    mis_run = queued_run(mis_project, mis_job, "2026-01-01-000001-worker-mis", "q-mis",
+                         "item-1", 1, ask=None)
+    mis_q = fixture_queue(mis_project, mis_job, "q-mis", mis_sup, [
+        {"id": "item-1", "state": "running", "task_content": "mis task\n",
+         "attempts": [{"id": 1, "state": "running", "run": mis_run, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    mismatch_results = []
+    for key, value in (("queue", "wrong-queue"), ("queue_item", "wrong-item"),
+                       ("queue_attempt", "9"), ("kind", "qa")):
+        meta = haring_identity.read_meta(mis_run)
+        meta[key] = value
+        lines = [f"{name}={field}" for name, field in meta.items()]
+        with open(os.path.join(mis_run, "meta"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        mismatch_results.append(run_agent(["queue", "say", mis_q, "item-1", "hello"],
+                                          mis_project, nested=mis_sup))
+    meta = haring_identity.read_meta(mis_run)
+    meta["queue"] = "q-mis"
+    meta["queue_item"] = "item-1"
+    meta["queue_attempt"] = "1"
+    meta["kind"] = "worker"
+    with open(os.path.join(mis_run, "meta"), "w") as f:
+        f.write("\n".join(f"{k}={v}" for k, v in meta.items()) + "\n")
+    outside_job = fixture_job(mis_project, "other-job")
+    outside_run = queued_run(mis_project, outside_job, "2026-01-01-000002-worker-outside",
+                             "q-mis", "item-1", 1)
+    rec_mis = read_queue(mis_q)
+    rec_mis["items"][0]["attempts"][0]["run"] = outside_run
+    write_queue(mis_q, rec_mis)
+    job_mismatch = run_agent(["queue", "say", mis_q, "item-1", "hello"],
+                             mis_project, nested=mis_sup)
+    ordinary_md = os.path.isfile(os.path.join(ordinary_q, "questions.md"))
+    check("supervisor-queue-say-wrong-callers-and-target-mismatches-and-ordinary-unchanged",
+          wrong_ok
+          and all("ordinary" not in str(res.stderr) or "supervisor-bound" in res.stderr
+                  for res in wrong_results.values())
+          and all(res.returncode == 2 for res in mismatch_results)
+          and all("does not match" in res.stderr for res in mismatch_results)
+          and job_mismatch.returncode == 2 and "not under the queue job" in job_mismatch.stderr
+          and ordinary_q and not ordinary_md
+          and not read_queue(ordinary_q).get("questions"),
+          f"wrong={ {k: (v.returncode, v.stderr) for k, v in wrong_results.items()} } "
+          f"mismatch={[(r.returncode, r.stderr) for r in mismatch_results]} "
+          f"job=({job_mismatch.returncode},{job_mismatch.stderr!r}) "
+          f"ordinary_md={ordinary_md}")
+
+    # 44. Delivery failures: no steer program, a refusing steer program, an ended run,
+    #     and an interrupted delivery left as unknown and never sent again by itself.
+    project = make_project("part-a-failures")
+    job = fixture_job(project, "failures-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-fail",
+                                 live=True)
+    r_ns = queued_run(project, job, "2026-01-01-000001-worker-nosteer", "q-ns", "item-1", 1,
+                      worker="stub", ask="no steer question")
+    q_ns = fixture_queue(project, job, "q-ns", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "ns\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_ns, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    run_agent(["queue", "status", q_ns], project, nested=sup_run)
+    r_ns_ans = run_agent(["queue", "say", q_ns, "item-1", "answer ns", "--answers", "Q1"],
+                         project, nested=sup_run)
+    rec_ns = read_queue(q_ns)
+    r_c = queued_run(project, job, "2026-01-01-000002-worker-codex", "q-codex", "item-1", 1,
+                     worker="codex-cli", ask="codex question")
+    q_c = fixture_queue(project, job, "q-codex", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "codex\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_c, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    run_agent(["queue", "status", q_c], project, nested=sup_run)
+    r_c_ans = run_agent(["queue", "say", q_c, "item-1", "answer codex", "--answers", "Q1"],
+                        project, nested=sup_run)
+    r_c_plain = run_agent(["queue", "say", q_c, "item-1", "plain codex"],
+                          project, nested=sup_run)
+    rec_c = read_queue(q_c)
+    r_end = queued_run(project, job, "2026-01-01-000003-worker-ended", "q-ended", "item-1", 1,
+                       report=True, ask="ended question")
+    q_end = fixture_queue(project, job, "q-ended", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "ended\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_end, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    run_agent(["queue", "status", q_end], project, nested=sup_run)
+    r_end_ans = run_agent(["queue", "say", q_end, "item-1", "late answer", "--answers", "Q1"],
+                          project, nested=sup_run)
+    r_end_plain = run_agent(["queue", "say", q_end, "item-1", "late plain"],
+                            project, nested=sup_run)
+    rec_end = read_queue(q_end)
+    r_slow = queued_run(project, job, "2026-01-01-000004-worker-slow", "q-slow", "item-1", 1,
+                        worker="slowsteer", ask="slow question")
+    q_slow = fixture_queue(project, job, "q-slow", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "slow\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_slow, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    run_agent(["queue", "status", q_slow], project, nested=sup_run)
+    slow_env = env_for()
+    slow_env["HARING_NESTED"] = sup_run
+    slow_proc = subprocess.Popen(
+        [os.path.join(tree, "bin", "haring-agent"), "queue", "say", q_slow, "item-1",
+         "slow answer", "--answers", "Q1"],
+        cwd=project, env=slow_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    interrupted = wait_until(
+        lambda: any(q.get("id") == "Q1" and q.get("state") == "answered"
+                    and q.get("delivery") == "unknown"
+                    for q in read_queue(q_slow).get("questions", [])), timeout=8)
+    slow_proc.terminate()
+    slow_proc.wait(timeout=5)
+    rec_slow = read_queue(q_slow)
+    r_slow_again = run_agent(["queue", "say", q_slow, "item-1", "again", "--answers", "Q1"],
+                             project, nested=sup_run)
+    slow_q = {q.get("id"): q for q in rec_slow.get("questions", [])}.get("Q1", {})
+    check("supervisor-queue-answer-delivery-failures-and-interrupted-unknown",
+          r_ns_ans.returncode == 0
+          and rec_ns["questions"][0].get("state") == "answered"
+          and rec_ns["questions"][0].get("delivery") == "not_delivered"
+          and "no steer program" in rec_ns["questions"][0].get("delivery_error", "")
+          and not os.path.exists(os.path.join(r_ns, "said.jsonl"))
+          and r_c_ans.returncode == 0
+          and rec_c["questions"][0].get("delivery") == "not_delivered"
+          and "takes no message" in rec_c["questions"][0].get("delivery_error", "")
+          and r_c_plain.returncode == 1 and "takes no message" in r_c_plain.stderr
+          and not rec_c.get("steerings")
+          and r_end_ans.returncode == 0
+          and rec_end["questions"][0].get("delivery") == "not_delivered"
+          and "already finished" in rec_end["questions"][0].get("delivery_error", "")
+          and r_end_plain.returncode == 1 and "already finished" in r_end_plain.stderr
+          and interrupted and slow_q.get("state") == "answered"
+          and slow_q.get("delivery") == "unknown"
+          and slow_q.get("answer") == "slow answer"
+          and r_slow_again.returncode == 2 and "already answered" in r_slow_again.stderr
+          and not os.path.exists(os.path.join(r_slow, "said.jsonl")),
+          f"ns=({r_ns_ans.returncode},{rec_ns.get('questions')!r}) "
+          f"codex=({r_c_ans.returncode},{r_c_plain.returncode},{r_c_plain.stderr!r},{rec_c.get('questions')!r},{rec_c.get('steerings')!r}) "
+          f"ended=({r_end_ans.returncode},{r_end_plain.returncode},{r_end_plain.stderr!r},{rec_end.get('questions')!r}) "
+          f"slow=({interrupted},{slow_q!r},{r_slow_again.returncode},{r_slow_again.stderr!r})")
+
+    # 45. Guards: open or passed-on questions block result done, continue and close;
+    #     a not-delivered or unknown answer needs a detail naming its Qn.
+    project = make_project("part-a-guards")
+    job = fixture_job(project, "guards-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-guards",
+                                 live=True)
+    r_g1 = queued_run(project, job, "2026-01-01-000001-worker-g1", "q-g1", "item-1", 1,
+                      ask="guard question", report=True)
+    q_g1 = fixture_queue(project, job, "q-g1", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "g1\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_g1, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    run_agent(["queue", "status", q_g1], project, nested=sup_run)
+    rec = read_queue(q_g1)
+    rec["state"] = "drained"
+    rec["items"][0]["state"] = "done"
+    rec["items"][0]["attempts"][0]["state"] = "done"
+    rec["items"][0]["attempts"][0]["result"] = "done"
+    write_queue(q_g1, rec)
+    guard_task = task_file("part-a-guard-task.md", "next task\n")
+    fresh_pulse(project)
+    r_g1_cont = run_agent(["queue", "continue", q_g1, "item-1", guard_task],
+                          project, nested=sup_run)
+    r_g1_result = run_agent(["queue", "result", q_g1, "item-1", "done",
+                             "--detail", "accepted"], project, nested=sup_run)
+    r_g1_close = run_agent(["queue", "close", q_g1], project, nested=sup_run)
+    r_g2 = queued_run(project, job, "2026-01-01-000002-worker-g2", "q-g2", "item-1", 1,
+                      worker="stub", ask="needs detail")
+    q_g2 = fixture_queue(project, job, "q-g2", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "g2\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_g2, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    run_agent(["queue", "status", q_g2], project, nested=sup_run)
+    r_g2_ans = run_agent(["queue", "say", q_g2, "item-1", "undelivered answer", "--answers", "Q1"],
+                         project, nested=sup_run)
+    rec = read_queue(q_g2)
+    rec["state"] = "drained"
+    rec["items"][0]["state"] = "done"
+    rec["items"][0]["attempts"][0]["state"] = "done"
+    rec["items"][0]["attempts"][0]["result"] = "done"
+    write_queue(q_g2, rec)
+    r_g2_bad = run_agent(["queue", "result", q_g2, "item-1", "done",
+                          "--detail", "fits the answer"], project, nested=sup_run)
+    r_g2_good = run_agent(["queue", "result", q_g2, "item-1", "done",
+                           "--detail", "Q1 fits the answer"], project, nested=sup_run)
+    r_g3 = queued_run(project, job, "2026-01-01-000003-worker-g3", "q-g3", "item-1", 1,
+                      ask="unknown detail")
+    q_g3 = fixture_queue(project, job, "q-g3", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "g3\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_g3, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    run_agent(["queue", "status", q_g3], project, nested=sup_run)
+    rec = read_queue(q_g3)
+    rec["questions"][0]["state"] = "answered"
+    rec["questions"][0]["answer"] = "lost"
+    rec["questions"][0]["delivery"] = "unknown"
+    rec["state"] = "drained"
+    rec["items"][0]["state"] = "done"
+    rec["items"][0]["attempts"][0]["state"] = "done"
+    rec["items"][0]["attempts"][0]["result"] = "done"
+    write_queue(q_g3, rec)
+    r_g3_bad = run_agent(["queue", "result", q_g3, "item-1", "done",
+                          "--detail", "unknown fits"], project, nested=sup_run)
+    r_g3_good = run_agent(["queue", "result", q_g3, "item-1", "done",
+                           "--detail", "Q1 unknown fits"], project, nested=sup_run)
+    r_nr = queued_run(project, job, "2026-01-01-000004-worker-noreport", "q-nr",
+                      "item-1", 1, report=False)
+    q_nr = fixture_queue(project, job, "q-nr", sup_run, [
+        {"id": "item-1", "state": "done", "task_content": "nr\n",
+         "attempts": [{"id": 1, "state": "done", "run": r_nr, "tools": "read,glob",
+                       "correction": False}]}], state="paused")
+    r_nr_cont = run_agent(["queue", "continue", q_nr, "item-1", guard_task],
+                          project, nested=sup_run)
+    check("supervisor-queue-open-question-guards-and-undelivered-result-detail",
+          r_g1_cont.returncode == 2 and "open or passed-on" in r_g1_cont.stderr
+          and r_g1_result.returncode == 2 and "open or passed-on" in r_g1_result.stderr
+          and r_g1_close.returncode == 2 and "open or passed-on" in r_g1_close.stderr
+          and r_g2_ans.returncode == 0
+          and r_g2_bad.returncode == 2 and "Q1" in r_g2_bad.stderr
+          and r_g2_good.returncode == 0
+          and read_queue(q_g2)["items"][0].get("validation_result") == "done"
+          and r_g3_bad.returncode == 2 and "Q1" in r_g3_bad.stderr
+          and r_g3_good.returncode == 0
+          and r_nr_cont.returncode == 2 and "no report to continue from" in r_nr_cont.stderr,
+          f"g1=({r_g1_cont.returncode},{r_g1_cont.stderr!r},{r_g1_result.returncode},{r_g1_result.stderr!r},{r_g1_close.returncode},{r_g1_close.stderr!r}) "
+          f"g2=({r_g2_ans.returncode},{r_g2_bad.returncode},{r_g2_bad.stderr!r},{r_g2_good.returncode},{r_g2_good.stderr!r}) "
+          f"g3=({r_g3_bad.returncode},{r_g3_bad.stderr!r},{r_g3_good.returncode},{r_g3_good.stderr!r}) "
+          f"nr=({r_nr_cont.returncode},{r_nr_cont.stderr!r})")
+
+    # 46. Pass-on pauses dispatch, writes the numbered question to supervisor ask.jsonl,
+    #     stops claude and copilot-cli supervisors with stopped_early=not_covered, and
+    #     claim/fallback keep open and passed-on questions answerable.
+    project = make_project("part-a-passon")
+    job = fixture_job(project, "passon-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-pass",
+                                 live=True)
+    r_p = queued_run(project, job, "2026-01-01-000001-worker-pass", "q-pass", "item-1", 1,
+                     ask="worker asks X")
+    q_pass = fixture_queue(project, job, "q-pass", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "pass\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_p, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    run_agent(["queue", "status", q_pass], project, nested=sup_run)
+    sup_ask = os.path.join(sup_run, "ask.jsonl")
+    r_passon = run_agent(["queue", "pass-on", q_pass, "Q1", "Does the plan allow X?"],
+                         project, nested=sup_run)
+    ask_lines = [json.loads(line) for line in open(sup_ask)] if os.path.isfile(sup_ask) else []
+    rec_pass = read_queue(q_pass)
+    q_passon = (rec_pass.get("questions") or [{}])[0]
+    r_passon_again = run_agent(["queue", "pass-on", q_pass, "Q1", "Again?"],
+                               project, nested=sup_run)
+    ask_lines_after = [json.loads(line) for line in open(sup_ask)] if os.path.isfile(sup_ask) else []
+    r_pass_wait = run_agent(["queue", "wait", q_pass, "--compact", "--timeout", "0.1"],
+                            project, nested=sup_run)
+    r_pass_ans = run_agent(["queue", "say", q_pass, "item-1", "yes X is allowed",
+                            "--answers", "Q1"], project, nested=sup_run)
+    fresh_pulse(project)
+    r_pass_resume = run_agent(["queue", "resume", q_pass], project, nested=sup_run)
+    early_cases = []
+    for worker_name in ("claude", "copilot-cli"):
+        wproj = make_project("part-a-early-" + worker_name)
+        wjob = fixture_job(wproj, "early-job")
+        wsup = fixture_supervisor(wproj, wjob, name="2026-01-01-000000-supervisor-early",
+                                  live=True, worker=worker_name)
+        r_early = queued_run(wproj, wjob, "2026-01-01-000001-worker-early", "q-early-es",
+                             "item-1", 1, ask="early question")
+        q_early = fixture_queue(wproj, wjob, "q-early-es", wsup, [
+            {"id": "item-1", "state": "running", "task_content": "early\n",
+             "attempts": [{"id": 1, "state": "running", "run": r_early, "tools": "read,glob",
+                           "correction": False}]}], state="running")
+        run_agent(["queue", "status", q_early], wproj, nested=wsup)
+        res = run_agent(["queue", "pass-on", q_early, "Q1", "Please decide"], wproj,
+                        nested=wsup)
+        wrec = read_queue(q_early)
+        wlines = open(os.path.join(wsup, "ask.jsonl")).read().splitlines() \
+            if os.path.isfile(os.path.join(wsup, "ask.jsonl")) else []
+        early_cases.append((worker_name, res, wrec, wlines))
+    q_claim = fixture_queue(project, job, "q-claim", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "claim\n",
+         "attempts": [{"id": 1, "state": "running",
+                       "run": queued_run(project, job, "2026-01-01-000002-worker-claim",
+                                         "q-claim", "item-1", 1, ask="claim question"),
+                       "tools": "read,glob", "correction": False}]}], state="running")
+    claim_run = read_queue(q_claim)["items"][0]["attempts"][0]["run"]
+    run_agent(["queue", "status", q_claim], project, nested=sup_run)
+    rec_claim = read_queue(q_claim)
+    rec_claim["state"] = "paused"
+    rec_claim["owner"] = None
+    rec_claim["owner_lost_from"] = sup_run
+    rec_claim["questions"][0]["state"] = "passed_on"
+    rec_claim["questions"][0]["passed_question"] = "claim question"
+    rec_claim["questions"][0]["passed_on_at"] = time.time()
+    rec_claim["questions"][0]["passed_on_by"] = sup_run
+    write_queue(q_claim, rec_claim)
+    r_claim = run_agent(["queue", "claim", q_claim], project)
+    rec_claimed = read_queue(q_claim)
+    r_claim_say = run_agent(["queue", "say", q_claim, "item-1", "guardian answer",
+                             "--answers", "Q1"], project)
+    rec_claimed_said = read_queue(q_claim)
+    claim_said_path = os.path.join(claim_run, "said.jsonl")
+    claim_said = [json.loads(l) for l in open(claim_said_path)] \
+        if os.path.isfile(claim_said_path) else []
+    dead_proj = make_project("part-a-dead")
+    dead_job = fixture_job(dead_proj, "dead-job")
+    dead_sup = fixture_supervisor(dead_proj, dead_job, name="2026-01-01-000000-supervisor-dead",
+                                  live=False)
+    dead_runs = [queued_run(dead_proj, dead_job, f"2026-01-01-00000{i}-worker-dead{i}",
+                            "q-dead", f"item-{i}", 1, ask=f"dead question {i}")
+                 for i in (1, 2, 3)]
+    q_dead = fixture_queue(dead_proj, dead_job, "q-dead", dead_sup, [
+        {"id": f"item-{i}", "state": "running", "task_content": f"dead {i}\n",
+         "attempts": [{"id": 1, "state": "running", "run": dead_runs[i - 1],
+                       "tools": "read,glob", "correction": False}]} for i in (1, 2, 3)
+    ], state="running", parallel=3, cap=4)
+    run_agent(["queue", "status", q_dead], dead_proj)
+    rec_dead = read_queue(q_dead)
+    rec_dead["questions"][1]["state"] = "passed_on"
+    rec_dead["questions"][1]["passed_question"] = "dead passed question"
+    rec_dead["questions"][1]["passed_on_at"] = time.time()
+    rec_dead["questions"][2]["state"] = "answered"
+    rec_dead["questions"][2]["delivery"] = "delivered"
+    rec_dead["questions"][2]["answer"] = "already answered"
+    write_queue(q_dead, rec_dead)
+    r_dead_status = run_agent(["queue", "status", q_dead], dead_proj)
+    r_dead_noted = run_agent(["queue", "say", q_dead, "item-1", "--noted", "Q1"], dead_proj)
+    r_dead_ans = run_agent(["queue", "say", q_dead, "item-2", "late answer", "--answers", "Q2"],
+                           dead_proj)
+    rec_dead_after = read_queue(q_dead)
+    dead_by_id = {q.get("id"): q for q in rec_dead_after.get("questions", [])}
+    early_ok = True
+    for worker_name, res, wrec, wlines in early_cases:
+        wq = (wrec.get("questions") or [{}])[0]
+        line = json.loads(wlines[0]) if wlines else {}
+        early_ok = early_ok and (
+            res.returncode == 0 and "stopped_early=not_covered" in res.stdout
+            and wrec.get("stopped_early") == "not_covered"
+            and wrec.get("state") == "paused"
+            and wq.get("state") == "passed_on"
+            and len(wlines) == 1 and line.get("id") == "Q1"
+            and "Please decide" in line.get("content", "")
+            and line.get("question") == "Please decide")
+    check("supervisor-queue-pass-on-early-stop-claim-and-dead-supervisor-questions",
+          r_passon.returncode == 0
+          and rec_pass.get("state") == "paused"
+          and q_passon.get("state") == "passed_on"
+          and q_passon.get("passed_question") == "Does the plan allow X?"
+          and not rec_pass.get("stopped_early")
+          and len(ask_lines) == 1 and ask_lines[0].get("id") == "Q1"
+          and "Does the plan allow X?" in ask_lines[0].get("content", "")
+          and r_passon_again.returncode == 2 and "already passed_on" in r_passon_again.stderr
+          and len(ask_lines_after) == 1
+          and r_pass_wait.returncode in (4, 6)
+          and "Q1" in r_pass_wait.stdout and "passed_on" in r_pass_wait.stdout
+          and r_pass_ans.returncode == 0
+          and read_queue(q_pass)["questions"][0].get("delivery") == "delivered"
+          and r_pass_resume.returncode == 0
+          and read_queue(q_pass).get("state") == "running"
+          and early_ok
+          and r_claim.returncode == 0
+          and rec_claimed.get("owner") == "orchestrator"
+          and isinstance(rec_claimed.get("supervisor_guardian"), dict)
+          and r_claim_say.returncode == 0
+          and rec_claimed_said["questions"][0].get("state") == "answered"
+          and rec_claimed_said["questions"][0].get("delivery") == "delivered"
+          and len(claim_said) == 1 and claim_said[0].get("content") == "guardian answer"
+          and r_dead_status.returncode == 0
+          and "dead question 1" in r_dead_status.stdout
+          and "dead passed question" in r_dead_status.stdout
+          and "already answered" not in r_dead_status.stdout
+          and r_dead_noted.returncode == 0
+          and dead_by_id.get("Q1", {}).get("state") == "noted"
+          and r_dead_ans.returncode == 0
+          and dead_by_id.get("Q2", {}).get("state") == "answered"
+          and dead_by_id.get("Q2", {}).get("delivery") == "delivered",
+          f"passon=({r_passon.returncode},{r_passon.stderr!r},{rec_pass.get('state')!r},{q_passon!r}) "
+          f"again=({r_passon_again.returncode},{r_passon_again.stderr!r},lines={len(ask_lines_after)}) "
+          f"wait=({r_pass_wait.returncode},{r_pass_wait.stdout!r}) "
+          f"ans=({r_pass_ans.returncode},{r_pass_ans.stderr!r}) resume=({r_pass_resume.returncode},{r_pass_resume.stderr!r}) "
+          f"early={[(name, res.returncode, res.stdout, res.stderr, wrec.get('stopped_early'), wrec.get('state'), wrec.get('questions')) for name, res, wrec, wlines in early_cases]!r} "
+          f"claim=({r_claim.returncode},{r_claim.stderr!r},{rec_claimed.get('owner')!r},{rec_claimed.get('supervisor_guardian')!r}) "
+          f"claim_say=({r_claim_say.returncode},{r_claim_say.stderr!r},{claim_said!r}) "
+          f"dead_status=({r_dead_status.returncode},{r_dead_status.stdout!r}) "
+          f"dead_ans=({r_dead_noted.returncode},{r_dead_ans.returncode},{dead_by_id!r})")
+
+    # 47. Dispatcher scan timing: a recovered finished child, a run that ends at once,
+    #     no question pause, no duplicate after a dispatcher restart, and dead-dispatcher
+    #     unread questions reaching wait.
+    project = make_project("part-a-scan")
+    job = fixture_job(project, "scan-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-scan",
+                                 live=True)
+    r_rec = queued_run(project, job, "2026-01-01-000001-worker-rec", "q-rec", "item-1", 1,
+                       report=True, ask="recovered finished question")
+    q_rec = fixture_queue(project, job, "q-rec", sup_run, [
+        {"id": "item-1", "state": "starting", "task_content": "rec\n",
+         "attempts": [{"id": 1, "state": "starting", "run": None, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    disc_env = env_for()
+    r_disc = subprocess.run(
+        [sys.executable, os.path.join(tree, "lib", "haring_queue.py"), "dispatcher", q_rec],
+        cwd=project, env=disc_env, capture_output=True, text=True, timeout=15)
+    rec_scan = read_queue(q_rec)
+    r_req = queued_run(project, job, "2026-01-01-000002-worker-req", "q-req", "item-1", 1,
+                       ask="restart question")
+    q_req = fixture_queue(project, job, "q-req", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "req\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_req, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    keep_alive(os.path.join(q_req, "alive"))
+    proc1 = subprocess.Popen(
+        [sys.executable, os.path.join(tree, "lib", "haring_queue.py"), "dispatcher", q_req],
+        cwd=project, env=disc_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    first_scanned = wait_until(
+        lambda: len(read_queue(q_req).get("questions", [])) == 1, timeout=8)
+    time.sleep(0.4)
+    rec_req_mid = read_queue(q_req)
+    proc1.terminate()
+    proc1.wait(timeout=5)
+    proc2 = subprocess.Popen(
+        [sys.executable, os.path.join(tree, "lib", "haring_queue.py"), "dispatcher", q_req],
+        cwd=project, env=disc_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.6)
+    proc2.terminate()
+    proc2.wait(timeout=5)
+    rec_req_after = read_queue(q_req)
+    q_req_events = [e for e in rec_req_after.get("events", []) if e.get("type") == "question"]
+    r_dead = queued_run(project, job, "2026-01-01-000003-worker-deadq", "q-deadq", "item-1", 1,
+                        ask="dead dispatcher question")
+    q_deadq = fixture_queue(project, job, "q-deadq", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "deadq\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_dead, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    r_deadq_wait = run_agent(["queue", "wait", q_deadq, "--after", "0", "--timeout", "0.5"],
+                             project, nested=sup_run)
+    rec_deadq = read_queue(q_deadq)
+    check("supervisor-queue-question-scan-recovery-restart-and-dead-dispatcher",
+          r_disc.returncode == 0
+          and rec_scan.get("state") == "drained"
+          and rec_scan["items"][0].get("state") == "done"
+          and rec_scan["items"][0]["attempts"][0].get("state") == "done"
+          and len(rec_scan.get("questions", [])) == 1
+          and rec_scan["questions"][0].get("id") == "Q1"
+          and rec_scan["questions"][0].get("question") == "recovered finished question"
+          and rec_scan["questions"][0].get("state") == "open"
+          and first_scanned
+          and rec_req_mid.get("state") == "running"
+          and not rec_req_mid.get("stopped_early")
+          and not any(e.get("type") == "early_return" for e in rec_req_mid.get("events", []))
+          and len(rec_req_after.get("questions", [])) == 1
+          and len(q_req_events) == 1
+          and q_req_events[0].get("id") == "Q1"
+          and q_req_events[0].get("state") == "open"
+          and q_req_events[0].get("source_offset") == 0
+          and rec_req_after["items"][0]["attempts"][0].get("ask_pos", 0) > 0
+          and r_deadq_wait.returncode == 0
+          and "Q1" in r_deadq_wait.stdout and "dead dispatcher question" in r_deadq_wait.stdout
+          and len(rec_deadq.get("questions", [])) == 1
+          and rec_deadq["questions"][0].get("state") == "open",
+          f"disc=({r_disc.returncode},{r_disc.stderr!r}) rec={rec_scan.get('state')!r}/{rec_scan.get('items')!r}/{rec_scan.get('questions')!r} "
+          f"req_mid={rec_req_mid.get('state')!r}/{rec_req_mid.get('stopped_early')!r} "
+          f"req_after={rec_req_after.get('questions')!r}/{q_req_events!r}/{rec_req_after.get('items')!r} "
+          f"deadq_wait=({r_deadq_wait.returncode},{r_deadq_wait.stdout!r},{r_deadq_wait.stderr!r}) "
+          f"deadq={rec_deadq.get('questions')!r}")
+
+    # 48. Wait timeout progress: at most three new step rows per running item since the
+    #     last wait, then only how long it has been unchanged until new steps land.
+    project = make_project("part-a-progress")
+    job = fixture_job(project, "progress-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-progress",
+                                 live=True)
+    now_ms = int(time.time() * 1000)
+    step_events = [
+        {"type": "tool_use", "timestamp": now_ms - 4000 + i * 500,
+         "sessionID": "ses_progress",
+         "part": {"id": f"p{i}", "tool": "shell",
+                  "state": {"status": "completed",
+                            "input": {"command": f"echo STEP{i}"}}}}
+        for i in range(1, 5)]
+    r_prog = queued_run(project, job, "2026-01-01-000001-worker-prog", "q-prog", "item-1", 1,
+                        worker="opencode", events=step_events, session="ses_progress")
+    q_prog = fixture_queue(project, job, "q-prog", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "prog\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_prog, "tools": "read,glob",
+                       "correction": False}]}], state="running")
+    keep_alive(os.path.join(q_prog, "alive"))
+    r_prog_wait1 = run_agent(["queue", "wait", q_prog, "--timeout", "0.2"],
+                             project, nested=sup_run)
+    r_prog_wait2 = run_agent(["queue", "wait", q_prog, "--timeout", "0.2"],
+                             project, nested=sup_run)
+    with open(os.path.join(r_prog, "events.jsonl"), "a") as f:
+        f.write(json.dumps(
+            {"type": "tool_use", "timestamp": int(time.time() * 1000),
+             "sessionID": "ses_progress",
+             "part": {"id": "p5", "tool": "shell",
+                      "state": {"status": "completed",
+                                "input": {"command": "echo STEP5"}}}}) + "\n")
+    r_prog_wait3 = run_agent(["queue", "wait", q_prog, "--timeout", "0.2"],
+                             project, nested=sup_run)
+    rows1 = [line for line in r_prog_wait1.stdout.splitlines() if " step: " in line]
+    rows2 = [line for line in r_prog_wait2.stdout.splitlines() if " step: " in line]
+    rows3 = [line for line in r_prog_wait3.stdout.splitlines() if " step: " in line]
+    check("supervisor-queue-wait-timeout-shows-three-new-steps-or-unchanged-time",
+          r_prog_wait1.returncode == 4
+          and len(rows1) == 3
+          and "STEP4" in rows1[-1] and "STEP1" not in r_prog_wait1.stdout
+          and r_prog_wait2.returncode == 4
+          and len(rows2) == 0 and "unchanged for" in r_prog_wait2.stdout
+          and r_prog_wait3.returncode == 4
+          and len(rows3) == 1 and "STEP5" in rows3[0],
+          f"w1=({r_prog_wait1.returncode},{r_prog_wait1.stdout!r},{r_prog_wait1.stderr!r}) "
+          f"w2=({r_prog_wait2.returncode},{r_prog_wait2.stdout!r}) "
+          f"w3=({r_prog_wait3.returncode},{r_prog_wait3.stdout!r})")
 
 finally:
     shutil.rmtree(scratch, ignore_errors=True)

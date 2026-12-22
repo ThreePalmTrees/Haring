@@ -8,7 +8,8 @@ start-program worker and writes fixture drivers and models there, so the real ha
 and real home folders are never read or written. It covers queue records, the detached
 dispatcher, retry and launch-error handling, reconciliation, questions, progress and
 heartbeat limits, stop and continue controls, ownership, status, wait, lookup and the
-fixture launch checks.
+fixture launch checks. It also proves an ordinary queue keeps its question event, record
+and commands unchanged, with no numbered questions, questions.md or wait progress.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
@@ -2852,6 +2853,90 @@ try:
           f"events={radd_resumed!r},rec={rec_reason_radd!r}) "
           f"rcon=({r_reason_rcon.returncode},{r_reason_rcon.stderr!r},done={rcon_done},"
           f"events={rcon_resumed!r},rec={rec_reason_rcon!r})")
+
+
+    # An ordinary queue keeps its old question event and record, writes no questions.md,
+    # lists no queue questions in status/wait, adds no wait progress, and refuses the new
+    # supervisor-bound say/pass-on commands.
+    proj = make_project("ordinary-questions", cap=2)
+    job_name = "ordinary-questions-job"
+    job = os.path.join(proj, ".haring", "runs", job_name)
+    os.makedirs(os.path.join(job, "agents"), exist_ok=True)
+    with open(os.path.join(job, "orchestrator"), "w") as f:
+        f.write(f"id={job_name}\nlabel={job_name}\nharness=opencode\nsession=\ncreated=0\n")
+    ord_run = make_run_folder(proj, job_name, "2026-01-01-000001-worker-ord",
+                              alive=True)
+    with open(os.path.join(ord_run, "ask.jsonl"), "w") as f:
+        f.write(json.dumps({"content": "ordinary question?"}) + "\n")
+    with open(os.path.join(ord_run, "events.jsonl"), "w") as f:
+        f.write(json.dumps({"type": "tool_use", "timestamp": int(time.time() * 1000),
+                            "sessionID": "ses_ord",
+                            "part": {"id": "ord-p1", "tool": "shell",
+                                     "state": {"status": "completed",
+                                               "input": {"command": "echo ORDINARY_STEP"}}}}) + "\n")
+    q_ord = fixture_queue(proj, "q-ord", state="running", owner="orchestrator", items=[
+        {"id": "item-1", "state": "running", "task_content": "QUEUE_TEST=hang\n",
+         "attempts": [{"id": 1, "state": "running", "run": ord_run, "tools": "read,glob",
+                       "correction": False}]}], job_name=job_name, parallel=1,
+        project_cap=2)
+    keep_alive(os.path.join(q_ord, "alive"))
+    r_ord_status = run_agent(["status", q_ord], proj)
+    r_ord_wait = run_agent(["wait", q_ord, "--timeout", "0.2"], proj)
+    r_ord_compact = run_agent(["wait", q_ord, "--compact", "--timeout", "0.2"], proj)
+    r_ord_say = run_agent(["say", q_ord, "item-1", "hello"], proj)
+    r_ord_pass = run_agent(["pass-on", q_ord, "Q1", "question"], proj)
+    rec_ord_before = queue_record(q_ord)
+    disc_env = env_for()
+    ord_disc = subprocess.Popen(
+        [sys.executable, os.path.join(tree, "lib", "haring_queue.py"), "dispatcher", q_ord],
+        cwd=proj, env=disc_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    saw_ord_question = wait_until(
+        lambda: any(event.get("type") == "question"
+                    and event.get("question") == "ordinary question?"
+                    for event in queue_record(q_ord).get("events", [])), timeout=8)
+    time.sleep(0.4)
+    ord_disc.terminate()
+    ord_disc.wait(timeout=5)
+    rec_ord = queue_record(q_ord)
+    ord_events = [event for event in rec_ord.get("events", [])
+                  if event.get("type") == "question"]
+    first_ord_event = ord_events[0] if ord_events else {}
+    ord_md = os.path.join(q_ord, "questions.md")
+    ord_wait_steps = os.path.join(q_ord, "wait-steps.json")
+    check("ordinary-queue-keeps-question-event-record-commands-and-no-questions-md",
+          r_ord_status.returncode == 0
+          and "questions:" not in r_ord_status.stdout
+          and r_ord_wait.returncode == 4
+          and "questions:" not in r_ord_wait.stdout
+          and "unchanged for" not in r_ord_wait.stdout
+          and " step: " not in r_ord_wait.stdout
+          and r_ord_compact.returncode == 4
+          and "questions:" not in r_ord_compact.stdout
+          and r_ord_say.returncode == 2 and "supervisor" in r_ord_say.stderr
+          and r_ord_pass.returncode == 2 and "supervisor" in r_ord_pass.stderr
+          and "questions" not in rec_ord_before
+          and "steerings" not in rec_ord_before
+          and not os.path.exists(ord_md)
+          and not os.path.exists(ord_wait_steps)
+          and saw_ord_question
+          and len(ord_events) == 1
+          and first_ord_event.get("item") == "item-1"
+          and first_ord_event.get("attempt") in (1, "1")
+          and first_ord_event.get("run") == ord_run
+          and first_ord_event.get("question") == "ordinary question?"
+          and "id" not in first_ord_event
+          and "state" not in first_ord_event
+          and "source_offset" not in first_ord_event
+          and "questions" not in rec_ord
+          and "steerings" not in rec_ord
+          and rec_ord.get("state") == "running",
+          f"status={r_ord_status.returncode}:{r_ord_status.stdout!r} "
+          f"wait={r_ord_wait.returncode}:{r_ord_wait.stdout!r} "
+          f"compact={r_ord_compact.returncode}:{r_ord_compact.stdout!r} "
+          f"say=({r_ord_say.returncode},{r_ord_say.stderr!r}) "
+          f"pass=({r_ord_pass.returncode},{r_ord_pass.stderr!r}) "
+          f"saw={saw_ord_question} events={ord_events!r} rec={rec_ord!r} "
+          f"md={os.path.exists(ord_md)} steps={os.path.exists(ord_wait_steps)}")
 
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
