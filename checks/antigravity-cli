@@ -16,6 +16,9 @@ It puts a fake `agy` first on PATH, uses a temporary HOME and data folder, and p
   without a shell, unrecognized tools, manage_task private send_input and tool calls
   outside the kind's list;
 - the project .agents/agents/haring-*.md refusal on fresh, resume and fork launches;
+- a finished antigravity-cli run answers from a haring-respondent fork on its model and
+  effort, resumes the same fork, survives refused or failed tool calls, fails on a
+  completed tool call, and cleanup removes only the fork's real-layout files and records;
 - steer and stop through the mailbox, the 0700 mailbox, stale-message clearing, timeout
   withdrawal, final answer after a correction and stop twice;
 - variants from agy models, efforts fallback and events.py session/entries/summary/
@@ -32,6 +35,7 @@ if len(sys.argv) != 1:
     sys.exit(2)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BIN = os.path.join(ROOT, "bin")
 WORKER = os.path.join(ROOT, "workers", "antigravity-cli")
 START = os.path.join(WORKER, "start")
 STEER = os.path.join(WORKER, "steer")
@@ -139,6 +143,28 @@ if argv and argv[0] == "models":
     sys.stdout.write(out if out.endswith("\n") else out + "\n")
     sys.exit(0)
 
+
+def gemini_dir(argv):
+    if "--gemini-dir" in argv:
+        return argv[argv.index("--gemini-dir") + 1]
+    return os.environ.get("HARING_ANTIGRAVITY_HOME", "")
+
+
+def create_fork_files(sid):
+    root = os.path.join(gemini_dir(argv), "antigravity-cli")
+    if not root or root == "antigravity-cli":
+        return
+    os.makedirs(os.path.join(root, "conversations"), exist_ok=True)
+    for suffix in (".db", ".db-wal", ".db-shm"):
+        with open(os.path.join(root, "conversations", sid + suffix), "w") as f:
+            f.write("fork\n")
+    os.makedirs(os.path.join(root, "brain", sid), exist_ok=True)
+    with open(os.path.join(root, "brain", sid, "keep.txt"), "w") as f:
+        f.write("fork\n")
+    os.makedirs(os.path.join(root, "annotations"), exist_ok=True)
+    with open(os.path.join(root, "annotations", sid + ".pbtxt"), "w") as f:
+        f.write("fork\n")
+
 log({"type": "launch", "argv": argv,
      "env": {k: v for k, v in os.environ.items()
              if k in ("HARING_TEST", "HARING_OTHER", "HARING_NESTED")},
@@ -185,6 +211,8 @@ while True:
                      "status": "completed", "rawOutput": "history"})
         if method == "session/fork":
             current = os.environ.get("FAKE_FORK_ID", "sess-forked")
+            if os.environ.get("FAKE_FORK_FILES") == "1":
+                create_fork_files(current)
         else:
             current = old or sid
         send_result(rid, {"sessionId": current, "models": {"availableModels": []}})
@@ -310,6 +338,37 @@ while True:
             update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "fork",
                              "content": {"type": "text", "text": "fork answer"}})
             send_result(rid, {"stopReason": "end_turn", "usage": usage(25)})
+        elif scenario == "respondent":
+            answer = ("second respondent answer" if "QUESTION 2" in text
+                      else "respondent answer")
+            update(current, {"sessionUpdate": "agent_message_chunk", "messageId": "resp",
+                             "content": {"type": "text", "text": answer}})
+            send_result(rid, {"stopReason": "end_turn", "usage": usage(15)})
+        elif scenario in ("respondent_tool_failed", "respondent_tool_completed"):
+            name = os.environ.get("FAKE_TOOL_NAME", "read_file")
+            try:
+                args = json.loads(os.environ.get("FAKE_TOOL_ARGS", "{}"))
+            except ValueError:
+                args = {}
+            update(current, {"sessionUpdate": "tool_call", "toolCallId": "resp-tool-1",
+                             "name": name, "args": args, "status": "in_progress"})
+            if scenario == "respondent_tool_failed":
+                update(current, {"sessionUpdate": "tool_call_update",
+                                 "toolCallId": "resp-tool-1", "name": name,
+                                 "status": "failed", "rawOutput": "refused"})
+                update(current, {"sessionUpdate": "agent_message_chunk",
+                                 "messageId": "resp-after-failed",
+                                 "content": {"type": "text",
+                                             "text": "answer after failed tool"}})
+                send_result(rid, {"stopReason": "end_turn", "usage": usage(15)})
+            else:
+                update(current, {"sessionUpdate": "tool_call_update",
+                                 "toolCallId": "resp-tool-1", "name": name,
+                                 "status": "completed", "rawOutput": "ran"})
+                update(current, {"sessionUpdate": "agent_message_chunk",
+                                 "messageId": "resp-after-completed",
+                                 "content": {"type": "text", "text": "should not answer"}})
+                send_result(rid, {"stopReason": "end_turn", "usage": usage(15)})
         else:
             send_error(rid, "unknown scenario: " + scenario)
     elif method == "session/cancel":
@@ -343,7 +402,7 @@ base_env = {k: v for k, v in os.environ.items()
                           "FAKE_SESSION_FILE", "FAKE_FORK_ID", "FAKE_ASK_TOOL",
                           "FAKE_ASK_ARGS", "FAKE_ASK_OPTIONS", "FAKE_FOLLOWUP",
                           "FAKE_TOOL_NAME", "FAKE_TOOL_ARGS", "FAKE_AGY_MODELS",
-                          "FAKE_AGY_MODELS_RC")}
+                          "FAKE_AGY_MODELS_RC", "FAKE_FORK_FILES")}
 base_env.update({
     "HOME": home,
     "HARING_ANTIGRAVITY_HOME": data,
@@ -449,6 +508,73 @@ def launch_agent(name):
     if "--agent" in argv and argv.index("--agent") + 1 < len(argv):
         return argv[argv.index("--agent") + 1]
     return None
+
+
+def make_worker_run(name, session_id, model="gemini-4-neon", effort="high"):
+    orchestrator = os.path.join(project, ".haring", "runs", "respondent-job")
+    run = os.path.join(orchestrator, "agents", name)
+    os.makedirs(run, exist_ok=True)
+    with open(os.path.join(orchestrator, "orchestrator"), "w") as f:
+        f.write("id=respondent-job\nlabel=respondent-job\nharness=opencode\n"
+                "session=\ncreated=0\n")
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker=antigravity-cli\nmodel={model}\n")
+        if effort:
+            f.write(f"effort={effort}\n")
+        f.write(f"workdir='{project}'\n")
+    with open(os.path.join(run, "report.json"), "w") as f:
+        json.dump({"session_id": session_id}, f)
+    open(os.path.join(run, "events.jsonl"), "w").close()
+    return run
+
+
+def run_ask(name, args, timeout=30, **extra):
+    env = env_for(name, **extra)
+    return subprocess.run([os.path.join(BIN, "haring-ask"), *args], cwd=project, env=env,
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def conversation_for(run):
+    root = os.path.join(project, ".haring", "questions")
+    if not os.path.isdir(root):
+        return None
+    for name in sorted(os.listdir(root), reverse=True):
+        path = os.path.join(root, name)
+        try:
+            meta = dict(line.rstrip("\n").split("=", 1)
+                        for line in open(os.path.join(path, "meta")) if "=" in line)
+        except OSError:
+            continue
+        if meta.get("target") == run:
+            return path
+    return None
+
+
+def read_conv_meta(conv):
+    return dict(line.rstrip("\n").split("=", 1)
+                for line in open(os.path.join(conv, "meta")) if "=" in line)
+
+
+def antigravity_session_paths(session):
+    root = os.path.join(data, "antigravity-cli")
+    return [os.path.join(root, "conversations", session + suffix)
+            for suffix in (".db", ".db-wal", ".db-shm")] + [
+        os.path.join(root, "brain", session),
+        os.path.join(root, "annotations", session + ".pbtxt")]
+
+
+def write_antigravity_session(session, text="session"):
+    root = os.path.join(data, "antigravity-cli")
+    os.makedirs(os.path.join(root, "conversations"), exist_ok=True)
+    for suffix in (".db", ".db-wal", ".db-shm"):
+        with open(os.path.join(root, "conversations", session + suffix), "w") as f:
+            f.write(text + "\n")
+    os.makedirs(os.path.join(root, "brain", session), exist_ok=True)
+    with open(os.path.join(root, "brain", session, "keep.txt"), "w") as f:
+        f.write(text + "\n")
+    os.makedirs(os.path.join(root, "annotations"), exist_ok=True)
+    with open(os.path.join(root, "annotations", session + ".pbtxt"), "w") as f:
+        f.write(text + "\n")
 
 
 try:
@@ -569,7 +695,7 @@ try:
           f"exit {r.returncode}, stderr {r.stderr!r}")
 
     foreign_agent = os.path.join(data, "config", "agents", "other.md")
-    conversation = os.path.join(data, "conversations", "keep.db")
+    conversation = os.path.join(data, "antigravity-cli", "conversations", "keep.db")
     os.makedirs(os.path.dirname(conversation), exist_ok=True)
     with open(foreign_agent, "w") as f:
         f.write("foreign\n")
@@ -1278,6 +1404,152 @@ try:
                   for e in fork_events)
           and not os.path.exists(os.path.join(data, "haring-mailbox", "sess-forked")),
           f"exit {r.returncode}, events={fork_events!r}, stderr={r.stderr!r}")
+
+    # --------------------------------------------------------------- respondent fork, resume and cleanup
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    import haring_respondent
+    worker_sid = "11111111-2222-3333-4444-555555555555"
+    fork_sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    write_antigravity_session(worker_sid, "worker")
+    os.makedirs(os.path.join(data, "haring-sessions"), exist_ok=True)
+    for suffix in (".json", ".narrowed"):
+        with open(os.path.join(data, "haring-sessions", worker_sid + suffix), "w") as f:
+            f.write("{}\n")
+    worker_run = make_worker_run("2026-01-01-000000-worker-respondent", worker_sid)
+    respondent_env = {"FAKE_AGY_SCENARIO": "respondent", "FAKE_FORK_ID": fork_sid,
+                      "FAKE_FORK_FILES": "1"}
+    first = run_ask("respondent-first", ["--to", worker_run, "Why this choice?"],
+                    **respondent_env)
+    conv = conversation_for(worker_run)
+    first_meta = read_conv_meta(conv) if conv else {}
+    first_log = read_log(log_path("respondent-first"))
+    first_launch = [e for e in first_log if e.get("type") == "launch"]
+    first_argv = first_launch[0]["argv"] if first_launch else []
+    first_configs = [e["params"] for e in request_log(first_log,
+                                                      "session/set_config_option")]
+    first_forks = request_log(first_log, "session/fork")
+    first_agent = (first_argv[first_argv.index("--agent") + 1]
+                   if "--agent" in first_argv else None)
+    check("respondent-fork-uses-tool-less-agent-model-effort-and-creates-files",
+          first.returncode == 0 and "respondent answer" in first.stdout
+          and conv is not None and first_meta.get("respondent_session") == fork_sid
+          and first_meta.get("target_effort") == "high"
+          and first_agent == "haring-respondent"
+          and len(first_configs) == 2
+          and first_configs[0].get("configId") == "model"
+          and first_configs[0].get("value") == "gemini-4-neon"
+          and first_configs[1].get("configId") == "thought_level"
+          and first_configs[1].get("value") == "high"
+          and first_forks
+          and first_forks[0]["params"].get("sessionId") == worker_sid
+          and all(os.path.exists(p) for p in antigravity_session_paths(fork_sid))
+          and os.path.isfile(record_path(fork_sid))
+          and os.path.isfile(os.path.join(data, "haring-sessions",
+                                          fork_sid + ".narrowed")),
+          f"exit {first.returncode}, out={first.stdout!r}, err={first.stderr!r}, "
+          f"meta={first_meta!r}, argv={first_argv!r}, configs={first_configs!r}, "
+          f"forks={first_forks!r}")
+
+    second = run_ask("respondent-second", ["--in", conv or "missing", "Why that one?"],
+                     **respondent_env)
+    second_log = read_log(log_path("respondent-second"))
+    second_resumes = request_log(second_log, "session/resume")
+    second_forks = request_log(second_log, "session/fork")
+    second_launch = [e for e in second_log if e.get("type") == "launch"]
+    second_argv = second_launch[0]["argv"] if second_launch else []
+    second_agent = (second_argv[second_argv.index("--agent") + 1]
+                    if "--agent" in second_argv else None)
+    check("respondent-second-question-resumes-same-fork",
+          second.returncode == 0 and "second respondent answer" in second.stdout
+          and conv is not None and second_resumes
+          and second_resumes[0]["params"].get("sessionId") == fork_sid
+          and not second_forks and second_agent == "haring-respondent",
+          f"exit {second.returncode}, out={second.stdout!r}, err={second.stderr!r}, "
+          f"argv={second_argv!r}, resumes={second_resumes!r}, forks={second_forks!r}")
+
+    refused_run = make_worker_run("2026-01-01-000001-worker-respondent-refused",
+                                  worker_sid)
+    refused_fork = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+    refused = run_ask("respondent-refused", ["--to", refused_run, "Try a tool?"],
+                      FAKE_AGY_SCENARIO="ask", FAKE_FORK_ID=refused_fork,
+                      FAKE_FORK_FILES="1", FAKE_ASK_TOOL="read_file",
+                      FAKE_ASK_ARGS=json.dumps({"Path": os.path.join(project, "inside.txt")}),
+                      FAKE_FOLLOWUP="1")
+    refused_log = read_log(log_path("respondent-refused"))
+    refused_perms = permission_log(refused_log)
+    refused_followups = [e for e in refused_log if e.get("type") == "followup"]
+    check("respondent-refused-tool-still-answers-with-followup",
+          refused.returncode == 0 and "continued" in refused.stdout
+          and refused_perms and option_id(refused_perms[0].get("result")) == "deny"
+          and len(refused_followups) == 1,
+          f"exit {refused.returncode}, out={refused.stdout!r}, err={refused.stderr!r}, "
+          f"perms={refused_perms!r}, followups={refused_followups!r}")
+
+    failed_run = make_worker_run("2026-01-01-000002-worker-respondent-failed", worker_sid)
+    failed_fork = "cccccccc-dddd-eeee-ffff-000000000000"
+    failed_ask = run_ask("respondent-tool-failed", ["--to", failed_run, "Fail a tool?"],
+                         FAKE_AGY_SCENARIO="respondent_tool_failed",
+                         FAKE_FORK_ID=failed_fork, FAKE_FORK_FILES="1",
+                         FAKE_TOOL_NAME="read_file",
+                         FAKE_TOOL_ARGS=json.dumps({"Path": os.path.join(project, "inside.txt")}))
+    check("respondent-failed-tool-call-still-gives-answer",
+          failed_ask.returncode == 0 and "answer after failed tool" in failed_ask.stdout,
+          f"exit {failed_ask.returncode}, out={failed_ask.stdout!r}, err={failed_ask.stderr!r}")
+
+    completed_run = make_worker_run("2026-01-01-000003-worker-respondent-completed",
+                                    worker_sid)
+    completed_fork = "dddddddd-eeee-ffff-0000-111111111111"
+    completed = run_ask("respondent-tool-completed", ["--to", completed_run, "Run a tool?"],
+                        FAKE_AGY_SCENARIO="respondent_tool_completed",
+                        FAKE_FORK_ID=completed_fork, FAKE_FORK_FILES="1",
+                        FAKE_TOOL_NAME="read_file",
+                        FAKE_TOOL_ARGS=json.dumps({"Path": os.path.join(project, "inside.txt")}))
+    check("respondent-completed-tool-call-fails",
+          completed.returncode != 0
+          and "does not have the read_file tool" in completed.stderr
+          and "should not answer" not in completed.stdout,
+          f"exit {completed.returncode}, out={completed.stdout!r}, err={completed.stderr!r}")
+
+    look = run_ask("respondent-end-look", ["--end", conv or "missing", "Enough."])
+    ended = run_ask("respondent-end", ["--end", conv or "missing", "Enough."])
+    end_meta = read_conv_meta(conv) if conv else {}
+    check("respondent-end-removes-only-fork-files-and-records",
+          look.returncode == 0 and ended.returncode == 0
+          and conv is not None and end_meta.get("respondent_removed") == "yes"
+          and not any(os.path.exists(p) for p in antigravity_session_paths(fork_sid))
+          and not os.path.exists(record_path(fork_sid))
+          and not os.path.exists(os.path.join(data, "haring-sessions",
+                                              fork_sid + ".narrowed"))
+          and all(os.path.exists(p) for p in antigravity_session_paths(worker_sid))
+          and os.path.isfile(record_path(worker_sid))
+          and os.path.isfile(os.path.join(data, "haring-sessions",
+                                          worker_sid + ".narrowed"))
+          and os.path.isfile(os.path.join(data, "antigravity-cli", "conversations",
+                                          "keep.db")),
+          f"look={look.returncode}/{look.stderr!r}, ended={ended.returncode}/{ended.stderr!r}, "
+          f"meta={end_meta!r}, fork files={[os.path.exists(p) for p in antigravity_session_paths(fork_sid)]!r}, "
+          f"worker files={[os.path.exists(p) for p in antigravity_session_paths(worker_sid)]!r}")
+
+    invalid_sid = "not-a-uuid"
+    write_antigravity_session(invalid_sid, "invalid")
+    invalid_removed = haring_respondent.remove_session({
+        "target_worker": "antigravity-cli",
+        "respondent_session": invalid_sid,
+        "target_session": worker_sid,
+    })
+    same_removed = haring_respondent.remove_session({
+        "target_worker": "antigravity-cli",
+        "respondent_session": worker_sid,
+        "target_session": worker_sid,
+    })
+    check("respondent-cleanup-refuses-non-uuid-and-worker-session",
+          invalid_removed is False and same_removed is False
+          and all(os.path.exists(p) for p in antigravity_session_paths(invalid_sid))
+          and all(os.path.exists(p) for p in antigravity_session_paths(worker_sid))
+          and os.path.isfile(record_path(worker_sid)),
+          f"invalid={invalid_removed!r}, same={same_removed!r}, "
+          f"invalid files={[os.path.exists(p) for p in antigravity_session_paths(invalid_sid)]!r}, "
+          f"worker files={[os.path.exists(p) for p in antigravity_session_paths(worker_sid)]!r}")
 
     # --------------------------------------------------------------- variants and efforts
     models = ("gemini-4-carbon-high Carbon High\n"

@@ -598,8 +598,9 @@ def remove_respondent_dir(meta):
 def remove_antigravity_session(session, worker_session):
     """Delete one Antigravity fork's files in Haring's data folder: its conversation
     database with its -wal and -shm files, brain folder, annotations file and tool-record
-    files. Only a plain UUID that differs from the worker's own session is accepted; any
-    other id or a file already absent leaves everything alone. True when something went."""
+    files, under <data>/antigravity-cli/ for the conversation files. Only a plain UUID
+    that differs from the worker's own session is accepted; any other id or a file already
+    absent leaves everything alone. True when something went."""
     if not session or not worker_session:
         return False
     if os.path.basename(session) != session or not UUID_NAME.fullmatch(session):
@@ -612,6 +613,7 @@ def remove_antigravity_session(session, worker_session):
         return False
     common = antigravity_common()
     data = common.data_dir()
+    root = os.path.join(data, "antigravity-cli")
     removed = False
 
     def remove_file(path):
@@ -624,8 +626,8 @@ def remove_antigravity_session(session, worker_session):
                 pass
 
     for suffix in (".db", ".db-wal", ".db-shm"):
-        remove_file(os.path.join(data, "conversations", session + suffix))
-    brain = os.path.join(data, "brain", session)
+        remove_file(os.path.join(root, "conversations", session + suffix))
+    brain = os.path.join(root, "brain", session)
     if os.path.islink(brain) or os.path.isfile(brain):
         remove_file(brain)
     elif os.path.isdir(brain):
@@ -634,7 +636,7 @@ def remove_antigravity_session(session, worker_session):
             removed = True
         except OSError:
             pass
-    remove_file(os.path.join(data, "annotations", session + ".pbtxt"))
+    remove_file(os.path.join(root, "annotations", session + ".pbtxt"))
     remove_file(common.record_path(session))
     remove_file(common.marker_path(session))
     return removed
