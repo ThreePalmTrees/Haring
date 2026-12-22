@@ -13,7 +13,7 @@ The core calls the worker folder by path.
 It does not import the harness and does not read the harness's own configuration.
 This file describes what a worker folder must provide and what the core does with it today.
 `workers/codex-cli/` and `workers/antigravity-cli/` are headless examples; `workers/opencode/` has its own programs too.
-`workers/claude/` and `workers/copilot-cli/` launch headlessly for supervised work and are started by their orchestrator's own tool for direct native use; `workers/codex/` is native only.
+`workers/claude/` and `workers/copilot-cli/` launch headlessly for a queued item, a supervised challenger, the supervisor and a continuation of such a run, and a direct launch uses their orchestrator's own tool; `workers/codex/` is native only.
 
 ## The file boundary
 
@@ -54,7 +54,7 @@ The core uses these files.
   It prints a model's levels for the core to check; without it the efforts file is used.
 - `tools` is optional.
   It lists the neutral tool names the driver supports for `haring-agent --tools`, one space-separated line.
-  Five drivers support `--tools`: `workers/opencode/tools` lists `read glob grep shell edit`; `workers/antigravity-cli/tools` lists `read shell edit` because Antigravity has no glob or grep tool for these agents; `workers/codex-cli/tools` lists `read shell edit`; `workers/claude/tools` and `workers/copilot-cli/tools` each list `read glob grep shell edit`.
+  Five drivers support `--tools`: `workers/opencode/tools` lists `read glob grep shell edit`; `workers/antigravity-cli/tools` lists `read shell edit` because Antigravity has no glob or grep tool for these agents; `workers/codex-cli/tools` lists `read shell edit`; `workers/claude/tools` and `workers/copilot-cli/tools` each list `read glob grep shell edit` for headless runs.
   `workers/opencode/tools.py` implements the opencode-only `instructions <workdir>` check for `haring-agent --untrusted-instructions`, refusing a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; other launches read those files and `--tools` does not remove them.
   `workers/antigravity-cli/tools.py` implements `check <kind> <tools> <workdir>` for the antigravity-cli driver, refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start writes a narrowed agent file and records the kept set per session in the data folder.
   `workers/codex-cli/tools.py` implements `check <kind> <tools> <workdir>` for the codex-cli driver, requiring both `read` and `shell` because Codex cannot drop its shell and refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start uses the read-only sandbox on fresh and resumed turns when the kept list lacks `edit`.
@@ -85,7 +85,7 @@ The OpenCode example has this shape.
 - `workers/opencode/api.py` builds the one `opencode api` request used by `steer`, `stop` and `variants`.
 
 The Claude Code example has this shape.
-The orchestrator starts it natively with Claude Code's Agent tool, and haring reads the transcript the subagent writes. It also launches both ways headlessly for supervised work.
+The orchestrator starts it natively with Claude Code's Agent tool, and haring reads the transcript the subagent writes. Haring also launches it headlessly for the cases the last bullet lists.
 
 - `workers/claude/start`, `tools` and `tools.py` run the headless shape: `claude -p --output-format stream-json --verbose` with the message on stdin, per-kind `--tools` and `--allowedTools` (worker gets Read,Glob,Grep,Bash,Edit,Write; other kinds no Edit or Write), shared private `--disallowedTools` Read and Bash rules, fresh `--session-id`, continuation `--resume --fork-session`, retry `--resume`, and a child environment with only the calling Claude session's markers removed. A narrowed list applies on every turn.
 - `workers/claude/events.py` reads both a subagent transcript and the headless stream: its user and assistant turns, `session_id`, and token totals from assistant and result events.
@@ -108,7 +108,7 @@ The orchestrator starts it with Codex CLI's `spawn_agent`, and haring reads the 
   `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
 The Copilot CLI example has this shape.
-The orchestrator starts it natively with Copilot CLI's `task` tool, and haring reads the lines the subagent writes into the orchestrator's session log. It also launches both ways headlessly for supervised work.
+The orchestrator starts it natively with Copilot CLI's `task` tool, and haring reads the lines the subagent writes into the orchestrator's session log. Haring also launches it headlessly for the cases the last bullet lists.
 
 - `workers/copilot-cli/start`, `tools` and `tools.py` run the headless shape: `copilot -p <prompt> --output-format json` with stdin closed, per-kind `--available-tools` (view, glob, grep, bash/read_bash/write_bash/stop_bash, and edit/create only for worker), `--add-dir` only for the project's `.haring` folder and the workdir, shared private `--deny-tool read`/`write` rules, fresh `--session-id`, and `--resume=<session>` for both continuation and retry because Copilot has no fork. A prompt over 100,000 bytes becomes a short prompt naming the message file to read. The child environment drops `COPILOT_AGENT_SESSION_ID`.
 - `workers/copilot-cli/events.py` reads both the adopted session log and the headless stream: its session from `session.start`/`session.resume`, assistant messages and tool lines, token totals from `result` or usage events, and the adopted log's liveness.
@@ -322,7 +322,7 @@ For a report retry:
 
 The arguments are:
 
-- `--kind`: one of `worker`, `qa`, `challenger` or `chief`.
+- `--kind`: one of `worker`, `qa`, `challenger`, `chief` or `supervisor`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line for the driver and kind, or the caller's one-run override.
   An agent file's `model:` line is not a default.
 - `--effort`: a level the worker takes for the model, from its `variants` program or else its `efforts` file.
@@ -408,12 +408,12 @@ The request is a file, so `haring-kill` itself sends no signal; the runner is th
 
 ### A worker the orchestrator starts
 
-Some harnesses run inside the orchestrator's own session.
-The orchestrator starts the work with the harness's tool, and haring only reads the transcript.
-`workers/codex/`, `workers/copilot-cli/` and `workers/claude/` are the examples.
+A direct launch of a harness that runs inside the orchestrator's own session starts with the harness's tool, and haring only reads the transcript.
+`workers/codex/` is native only.
+`workers/claude/` and `workers/copilot-cli/` use this native path for direct launches and their `start` program for the headless cases in section 1.
 
-Such a worker leaves out `start`, `steer` and `stop`.
-`haring-agent` refuses to launch it: when the settled driver has no `start` program it exits 2, names the missing path, and creates no run folder.
+Such a worker has no `steer` or `stop`; `workers/codex/` also has no `start`.
+`haring-agent` refuses a direct launch of it: a driver with no `start` program, or one that launches both ways outside the headless cases in section 1, exits 2 and creates no run folder.
 A Codex CLI orchestrator starts the run with `spawn_agent` and steers it with `send_message`; `followup_task` continues it and `interrupt_agent` stops its current turn.
 A Copilot CLI orchestrator starts a `copilot-cli` with the `task` tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill` and `haring-say` exit 1 for one and name the agent id.
 A Claude Code orchestrator starts a `claude` subagent with its own Agent tool, steers it with SendMessage and stops it with TaskStop.
@@ -562,7 +562,7 @@ A fresh run settles its kind's driver from two files.
 It reads the last line for the kind in `<project>/.haring/drivers`, then in `<haring-root>/drivers`; the project file wins when it names the kind.
 A drivers file holds one `<kind> <driver>` per line; blank lines and lines whose first word starts with # are ignored, and the last line for a kind wins.
 When neither file names the kind, the kind is not set.
-A saved native driver (`claude`, `codex` or `copilot-cli`) is not usable under a named orchestrator other than its own.
+A saved driver that launches natively (`codex`) or both ways (`claude`, `copilot-cli`) cannot run its direct path under a named orchestrator other than its own; its headless runs work as in section 1.
 
 The settled name must be a folder under `workers/`.
 When it is not, `haring-agent` stops before it creates the run folder.

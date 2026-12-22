@@ -60,7 +60,7 @@ For QA on `antigravity-cli`, follow "The antigravity-cli driver" in the guide.
 - `haring-report <run-folder>` lists read, shell and edit calls before the compact report.
   If the call list is empty, check every claim against the project.
 - `haring-report --audit <job>` prints each run's tool counts, denied tools against meta `tools`, and shell, edit or write warnings, and ends `clean:` only when every run's evidence is complete and matches.
-  For a supervisor it also prints the queue recovery summary when there is no report or a continued native supervisor, lists each attempt's challenge status and findings, and warns when a report mismatches its queue.
+  For a supervisor it also prints the queue recovery summary when there is no report or it is a continued native Claude supervisor, lists each attempt's challenge status, findings, and fixed commit with its files, and warns when a report mismatches its queue or fixed commits.
   For a supervisor-launched challenger it keeps tool counts, violations and artifact references while hiding shell text and challenge dialogue.
 - `haring-stats <run-folder>` gives one line of numbers.
 - `haring-stats-page [project] [--out file]` shows all runs in one offline HTML page.
@@ -101,7 +101,7 @@ The steps, ending, question dialogue and shell text of supervisor-launched chall
 When a supervisor-bound queue has finished attempts without a terminal challenge and the supervisor is gone, the queue recovery line lists those attempts for manual challenges through the worker-run route.
 Queued runs and a supervisor hide routine live, final and recovered step rows; their questions still print, and a supervisor's ending, queue alerts and stuck warnings still print.
 A supervisor silent while it has a live child is not stuck.
-After a supervisor's adopted run appears, or to widen its child tools, run `haring-agent supervisor-tools <run> <comma-list>`.
+To widen a supervisor's child tools, run `haring-agent supervisor-tools <run> <comma-list>`.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
 On nonzero exit read the pulse's stdout for the error and usage.
 Never replace the pulse with a report watcher because the client loses sight of progress.
