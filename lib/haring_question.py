@@ -303,9 +303,10 @@ def run_report(run):
 def questionable(run, meta):
     """Whether a finished worker run can be questioned, and why not when it cannot.
 
-    A run made by haring-agent (opencode, codex-cli) is questioned through a fork of its
-    session, so its report must name one. A replayable run (claude, codex, copilot-cli) is
-    questioned from a replay of its events.jsonl, so it needs no session of its own.
+    A run made by haring-agent (opencode, codex-cli, antigravity-cli) is questioned through
+    a fork of its session, so its report must name one. A replayable run (claude, codex,
+    copilot-cli) is questioned from a replay of its events.jsonl, so it needs no session of
+    its own.
     """
     supervisor_reason = supervisor_target_reason(run, meta)
     if supervisor_reason:
@@ -363,6 +364,7 @@ def start(args):
         project = haring_runs.project_of_run(run)
         meta = {"target": run, "target_worker": worker,
                 "target_model": rmeta.get("model", ""),
+                "target_effort": rmeta.get("effort", ""),
                 "workdir": rmeta.get("workdir") or project}
         if binding:
             meta.update({"challenge_launch": binding["launch_id"],

@@ -19,6 +19,8 @@ permissions:
   - { action: "shell", resource: "*/.codex", effect: "deny" }
   - { action: "shell", resource: "*/.copilot/*", effect: "deny" }
   - { action: "shell", resource: "*/.copilot", effect: "deny" }
+  - { action: "shell", resource: "*/.gemini/*", effect: "deny" }
+  - { action: "shell", resource: "*/.gemini", effect: "deny" }
   - { action: "shell", resource: "*", effect: "deny" }
   - { action: "edit", resource: "*", effect: "deny" }
 ---

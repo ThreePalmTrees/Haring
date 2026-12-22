@@ -703,7 +703,8 @@ def audit_block(run):
                                  f"{hidden if suppressed else summary}{safe_note}".rstrip())
         elif tool.lower() in WRITE_TOOLS:
             calls_flagged.append(f"edit: {tool} {summary}{note}".rstrip())
-        if permission_checked and normalize_tool(tool) not in allowed:
+        if permission_checked and normalize_tool(tool) not in allowed \
+                and normalize_tool(tool) != "manage_task":
             denied.append(f"{tool} {hidden if suppressed else summary}{safe_note}".rstrip())
         for value in path_arguments(call["args"]):
             resolved = resolve_argument(value, workdir)

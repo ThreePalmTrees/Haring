@@ -7,7 +7,8 @@ import json, os, re, shutil, sys, tempfile, time, uuid
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(os.path.dirname(HERE))
-KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
+KINDS = ("worker", "qa", "challenger", "chief", "supervisor", "respondent")
+RECORDS = "haring-sessions"
 
 
 def data_dir():
@@ -65,6 +66,18 @@ def settings_path():
 
 def gemini_copy():
     return os.path.join(data_dir(), "GEMINI.md")
+
+
+def records_dir():
+    return os.path.join(data_dir(), RECORDS)
+
+
+def record_path(session):
+    return os.path.join(records_dir(), session + ".json")
+
+
+def marker_path(session):
+    return os.path.join(records_dir(), session + ".narrowed")
 
 
 def write_if_changed(path, data):

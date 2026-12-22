@@ -714,6 +714,10 @@ class Client:
 
 
 def resolve_tools(args, workdir):
+    if args["kind"] == "respondent":
+        if args["tools_set"]:
+            raise tools.Refused("the respondent agent has no tools")
+        return [], "haring-respondent"
     kept = None
     if args["tools_set"]:
         kept = tools.check(args["kind"], args["tools"], workdir)
@@ -745,7 +749,7 @@ def main():
         sys.exit(2)
     try:
         common.install_files()
-        if kept is not None:
+        if kept is not None and args["kind"] != "respondent":
             tools.ensure_agent(args["kind"], kept)
     except OSError as exc:
         print(f"start: could not write the Antigravity files: {exc}", file=sys.stderr)

@@ -11,7 +11,7 @@ Check recorded reasoning to identify it.
 
 `workers/codex/agents/<kind>.md` sets limits by instruction.
 Every subagent has a shell and `apply_patch`, so only instructions enforce read-only tasks, including QA, and private path limits.
-Private paths outside the project include `~/.claude/`, `~/.codex/`, `~/.copilot/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history` and `~/.bash_history`.
+Private paths outside the project include `~/.claude/`, `~/.codex/`, `~/.copilot/`, `~/.gemini/`, Haring's Antigravity data folder `~/.local/share/haring-antigravity/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history` and `~/.bash_history`.
 
 Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.txt` without `PROGRESS.md`.
 `prompt.md` explains that Codex encrypts the orchestrator's task in its session log.

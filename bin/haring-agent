@@ -610,22 +610,28 @@ if [ ! -x "$HARING/workers/$worker/start" ]; then
   exit 2
 fi
 
-# An OpenCode worker writes its logs, state and cache under OpenCode's data folder. Codex's
-# sandbox denies those writes unless Codex runs with the haring profile, so a folder that
-# cannot take a test file is the sign the profile is off. Refused here, before the run
+# An OpenCode or Antigravity worker writes its logs, state and cache under its data folder.
+# Codex's sandbox denies those writes unless Codex runs with the haring profile, so a folder
+# that cannot take a test file is the sign the profile is off. Refused here, before the run
 # folder or anything else is created.
-if [ "$worker" = opencode ]; then
+if [ "$worker" = opencode ] || [ "$worker" = antigravity-cli ]; then
   orchestrator=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.orchestrator())' "$HARING/lib" 2>/dev/null)
   if [ "$orchestrator" = codex ]; then
-    opencode_data=${XDG_DATA_HOME:-$HOME/.local/share}/opencode
-    mkdir -p "$opencode_data" 2>/dev/null || :
-    opencode_probe=$(mktemp "$opencode_data/.haring-write.XXXXXX" 2>/dev/null || :)
-    if [ -z "$opencode_probe" ]; then
-      echo "haring-agent: this Codex session cannot write $opencode_data, so an OpenCode worker would die at start." >&2
+    if [ "$worker" = opencode ]; then
+      worker_data=${XDG_DATA_HOME:-$HOME/.local/share}/opencode
+      worker_name="an OpenCode"
+    else
+      worker_data=$(python3 -c 'import importlib.util, sys; spec = importlib.util.spec_from_file_location("haring_antigravity_common", sys.argv[1]); module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module); print(module.data_dir())' "$HARING/workers/antigravity-cli/common.py")
+      worker_name="an Antigravity"
+    fi
+    mkdir -p "$worker_data" 2>/dev/null || :
+    worker_probe=$(mktemp "$worker_data/.haring-write.XXXXXX" 2>/dev/null || :)
+    if [ -z "$worker_probe" ]; then
+      echo "haring-agent: this Codex session cannot write $worker_data, so $worker_name worker would die at start." >&2
       echo '  Restart Codex with `codex -p haring`, which allows it, then launch again.' >&2
       exit 1
     fi
-    rm -f "$opencode_probe"
+    rm -f "$worker_probe"
   fi
 fi
 

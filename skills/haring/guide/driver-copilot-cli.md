@@ -16,7 +16,7 @@ Copilot enforces `tools:` in `workers/copilot-cli/agents/<kind>.md`.
 `worker` also gets `edit`.
 QA has no edit tool so it reports defects without fixing them.
 File tools are limited to the working and temp directories.
-Private paths outside the project include `~/.claude/`, `~/.codex/`, `~/.copilot/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history` and `~/.bash_history`.
+Private paths outside the project include `~/.claude/`, `~/.codex/`, `~/.copilot/`, `~/.gemini/`, Haring's Antigravity data folder `~/.local/share/haring-antigravity/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history` and `~/.bash_history`.
 
 Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.txt` without `PROGRESS.md`.
 

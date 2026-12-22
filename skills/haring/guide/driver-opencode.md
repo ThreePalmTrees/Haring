@@ -36,7 +36,7 @@ A narrowed continue rebuilds the rules from the kind named on the continue, fork
 `worker` also gets edit tools.
 QA has none so it reports defects without fixing them.
 Every kind is denied `question`, `subagent`, `skill`, `webfetch` and `websearch`.
-Private paths outside the project include `~/.claude/`, `~/.codex/`, `~/.copilot/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history` and `~/.bash_history`.
+Private paths outside the project include `~/.claude/`, `~/.codex/`, `~/.copilot/`, `~/.gemini/`, Haring's Antigravity data folder `~/.local/share/haring-antigravity/`, `~/.ssh/`, `~/.aws/`, `~/.config/gcloud/`, `~/.zsh_history` and `~/.bash_history`.
 Global settings deny reads and edits there unless project settings override them.
 Shell rules match command text, so they catch accidental access but can miss paths built at runtime.
 OpenCode otherwise allows external access including sibling repositories and `/tmp`.

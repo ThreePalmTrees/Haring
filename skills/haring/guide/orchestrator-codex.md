@@ -67,7 +67,7 @@ For Codex QA follow "Run a Codex subagent" with `agent_type: "haring-qa"`.
    Read `haring-report <run>`.
 
 Follow `opencode` runs with the same pulse loop alone.
-If `haring-agent` refuses because Codex cannot write OpenCode's data folder, tell the client to restart Codex with `codex -p haring`.
+If `haring-agent` refuses because Codex cannot write an OpenCode or Antigravity data folder, tell the client to restart Codex with `codex -p haring`.
 
 - `haring-report <run-folder>` lists Read, Glob, Grep and Bash calls before the compact report.
   If the call list is empty, check every claim against the project.

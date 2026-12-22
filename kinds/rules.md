@@ -258,6 +258,7 @@ Never access the client's private files outside the project, whatever the task a
 - Orchestrator transcripts and memory under `~/.claude/`.
 - Codex logs and settings under `~/.codex/` or `CODEX_HOME` when set.
 - Copilot logs and settings under `~/.copilot/` or `COPILOT_HOME` when set.
+- Gemini logs and settings under `~/.gemini/` and Haring's Antigravity data folder `~/.local/share/haring-antigravity/` or `HARING_ANTIGRAVITY_HOME` when set.
 - Private keys under `~/.ssh/` and cloud credentials under `~/.aws/` and `~/.config/gcloud/`.
 - Shell histories `~/.zsh_history` and `~/.bash_history`.
 

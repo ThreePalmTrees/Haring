@@ -314,7 +314,7 @@ class StreamError(Exception):
 # Workers whose structured tool entries carry the path arguments a call used.
 # Codex and codex-cli report reads inside shell commands, not as path arguments, so their
 # streams cannot prove which files were read.
-PATH_WORKERS = ("opencode", "claude", "copilot-cli")
+PATH_WORKERS = ("opencode", "claude", "copilot-cli", "antigravity-cli")
 
 
 def structured_tools(path):

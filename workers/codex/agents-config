@@ -16,7 +16,8 @@
 #
 # install also writes haring.config.toml in $CODEX_HOME when it is set and ~/.codex
 # otherwise. The orchestrator starts Codex with `codex -p haring` to read it, which keeps the
-# sandbox on while turning on network access and making OpenCode's own folders writable.
+# sandbox on while turning on network access and making OpenCode's and Antigravity's data
+# folders writable.
 # install sets only those settings and keeps every other line and writable folder already there.
 # Both generated files carry a marker naming their source, and remove deletes only
 # regular files that carry it: the agent copies whose marker points into this
@@ -124,10 +125,18 @@ render() {  # render <source> <destination>
 
 render_profile() {  # prints the profile: Haring's settings merged into the existing file
   python3 - "$PROFILE" "$HERE/agents-config" "$HOME" <<'PY'
-import json, os, re, sys
+import importlib.util, json, os, re, sys
 path, source, home = sys.argv[1:]
 SECTION = "sandbox_workspace_write"
 roots = [f"{home}/{d}/opencode" for d in (".local/share", ".local/state", ".cache", ".config")]
+common_path = os.path.join(os.path.dirname(os.path.dirname(source)),
+                           "antigravity-cli", "common.py")
+spec = importlib.util.spec_from_file_location("haring_antigravity_common", common_path)
+common = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(common)
+antigravity_data = common.data_dir()
+if antigravity_data not in roots:
+    roots.append(antigravity_data)
 try:
     with open(path, encoding="utf-8") as f:
         lines = f.read().splitlines()

@@ -295,6 +295,7 @@ try:
     fresh = open(profile).read()
     source = fresh.splitlines()[0]
     roots = [f"{home}/{d}/opencode" for d in (".local/share", ".local/state", ".cache", ".config")]
+    roots.append(antigravity_home)
     root_list = ", ".join(f'"{root}"' for root in roots)
     fresh_wanted = (f'{source}\n\nsandbox_mode = "workspace-write"\n\n[sandbox_workspace_write]\n'
                     f'network_access = true\nwritable_roots = [{root_list}]\n')

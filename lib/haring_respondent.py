@@ -1,19 +1,19 @@
 """How a finished worker answers a challenger: one respondent turn and its session.
 
-A challenger questions a finished run through a fork of its session (opencode and
-codex-cli) or a replay of its recorded events (copilot-cli, claude and codex). This module
-builds the prompt that starts the turn, runs the harness command, parses the answer, and
-removes the session a conversation leaves in its harness. It never writes a conversation's
-meta or transcript and never exits: each answer function returns an Answer carrying the
-answer text or None, the error to show when there is no answer, the session to save, and
-the model the conversation should hold from now on.
+A challenger questions a finished run through a fork of its session (opencode, codex-cli
+and antigravity-cli) or a replay of its recorded events (copilot-cli, claude and codex).
+This module builds the prompt that starts the turn, runs the harness command, parses the
+answer, and removes the session a conversation leaves in its harness. It never writes a
+conversation's meta or transcript and never exits: each answer function returns an Answer
+carrying the answer text or None, the error to show when there is no answer, the session
+to save, and the model the conversation should hold from now on.
 """
-import glob, importlib.util, json, os, re, shutil, subprocess
+import glob, importlib.util, json, os, re, shutil, subprocess, tempfile, uuid
 from collections import namedtuple
 
 Answer = namedtuple("Answer", "answer error session model")
 
-FORKABLE = ("opencode", "codex-cli")
+FORKABLE = ("opencode", "codex-cli", "antigravity-cli")
 REPLAYABLE = ("claude", "codex", "copilot-cli")   # no session of their own: answered from recorded events
 TURN_LIMIT = 600          # seconds one respondent turn may take
 HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,7 +39,10 @@ CODEX_REPLAY_NOTE = (
 REPLAY_LIMIT = 100_000        # bytes of record one first prompt may hold
 REPLAY_RESULT_LIMIT = 4_000   # characters of one tool result before its middle is cut
 SESSION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*\Z")
+UUID_NAME = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+                       r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
 CODEX_EVENTS = None
+ANTIGRAVITY_COMMON = None
 
 
 def run_turn(cmd, cwd, stdin_text, raw, env=None, keep=None):
@@ -129,6 +132,73 @@ def ask_codex(meta, text, raw_path):
                       f"{error or p.stderr.strip()[:500] or p.returncode}",
                       save, model)
     return Answer(texts[-1].strip(), None, save, model)
+
+
+def antigravity_common():
+    """workers/antigravity-cli/common.py, loaded once for its data folder definition."""
+    global ANTIGRAVITY_COMMON
+    if ANTIGRAVITY_COMMON is None:
+        path = os.path.join(HARING, "workers", "antigravity-cli", "common.py")
+        spec = importlib.util.spec_from_file_location("haring_antigravity_common", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        ANTIGRAVITY_COMMON = module
+    return ANTIGRAVITY_COMMON
+
+
+def antigravity_answer(p):
+    """One antigravity-cli start stream: its text answers, its error and its session id."""
+    texts, error, session = [], None, None
+    for line in p.stdout.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        if e.get("type") == "session":
+            session = session or e.get("session")
+        elif e.get("type") == "text" and isinstance(e.get("text"), str) and e.get("text"):
+            texts.append(e["text"])
+        elif e.get("type") == "error":
+            error = str(e.get("message") or json.dumps(e))[:500]
+    return texts, error, session
+
+
+def ask_antigravity(meta, text, raw_path):
+    session = meta.get("respondent_session")
+    model = meta.get("target_model")
+    effort = meta.get("target_effort")
+    if not model:
+        return Answer(None, "the target run names no model for the respondent", None, model)
+    start = os.path.join(HARING, "workers", "antigravity-cli", "start")
+    cmd = [start, "--kind", "respondent", "--model", model]
+    if effort:
+        cmd += ["--effort", effort]
+    if session:
+        cmd += ["--resume", session]
+    else:
+        cmd += ["--resume", meta["target_session"], "--fork"]
+    fd, message_path = tempfile.mkstemp(prefix="haring-respondent-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        p, failure = run_turn(cmd + [message_path], meta["workdir"], None, raw_path)
+    finally:
+        try:
+            os.unlink(message_path)
+        except OSError:
+            pass
+    if failure:
+        return Answer(None, failure, None, model)
+    texts, error, new_session = antigravity_answer(p)
+    save = new_session if not session and new_session else None
+    if not texts:
+        return Answer(None,
+                      f"the respondent gave no answer: "
+                      f"{error or p.stderr.strip()[:500] or p.returncode}",
+                      save, model)
+    return Answer("\n".join(texts).strip(), None, save, model)
 
 
 def content_text(content):
@@ -525,6 +595,51 @@ def remove_respondent_dir(meta):
     return True
 
 
+def remove_antigravity_session(session, worker_session):
+    """Delete one Antigravity fork's files in Haring's data folder: its conversation
+    database with its -wal and -shm files, brain folder, annotations file and tool-record
+    files. Only a plain UUID that differs from the worker's own session is accepted; any
+    other id or a file already absent leaves everything alone. True when something went."""
+    if not session or not worker_session:
+        return False
+    if os.path.basename(session) != session or not UUID_NAME.fullmatch(session):
+        return False
+    try:
+        uuid.UUID(session)
+    except ValueError:
+        return False
+    if session.lower() == str(worker_session).lower():
+        return False
+    common = antigravity_common()
+    data = common.data_dir()
+    removed = False
+
+    def remove_file(path):
+        nonlocal removed
+        if os.path.islink(path) or os.path.isfile(path):
+            try:
+                os.remove(path)
+                removed = True
+            except OSError:
+                pass
+
+    for suffix in (".db", ".db-wal", ".db-shm"):
+        remove_file(os.path.join(data, "conversations", session + suffix))
+    brain = os.path.join(data, "brain", session)
+    if os.path.islink(brain) or os.path.isfile(brain):
+        remove_file(brain)
+    elif os.path.isdir(brain):
+        try:
+            shutil.rmtree(brain)
+            removed = True
+        except OSError:
+            pass
+    remove_file(os.path.join(data, "annotations", session + ".pbtxt"))
+    remove_file(common.record_path(session))
+    remove_file(common.marker_path(session))
+    return removed
+
+
 def remove_codex_session(session):
     """Delete every Codex rollout whose name holds this session id. True when one went."""
     if not session:
@@ -653,12 +768,12 @@ def ask_codex_replay(meta, text, raw_path):
 
 def remove_session(meta):
     """Delete the session a finished worker answered in, so a conversation leaves nothing
-    behind in the harness, chosen by the target's driver. OpenCode deletes its fork; a
-    copilot-cli replay deletes its fresh session folder under the Copilot state folder;
-    claude deletes exactly its one session file under the projects root and the respondent
-    folder; codex deletes its fresh rollout by session id and the respondent folder. The
-    answers stay in the transcript; the worker's own session is never touched. True when
-    something was removed."""
+    behind in the harness, chosen by the target's driver. OpenCode deletes its fork;
+    antigravity-cli deletes only its fork's files in the data folder; a copilot-cli replay
+    deletes its fresh session folder under the Copilot state folder; claude deletes exactly
+    its one session file under the projects root and the respondent folder; codex deletes
+    its fresh rollout by session id and the respondent folder. The answers stay in the
+    transcript; the worker's own session is never touched. True when something was removed."""
     worker = meta.get("target_worker")
     session = meta.get("respondent_session")
     if worker == "opencode":
@@ -667,6 +782,8 @@ def remove_session(meta):
         p = subprocess.run(["opencode", "session", "delete", session], capture_output=True,
                            stdin=subprocess.DEVNULL, cwd=meta.get("workdir") or None)
         return p.returncode == 0
+    if worker == "antigravity-cli":
+        return remove_antigravity_session(session, meta.get("target_session"))
     if worker == "copilot-cli":
         return remove_copilot_session(session)
     if worker == "claude":
@@ -687,6 +804,7 @@ def remove_session(meta):
 RESPONDENTS = {
     "opencode": ask_opencode,
     "codex-cli": ask_codex,
+    "antigravity-cli": ask_antigravity,
     "copilot-cli": ask_copilot,
     "claude": ask_claude,
     "codex": ask_codex_replay,

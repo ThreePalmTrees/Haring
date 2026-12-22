@@ -32,8 +32,9 @@ KIND_NEUTRAL = {
     "challenger": ("read", "shell"),
     "supervisor": ("read", "shell"),
     "chief": ("read",),
+    "respondent": (),
 }
-RECORDS = "haring-sessions"
+RECORDS = common.RECORDS
 USAGE = "usage: tools.py check <kind> <tools> <workdir>"
 
 
@@ -77,6 +78,8 @@ def allowed_antigravity(kind, kept):
 
 
 def agent_name(kind, kept):
+    if kind == "respondent":
+        return "haring-respondent"
     return f"haring-{kind}-" + "-".join(kept)
 
 
@@ -113,11 +116,11 @@ def ensure_agent(kind, kept):
 
 
 def record_path(session):
-    return os.path.join(common.data_dir(), RECORDS, session + ".json")
+    return common.record_path(session)
 
 
 def marker_path(session):
-    return os.path.join(common.data_dir(), RECORDS, session + ".narrowed")
+    return common.marker_path(session)
 
 
 def write_record(session, kept):
