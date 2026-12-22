@@ -2415,10 +2415,15 @@ def pending_challenge_wait_lines(record, now=None):
                 elapsed = max(0.0, now - float(started))
             except (TypeError, ValueError):
                 elapsed = 0.0
-            challenger = challenge.get("challenger") or "starting"
+            challenger = challenge.get("challenger")
+            live = bool(challenger) and reconcile_run_outcome(challenger)[0] == "running"
+            if live:
+                state_text = f"alive for {elapsed:.1f}s"
+            else:
+                state_text = f"not live; the queue will settle it (elapsed {elapsed:.1f}s)"
             lines.append(
                 f"pending challenge: item {item.get('id')} attempt {attempt.get('id')} "
-                f"challenger {challenger} alive for {elapsed:.1f}s")
+                f"challenger {challenger or 'not published'} {state_text}")
     return lines
 
 

@@ -1335,30 +1335,19 @@ if [ -n "$tools" ]; then
   esac
 fi
 
-# Name only the rules this run really lacks. A pinned list is exact; otherwise use the
-# driver's tool file, with no edit for kinds that never change files.
-effective_tools=$tools
-if [ -z "$effective_tools" ] && [ -f "$HARING/workers/$worker/tools" ]; then
-  effective_tools=$(tr -s '[:space:]' ',' < "$HARING/workers/$worker/tools" | sed 's/^,//; s/,$//')
-  if [ "$kind" != worker ] && [ "$kind" != supervisor ]; then
-    effective_tools=$(printf '%s' "$effective_tools" | tr ',' '\n' | grep -v '^edit$' | paste -sd, -)
-  fi
-elif [ -z "$effective_tools" ]; then
-  if [ "$kind" = worker ]; then
-    effective_tools="read,glob,grep,shell,edit"
-  else
-    effective_tools="read,glob,grep,shell"
-  fi
-fi
+# Name only the rules this narrowed run really lacks. A run without --tools keeps its
+# driver's usual tools and gets no limitation sentence.
 tool_notice=""
-case ",$effective_tools," in
-  *,shell,*)
-    case ",$effective_tools," in
-      *,edit,*) ;;
-      *) tool_notice="Rules needing edit (changing files) do not apply and must be reported as not done." ;;
-    esac ;;
-  *) tool_notice="Rules needing shell (commits, tests, progress, haring-ask) do not apply and must be reported as not done." ;;
-esac
+if [ -n "$tools" ]; then
+  case ",$tools," in
+    *,shell,*)
+      case ",$tools," in
+        *,edit,*) ;;
+        *) tool_notice="Rules needing edit (changing files) do not apply and must be reported as not done." ;;
+      esac ;;
+    *) tool_notice="Rules needing shell (commits, tests, progress, haring-ask) do not apply and must be reported as not done." ;;
+  esac
+fi
 {
   [ -z "$meta_block" ] || printf '%s\n' "$meta_block"
   if [ -n "$meta_block" ]; then
@@ -1372,8 +1361,6 @@ esac
     else
       printf 'Tools kept for this run: %s.\n' "$tools"
     fi
-  elif [ -n "$tool_notice" ]; then
-    printf '%s\n' "$tool_notice"
   fi
   if [ "$kind" = "supervisor" ] && [ -n "$worker_tools" ]; then
     printf 'Worker tools allowed for this supervisor: %s.\n' "$worker_tools"

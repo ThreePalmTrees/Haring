@@ -988,9 +988,8 @@ try:
           and "commits, tests, progress, haring-ask" not in p_n_no_edit
           and r_n_both.returncode == 0 and "do not apply" not in p_n_both
           and r_n_default.returncode == 0 and "do not apply" not in p_n_default
-          and r_n_qa.returncode == 0
-          and "Rules needing edit (changing files) do not apply" in p_n_qa
-          and "commits, tests, progress, haring-ask" not in p_n_qa,
+          and r_n_qa.returncode == 0 and "do not apply" not in p_n_qa
+          and "Rules needing" not in p_n_qa,
           f"no_shell=({r_n_no_shell.returncode},{p_n_no_shell!r},{r_n_no_shell.stderr!r}) "
           f"no_edit=({r_n_no_edit.returncode},{p_n_no_edit!r},{r_n_no_edit.stderr!r}) "
           f"both=({r_n_both.returncode},{p_n_both!r}) "
@@ -2940,6 +2939,32 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
         ["queue", "wait", q_dir, "--compact", "--timeout", "0.2"], project, nested=sup_run)
     pending_wait_re = re.compile(
         r"pending challenge: item item-2 attempt 2 challenger .+ alive for 1[0-9]\.\d+s")
+    w_dead = challenge_worker_run(project, job, "q-pending-dead", "item-1", 1,
+                                  "2026-01-01-000004-worker-pending-dead")
+    c_dead = challenge_meta(project, job, "q-pending-dead", "item-1", 1,
+                            "pending-dead-launch", "2026-01-01-000005-challenger-pending-dead")
+    q_dead = fixture_queue(project, job, "q-pending-dead", sup_run, [
+        {"id": "item-1", "state": "running", "task_content": "Dead challenger.\n",
+         "attempts": [{"id": 1, "state": "done", "run": w_dead, "result": "done",
+                       "tools": "read,glob", "correction": False,
+                       "challenge": {
+                           "state": "running", "decision": "challenge", "reason": "",
+                           "target": w_dead, "launch_id": "pending-dead-launch",
+                           "challenger": c_dead, "findings": None,
+                           "started_at": time.time() - 17}}]},
+    ], state="drained", settings_tools="read,glob")
+    r_dead_wait = run_agent(["queue", "wait", q_dead, "--timeout", "0.2"],
+                            project, nested=sup_run)
+    dead_line = next((line for line in (r_dead_wait.stdout or "").splitlines()
+                      if line.startswith("pending challenge:")), "")
+    check("pending-challenge-wait-line-says-not-live-when-challenger-ended",
+          r_dead_wait.returncode in (4, 5, 6)
+          and "not live; the queue will settle it" in dead_line
+          and c_dead in dead_line
+          and "alive for" not in dead_line
+          and bool(re.search(r"1[0-9]\.\d+s", dead_line)),
+          f"rc={r_dead_wait.returncode} out={r_dead_wait.stdout!r} "
+          f"err={r_dead_wait.stderr!r} line={dead_line!r}")
     r_failed_gap = run_agent(["queue", "result", q_dir, "item-1", "done",
                               "--detail", "accepted with a challenger gap"],
                              project, nested=sup_run)
