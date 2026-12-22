@@ -303,8 +303,8 @@ def settle_challenge(root, haring):
 
 
 # Whether QA, the challenger, the chief and the supervisor run.
-# always: the role runs at its own place in the job flow, unless the client says to skip it; the supervisor's place is a batch of many similar tasks from one proven template.
-# orchestrator-decides: the orchestrator decides at that place whether the role runs; for the supervisor, for each batch of many similar tasks.
+# always: the role runs at its own place in the job flow, unless the client says to skip it; the supervisor's place is each job with two or more well-defined worker tasks.
+# orchestrator-decides: the orchestrator decides at that place whether the role runs; for the supervisor, for each job.
 # on-demand: the role runs only when the client asks.
 # Each setting lives in the drivers files as one line, `<kind>-pass <choice>`, settled like a kind's driver: the job's own choice, then the project's file, then haring's file, then the default.
 # The keys are qa-pass, challenger-pass, chief-pass and supervisor-pass, never qa, because `qa <driver>` already names the qa kind's driver.
@@ -333,8 +333,8 @@ PASS_WORDS = {
         "on-demand": "the chief only when the client asks",
     },
     "supervisor": {
-        "always": "a supervisor for every batch of many similar tasks from one proven template, unless the client says to skip it",
-        "orchestrator-decides": "the orchestrator decides for each batch of many similar tasks whether a supervisor runs it",
+        "always": "a supervisor whenever a job has two or more well-defined worker tasks, unless the client says to skip it",
+        "orchestrator-decides": "the orchestrator decides for each job whether a supervisor runs",
         "on-demand": "a supervisor only when the client asks",
     },
 }

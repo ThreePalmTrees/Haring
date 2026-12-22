@@ -9,8 +9,8 @@ The pulse names the report on the `ended` line.
 ### Run a Claude Code agent
 
 Start `haring-pulse` first so it records the subagent as a run.
-Use the Agent tool with `subagent_type: "haring-<kind>"` for every `claude` kind.
-`haring-agent` refuses because this driver has no `start` program.
+Use the Agent tool with `subagent_type: "haring-<kind>"` for every `claude` kind you launch directly.
+A direct launch stays native.
 Steer with SendMessage to the agent id and stop with TaskStop.
 Read the folder with the usual Haring commands.
 Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.txt` without `PROGRESS.md`.
@@ -22,6 +22,12 @@ Efforts are low, medium, high, xhigh and max.
 Under `orchestrator-decides` the installed agent has no `effort:` line, and the orchestrator passes the Agent tool's `effort`.
 The skill's hook refuses a `haring-<kind>` call without a valid level, and the adopted run records the level used.
 Continue a claim check for directly related changes to retain unreported findings.
+
+### Headless runs
+
+`haring-agent` uses the headless path for a queued item, a supervised challenger, the `supervisor` kind and a continuation of such a run.
+A headless run reaches its workdir and other folders the session can see, except the private paths denied with `--disallowedTools` Read and Bash rules.
+The shell rules match command text and are not a wall.
 
 The installer fills in rules and schema paths.
 The chief gets only `Read`, `Glob` and `Grep`, so it cannot edit or run shell commands.

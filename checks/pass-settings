@@ -114,8 +114,8 @@ CHIEF_WORDS = {
     "on-demand": "the chief only when the client asks",
 }
 SUPERVISOR_WORDS = {
-    "always": "a supervisor for every batch of many similar tasks from one proven template, unless the client says to skip it",
-    "orchestrator-decides": "the orchestrator decides for each batch of many similar tasks whether a supervisor runs it",
+    "always": "a supervisor whenever a job has two or more well-defined worker tasks, unless the client says to skip it",
+    "orchestrator-decides": "the orchestrator decides for each job whether a supervisor runs",
     "on-demand": "a supervisor only when the client asks",
 }
 
