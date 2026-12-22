@@ -2743,6 +2743,116 @@ try:
           f"{rec_hd_claim.get('owner')!r} dadd=({r_hd_add.returncode},"
           f"{r_hd_add.stderr!r}) ddone={hd_done} dfinal={rec_hd_done.get('items')!r}")
 
+    # A stopped supervisor queue keeps its reason when add or continue leaves it paused,
+    # and clears it through the shared helper when add or continue restarts it, recording
+    # the previous reason on the resumed event.
+    project = make_project("rq-stopped-reason", cap=4)
+    job_name = "rq-stopped-reason-job"
+    sup_sr = supervisor_run(project, job_name, "2026-01-01-000000-supervisor-reason")
+    stop_reason = "the task assumes the API returns a list, but it returns a map"
+
+    def stopped_queue(queue_id, state, items):
+        queue_dir = supervisor_queue(project, job_name, queue_id, sup_sr, items,
+                                     state=state, parallel=1, cap=4, in_order=True)
+        record = queue_record(queue_dir)
+        record["stopped_early"] = "contradicts_plan"
+        record["stop_detail"] = stop_reason
+        write_record(queue_dir, record)
+        return queue_dir
+
+    prev_reason_run = make_run_folder(project, job_name, "2026-01-01-000001-worker-reason",
+                                      report=True)
+    with open(os.path.join(prev_reason_run, "meta"), "a") as f:
+        f.write("tools=read,glob\n")
+    q_reason_padd = stopped_queue("q-reason-paused-add", "paused", [
+        {"id": "item-1", "state": "done", "validation_result": "done",
+         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
+                       "correction": False, "tools": "read,glob",
+                       "validation_result": "done"}],
+         "task_content": "QUEUE_TEST=report\nold\n"}])
+    reason_task = make_task("rq-reason-new.md", "report")
+    r_reason_padd = run_agent(["add", q_reason_padd, str(reason_task),
+                               "--tools", "read,glob"], project, nested=sup_sr)
+    rec_reason_padd = queue_record(q_reason_padd)
+    q_reason_pcon = stopped_queue("q-reason-paused-continue", "paused", [
+        {"id": "item-1", "state": "done", "validation_result": "done",
+         "attempts": [{"id": 1, "state": "done", "run": prev_reason_run,
+                       "result": "done", "correction": False, "tools": "read,glob",
+                       "validation_result": "done"}],
+         "task_content": "QUEUE_TEST=report\nold\n"}])
+    r_reason_pcon = run_agent(["continue", q_reason_pcon, "item-1", str(reason_task)],
+                              project, nested=sup_sr)
+    rec_reason_pcon = queue_record(q_reason_pcon)
+
+    q_reason_radd = stopped_queue("q-reason-resumed-add", "drained", [
+        {"id": "item-1", "state": "done", "validation_result": "done",
+         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
+                       "correction": False, "tools": "read,glob",
+                       "validation_result": "done"}],
+         "task_content": "QUEUE_TEST=report\nold\n"}])
+    fresh_pulse(project)
+    r_reason_radd = run_agent(["add", q_reason_radd, str(reason_task),
+                               "--tools", "read,glob"], project, nested=sup_sr)
+    radd_done = wait_until(
+        lambda: (queue_record(q_reason_radd).get("state") == "drained"
+                 and len(queue_record(q_reason_radd).get("items", [])) == 2
+                 and queue_record(q_reason_radd)["items"][1].get("state") == "done"),
+        timeout=8)
+    rec_reason_radd = queue_record(q_reason_radd)
+    radd_resumed = [event for event in rec_reason_radd.get("events", [])
+                    if event.get("type") == "resumed"]
+
+    q_reason_rcon = stopped_queue("q-reason-resumed-continue", "drained", [
+        {"id": "item-1", "state": "done", "validation_result": "done",
+         "attempts": [{"id": 1, "state": "done", "run": prev_reason_run,
+                       "result": "done", "correction": False, "tools": "read,glob",
+                       "validation_result": "done"}],
+         "task_content": "QUEUE_TEST=report\nold\n"}])
+    fresh_pulse(project)
+    r_reason_rcon = run_agent(["continue", q_reason_rcon, "item-1", str(reason_task)],
+                              project, nested=sup_sr)
+    rcon_done = wait_until(
+        lambda: (queue_record(q_reason_rcon).get("state") == "drained"
+                 and len(queue_record(q_reason_rcon)["items"][0].get("attempts", [])) == 2
+                 and queue_record(q_reason_rcon)["items"][0]["attempts"][1].get("state") == "done"),
+        timeout=8)
+    rec_reason_rcon = queue_record(q_reason_rcon)
+    rcon_resumed = [event for event in rec_reason_rcon.get("events", [])
+                    if event.get("type") == "resumed"]
+    check("stopped-reason-kept-while-paused-and-cleared-on-add-or-continue-restart",
+          r_reason_padd.returncode == 0 and rec_reason_padd.get("state") == "paused"
+          and rec_reason_padd.get("stopped_early") == "contradicts_plan"
+          and rec_reason_padd.get("stop_detail") == stop_reason
+          and not any(event.get("type") == "resumed"
+                      for event in rec_reason_padd.get("events", []))
+          and r_reason_pcon.returncode == 0 and rec_reason_pcon.get("state") == "paused"
+          and rec_reason_pcon.get("stopped_early") == "contradicts_plan"
+          and rec_reason_pcon.get("stop_detail") == stop_reason
+          and len(rec_reason_pcon["items"][0].get("attempts", [])) == 2
+          and rec_reason_pcon["items"][0]["attempts"][1].get("state") == "waiting"
+          and not any(event.get("type") == "resumed"
+                      for event in rec_reason_pcon.get("events", []))
+          and r_reason_radd.returncode == 0 and radd_done
+          and "stopped_early" not in rec_reason_radd
+          and "stop_detail" not in rec_reason_radd
+          and any(event.get("message") == "queue resumed by add"
+                  and event.get("previous_stopped_early") == "contradicts_plan"
+                  and event.get("previous_stop_detail") == stop_reason
+                  for event in radd_resumed)
+          and r_reason_rcon.returncode == 0 and rcon_done
+          and "stopped_early" not in rec_reason_rcon
+          and "stop_detail" not in rec_reason_rcon
+          and any(event.get("message") == "queue resumed by continue"
+                  and event.get("previous_stopped_early") == "contradicts_plan"
+                  and event.get("previous_stop_detail") == stop_reason
+                  for event in rcon_resumed),
+          f"padd=({r_reason_padd.returncode},{r_reason_padd.stderr!r},{rec_reason_padd!r}) "
+          f"pcon=({r_reason_pcon.returncode},{r_reason_pcon.stderr!r},{rec_reason_pcon!r}) "
+          f"radd=({r_reason_radd.returncode},{r_reason_radd.stderr!r},done={radd_done},"
+          f"events={radd_resumed!r},rec={rec_reason_radd!r}) "
+          f"rcon=({r_reason_rcon.returncode},{r_reason_rcon.stderr!r},done={rcon_done},"
+          f"events={rcon_resumed!r},rec={rec_reason_rcon!r})")
+
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

@@ -886,7 +886,9 @@ def cmd_add(args):
                              item=item["id"], position=position + offset, task=item["task"])
             if reopen:
                 record["state"] = "running"
-                append_event(record, "resumed", "queue resumed by add", requeued=[])
+                resumed_fields = clear_supervisor_early_stop(record)
+                append_event(record, "resumed", "queue resumed by add", requeued=[],
+                             **resumed_fields)
             save_record_locked(queue_dir, record)
     except Exception:
         for path in copied:
@@ -1276,11 +1278,17 @@ def cmd_continue(args):
             set_attempt_state(record, item, attempt, "waiting",
                               f"{item.get('id')} attempt {number} waiting (continue from {previous})",
                               correction=True, continue_from=previous)
-            if state == "drained":
+            reopened_continue = state == "drained"
+            resumed_fields = {}
+            if reopened_continue:
                 record["state"] = "running"
+                resumed_fields = clear_supervisor_early_stop(record)
             append_event(record, "continued", f"item {item.get('id')} continues {previous}",
                          item=item.get("id"), attempt=number, continue_from=previous,
                          correction=True)
+            if reopened_continue:
+                append_event(record, "resumed", "queue resumed by continue", requeued=[],
+                             **resumed_fields)
             save_record_locked(queue_dir, record)
             final_state = record.get("state")
     except Exception:
