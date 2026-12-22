@@ -3880,12 +3880,14 @@ sys.exit(1)
     meta_noedit = open(os.path.join(run_noedit, "meta")).read() if run_noedit else ""
     rules_noedit = session_rules_for(run_noedit)
     r_untrusted, run_untrusted = launch_opencode_supervisor(
-        "read,glob,grep,shell,edit", untrusted=True)
+        "read,glob,grep,shell", untrusted=True)
     meta_untrusted = open(os.path.join(run_untrusted, "meta")).read() if run_untrusted else ""
     rules_untrusted = session_rules_for(run_untrusted)
-    # A continue decides again: untrusted on the previous launch with the edit list gets
-    # edit back without --untrusted-instructions, and an allowed continue with
-    # --untrusted-instructions drops it.
+    # Widen worker_tools after the untrusted launch: the untrusted chain still never
+    # regains edit on a continue, even two continuations later.
+    r_widen_u = run_agent(["supervisor-tools", run_untrusted,
+                           "read,glob,grep,shell,edit"], project) if run_untrusted else None
+    meta_widened = open(os.path.join(run_untrusted, "meta")).read() if run_untrusted else ""
     cont_task = task_file("supervisor-continue-prompt.md", "Continue supervisor.\n")
     r_cont_gain = run_agent(["continue", "supervisor", run_untrusted, cont_task,
                              "--no-pulse"], project, extra=fake_env) if run_untrusted else None
@@ -3897,6 +3899,16 @@ sys.exit(1)
                    timeout=10)
     meta_cont_gain = open(os.path.join(run_cont_gain, "meta")).read() if run_cont_gain else ""
     rules_cont_gain = session_rules_for(run_cont_gain)
+    r_cont_chain = run_agent(["continue", "supervisor", run_cont_gain, cont_task,
+                              "--no-pulse"], project, extra=fake_env) if run_cont_gain else None
+    run_cont_chain = ""
+    if r_cont_chain and r_cont_chain.returncode == 0 and r_cont_chain.stdout.strip():
+        run_cont_chain = r_cont_chain.stdout.strip().splitlines()[-1]
+        wait_until(lambda: os.path.exists(os.path.join(run_cont_chain, "report.json"))
+                   and os.path.getsize(os.path.join(run_cont_chain, "report.json")) > 0,
+                   timeout=10)
+    meta_cont_chain = open(os.path.join(run_cont_chain, "meta")).read() if run_cont_chain else ""
+    rules_cont_chain = session_rules_for(run_cont_chain)
     r_cont_drop = run_agent(["continue", "supervisor", run_edit, cont_task,
                              "--untrusted-instructions", "--no-pulse"],
                             project, extra=fake_env) if run_edit else None
@@ -3938,9 +3950,17 @@ sys.exit(1)
           and "tools=read,glob,grep,shell\n" in meta_untrusted
           and not any(rule.get("action") == "edit" and rule.get("effect") == "allow"
                       for rule in rules_untrusted)
+          and r_widen_u and r_widen_u.returncode == 0
+          and "worker_tools=read,glob,grep,shell,edit\n" in meta_widened
+          and "tools=read,glob,grep,shell\n" in meta_widened
           and r_cont_gain and r_cont_gain.returncode == 0 and bool(run_cont_gain)
-          and "tools=read,glob,grep,shell,edit\n" in meta_cont_gain
-          and rules_allow_edit(rules_cont_gain)
+          and "tools=read,glob,grep,shell\n" in meta_cont_gain
+          and not any(rule.get("action") == "edit" and rule.get("effect") == "allow"
+                      for rule in rules_cont_gain)
+          and r_cont_chain and r_cont_chain.returncode == 0 and bool(run_cont_chain)
+          and "tools=read,glob,grep,shell\n" in meta_cont_chain
+          and not any(rule.get("action") == "edit" and rule.get("effect") == "allow"
+                      for rule in rules_cont_chain)
           and r_cont_drop and r_cont_drop.returncode == 0 and bool(run_cont_drop)
           and "tools=read,glob,grep,shell\n" in meta_cont_drop
           and "untrusted_instructions=1\n" in meta_cont_drop
@@ -3955,8 +3975,12 @@ sys.exit(1)
           f"{getattr(r_noedit, 'stderr', '')!r}) meta={meta_noedit!r} rules={rules_noedit!r} "
           f"untrusted=({getattr(r_untrusted, 'returncode', None)},{getattr(r_untrusted, 'stderr', '')!r}) "
           f"meta={meta_untrusted!r} rules={rules_untrusted!r} "
+          f"widen=({getattr(r_widen_u, 'returncode', None)},{getattr(r_widen_u, 'stderr', '')!r},"
+          f"{meta_widened!r}) "
           f"cont_gain=({getattr(r_cont_gain, 'returncode', None)},{getattr(r_cont_gain, 'stderr', '')!r},"
           f"{meta_cont_gain!r},{rules_cont_gain!r}) "
+          f"cont_chain=({getattr(r_cont_chain, 'returncode', None)},"
+          f"{getattr(r_cont_chain, 'stderr', '')!r},{meta_cont_chain!r},{rules_cont_chain!r}) "
           f"cont_drop=({getattr(r_cont_drop, 'returncode', None)},{getattr(r_cont_drop, 'stderr', '')!r},"
           f"{meta_cont_drop!r},{rules_cont_drop!r}) "
           f"ant=({ant_check.returncode},{ant_check.stderr!r},{ant_edit_check.returncode})")
@@ -4277,7 +4301,10 @@ sys.exit(1)
         and "run the item's check" in qual_rules
         and "what is different before a second round" in qual_rules
         and "contradicts_plan" in qual_rules
-        and "own words" in qual_rules and "beside the transcript path" in qual_rules
+        and "own words" in qual_rules and "unchanged" in qual_rules
+        and "one queue at a time" in qual_rules
+        and "item's `summary`" in qual_rules
+        and "only commit you make" in qual_rules
         and "Never start workers directly" in qual_rules
         and "launch another role on your own initiative" in qual_rules
         and "private paths" in qual_rules and "untrusted" in qual_rules

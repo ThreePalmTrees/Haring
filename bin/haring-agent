@@ -347,6 +347,7 @@ effort_override=""
 tools=""
 tools_set=""
 prev_tools=""
+prev_untrusted_chain=""
 data=""
 untrusted_instructions=""
 prev_kind=""
@@ -485,6 +486,29 @@ workdir=$(cd "$workdir" && pwd -P) || exit 1
 
 # The project is the git top level of the workdir when there is one, else the workdir.
 project=$(git -C "$workdir" rev-parse --show-toplevel 2>/dev/null || echo "$workdir")
+
+# A continued session keeps every earlier turn's trust decision: once any run in the
+# resumed_from chain read untrusted instructions, this run may never gain edit.
+if [ -n "$resume_id" ]; then
+  if python3 - "$HARING/lib" "$prev" "$project" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import haring_identity
+run = haring_identity.canonical(sys.argv[2])
+project = sys.argv[3]
+seen = set()
+while run and run not in seen and os.path.isdir(run):
+    seen.add(run)
+    meta = haring_identity.read_meta(run)
+    if meta.get("untrusted_instructions") == "1":
+        sys.exit(0)
+    run = haring_identity.resolve_run_ref(meta.get("resumed_from"), project)
+sys.exit(1)
+PY
+  then
+    prev_untrusted_chain=1
+  fi
+fi
 
 # Without an environment override, the live-run limit settles from the project's drivers
 # file, then haring's, then the default 4.
@@ -739,9 +763,9 @@ if [ -n "$tools_set" ] || [ -n "$tools" ] || [ -n "$worker_tools_set" ]; then
 fi
 
 # A headless supervisor keeps its driver's read and shell tools. It also gets edit
-# only when its worker_tools list includes edit and the run was not launched with
-# --untrusted-instructions. No new option: haring decides here for a fresh launch and
-# for a continue, pins the kept list in meta, and starts every headless supervisor
+# only when its worker_tools list includes edit and no run in this chain was launched
+# with --untrusted-instructions. No new option: haring decides here for a fresh launch
+# and for a continue, pins the kept list in meta, and starts every headless supervisor
 # with --tools so a run without edit really has no edit tool.
 if [ "$kind" = "supervisor" ] && [ -x "$HARING/workers/$worker/start" ]; then
   supervisor_tools=""
@@ -751,7 +775,7 @@ if [ "$kind" = "supervisor" ] && [ -x "$HARING/workers/$worker/start" ]; then
       supervisor_tools="${supervisor_tools:+$supervisor_tools,}$tool_name"
     done
   fi
-  if [ -z "$untrusted_instructions" ]; then
+  if [ -z "$untrusted_instructions" ] && [ -z "$prev_untrusted_chain" ]; then
     case ",$worker_tools," in
       *,edit,*) supervisor_tools="${supervisor_tools:+$supervisor_tools,}edit" ;;
     esac

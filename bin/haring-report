@@ -494,16 +494,16 @@ def report_queue_mismatches(structured, record, queue_dir):
     extra = sorted(set(by_item) - known_items)
     for item_id in extra:
         problems.append(f"queue {queue_id}: report has item {item_id} not in the queue")
-    expected_stopped = record.get("stopped_early") or "none"
+    queue_stopped = record.get("stopped_early")
+    queue_recorded_reason = queue_stopped not in (None, "", "none")
     got_stopped = structured.get("stopped_early")
-    if got_stopped != expected_stopped:
-        problems.append(f"queue {queue_id}: report has stopped_early {got_stopped!r}, "
-                        f"queue has {expected_stopped!r}")
-    expected_detail = record.get("stop_detail") or "" if expected_stopped != "none" else ""
-    got_detail = structured.get("stop_detail")
-    if (got_detail or "") != expected_detail:
-        problems.append(f"queue {queue_id}: report has stop_detail {got_detail!r}, "
-                        f"queue has {expected_detail!r}")
+    if queue_recorded_reason:
+        if got_stopped != queue_stopped:
+            problems.append(f"queue {queue_id}: report has stopped_early {got_stopped!r}, "
+                            f"queue has {queue_stopped!r}")
+    elif got_stopped == "contradicts_plan":
+        problems.append(f"queue {queue_id}: report says stopped_early 'contradicts_plan', "
+                        "but the queue recorded no stopped_early reason")
     challenges = structured.get("challenges")
     if not isinstance(challenges, list):
         problems.append(f"queue {queue_id}: report challenges is not a list")
