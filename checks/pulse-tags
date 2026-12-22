@@ -49,7 +49,8 @@ base_env = dict(os.environ,
                 HARING_CODEX_SESSIONS=os.path.join(scratch, "codex-sessions"),
                 HARING_COPILOT_STATE=os.path.join(scratch, "copilot-state"),
                 CLAUDE_CODE_SESSION_ID="", CODEX_SESSION_ID="",
-                COPILOT_AGENT_SESSION_ID="", OPENCODE_SESSION_ID="")
+                COPILOT_AGENT_SESSION_ID="", OPENCODE_SESSION_ID="",
+                ANTIGRAVITY_CONVERSATION_ID="", ANTIGRAVITY_ROOT_CONVERSATION_ID="")
 base_env.pop("HARING_NESTED", None)
 
 

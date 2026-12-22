@@ -8,11 +8,13 @@
 # orchestrator alone it starts bin/haring-pulse in a temporary project with that orchestrator's
 # session variables, waits for the adopted run folder under <project>/.haring/runs, and
 # checks its meta says kind=worker, the orchestrator's worker= line and the subagent's
-# agent_id=. Two further cases set Claude's variable beside Codex's, and Claude's beside
-# Copilot's: only the orchestrator lib/haring_driver.py chooses may adopt, so the Codex or
-# Copilot subagent is adopted and the Claude one is not. It prints one line per case —
-# ok, or FAIL and why — and stops the pulse it started. It exits 0 only when every case
-# passes, 1 otherwise, and 2 when called wrongly.
+# agent_id=. An Antigravity CLI case starts the pulse with only ANTIGRAVITY_CONVERSATION_ID
+# set and checks it adopts nothing and says so naming Antigravity. Further cases set
+# Claude's variable beside Codex's, Claude's beside Copilot's, Claude's beside
+# Antigravity's and Codex's beside Antigravity's: only the orchestrator lib/haring_driver.py
+# chooses may adopt, so an older session variable wins over Antigravity. It prints one line
+# per case — ok, or FAIL and why — and stops the pulse it started. It exits 0 only when
+# every case passes, 1 otherwise, and 2 when called wrongly.
 #
 # Nothing outside the temporary folder is read or written: every session root and session
 # id the pulse is given points there, and the project is a git repository so the pulse
@@ -38,6 +40,7 @@ codex_sid=check-pulse-codex-session
 codex_agent=check-codex-agent
 copilot_sid=check-pulse-copilot-session
 copilot_agent=check-copilot-agent
+antigravity_sid=check-pulse-antigravity-session
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-pulse-adopt.XXXXXX") || exit 2
 pulse_pid=
@@ -136,12 +139,15 @@ check() {
   sid_claude=
   sid_codex=
   sid_copilot=
+  sid_antigravity=
   case $name in
     claude) sid_claude=$claude_sid ;;
     codex) sid_codex=$codex_sid ;;
     copilot) sid_copilot=$copilot_sid ;;
     claude-codex) sid_claude=$claude_sid; sid_codex=$codex_sid ;;
     claude-copilot) sid_claude=$claude_sid; sid_copilot=$copilot_sid ;;
+    claude-antigravity) sid_claude=$claude_sid; sid_antigravity=$antigravity_sid ;;
+    codex-antigravity) sid_codex=$codex_sid; sid_antigravity=$antigravity_sid ;;
   esac
   out=$scratch/$name/pulse.out
   err=$scratch/$name/pulse.err
@@ -151,6 +157,8 @@ check() {
       CLAUDE_CODE_SESSION_ID="$sid_claude" \
       CODEX_SESSION_ID="$sid_codex" \
       COPILOT_AGENT_SESSION_ID="$sid_copilot" \
+      ANTIGRAVITY_CONVERSATION_ID="$sid_antigravity" \
+      ANTIGRAVITY_ROOT_CONVERSATION_ID= \
       OPENCODE_SESSION_ID= \
       "$pulse" "$project" >"$out" 2>"$err" &
   pulse_pid=$!
@@ -209,13 +217,64 @@ check() {
   echo "ok $name: ${run##*/}"
 }
 
+# check_antigravity_none — with only ANTIGRAVITY_CONVERSATION_ID set, the pulse names
+# Antigravity in its no-adoption line and creates no run folder for any fixture.
+check_antigravity_none() {
+  name=antigravity
+  project=$scratch/antigravity/project
+  if ! mkdir -p "$project" || ! git -C "$project" init -q 2>/dev/null; then
+    echo "FAIL $name: cannot make the temporary project $project"
+    return 1
+  fi
+  out=$scratch/$name/pulse.out
+  err=$scratch/$name/pulse.err
+  env HARING_CLAUDE_PROJECTS="$scratch/claude/projects" \
+      HARING_CODEX_SESSIONS="$scratch/codex/sessions" \
+      HARING_COPILOT_STATE="$scratch/copilot/state" \
+      CLAUDE_CODE_SESSION_ID= \
+      CODEX_SESSION_ID= \
+      COPILOT_AGENT_SESSION_ID= \
+      ANTIGRAVITY_CONVERSATION_ID="$antigravity_sid" \
+      ANTIGRAVITY_ROOT_CONVERSATION_ID= \
+      OPENCODE_SESSION_ID= \
+      "$pulse" "$project" >"$out" 2>"$err" &
+  pulse_pid=$!
+  waited=0
+  while [ "$waited" -lt 50 ]; do
+    grep -q 'adopt nothing: this pulse adopts no Antigravity subagents' "$out" && break
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+  sleep 1
+  found=
+  for dir in "$project"/.haring/runs/*/agents/*; do
+    [ -e "$dir" ] && found=$dir
+  done
+  kill -TERM "$pulse_pid" 2>/dev/null
+  wait "$pulse_pid" 2>/dev/null
+  rc=$?
+  pulse_pid=
+  if grep -q 'adopt nothing: this pulse adopts no Antigravity subagents' "$out" \
+     && [ -z "$found" ]; then
+    echo "ok $name: adopts nothing"
+  else
+    echo "FAIL $name: rc $rc, adopted ${found:-nothing}, stdout $(cat "$out" 2>/dev/null), stderr $(cat "$err" 2>/dev/null)"
+    return 1
+  fi
+}
+
 failed=0
 check claude "$claude_agent" claude "$scratch/claude/project" || failed=1
 check codex "$codex_agent" codex "$scratch/codex/project" || failed=1
 check copilot "$copilot_agent" copilot-cli "$scratch/copilot/project" || failed=1
+check_antigravity_none || failed=1
 check claude-codex "$codex_agent" codex "$scratch/claude-codex/project" "$claude_agent" \
       || failed=1
 check claude-copilot "$copilot_agent" copilot-cli "$scratch/claude-copilot/project" \
       "$claude_agent" || failed=1
+check claude-antigravity "$claude_agent" claude "$scratch/claude-antigravity/project" \
+      || failed=1
+check codex-antigravity "$codex_agent" codex "$scratch/codex-antigravity/project" \
+      || failed=1
 
 [ "$failed" -eq 0 ] || exit 1

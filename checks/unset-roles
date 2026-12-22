@@ -59,7 +59,8 @@ base_env = {k: v for k, v in os.environ.items()
             if k not in ("HARING_NESTED", "MAX_PARALLEL_WORKERS",
                          "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
                          "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID",
-                         "OPENCODE_SESSION_ID")}
+                         "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID",
+                         "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
 base_env.update(paths)
 base_env.update({
     "HOME": home,
@@ -67,6 +68,8 @@ base_env.update({
     "CODEX_SESSION_ID": "",
     "COPILOT_AGENT_SESSION_ID": "",
     "OPENCODE_SESSION_ID": "",
+    "ANTIGRAVITY_CONVERSATION_ID": "",
+    "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
 })
 
 
@@ -82,6 +85,8 @@ def env_for(session=None, orchestrator="claude"):
         env["CODEX_SESSION_ID"] = "check-unset-codex"
     elif orchestrator == "copilot-cli":
         env["COPILOT_AGENT_SESSION_ID"] = "check-unset-copilot"
+    elif orchestrator == "antigravity-cli":
+        env["ANTIGRAVITY_CONVERSATION_ID"] = session or "check-unset-antigravity"
     else:
         env["CLAUDE_CODE_SESSION_ID"] = session or "check-unset-claude"
     return env
@@ -156,7 +161,8 @@ try:
     setup_lines = [l for l in r.stdout.splitlines() if l.startswith("Setup:") or l.startswith("  ")]
     orchestrator_head = first_line(os.path.join(haring, "skills", "haring", "guide", "orchestrator-claude.md"))
     driver_heads = [first_line(os.path.join(haring, "skills", "haring", "guide", "driver-" + name + ".md"))
-                    for name in ("claude", "codex-cli", "codex", "copilot-cli", "opencode")]
+                    for name in ("claude", "codex-cli", "codex", "copilot-cli", "opencode",
+                                 "antigravity-cli")]
     fresh_ok = (r.returncode == 0
                 and all(f"{kind} not set" in drivers_line for kind in KINDS)
                 and any(l.startswith("Setup:") for l in setup_lines)
@@ -173,6 +179,18 @@ try:
           fresh_ok and no_guide_ok,
           f"exit {r.returncode}, drivers {drivers_line!r}, setup {setup_lines!r}, "
           f"no-guide exit {no_guide.returncode}")
+
+    antigravity_meta = run([META, meta_project], cwd=meta_project,
+                           env=env_for(session="check-unset-antigravity-meta",
+                                       orchestrator="antigravity-cli"))
+    antigravity_head = first_line(os.path.join(
+        haring, "skills", "haring", "guide", "orchestrator-antigravity-cli.md"))
+    check("haring-meta prints the Antigravity CLI orchestrator guide",
+          antigravity_meta.returncode == 0
+          and antigravity_head in antigravity_meta.stdout
+          and 'For `claude` use the Agent tool as in "Run a Claude Code agent".'
+              not in antigravity_meta.stdout,
+          f"exit {antigravity_meta.returncode}, stderr {antigravity_meta.stderr!r}")
 
     write_lines(os.path.join(haring, "drivers"), ["worker opencode"])
     write_lines(os.path.join(haring, "models"), ["opencode worker test-model"])
@@ -330,7 +348,10 @@ try:
     native_meta_ok = True
     details = []
     for driver, orchestrator in (("claude", "codex"), ("codex", "claude"),
-                            ("copilot-cli", "claude")):
+                            ("copilot-cli", "claude"),
+                            ("claude", "antigravity-cli"),
+                            ("codex", "antigravity-cli"),
+                            ("copilot-cli", "antigravity-cli")):
         write_lines(os.path.join(native_project, ".haring", "drivers"), [f"worker {driver}"])
         meta = run([META, "--no-guide", native_project], cwd=native_project,
                    env=env_for(orchestrator=orchestrator))

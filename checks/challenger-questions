@@ -91,7 +91,8 @@ env = dict(os.environ, HARING_CLAUDE_PROJECTS=os.path.join(scratch, "c"),
            HARING_CODEX_SESSIONS=os.path.join(scratch, "x"),
            HARING_COPILOT_STATE=os.path.join(scratch, "p"),
            CLAUDE_CODE_SESSION_ID="", CODEX_SESSION_ID="", COPILOT_AGENT_SESSION_ID="",
-           OPENCODE_SESSION_ID="")
+           OPENCODE_SESSION_ID="", ANTIGRAVITY_CONVERSATION_ID="",
+           ANTIGRAVITY_ROOT_CONVERSATION_ID="")
 env.pop("HARING_NESTED", None)
 asker = dict(env, HARING_NESTED=run)
 pulse_out = open(os.path.join(scratch, "pulse.out"), "w")

@@ -102,7 +102,8 @@ quiet_env() {
       HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
       HARING_COPILOT_STATE="$scratch/copilot-state" \
       CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= \
-      OPENCODE_SESSION_ID= "$@"
+      OPENCODE_SESSION_ID= ANTIGRAVITY_CONVERSATION_ID= \
+      ANTIGRAVITY_ROOT_CONVERSATION_ID= "$@"
 }
 
 # reported_run DIR META_LINES EVENTS_SOURCE — a run whose report has landed.

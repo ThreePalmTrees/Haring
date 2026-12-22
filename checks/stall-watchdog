@@ -206,11 +206,15 @@ try:
     subprocess.run(["git", "-C", fallback_project, "init", "-q"], check=True)
     env = {k: v for k, v in os.environ.items()
            if k not in ("HARING_NESTED", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
-                        "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID")}
+                        "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID",
+                        "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID",
+                        "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
     env.update({
         "HOME": fallback_home,
         "PATH": fallback_bin + os.pathsep + env.get("PATH", ""),
         "CLAUDE_CODE_SESSION_ID": "check-stall-fallback",
+        "ANTIGRAVITY_CONVERSATION_ID": "",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
         "HARING_STALL_SECONDS": "1",
     })
     launched = subprocess.run(

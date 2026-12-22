@@ -7,15 +7,18 @@
 # Builds one small log per orchestrator under a temporary folder, with known token numbers:
 # a Claude Code transcript for a project and another filed under a different project
 # folder, found by CLAUDE_CODE_SESSION_ID, a Codex CLI rollout plus two subagent rollouts,
-# and a Copilot CLI session log with subagent lines. The Claude project path is a symlink
-# inside the scratch folder whose real folder holds "_" and ".", and its Claude Code
-# projects entry is computed with the full regex in the check. haring_brief's
-# instruction-file list must include a memory file under that entry in a scratch HOME.
+# a Copilot CLI session log with subagent lines, and an Antigravity CLI transcript with a
+# repeated response step. The Claude project path is a symlink inside the scratch folder
+# whose real folder holds "_" and ".", and its Claude Code projects entry is computed with
+# the full regex in the check. haring_brief's instruction-file list must include a memory
+# file under that entry in a scratch HOME and ~/.gemini/GEMINI.md under Antigravity CLI.
 # Each orchestrator's log carries a haring-agent launch and a haring-agent-driver call that
 # must not count. It runs bin/haring-session against each with that orchestrator's session
 # variables and the HARING_* override pointing at the fixture, and checks the printed
-# line for every number. It also checks that -l under Codex and Copilot prints one line
-# saying only the running session is read and exits 1.
+# line for every number. It also checks that -l under Codex, Copilot and Antigravity prints
+# one line saying only the running session is read and exits 1, that a missing Antigravity
+# transcript exits 1 with its path, and that an older session variable wins over Antigravity
+# and Antigravity wins over OpenCode.
 # It prints one line per case — ok, or FAIL and why — and exits 0 only when every case
 # passes, 1 otherwise, and 2 when called wrongly.
 #
@@ -42,10 +45,12 @@ claude_project=$scratch/claude/linked_project.v2
 claude_elsewhere_project=$scratch/claude/elsewhere
 codex_project=$scratch/codex/project
 copilot_project=$scratch/copilot/project
+antigravity_project=$scratch/antigravity/project
 
 claude_running_sid=check-claude-running
 codex_sid=check-session-codex
 copilot_sid=check-session-copilot
+antigravity_sid=check-session-antigravity
 
 cleanup() {
   rm -rf "$scratch"
@@ -53,15 +58,15 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-mkdir -p "$claude_real" "$claude_elsewhere_project" "$codex_project" "$copilot_project" "$scratch/home" || exit 2
+mkdir -p "$claude_real" "$claude_elsewhere_project" "$codex_project" "$copilot_project" "$antigravity_project" "$scratch/home" || exit 2
 ln -s "$claude_real" "$claude_project" || exit 2
 
 python3 - "$scratch" "$claude_real" "$codex_project" "$copilot_project" \
-         "$codex_sid" "$copilot_sid" "$scratch/home" <<'PY' || exit 2
+         "$codex_sid" "$copilot_sid" "$scratch/home" "$antigravity_sid" <<'PY' || exit 2
 import datetime, json, os, re, sys
 
 (scratch, claude_real, codex_project, copilot_project,
- codex_sid, copilot_sid, home) = sys.argv[1:]
+ codex_sid, copilot_sid, home, antigravity_sid) = sys.argv[1:]
 
 stamp = datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
 day = datetime.date.today()
@@ -206,6 +211,32 @@ write_lines(os.path.join(scratch, "copilot", "state", copilot_sid, "events.jsonl
     {"type": "subagent.started", "agentId": "check-copilot-reviewer", "timestamp": stamp,
      "data": {"agentType": "reviewer"}},
 ])
+
+# Antigravity CLI: four PLANNER_RESPONSE lines plus one repeated step_index that must count
+# once, with generic and user lines ignored, and one model named beside its token counts.
+ag_path = os.path.join(home, ".gemini", "antigravity-cli", "brain", antigravity_sid,
+                       ".system_generated", "logs", "transcript.jsonl")
+write_lines(ag_path, [
+    {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+     "status": "DONE", "created_at": stamp, "content": "task"},
+    {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+     "created_at": stamp, "model": "gemini-helium-low", "input_tokens": 5693,
+     "cache_read_tokens": 0, "output_tokens": 294},
+    {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+     "created_at": stamp, "content": "ignored"},
+    {"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+     "created_at": stamp, "model": "gemini-helium-low", "input_tokens": 2694,
+     "cache_read_tokens": 3465, "output_tokens": 138},
+    {"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+     "created_at": stamp, "model": "gemini-helium-low", "input_tokens": 2694,
+     "cache_read_tokens": 3465, "output_tokens": 138},
+    {"step_index": 9, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+     "created_at": stamp, "model": "gemini-helium-low", "input_tokens": 2352,
+     "cache_read_tokens": 4110, "output_tokens": 59},
+    {"step_index": 11, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+     "created_at": stamp, "model": "gemini-helium-low", "input_tokens": 2143,
+     "cache_read_tokens": 4413, "output_tokens": 202},
+])
 PY
 
 rc=0
@@ -225,11 +256,24 @@ run_case() {
     export HARING_CLAUDE_PROJECTS="$scratch/claude/projects"
     export HARING_CODEX_SESSIONS="$scratch/codex/sessions"
     export HARING_COPILOT_STATE="$scratch/copilot/state"
-    unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID
+    export HOME="$scratch/home"
+    unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID \
+          OPENCODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_ROOT_CONVERSATION_ID
     case $name in
       claude-running) export CLAUDE_CODE_SESSION_ID="$claude_running_sid" ;;
       codex) export CODEX_SESSION_ID="$codex_sid" ;;
       copilot) export COPILOT_AGENT_SESSION_ID="$copilot_sid" ;;
+      antigravity|antigravity-list) export ANTIGRAVITY_CONVERSATION_ID="$antigravity_sid" ;;
+      antigravity-root)
+        export ANTIGRAVITY_CONVERSATION_ID=check-session-antigravity-child
+        export ANTIGRAVITY_ROOT_CONVERSATION_ID="$antigravity_sid" ;;
+      antigravity-missing) export ANTIGRAVITY_CONVERSATION_ID=check-session-antigravity-missing ;;
+      antigravity-opencode)
+        export ANTIGRAVITY_CONVERSATION_ID="$antigravity_sid"
+        export OPENCODE_SESSION_ID=check-opencode-session ;;
+      claude-antigravity)
+        export CLAUDE_CODE_SESSION_ID="$claude_running_sid"
+        export ANTIGRAVITY_CONVERSATION_ID="$antigravity_sid" ;;
     esac
     "$session" "$@" "$project"
   ) >"$out" 2>"$err" || rc=$?
@@ -284,14 +328,20 @@ run_case claude-running "$claude_elsewhere_project"
 verify claude-running "api calls    2" "fresh input  1,200" "output       150" \
                       "cache read   210" "cache write  18" "workers      0 launched"
 
-# haring_brief's instruction-file list must include the scratch project's memory file.
+run_case claude-antigravity "$claude_elsewhere_project"
+verify claude-antigravity "api calls    2" "fresh input  1,200" "output       150" \
+                          "cache read   210" "cache write  18" "workers      0 launched"
+
+# haring_brief's instruction-file list must include the scratch project's memory file,
+# and under Antigravity CLI the global ~/.gemini/GEMINI.md.
 brief_memory="$scratch/home/.claude/projects/$(cat "$scratch/claude-entry")/memory/check-memory.md"
 rc=0
 out=$scratch/brief.out
 err=$scratch/brief.err
 (
   export HOME="$scratch/home"
-  unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID
+  unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID \
+        OPENCODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_ROOT_CONVERSATION_ID
   python3 - "$root" "$claude_project" <<'PY'
 import os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "lib"))
@@ -301,6 +351,24 @@ PY
 ) >"$out" 2>"$err" || rc=$?
 verify brief "$brief_memory"
 
+brief_gemini="$scratch/home/.gemini/GEMINI.md"
+rc=0
+out=$scratch/brief-antigravity.out
+err=$scratch/brief-antigravity.err
+(
+  export HOME="$scratch/home"
+  unset CLAUDE_CODE_SESSION_ID CODEX_SESSION_ID COPILOT_AGENT_SESSION_ID \
+        OPENCODE_SESSION_ID ANTIGRAVITY_ROOT_CONVERSATION_ID
+  export ANTIGRAVITY_CONVERSATION_ID="$antigravity_sid"
+  python3 - "$root" "$antigravity_project" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "lib"))
+import haring_brief
+print("\n".join(haring_brief.orchestrator_files(sys.argv[2])))
+PY
+) >"$out" 2>"$err" || rc=$?
+verify brief-antigravity "$brief_gemini"
+
 run_case codex "$codex_project"
 verify codex "api calls    2" "fresh input  300" "output       60" \
             "cache read   90" "cache write  15" "workers      2 launched"
@@ -309,10 +377,38 @@ run_case copilot "$copilot_project"
 verify copilot "api calls    2" "fresh input  300" "output       60" \
               "cache read   90" "cache write  15" "workers      2 launched"
 
+run_case antigravity "$antigravity_project"
+verify antigravity "model        gemini-helium-low" "api calls    4" \
+                   "fresh input  12,882" "output       693" \
+                   "cache read   11,988" "cache write  0" "workers      0 launched"
+
+run_case antigravity-root "$antigravity_project"
+verify antigravity-root "model        gemini-helium-low" "api calls    4" \
+                        "fresh input  12,882" "output       693" \
+                        "cache read   11,988" "cache write  0" "workers      0 launched"
+
+run_case antigravity-opencode "$antigravity_project"
+verify antigravity-opencode "model        gemini-helium-low" "api calls    4" \
+                             "fresh input  12,882" "output       693" \
+                             "cache read   11,988" "cache write  0" "workers      0 launched"
+
+run_case antigravity-missing "$antigravity_project"
+missing_path="$scratch/home/.gemini/antigravity-cli/brain/check-session-antigravity-missing/.system_generated/logs/transcript.jsonl"
+if [ "$rc" -eq 1 ] && [ "$(wc -l < "$err" | tr -d ' ')" -eq 1 ] \
+   && grep -qF "no Antigravity transcript at $missing_path" "$err"; then
+  echo "ok antigravity-missing"
+else
+  echo "FAIL antigravity-missing: exit $rc, stderr: $(cat "$err")"
+  failed=1
+fi
+
 run_case codex "$codex_project" -l
 refusal codex-list
 
 run_case copilot "$copilot_project" -n 2
 refusal copilot-n2
+
+run_case antigravity-list "$antigravity_project" -l
+refusal antigravity-list
 
 [ "$failed" -eq 0 ] || exit 1

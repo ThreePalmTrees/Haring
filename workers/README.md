@@ -12,7 +12,7 @@ A worker the orchestrator starts with its own tools may leave out the start, ste
 The core calls the worker folder by path.
 It does not import the harness and does not read the harness's own configuration.
 This file describes what a worker folder must provide and what the core does with it today.
-`workers/opencode/` is the worked example for a worker with its own programs; `workers/codex/`, `workers/copilot-cli/` and `workers/claude/` are the worked examples for ones the orchestrator starts.
+`workers/opencode/` and `workers/antigravity-cli/` are the worked examples for a worker with its own programs; `workers/codex/`, `workers/copilot-cli/` and `workers/claude/` are the worked examples for ones the orchestrator starts.
 
 ## The file boundary
 
@@ -45,20 +45,21 @@ The core uses these files.
 - `agents/<kind>.md` is one file per kind.
   It sets the kind's tools and limits; a line for that worker and kind in `<haring-root>/models` supplies its model, and an agent file's `model:` line is not a default.
   A fresh launch of a role with no saved model is refused as not set.
-  A native worker's `agents-config` (claude, codex, copilot-cli) installs the file into its harness only when the role's model is saved, as a generated copy carrying that model; opencode links its agents, and codex-cli installs none.
+  A native worker's `agents-config` (claude, codex, copilot-cli) installs the file into its harness only when the role's model is saved, as a generated copy carrying that model; opencode links its agents, codex-cli installs none, and antigravity-cli writes its agents and settings into its data folder.
 - `efforts` is optional.
   It names the effort levels the worker takes, one space-separated line, used when the worker has no `variants` program or that program fails; `haring-model` and `haring-agent` refuse any other level, and a worker with neither takes no effort.
   `haring-model --effort` saves one beside the worker's model.
 - `variants` is optional.
   It prints a model's levels for the core to check; without it the efforts file is used.
 - `tools` is optional.
-  It lists the neutral tool names the driver supports for `haring-agent --tools`, one space-separated line; only `workers/opencode/tools` exists, listing `read glob grep shell edit`.
+  It lists the neutral tool names the driver supports for `haring-agent --tools`, one space-separated line; `workers/opencode/tools` lists `read glob grep shell edit` and `workers/antigravity-cli/tools` lists `read shell edit`.
   `workers/opencode/tools.py` implements the opencode-only `instructions <workdir>` check for `haring-agent --untrusted-instructions`, refusing a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; other launches read those files and `--tools` does not remove them.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
 - `adopt.py` is the module for a worker whose harness is also an orchestrator here.
   The pulse loads `workers/<orchestrator>/adopt.py` for the running orchestrator alone.
   It defines `session()`, `before_scan(project, settled)`, `adopt(project, known)` and `finish(run, meta)`, described in "A worker the orchestrator starts".
+  `workers/antigravity-cli/adopt.py` returns `""` from `session()` and adopts nothing because Antigravity has no native Haring subagent driver.
   A worker that is never the orchestrator has none.
 
 A worker folder may hold other files.
@@ -196,7 +197,7 @@ It returns one dict with exactly these keys.
 
 The core uses `final` and `error` to build `report.json`.
 It uses the other keys for the report's counts: `session` becomes `session_id`, `steps` becomes `num_turns`, `reason` becomes `stop_reason`, `tokens` becomes `usage`, `cost` becomes `costUSD`, and `first` and `last` become the duration.
-`bin/haring-session` also loads a worker's `events.py` and uses `summary()` for a Codex CLI or Copilot CLI orchestrator session; `checks/session-orchestrators` holds one log per orchestrator and checks the numbers.
+`bin/haring-session` also loads a worker's `events.py` and uses `summary()` for a Codex CLI or Copilot CLI orchestrator session; an Antigravity CLI session reads its transcript directly; `checks/session-orchestrators` holds one log per orchestrator and checks the numbers.
 A worker whose stream reports running thread totals may also define `totals(events)`, which returns the token totals after the last finished turn in the same keys as `tokens`, or `None` when no turn finished, for a continued run to pass as `base`.
 Such a worker's `summary(events, base=None)` also takes `base`, the thread's token totals before this stream began in the same keys as `tokens`; the core passes it, read from the run named by the meta's `resumed_from`, only to a worker that defines `totals`.
 
@@ -415,7 +416,7 @@ When the run's `meta` has an `agent_id`, the same line ends with that id in pare
 An adopted run belongs to the orchestrator that is running.
 `bin/haring-pulse` reads `orchestrator()` in `lib/haring_driver.py` once and loads only `workers/<orchestrator>/adopt.py`.
 The other orchestrators' session variables are ignored, so a Claude variable beside a Codex one does not make one pulse adopt both.
-`checks/pulse-adopt` runs one fixture per orchestrator and two mixed cases.
+`checks/pulse-adopt` runs one fixture per orchestrator, an Antigravity case that adopts nothing, and mixed cases.
 
 A worker whose harness is an orchestrator provides `adopt.py` with four functions, and two optional ones the pulse calls when they exist.
 `session()` takes no arguments and returns the orchestrator's session id from the environment, or `""` when it names none; with `""` the pulse adopts nothing and says so once.
@@ -461,14 +462,16 @@ Its `events.jsonl` is a real file holding only that agent's lines, appended in l
 An ended Copilot run is finished with `report.json` and `stats.txt` and no copy step.
 Its liveness comes from `workers/copilot-cli/events.py` `alive()`, which reads the same log for that agent's `subagent.completed` or `subagent.failed` line and reads a log not written for fifteen minutes as ended.
 
+Under an Antigravity CLI orchestrator, `workers/antigravity-cli/adopt.py` returns `""` from `session()` and adopts nothing; every kind runs through `haring-agent`.
+
 A pulse started with `--once` is a poll.
 It exits 0 after the first pass that printed anything, and otherwise exits as a plain pulse does: when the workers it took on have ended, or about two minutes after starting if none appeared.
 It writes each live run's reader byte position to `<run>/pulse.pos` on exit, and a later `--once` starts its reader there, so a restarted poll prints only what is new.
 It keeps the ask position in `<run>/ask.pos` so a question is printed by one poll.
 A question written in the run's last second is read before the run's ended line, so it is printed once and not lost; `checks/pulse-asks` holds that case and a question written while the run is live.
 An orchestrator-target question is surfaced on a look that sees no run at all, because it belongs to a conversation folder rather than to a run.
-A pulse started in an OpenCode orchestrator shell, named by `OPENCODE_SESSION_ID`, is a poll without the flag, since an OpenCode background shell notifies only when its command exits; the orchestrator starts the next poll after reading the one that just ended.
-An explicit `--once` is a poll whatever the environment names, including when another orchestrator's session variable is inherited beside `OPENCODE_SESSION_ID`.
+A pulse started in an OpenCode or Antigravity CLI orchestrator shell, named by `OPENCODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`, is a poll without the flag, since an OpenCode or Antigravity background shell notifies only when its command exits; the orchestrator starts the next poll after reading the one that just ended.
+An explicit `--once` is a poll whatever the environment names, including when another orchestrator's session variable is inherited beside `OPENCODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`.
 A Claude Code, Codex or Copilot session keeps the ordinary pulse and its output modes.
 A poll that ends for an orchestrator question while a Claude hand-back is still pending names that held run and asks for the next poll, without calling it a live worker.
 Without `--once` the pulse keeps its cadence, output and exit as before.
@@ -591,7 +594,7 @@ When a project's `.haring/drivers` settles the kind to a different driver, the w
 
 `install.sh` takes `--flavor claude,codex,copilot`, or all three with no argument.
 It links the skills into each chosen flavor's folder and runs `agents-config install` for the workers those flavors own: `workers/claude` for `claude`, `workers/codex` for `codex`, and `workers/copilot-cli` for `copilot`.
-The workers with no flavor of their own, `workers/opencode` and `workers/codex-cli`, are installed for every flavor.
+The workers with no flavor of their own, `workers/opencode`, `workers/codex-cli` and `workers/antigravity-cli`, are installed for every flavor.
 It marks the install as failed if an `install` returns non-zero, and a worker folder without `agents-config` is skipped.
 The flavors it installed go into `installed-flavor`; a flavor from an earlier run stays in that record, because its links are still in place.
 `bin/haring-root --check` reads the record.
@@ -610,8 +613,8 @@ The waiting is what lets every driver, a subagent included, hold a conversation:
 Each conversation is a folder, `<project>/.haring/questions/<name>/`, laid out in `lib/haring_question.py`.
 It keeps every question and answer verbatim in `transcript.jsonl` and `transcript.md`.
 
-- A finished run made by `haring-agent` (opencode, codex-cli) is questioned through a fork of its session, run by `lib/haring_respondent.py`.
-  OpenCode forks it under the `haring-respondent` agent, which has no tools; Codex forks it in the read-only sandbox.
+- A finished run made by `haring-agent` (opencode, codex-cli, antigravity-cli) is questioned through a fork of its session, run by `lib/haring_respondent.py`.
+  OpenCode forks it under the `haring-respondent` agent, which has no tools; Codex forks it in the read-only sandbox; Antigravity forks it with a tool-less agent and deletes only the fork's files.
   The fork's id is the conversation's `respondent_session=`, and later questions continue it, so the run's own session is never changed.
   A copilot-cli, Claude or Codex run has no session it can fork from outside the orchestrator's session, so it is questioned from a replay of its `events.jsonl` in a fresh session with no tools: Copilot CLI, `claude -p`, or a read-only `codex exec`, with Claude and Codex replaying from a folder outside the project.
 - The orchestrator is questioned through files, as the file boundary requires.

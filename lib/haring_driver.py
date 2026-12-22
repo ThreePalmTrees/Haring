@@ -2,9 +2,9 @@
 
 A kind's driver and model are not set unless a saved line names them.
 NOT_SET is the one explicit result settle_driver and settle_model return when no line names the setting; shell callers read the same words from the command-line entry.
-Haring runs under a Claude Code orchestrator, a Codex CLI orchestrator or a Copilot CLI orchestrator, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code.
-When more than one session variable is set, CODEX wins over COPILOT, and both win over Claude; the environment is not expected to name two orchestrators at once.
-A native driver (claude, codex or copilot-cli) is usable only under its own orchestrator; opencode and codex-cli start programs work under any orchestrator.
+Haring runs under a Claude Code orchestrator, a Codex CLI orchestrator, a Copilot CLI orchestrator or an Antigravity CLI orchestrator, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code and ANTIGRAVITY_CONVERSATION_ID under Antigravity CLI.
+When more than one of those four session variables is set, CODEX wins over COPILOT, both win over Claude, and all three win over Antigravity; an OpenCode session, named by OPENCODE_SESSION_ID, counts only when none of the four is set.
+A native driver (claude, codex or copilot-cli) is usable only under its own orchestrator; opencode, codex-cli and antigravity-cli start programs work under any orchestrator.
 A driver supports the supervisor kind exactly when workers/<driver>/agents/supervisor.md exists.
 
 The shell commands run this file, and haring-meta imports it, so the choice is made in one place.
@@ -13,18 +13,44 @@ import os, subprocess, sys
 
 NOT_SET = "not set"
 NATIVE_DRIVERS = ("claude", "codex", "copilot-cli")
+# The named session variables in precedence order. OpenCode's variable is
+# OPENCODE_SESSION_ID and counts only when none of these is set.
+SESSION_VARS = (
+    ("codex", "CODEX_SESSION_ID"),
+    ("copilot-cli", "COPILOT_AGENT_SESSION_ID"),
+    ("claude", "CLAUDE_CODE_SESSION_ID"),
+    ("antigravity-cli", "ANTIGRAVITY_CONVERSATION_ID"),
+)
 
 
 def named_orchestrator():
     # The orchestrator a session variable names, or None in a plain terminal.
-    # When more than one variable is set, CODEX wins over COPILOT, and both win over Claude.
-    if os.environ.get("CODEX_SESSION_ID"):
-        return "codex"
-    if os.environ.get("COPILOT_AGENT_SESSION_ID"):
-        return "copilot-cli"
-    if os.environ.get("CLAUDE_CODE_SESSION_ID"):
-        return "claude"
+    # When more than one variable is set, CODEX wins over COPILOT, both win over
+    # Claude, and all three win over Antigravity.
+    for harness, variable in SESSION_VARS:
+        if os.environ.get(variable):
+            return harness
     return None
+
+
+def session_harness():
+    """The running harness and its session id, or (None, None).
+
+    The four named session variables follow SESSION_VARS order; OpenCode counts only
+    when none of the four is set. An Antigravity subagent carries the root conversation
+    id in ANTIGRAVITY_ROOT_CONVERSATION_ID, so that id is used when present to keep the
+    subagent in the root's job.
+    """
+    for harness, variable in SESSION_VARS:
+        value = os.environ.get(variable)
+        if value:
+            if harness == "antigravity-cli":
+                value = os.environ.get("ANTIGRAVITY_ROOT_CONVERSATION_ID") or value
+            return harness, value
+    opencode = os.environ.get("OPENCODE_SESSION_ID")
+    if opencode:
+        return "opencode", opencode
+    return None, None
 
 
 def orchestrator():

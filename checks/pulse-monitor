@@ -4,7 +4,9 @@
     checks/pulse-monitor
 
 Each case runs bin/haring-pulse with a shortened MONITOR_LIMIT patched in memory from the
-module constant. Cases cover monitor handover, held hand-backs, continued runs, and observation gaps.
+module constant. Cases cover monitor handover, held hand-backs, continued runs, observation
+gaps, and an Antigravity CLI shell whose pulse polls without --once and names Antigravity
+when it adopts nothing.
 It prints one line per case: ok, or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly. Nothing outside temporary folders is read or
 written.
@@ -60,7 +62,8 @@ def clean_env(session="", **extra):
                HARING_CODEX_SESSIONS=os.path.join(scratch, "codex-sessions"),
                HARING_COPILOT_STATE=os.path.join(scratch, "copilot-state"),
                CLAUDE_CODE_SESSION_ID=session, CODEX_SESSION_ID="",
-               COPILOT_AGENT_SESSION_ID="", OPENCODE_SESSION_ID="")
+               COPILOT_AGENT_SESSION_ID="", OPENCODE_SESSION_ID="",
+               ANTIGRAVITY_CONVERSATION_ID="", ANTIGRAVITY_ROOT_CONVERSATION_ID="")
     env.pop("HARING_NESTED", None)
     env.update(extra)
     return env
@@ -516,6 +519,24 @@ try:
           and f"last from {silence_from} to {silence_to}" in ended[0],
           f"exit {rc}; gap count {silence_count}; ended {ended!r}; "
           f"stdout {text!r}; stderr {read(err)!r}")
+
+    # Case 9: an Antigravity CLI shell polls without --once and names Antigravity when it
+    # adopts nothing.
+    ag_project, ag_orchestrator = project_at("antigravity-poll")
+    ag_run = live_run(ag_orchestrator, "2026-01-01-000000-worker-ag")
+    append_step(ag_run, "ag-initial", "ANTIGRAVITY-STEP")
+    ag_env = clean_env("", ANTIGRAVITY_CONVERSATION_ID="check-antigravity-session")
+    proc, out, err = start_plain("antigravity-poll", ag_project, ag_env)
+    try:
+        rc = proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        rc = None
+    text = read(out)
+    check("antigravity-poll",
+          rc == 0 and "ANTIGRAVITY-STEP" in text
+          and "adopt nothing: this pulse adopts no Antigravity subagents" in text
+          and not os.path.exists(os.path.join(ag_project, ".haring", "pulse")),
+          f"exit {rc}; stdout {text!r}; stderr {read(err)!r}")
 finally:
     beat.set()
     for proc in pulses:

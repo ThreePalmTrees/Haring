@@ -64,7 +64,8 @@ base_env = {k: v for k, v in os.environ.items()
             if k not in ("HARING_NESTED", "MAX_PARALLEL_WORKERS",
                          "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
                          "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID",
-                         "OPENCODE_SESSION_ID")}
+                         "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID",
+                         "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
 base_env.update(paths)
 base_env.update({
     "HOME": home,
@@ -72,6 +73,8 @@ base_env.update({
     "CODEX_SESSION_ID": "",
     "COPILOT_AGENT_SESSION_ID": "",
     "OPENCODE_SESSION_ID": "",
+    "ANTIGRAVITY_CONVERSATION_ID": "",
+    "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
 })
 
 project = os.path.join(scratch, "project")
@@ -87,6 +90,8 @@ def env_for(orchestrator=None):
         env["COPILOT_AGENT_SESSION_ID"] = "check-profiles-copilot"
     elif orchestrator == "claude":
         env["CLAUDE_CODE_SESSION_ID"] = "check-profiles-claude"
+    elif orchestrator == "antigravity-cli":
+        env["ANTIGRAVITY_CONVERSATION_ID"] = "check-profiles-antigravity"
     return env
 
 

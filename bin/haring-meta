@@ -29,7 +29,7 @@ reader that sees no tags at all cannot tell an empty list from a feature that is
 not there.
 
 After the block comes a <guide> section: the guidance for the orchestrator in use, then one section for each distinct usable driver the worker, qa, challenger and chief kinds settle on, read from skills/haring/guide/.
-The orchestrator is the session the environment names (Codex under CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code otherwise), as lib/haring_driver.py decides.
+The orchestrator is the session the environment names (Codex under CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code under CLAUDE_CODE_SESSION_ID, Antigravity CLI under ANTIGRAVITY_CONVERSATION_ID, and Claude Code otherwise), as lib/haring_driver.py decides.
 An unset driver or one not usable under this orchestrator has no driver section.
 So the orchestrator reads only the text for itself and the drivers it uses.
 --no-guide leaves the <guide> section out; haring-agent passes it, because a worker needs the project, not the orchestrator's guidance.
@@ -313,7 +313,8 @@ def build(root, with_job=False):
 
 GUIDE = os.path.join(HARING, "skills", "haring", "guide")
 ORCHESTRATOR_SECTION = {"claude": "orchestrator-claude", "codex": "orchestrator-codex",
-                   "copilot-cli": "orchestrator-copilot"}
+                   "copilot-cli": "orchestrator-copilot",
+                   "antigravity-cli": "orchestrator-antigravity-cli"}
 
 
 def guide(root):

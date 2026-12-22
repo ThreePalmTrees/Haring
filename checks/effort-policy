@@ -114,6 +114,7 @@ launch() {  # launch <name> <haring-agent arguments...>
   (cd "$project" && env HOME="$home" \
       CLAUDE_CODE_SESSION_ID= CODEX_SESSION_ID= CODEX_THREAD_ID= \
       COPILOT_AGENT_SESSION_ID= OPENCODE_SESSION_ID= \
+      ANTIGRAVITY_CONVERSATION_ID= ANTIGRAVITY_ROOT_CONVERSATION_ID= \
       STUB_ARGS="$launch_log" \
       "$copy/bin/haring-agent" "$@" --no-pulse) >"$launch_out" 2>"$launch_err"
   launch_rc=$?
