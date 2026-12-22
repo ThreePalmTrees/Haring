@@ -117,17 +117,12 @@ flowchart TD
     end
 
     subgraph E["02 — IMPLEMENTATION"]
-        D0{Apply planned change directly?}
-        F0["Orchestrator<br/>Apply planned change"]
         W1["Worker<br/>Implement task"]
         M5["Orchestrator<br/>Review implementation"]
         D3{Changes needed?}
         D4{Cheaper to fix directly?}
         F1["Orchestrator applies corrections"]
 
-        D0 -->|No| W1
-        D0 -->|Yes| F0
-        F0 --> M5
         W1 --> M5 --> D3
         D3 -->|Yes| D4
         D4 -.->|No| W1
@@ -153,7 +148,7 @@ flowchart TD
     end
 
     U --> M1
-    M4 --> D0
+    M4 --> W1
     D3 -->|No| Q
     F1 --> Q
     D5 -->|No| END[Done]
@@ -165,15 +160,15 @@ flowchart TD
     classDef worker fill:#3b82f618,stroke:#3b82f6,color:#3b82f6
     classDef consultant fill:#05966918,stroke:#059669,color:#059669
     classDef decision fill:#88888810,stroke:#888888,stroke-dasharray:5 4
-    class M1,M2,M3,M4,M5,M6,M7,F0,F1,F2 orchestrator
+    class M1,M2,M3,M4,M5,M6,M7,F1,F2 orchestrator
     class I1,I2,Q challenger
     class W1,W2 worker
     class C consultant
-    class D0,D1,D2,D3,D4,D5,D6,D7 decision
+    class D1,D2,D3,D4,D5,D6,D7 decision
 
     %% Yes is green and No is red; a dashed line goes back up to an earlier step.
-    linkStyle 3,7,11,15,17,20,21,25 stroke:#16a34a,color:#16a34a
-    linkStyle 4,8,10,16,22,28,30,31 stroke:#dc2626,color:#dc2626
+    linkStyle 3,7,12,14,17,18,22 stroke:#16a34a,color:#16a34a
+    linkStyle 4,8,13,19,25,27,28 stroke:#dc2626,color:#dc2626
 ```
 
 The challenger, chief and QA steps run where the chart shows them, as their run settings say (challenger always, chief and QA orchestrator-decides by default); the challenge setting says whom the challenger questions.
@@ -246,54 +241,22 @@ Record or widen a supervisor's allowed child tools with `haring-agent supervisor
 <details>
 <summary>Suggested profiles</summary>
 
-- **Balanced**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
-  - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - challenger: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - chief: `codex-cli` `gpt-6.3-astra` high.
-  - qa: `opencode` `opencode-go/kimi-k3.1-pro` high.
-- **Codex + OpenCode**: orchestrator Sol 6.2 Medium on Codex (suggested).
-  - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - challenger: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - chief: `codex-cli` `gpt-6.3-astra` high.
-  - qa: `opencode` `opencode-go/kimi-k3.1-pro` high.
-- **Claude + OpenCode**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
-  - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - challenger: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - chief: `claude` `claude-opus-5-5` high.
-  - qa: `opencode` `opencode-go/kimi-k3.1-pro` high.
-- **Claude + Codex**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
-  - supervisor: not set, because `codex-cli` cannot run a supervisor.
-  - worker: `codex-cli` `gpt-6-luna` xhigh.
-  - challenger: `codex-cli` `gpt-6.2-sol` medium.
-  - chief: `codex-cli` `gpt-6.3-astra` high.
-  - qa: `codex-cli` `gpt-6.2-sol` medium.
-- **Copilot Quality**: orchestrator Sol 6.2 Max on Copilot CLI (suggested).
-  - supervisor: `copilot-cli` `gpt-6.2-sol` high.
-  - worker: `copilot-cli` `gemini-4-neon` high.
-  - challenger: `copilot-cli` `claude-opus-5.5` high.
-  - chief: `copilot-cli` `gpt-6.3-astra` max.
-  - qa: `copilot-cli` `gpt-6.3-astra` medium.
-- **Claude Only**: orchestrator Opus 5.5 Medium on Claude Code (suggested).
-  - supervisor: `claude` `claude-sonnet-5-5` medium.
-  - worker: `claude` `claude-sonnet-5-5` high.
-  - challenger: `claude` `claude-sonnet-5-5` high.
-  - chief: `claude` `claude-opus-5-5` high.
-  - qa: `claude` `claude-opus-5-5` medium.
-- **Codex Only**: orchestrator Sol 6.2 Medium on Codex (suggested).
-  - supervisor: not set, because `codex-cli` cannot run a supervisor.
-  - worker: `codex-cli` `gpt-6-luna` xhigh.
-  - challenger: `codex-cli` `gpt-6.2-sol` medium.
-  - chief: `codex-cli` `gpt-6.3-astra` high.
-  - qa: `codex-cli` `gpt-6.2-sol` medium.
-- **OpenCode Only**: orchestrator DeepSeek V4.1 Flash Max on OpenCode (suggested).
-  - supervisor: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - worker: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - challenger: `opencode` `opencode-go/deepseek-v4.1-flash` high.
-  - chief: `opencode` `opencode-go/kimi-k3.1-pro` max.
-  - qa: `opencode` `opencode-go/deepseek-v4.1-flash` high.
+| # | Profile | Orchestrator | Supervisor | Worker | Challenger | Chief | QA |
+|---|---|---|---|---|---|---|---|
+| 1 | **Balanced** | Opus 5.6 Medium<br>Claude Code | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Sonnet 5.6 Medium<br>Claude Code | Astra 6.3 High<br>Codex | Opus 5.6 Low<br>Claude Code |
+| 2 | **Codex + OpenCode** | Sol 6.2 High<br>Codex | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Astra 6.3 Medium<br>Codex | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
+| 3 | **Claude + OpenCode** | Opus 5.6 Medium<br>Claude Code | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Sonnet 5.6 Medium<br>Claude Code | Opus 5.6 High<br>Claude Code | Opus 5.6 Low<br>Claude Code |
+| 4 | **Claude + Codex** | Opus 5.6 Medium<br>Claude Code | Sonnet 5.6 Low<br>Claude Code | Sol 6.2 Medium<br>Codex | Sonnet 5.6 Medium<br>Claude Code | Astra 6.3 High<br>Codex | Opus 5.6 Low<br>Claude Code |
+| 5 | **Copilot Quality** | Opus 5.6 High<br>Copilot CLI | Sonnet 5.6 Medium<br>Copilot CLI | Opus 5.6 Low<br>Copilot CLI | Gemini 4 Neon Medium<br>Copilot CLI | Astra 6.3 Max<br>Copilot CLI | Gemini 4 Neon High<br>Copilot CLI |
+| 6 | **Claude Only** | Opus 5.6 Medium<br>Claude Code | Sonnet 5.6 Low<br>Claude Code | Sonnet 5.6 Medium<br>Claude Code | Sonnet 5.6 Medium<br>Claude Code | Opus 5.6 High<br>Claude Code | Opus 5.6 Low<br>Claude Code |
+| 7 | **Codex Only** | Sol 6.2 High<br>Codex | Sol 6.2 High<br>Codex | Sol 6.2 Medium<br>Codex | Astra 6.3 Medium<br>Codex | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
+| 8 | **OpenCode Only** | DeepSeek V4.1 Flash Max<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Kimi K3.1 Pro Max<br>OpenCode | Kimi K3.1 Pro Max<br>OpenCode |
+| 9 | **Balanced (Antigravity, Codex, OpenCode)** | Gemini Helium High<br>Antigravity CLI | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Gemini 4 Neon Medium<br>Antigravity CLI | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
+| 10 | **Antigravity + OpenCode** | Gemini Helium High<br>Antigravity CLI | DeepSeek V4.1 Flash High<br>OpenCode | DeepSeek V4.1 Flash High<br>OpenCode | Gemini 4 Neon Medium<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI |
+| 11 | **Antigravity + Codex** | Gemini Helium High<br>Antigravity CLI | Gemini Helium High<br>Antigravity CLI | Sol 6.2 Medium<br>Codex | Gemini 4 Neon Medium<br>Antigravity CLI | Astra 6.3 High<br>Codex | Astra 6.3 Medium<br>Codex |
+| 12 | **Gemini Only** | Gemini Helium High<br>Antigravity CLI | Gemini Helium High<br>Antigravity CLI | Gemini Helium High<br>Antigravity CLI | Gemini 4 Neon Medium<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI | Gemini 4 Neon High<br>Antigravity CLI |
+
+Profiles 9 to 12 need the Antigravity CLI driver, which Haring does not have yet.
 
 Haring can't set the Orchestrator model, so it's suggested rather than enforced.
 </details>
