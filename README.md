@@ -45,7 +45,7 @@ Every job goes through planning, implementation and validation.
 ```mermaid
 flowchart TD
     U([You]) <--> O["Orchestrator<br/>Plans, delegates and reviews"]:::orchestrator
-    O <--> H["Challenger<br/>Questions the plan or the implementation"]:::challenger
+    O <-.->|optional| H["Challenger<br/>Questions the plan or the implementation"]:::challenger
     O <-.->|optional| C["Chief<br/>Gives a second opinion"]:::chief
     O <-.->|optional| Q["QA<br/>Finds regressions"]:::qa
     O <--> W["Workers<br/>Do the work"]:::worker
@@ -59,7 +59,7 @@ flowchart TD
     classDef chief fill:#05966918,stroke:#059669,color:#059669
     classDef qa fill:#db277718,stroke:#db2777,color:#db2777
     classDef optional stroke-dasharray:5 4
-    class C,Q,S optional
+    class H,C,Q,S optional
 ```
 
 Dashed means optional.
