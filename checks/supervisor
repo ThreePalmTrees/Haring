@@ -5348,6 +5348,55 @@ sys.exit(1)
           f"stopped={rec_rollback.get('stopped_early')!r} "
           f"events={rec_rollback.get('events')!r}")
 
+    # 46c. A supervisor waiting inside queue wait returns 0 as soon as its own
+    #      said.jsonl grows, with one line, while other wait behavior stays.
+    wait_msg_proj = make_project("part-a-passon-wait-message")
+    wait_msg_job = fixture_job(wait_msg_proj, "wait-message-job")
+    wait_msg_sup = fixture_supervisor(
+        wait_msg_proj, wait_msg_job,
+        name="2026-01-01-000000-supervisor-wait-message", live=True, worker="opencode")
+    q_wait_msg = fixture_queue(wait_msg_proj, wait_msg_job, "q-wait-message", wait_msg_sup, [],
+                               state="paused")
+    rec_wait_msg = read_queue(q_wait_msg)
+    now = time.time()
+    rec_wait_msg["questions"] = [{
+        "id": "Q1", "item": "item-1", "attempt": 1, "run": None,
+        "question": "waiting for answer", "asked_at": now, "source_offset": 0,
+        "event": 1, "state": "passed_on", "delivery": None,
+        "passed_question": "waiting for answer", "passed_on_at": now,
+        "passed_on_by": wait_msg_sup}]
+    write_queue(q_wait_msg, rec_wait_msg)
+    wait_msg_env = env_for()
+    wait_msg_env["HARING_NESTED"] = wait_msg_sup
+    wait_proc = subprocess.Popen(
+        [os.path.join(tree, "bin", "haring-agent"), "queue", "wait", q_wait_msg,
+         "--timeout", "5"],
+        cwd=wait_msg_proj, env=wait_msg_env, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True)
+    time.sleep(0.8)
+    still_waiting = wait_proc.poll() is None
+    said_at = time.time()
+    with open(os.path.join(wait_msg_sup, "said.jsonl"), "a") as f:
+        f.write(json.dumps({"at": "2026-01-01T00:00:00.000Z",
+                            "content": "answer from orchestrator"}) + "\n")
+    wait_msg_out, wait_msg_err = wait_proc.communicate(timeout=4)
+    said_elapsed = time.time() - said_at
+    wait_msg_again = run_agent(["queue", "wait", q_wait_msg, "--timeout", "0.2"],
+                               wait_msg_proj, nested=wait_msg_sup)
+    check("supervisor-wait-returns-when-own-said-jsonl-grows",
+          still_waiting
+          and wait_proc.returncode == 0
+          and said_elapsed < 2.0
+          and wait_msg_out.strip() == "a message for the supervisor has arrived."
+          and wait_msg_err == ""
+          and wait_msg_again.returncode == 4
+          and "Q1" in wait_msg_again.stdout
+          and "passed_on" in wait_msg_again.stdout,
+          f"still={still_waiting} rc={wait_proc.returncode} elapsed={said_elapsed} "
+          f"out={wait_msg_out!r} err={wait_msg_err!r} "
+          f"again=({wait_msg_again.returncode},{wait_msg_again.stdout!r},"
+          f"{wait_msg_again.stderr!r})")
+
     # 47. Dispatcher scan timing: a recovered finished child, a run that ends at once,
     #     no question pause, no duplicate after a dispatcher restart, and dead-dispatcher
     #     unread questions reaching wait.

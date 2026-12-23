@@ -42,7 +42,9 @@ questions.md or wait progress. A supervisor-bound queue is handled by a live sup
 only when supervisor_handles_queue() sees its recorded owner or a live continuation of
 it; an orchestrator guardian does not count. When no supervisor handles it, the
 orchestrator may use queue say. On wait timeout, queue wait prints up to three new steps
-per running item or how long it has been unchanged.
+per running item or how long it has been unchanged. For a supervisor caller, queue wait
+also watches the size of its own said.jsonl and returns 0 at once with one line saying a
+message for the supervisor has arrived when it grows.
 """
 
 import contextlib, errno, fcntl, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time, uuid
@@ -3248,10 +3250,26 @@ def cmd_wait(args):
     queue_arg, after, timeout, compact = parse_wait(args)
     queue_dir = resolve_queue_arg(queue_arg)
     info = caller_info()
+    supervisor_said = None
+    said_size = 0
+    if info.get("kind") == "supervisor" and info.get("run"):
+        supervisor_said = os.path.join(info["run"], "said.jsonl")
+        try:
+            said_size = os.path.getsize(supervisor_said)
+        except OSError:
+            said_size = 0
     deadline = time.monotonic() + timeout
     while True:
         record = load_record(queue_dir)
         check_supervisor_binding(record, info, "wait")
+        if supervisor_said is not None:
+            try:
+                current_size = os.path.getsize(supervisor_said)
+            except OSError:
+                current_size = said_size
+            if current_size > said_size:
+                print("a message for the supervisor has arrived.")
+                return 0
         if isinstance(record.get("supervisor_binding"), dict):
             with queue_lock(queue_dir):
                 record = load_record(queue_dir)
