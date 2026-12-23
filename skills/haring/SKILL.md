@@ -185,7 +185,8 @@ The plan challenger's pulse ends, so start the pulse before the first worker.
 Give a worker one task, or apply the planned change yourself on the route chosen in Planning.
 Follow "Reading what comes back" and review the diff where the report points.
 Group findings under "Make the correction you have already been handed" after review.
-For groups you delegate, continue the worker with exact changes.
+For groups you delegate, continue the worker that wrote the code with exact changes.
+Give unrelated groups to parallel workers as in "Run independent tasks in parallel".
 Review corrections until nothing remains.
 On the direct route, complete `implementation.execution` and `implementation.orchestratorReview` only after the check passes and any grouped corrections are done, then set `--phase validation`.
 If the direct change turns out to need investigation or a decision, stop editing, undo only your own edits, reopen `planning.taskCreation` to `pending` and use the worker route.
@@ -373,12 +374,15 @@ Size by end conditions.
 Estimates cannot limit turns and may encourage waste.
 An unusually long run suggests several tasks in one.
 
-### One worker at a time
+### Run independent tasks in parallel
 
-Start with one small request and let each answer shape the next.
-Run workers together only if you can explain why.
-Before another launch, ask whether one worker disproving an assumption would change the other's task.
-If so, run them in sequence to avoid repeated steering and rushed reviews.
+Before you launch the first worker, sort the planned tasks into independent and dependent ones.
+Two tasks are independent when neither needs the other's result, neither could disprove something the other relies on, and they change different files.
+Run independent tasks in parallel, up to the project's limit.
+Run dependent tasks in order, and let each answer shape the next task.
+Give each parallel worker that changes code its own branch and git worktree, then merge the results and run the checks on the merged code.
+When a check needs installed dependencies or running services that the worktree lacks, run it in the project after the merge; when the worker needs that check while it works, run its task in order in the project itself.
+Never split one small task only to use more workers, because each new worker reads the project from the start.
 
 `haring-agent` refuses excess launches before creating a record and lists live runs with their `haring-kill` commands.
 Challengers do not hold each other back.
@@ -461,7 +465,7 @@ The supervisor's task file names, in order:
 - the proven pattern each item must match, when there is one, and any allowed variation.
 
 Tasks in order run one at a time, and the next starts only after the supervisor has accepted the earlier one.
-Independent tasks may run together with `--parallel <N>` and must touch separate files; a parallel queue can fill the project's cap.
+Sort the tasks as in "Run independent tasks in parallel", and tell the supervisor which ones are independent so that it runs them with `--parallel <N>`; a parallel queue can fill the project's cap.
 
 #### What the supervisor decides
 
@@ -809,7 +813,7 @@ Restart the pulse and read `haring-report <run-folder>`.
 
 Start and continue native subagents with Claude Code's Agent tool, Codex's `spawn_agent` or Copilot CLI's task tool.
 `haring-agent` cannot count them.
-Before using the tool, count active native work yourself and apply "One worker at a time".
+Before using the tool, count active native work yourself and apply "Run independent tasks in parallel".
 Include any requested `max-parallel` or `MAX_PARALLEL_WORKERS` override.
 Challengers do not count against the cap.
 
@@ -827,7 +831,8 @@ git -C <project> rev-parse --abbrev-ref HEAD
 git -C <project> checkout -b haring/<name>
 ```
 
-Work on a branch in the project itself, not in a separate copy: the worker needs its installed dependencies, configuration and running services to build and test.
+A worker that changes code alone works on a branch in the project itself, not in a separate copy: it needs the installed dependencies, configuration and running services to build and test.
+Parallel workers that change code each get a worktree, as in "Run independent tasks in parallel".
 `.haring/.gitignore` contains only `*` to exclude run records.
 Never touch the project's own `.gitignore`.
 
