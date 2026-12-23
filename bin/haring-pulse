@@ -1293,13 +1293,14 @@ def _retry_line(raw):
 
 
 def _line_time(raw):
+    """An event line's own time, or None: codex-cli events carry none."""
     try:
         event = json.loads(raw.decode("utf-8", "replace"))
     except ValueError:
         return None
     if not isinstance(event, dict):
         return None
-    ts = event.get("timestamp")
+    ts = event.get("timestamp", event.get("ts"))
     return haring_events.ts_value(ts) if ts is not None else None
 
 
@@ -1344,6 +1345,7 @@ def _stuck_initial(run, meta, now):
         data = b""
     complete = data[:data.rfind(b"\n") + 1] if b"\n" in data else b""
     last_activity = None
+    untimed = False
     activity_offset = 0
     retry_only = False
     position = 0
@@ -1357,8 +1359,14 @@ def _stuck_initial(run, meta, now):
         retry_only = False
         activity_offset = position
         when = _line_time(raw)
+        untimed = when is None
         if when is not None:
             last_activity = when if last_activity is None else max(last_activity, when)
+    if untimed:
+        try:
+            last_activity = max(last_activity or started, os.path.getmtime(events))
+        except OSError:
+            pass
     if last_activity is None:
         last_activity = started
     sleep = _sleep_seconds(run, last_activity, now)

@@ -581,6 +581,40 @@ try:
           f"cleared={cleared!r} got_new={got_new} lines={new_stuck!r} stdout={read(out2)!r}")
     stop_pulse(proc2)
 
+    # A worker that just wrote is not stuck when the pulse starts long after the run did,
+    # whatever its driver calls an event's time: timestamp, ts, or nothing at all.
+    project, orchestrator = make_project("stuck-late-start")
+    now = time.time()
+    late = {
+        "opencode": {"type": "text", "timestamp": int(now * 1000),
+                     "part": {"id": "p", "text": "X", "messageID": "m"}},
+        "antigravity-cli": {"type": "error", "ts": int(now * 1000), "message": "X"},
+        "codex-cli": {"type": "item.completed",
+                      "item": {"id": "i", "type": "agent_message", "text": "X"}},
+    }
+    late_runs = {}
+    for driver, event in late.items():
+        run = live_run(orchestrator, f"2026-01-01-000000-worker-{driver}",
+                       model=f"{driver}-model", worker=driver, pulse="quiet")
+        meta_path = os.path.join(run, "meta")
+        with open(meta_path) as f:
+            meta_text = f.read()
+        with open(meta_path, "w") as f:
+            f.write("".join(f"started={now - 1200}\n" if line.startswith("started=") else line
+                            for line in meta_text.splitlines(True)))
+        with open(os.path.join(run, "events.jsonl"), "w") as f:
+            f.write(json.dumps(event) + "\n")
+        late_runs[driver] = run
+    proc, out, err = start_pulse(project, "stuck-late-start")
+    time.sleep(1.5)
+    early = [line for line in read(out).splitlines() if " stuck: " in line]
+    late_stuck = wait_until(
+        lambda: all(lines_with(out, os.path.basename(run), " stuck: ")
+                    for run in late_runs.values()), timeout=8)
+    check("stuck-counts-from-the-last-write-on-every-driver", not early and late_stuck,
+          f"early={early!r} later={late_stuck} stdout={read(out)!r}")
+    stop_pulse(proc)
+
     project, orchestrator = make_project("stuck-retries")
     retry_run = live_run(orchestrator, "2026-01-01-000000-worker-retry",
                          model="retry-model", pulse="quiet")
