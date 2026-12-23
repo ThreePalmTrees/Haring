@@ -16,7 +16,7 @@ My setup is the **Balanced** profile:
 | Role | Model | Runs in |
 |---|---|---|
 | Orchestrator | Opus 5.6 Low | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
-| Supervisor | DeepSeek V4.1 Flash High | <img src="logos/opencode.svg" width="14" alt="OpenCode">&nbsp;OpenCode |
+| Supervisor | Sonnet 5.6 Medium | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
 | Worker | DeepSeek V4.1 Flash High | <img src="logos/opencode.svg" width="14" alt="OpenCode">&nbsp;OpenCode |
 | Challenger | Sonnet 5.6 Medium | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
 | Chief | Astra 6.3 High | <img src="logos/openai.svg" width="14" alt="OpenAI">&nbsp;Codex |
