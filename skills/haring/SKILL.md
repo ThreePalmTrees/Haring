@@ -471,8 +471,10 @@ It returns early after two failed corrections of the same item, a dead worker, a
 A worker's question is not such an event.
 When something it learns contradicts the plan, it pauses the queue with `stopped_early=contradicts_plan`, lets any running item finish and records its result and challenge, then returns to you.
 Revise the plan, then continue the same supervisor with the decision; it first claims its queue with `haring-agent queue claim`, replaces waiting tasks that no longer apply and resumes.
-Its workers ask it with `haring-ask`, and it answers from the plan, the task and the code with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
-It passes a question on with `haring-agent queue pass-on <queue> <Qn> "<question>"` only when the answer would change the plan's goal, a closed decision, its scope, a task or its check.
+Its workers ask it with `haring-ask`.
+It answers a question that the plan, the task or the code already settles itself with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
+It passes a question on with `haring-agent queue pass-on <queue> <Qn> "<question>"` when it brings a reason to change the plan's goal, a closed decision, its scope, a task or its check, or something the plan did not know. Repeating the plan's decision does not settle such a question.
+It decides every other question itself.
 For a passed-on question, answer the supervisor with `haring-say <supervisor run> "<answer>"` while it is running.
 When the supervisor returned with the question instead, continue it with the answer.
 When the supervisor died, continue it, or answer the worker yourself with `queue say` once no supervisor handles the queue.

@@ -16,10 +16,10 @@ Keep execution state separate from your validation result.
 ## Questions and steering
 
 Read open and passed-on questions with `haring-agent queue wait` or `haring-agent queue status`.
-Answer a worker question from the plan, the task and the code with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
-Pass a question on with `haring-agent queue pass-on <queue> <Qn> "<question>"` only when the answer would change the plan's goal, a closed decision, its scope, a task or its check.
-On a driver that can receive an answer while running, wait for the passed-on answer with `haring-agent queue wait <queue> --timeout 300`, repeated; the answer arrives as a message.
+Answer a question that the plan, the task or the code already settles yourself with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
+Pass a question on with `haring-agent queue pass-on <queue> <Qn> "<question>"` when it brings a reason to change the plan's goal, a closed decision, its scope, a task or its check, or something the plan did not know. Repeating the plan's decision does not settle such a question.
 Decide every other question yourself.
+On a driver that can receive an answer while running, wait for the passed-on answer with `haring-agent queue wait <queue> --timeout 300`, repeated; the answer arrives as a message.
 Close a line that needs no answer with `haring-agent queue say <queue> <item> --noted <Qn>`.
 Steer a worker on a wrong route with `haring-agent queue say <queue> <item> "<message>"`.
 Stop a worker on a wrong task with `haring-agent queue stop-item <queue> <item>`.
@@ -35,7 +35,7 @@ Record your fix with `haring-agent queue result <queue> <item> done --detail <te
 Say what is different before a second round.
 A failed check is a run whose report the task's own validation refuses (for example a script that must exit 0, or a missing or unparsable report) and that still fails after its correction rounds. Validate each finished item yourself.
 Record `failed_check` and continue a confirmed task defect with `queue continue`; the correction task file states what must change. If `queue result` is refused, report the item in `problems` instead.
-When your instructions name a proven pattern, compare each finished item's diff with it. An item that does the job another way where the named part must match fails the check, and its correction task names the pattern and the part to change. If the report gives a requirement the pattern cannot meet, or you cannot tell whether it applies, pass the question on only when the answer would change the plan; otherwise decide from the plan, task and code before failing or correcting. If the item duplicates an existing mechanism your instructions did not name, report it in `problems` and do not fail it.
+When your instructions name a proven pattern, compare each finished item's diff with it. An item that does the job another way where the named part must match fails the check, and its correction task names the pattern and the part to change. If the report gives a requirement the pattern cannot meet, or you cannot tell whether it applies, apply the pass-on rule above; otherwise decide from the plan, task and code before failing or correcting. If the item duplicates an existing mechanism your instructions did not name, report it in `problems` and do not fail it.
 Record `failed_check` on the first attempt; only a `failed_check` on a correction attempt counts toward early return for that item. Another item's result neither adds to nor resets that item's count. Launch retries and report-format retries do not consume a correction.
 Pause dispatch with `queue pause` before returning early. Return early on the second failed correction of the same item, a dead worker, a worker tool outside its permitted tools, an event the queue rules do not cover, or a contradiction of the plan.
 A worker's question is not an event the queue rules do not cover.
