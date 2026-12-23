@@ -40,6 +40,32 @@ def report(name, ok, why=""):
         failed += 1
 
 
+def wait_process_group_end(pid, pgid, timeout=10.0):
+    """Wait until the runner and its process group have ended."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        alive = False
+        try:
+            os.kill(pid, 0)
+            alive = True
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            alive = True
+        if pgid is not None:
+            try:
+                os.killpg(pgid, 0)
+                alive = True
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                alive = True
+        if not alive:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def iso(when):
     return datetime.datetime.fromtimestamp(when).strftime("%Y-%m-%dT%H:%M:%S")
 
@@ -222,6 +248,19 @@ try:
          fallback_project, task, "--no-pulse"],
         cwd=fallback_project, env=env, capture_output=True, text=True)
     fallback_run = launched.stdout.strip() if launched.returncode == 0 else ""
+    fallback_pid = None
+    fallback_pgid = None
+    if fallback_run:
+        try:
+            with open(os.path.join(fallback_run, "meta")) as f:
+                for line in f:
+                    key, sep, value = line.rstrip("\n").partition("=")
+                    if sep and key == "pid" and value.strip().isdigit():
+                        fallback_pid = int(value.strip())
+            if fallback_pid is not None:
+                fallback_pgid = os.getpgid(fallback_pid)
+        except (OSError, ProcessLookupError):
+            pass
     stalled_path = os.path.join(fallback_run, "stalled") if fallback_run else ""
     deadline = time.time() + 25
     while stalled_path and not os.path.exists(stalled_path) and time.time() < deadline:
@@ -231,11 +270,14 @@ try:
         with open(stalled_path) as f:
             stalled_text = f.read()
     fields = dict(line.split("=", 1) for line in stalled_text.splitlines() if "=" in line)
+    fallback_ended = (fallback_pid is not None
+                      and wait_process_group_end(fallback_pid, fallback_pgid))
     report("helper-failure-falls-back-and-stops",
            launched.returncode == 0 and bool(fallback_run)
+           and fallback_ended
            and bool(stalled_text) and fields.get("at")
            and fields.get("silent", "").isdigit() and int(fields["silent"]) >= 1,
-           f"launch_rc={launched.returncode} out={launched.stdout.strip()!r} err={launched.stderr.strip()!r} stalled={stalled_text!r}")
+           f"launch_rc={launched.returncode} out={launched.stdout.strip()!r} err={launched.stderr.strip()!r} stalled={stalled_text!r} pid={fallback_pid} pgid={fallback_pgid} ended={fallback_ended}")
 finally:
     shutil.rmtree(scratch)
 
