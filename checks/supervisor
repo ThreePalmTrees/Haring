@@ -1396,6 +1396,56 @@ try:
           f"ok=({multi_ok.returncode},{multi_ok.stderr!r}) "
           f"bad=({multi_bad.returncode},{multi_bad.stderr!r})")
 
+    for queue_dir in (q_first_dir, q_second_dir):
+        rec_multi = read_queue(queue_dir)
+        rec_multi.pop("stopped_early", None)
+        write_queue(queue_dir, rec_multi)
+    prose_only = run_multi_bulk(multi_bulk(
+        f"{q_first} (plan, HARING-167, item-1 to item-3, 2026-12-23), "
+        f"{q_second} (analysis, HARING-168, 2026-12-24)"))
+    no_reference = run_multi_bulk(multi_bulk("HARING-167 item-1 to item-3"))
+    check("report-queue-prose-ignores-hyphenated-words-and-plain-dates",
+          prose_only.returncode == 0
+          and "WARNING: supervisor report mismatches" not in prose_only.stderr
+          and no_reference.returncode == 0
+          and "WARNING: supervisor report mismatches" in no_reference.stderr
+          and "HARING-167 item-1 to item-3" in no_reference.stderr,
+          f"prose=({prose_only.returncode},{prose_only.stderr!r}) "
+          f"no_ref=({no_reference.returncode},{no_reference.stderr!r})")
+
+    foreign_path = f".haring/runs/{multi_job_name}/queues/{q_foreign}"
+    foreign_path_result = run_multi_bulk(
+        multi_bulk(f"{q_first}, {q_second}, {foreign_path}"))
+    check("report-unowned-queue-path-beside-owned-queue-warns",
+          foreign_path_result.returncode == 0
+          and "WARNING: supervisor report mismatches" in foreign_path_result.stderr
+          and q_foreign in foreign_path_result.stderr
+          and f"mismatches queue {q_first}" not in foreign_path_result.stderr
+          and f"mismatches queue {q_second}" not in foreign_path_result.stderr,
+          f"foreign_path=({foreign_path_result.returncode},"
+          f"{foreign_path_result.stderr!r})")
+
+    short_relative = run_multi_bulk(
+        multi_bulk(f"{q_first}, queues/{q_second}"))
+    job_relative = run_multi_bulk(multi_bulk(
+        f"queues/{q_first}, {multi_job_name}/queues/{q_second}"))
+    absolute_other = run_multi_bulk(multi_bulk(
+        f"{q_first}, /tmp/not-a-haring-project/{q_second}"))
+    check("report-relative-queue-paths-resolve-by-id-while-absolute-other-folder-stays-unowned",
+          short_relative.returncode == 0
+          and "WARNING: supervisor report mismatches" not in short_relative.stderr
+          and job_relative.returncode == 0
+          and "WARNING: supervisor report mismatches" not in job_relative.stderr
+          and absolute_other.returncode == 0
+          and "WARNING: supervisor report mismatches" in absolute_other.stderr
+          and q_second in absolute_other.stderr
+          and f"mismatches queue {q_first}" not in absolute_other.stderr
+          and f"mismatches queue {q_second}" not in absolute_other.stderr,
+          f"short=({short_relative.returncode},{short_relative.stderr!r}) "
+          f"job=({job_relative.returncode},{job_relative.stderr!r}) "
+          f"absolute=({absolute_other.returncode},"
+          f"{absolute_other.stderr!r})")
+
     # 5. A driver supports supervisor according to the driver facts table; native
     #    Codex is withdrawn and points at the supported headless codex-cli driver.
     supported_drivers = ("antigravity-cli", "claude", "codex-cli", "copilot-cli", "opencode")

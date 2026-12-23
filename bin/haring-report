@@ -495,7 +495,6 @@ QUEUE_ID_PATTERN = re.compile(
     r"(?<![0-9A-Za-z_.-])\d{4}-\d{2}-\d{2}-\d{6}-\d+(?:-\d+)?(?![0-9A-Za-z_.-])")
 PATH_TOKEN_PATTERN = re.compile(
     r"(?:\.{0,2}/|/)?(?:[A-Za-z0-9_.~+-]+/)+[A-Za-z0-9_.~+-]*")
-TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def queue_label(queue_dir, record):
@@ -528,6 +527,15 @@ def path_matches_queue(value, queue_dir, project):
     return False
 
 
+def relative_queue_path_matches(value, queue_id):
+    """Whether a relative path ends with queues/<queue_id>."""
+    raw = value.strip().strip("'\"")
+    if not raw or os.path.isabs(raw):
+        return False
+    parts = [part for part in re.split(r"[/\\]", raw.rstrip("/\\")) if part]
+    return len(parts) >= 2 and parts[-2] == "queues" and parts[-1] == queue_id
+
+
 def exact_queue_reference(raw, queues, project):
     """Owned queues named by an exact queue id or queue folder path."""
     text = raw.strip().strip("'\"")
@@ -535,8 +543,11 @@ def exact_queue_reference(raw, queues, project):
         return []
     found = []
     for queue_dir, record in queues:
-        if text == queue_label(queue_dir, record) or path_matches_queue(
-                text, queue_dir, queue_project(record) or project):
+        queue_id = queue_label(queue_dir, record)
+        if (text == queue_id
+                or path_matches_queue(
+                    text, queue_dir, queue_project(record) or project)
+                or relative_queue_path_matches(text, queue_id)):
             found.append((queue_dir, record))
     return found
 
@@ -564,11 +575,25 @@ def queue_references(text, queues, project=None):
             unowned.append(ref)
 
     path_spans = []
+    owned_ids = {queue_label(queue_dir, record)
+                 for queue_dir, record in queues}
     for token_match in PATH_TOKEN_PATTERN.finditer(raw):
         path_spans.append(token_match.span())
         token = token_match.group(0).strip("'\"()[]<>").rstrip(".,;:")
-        for queue in exact_queue_reference(token, queues, project):
-            add_match(queue)
+        matched_path = exact_queue_reference(token, queues, project)
+        if matched_path:
+            for queue in matched_path:
+                add_match(queue)
+            continue
+        parts = [part for part in re.split(r"[/\\]", token.rstrip("/\\")) if part]
+        if not parts:
+            continue
+        last = parts[-1]
+        if last in owned_ids:
+            add_unowned(last)
+        elif (len(parts) >= 2 and parts[-2] == "queues"
+              and QUEUE_ID_PATTERN.fullmatch(last)):
+            add_unowned(last)
     prose_chars = list(raw)
     for start, end in path_spans:
         for index in range(start, end):
@@ -604,18 +629,6 @@ def queue_references(text, queues, project=None):
                 add_match(queue)
         else:
             add_unowned(ref)
-    rest_chars = list(prose)
-    for start, end in matched_spans:
-        for index in range(start, end):
-            rest_chars[index] = " "
-    rest = "".join(rest_chars)
-    for found in TOKEN_PATTERN.finditer(rest):
-        token = found.group(0).strip(".-")
-        if "-" not in token:
-            continue
-        if not (token.startswith("q-") or any(char.isdigit() for char in token)):
-            continue
-        add_unowned(token)
     return matches, unowned
 
 
