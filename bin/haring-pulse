@@ -246,6 +246,14 @@ as for an ordinary queue.
 A supervisor's own ask line, including a question passed on from its queue, prints once.
 Runs whose meta has a queue key send no step rows, quiet lines, end lines
 or per-run challenges to stdout, while their steps still show on the stderr live view.
+A worker whose meta carries pulse=quiet prints no step rows, no short-silence lines and no
+final step rows, also during a continued turn, while its stderr live view is unchanged.
+Its ending, question, observation gap and one stuck line per spell still print at once. A
+native Codex worker's Message step, its message to the orchestrator, prints at once as a
+line `<tag> (<run folder name>) <elapsed> message <text>`. `haring-agent pulse <run>
+quiet|normal` changes the choice in meta while the run is live, and the next look follows
+it. A quiet queue, whose record has settings pulse=quiet, prints no counts lines; its
+failures, questions, pauses and ending print as today.
 A supervisor-launched challenger, whose meta has kind=challenger and names challenge_launch, sends no live steps, quiet lines, ended line, question dialogue or shell text to stdout or stderr.
 Its run is still watched to completion, and evidence counts, violations, artifact references, supervisor status and independent worker questions remain visible.
 A supervisor run also sends no routine live, final or
@@ -712,7 +720,7 @@ def look_continued():
         except OSError:
             pass
         taken.add(run)
-        if not is_supervisor_meta(meta):
+        if not is_supervisor_meta(meta) and not run_is_quiet(run, meta):
             output.line(f"{head(run, meta)} continued: following its new turn; "
                         f"haring-report keeps the first turn's answer")
         reopened.append((run, meta, os.path.join(run, "meta")))
@@ -730,7 +738,7 @@ def end_continued(run, meta, meta_path):
     feed = take_feed(run, meta)
     feed.drain()
     lines = feed.take()
-    if not is_supervisor_meta(meta):
+    if not is_supervisor_meta(meta) and not run_is_quiet(run, meta):
         output.rows(*stream_rows(run, meta, lines))
     surface_gaps([(run, meta, meta_path)])
     surface_asks([(run, meta, meta_path)])
@@ -995,6 +1003,11 @@ class Feed:
         if lines and live_view:
             live_rows_out(self.tag,
                           haring_view.live_rows(self.start, lines, time.time()))
+        if run_is_quiet(self.run, self.meta):
+            surface_messages(self.run, self.meta, lines)
+            self.pending = []
+            self.printed_pos = self.reader.pos
+            return
         self.pending.extend(lines)
 
     def take(self):
@@ -1158,6 +1171,37 @@ def marker_value(path):
 def is_queued_meta(meta):
     """Whether a run's meta carries a queue key."""
     return "queue" in meta
+
+
+def run_is_quiet(run, meta=None):
+    """Whether a worker run's meta currently says pulse=quiet.
+
+    The meta file is read fresh so a choice changed by haring-agent pulse while the run
+    is live takes effect on the next look rather than at the next pulse.
+    """
+    kind = (meta or {}).get("kind")
+    choice = (meta or {}).get("pulse")
+    try:
+        fields = marker_value(os.path.join(run, "meta"))
+    except Exception:
+        fields = {}
+    if kind is None:
+        kind = fields.get("kind")
+    if "pulse" in fields:
+        choice = fields.get("pulse")
+    return kind == "worker" and str(choice or "").strip().strip("'") == "quiet"
+
+
+def surface_messages(run, meta, lines):
+    """Print a quiet native Codex worker's Message steps at once as attention lines."""
+    if not lines or meta.get("worker") != "codex":
+        return
+    prefix = head(run, meta)
+    for label, text, ts in lines:
+        if label != "Message":
+            continue
+        for line in (text.splitlines() or [""]):
+            output.line(f"{prefix} message " + haring_view.cut(line, haring_view.ROW_CAP))
 
 
 def is_supervisor_meta(meta):
@@ -1808,6 +1852,13 @@ def look_queues():
     return said
 
 
+def queue_is_quiet(record):
+    """Whether a queue record asks for quiet workers."""
+    if record.get("kind") != "worker":
+        return False
+    return (record.get("settings") or {}).get("pulse") == "quiet"
+
+
 def queue_summaries():
     """Add one summary line per unended queue whose item-state counts changed."""
     said = False
@@ -1825,6 +1876,8 @@ def queue_summaries():
         queue_summary_dirty.add(queue_dir)
         if isinstance(record.get("supervisor_binding"), dict) \
                 and haring_queue.supervisor_handles_queue(record):
+            continue
+        if queue_is_quiet(record):
             continue
         output.line(f"queue {queue_name(record, queue_dir)}: {counts}")
         said = True
@@ -2024,7 +2077,7 @@ def report_ended(runs):
         feed = take_feed(run, meta)
         feed.drain()
         lines = feed.take()
-        if not is_supervisor_meta(meta):
+        if not is_supervisor_meta(meta) and not run_is_quiet(run, meta):
             output.rows(*stream_rows(run, meta, lines))
         surface_gaps([(run, meta, meta_path)])
         surface_asks([(run, meta, meta_path)])
@@ -2382,12 +2435,13 @@ try:
                     feed.take()
                     continue
                 lines = feed.take()
+                quiet = run_is_quiet(run, meta)
                 if is_supervisor_meta(meta):
                     # Routine supervisor step rows stay in the client's live view; the
                     # supervisor's ending, questions and stuck warnings still reach the
                     # orchestrator.
                     pass
-                else:
+                elif not quiet:
                     tag, name, rows = stream_rows(run, meta, lines)
                     output.rows(tag, name, rows)
                     if rows:
@@ -2396,7 +2450,7 @@ try:
                 quiet_after = QUIET_AFTER
                 if is_supervisor_meta(meta) and supervisor_has_live_child(run, runs):
                     quiet_after = SUPERVISOR_QUIET_AFTER
-                if not lines and time.time() - feed.reader.when >= quiet_after:
+                if not quiet and not lines and time.time() - feed.reader.when >= quiet_after:
                     # Nothing new is not the same as nothing to say: a worker deep in a
                     # long thought looks, from here, like a dead one, and this is what
                     # keeps the two apart. The elapsed times in the line grow, so each

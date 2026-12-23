@@ -78,7 +78,7 @@ KNOWN_TOOLS = ("read", "glob", "grep", "shell", "edit")
 SUPERVISOR_OPERATIONS = ("start", "add", "remove", "continue", "result", "stop-item",
                          "pause", "resume", "stop", "wait", "status", "close", "claim",
                          "challenge", "say", "pass-on")
-USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--parallel N] [--continuations FILE]
+USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--quiet|--no-quiet] [--parallel N] [--continuations FILE]
        haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]
        haring-agent queue remove <queue> <item>
        haring-agent queue move <queue> <item> --to <pos>
@@ -691,7 +691,7 @@ def queue_job(project, info=None):
 
 
 def settle_launch(kind, workdir, task_file, driver, model, effort, tools, data,
-                  untrusted_instructions, cwd):
+                  untrusted_instructions, cwd, pulse=None):
     """Run haring-agent's launch checks once and return its settled settings."""
     command = [os.path.join(HARING, "bin", "haring-agent"), kind, workdir, task_file]
     if driver is not None:
@@ -706,6 +706,10 @@ def settle_launch(kind, workdir, task_file, driver, model, effort, tools, data,
         command.append("--data")
     if untrusted_instructions:
         command.append("--untrusted-instructions")
+    if pulse == "quiet":
+        command.append("--quiet")
+    elif pulse == "normal":
+        command.append("--no-quiet")
     env = dict(os.environ)
     for key in ("HARING_NESTED", "HARING_ALLOW_NESTING", "MAX_PARALLEL_WORKERS",
                 "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE",
@@ -777,7 +781,7 @@ def parse_start(args):
     """Parse start arguments and its launch options."""
     options = {"driver": None, "model": None, "effort": None, "tools": None, "data": False,
                "untrusted_instructions": False, "parallel": None,
-               "continuations": None}
+               "continuations": None, "pulse": None}
     positional = []
     index = 0
     while index < len(args):
@@ -806,6 +810,10 @@ def parse_start(args):
             options["data"] = True
         elif arg == "--untrusted-instructions":
             options["untrusted_instructions"] = True
+        elif arg == "--quiet":
+            options["pulse"] = "quiet"
+        elif arg == "--no-quiet":
+            options["pulse"] = "normal"
         elif arg.startswith("-"):
             raise QueueError(f"unknown argument: {arg}")
         else:
@@ -821,6 +829,10 @@ def cmd_start(args):
     kind, workdir, task_files, options = parse_start(args)
     if kind not in ("worker", "qa"):
         raise QueueError(f"queue start supports worker and qa only, not {kind}")
+    if options["pulse"] is not None and kind != "worker":
+        raise QueueError("--quiet and --no-quiet are only for worker queues")
+    if kind == "worker" and options["pulse"] is None:
+        options["pulse"] = "normal"
     cwd = os.getcwd()
     info = caller_info()
     supervisor = info.get("kind") == "supervisor"
@@ -872,7 +884,7 @@ def cmd_start(args):
             raise QueueError(f"no such task file: {source}")
     result = settle_launch(kind, workdir, task_files[0], options["driver"], options["model"],
                            options["effort"], options["tools"], options["data"],
-                           options["untrusted_instructions"], cwd)
+                           options["untrusted_instructions"], cwd, options["pulse"])
     if result.stderr:
         sys.stderr.write(result.stderr)
     if result.returncode != 0:
@@ -963,6 +975,17 @@ def cmd_start(args):
                 item["tools"] = inherited
                 item["continuation_from"] = source_run
             items.append(item)
+        settings = {
+            "driver": settled["driver"],
+            "model": settled["model"],
+            "effort": settled["effort"],
+            "effort_policy": settled["effort_policy"],
+            "tools": settled["tools"],
+            "data": bool(settled["data"]),
+            "untrusted_instructions": bool(settled["untrusted_instructions"]),
+        }
+        if kind == "worker":
+            settings["pulse"] = settled.get("pulse") or options["pulse"] or "normal"
         record = {
             "id": queue_id,
             "revision": 0,
@@ -972,15 +995,7 @@ def cmd_start(args):
             "workdir": workdir,
             "project": project,
             "job": job,
-            "settings": {
-                "driver": settled["driver"],
-                "model": settled["model"],
-                "effort": settled["effort"],
-                "effort_policy": settled["effort_policy"],
-                "tools": settled["tools"],
-                "data": bool(settled["data"]),
-                "untrusted_instructions": bool(settled["untrusted_instructions"]),
-            },
+            "settings": settings,
             "parallel": parallel,
             "in_order": in_order,
             "project_cap": cap,
@@ -4662,6 +4677,11 @@ class Dispatcher:
                 command.append("--data")
             if settings.get("untrusted_instructions"):
                 command.append("--untrusted-instructions")
+            if info.get("kind") == "worker":
+                if settings.get("pulse") == "quiet":
+                    command.append("--quiet")
+                else:
+                    command.append("--no-quiet")
             result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True)
             rc = result.returncode
@@ -4896,10 +4916,11 @@ def arg_bool(value):
 
 def cmd_queued_verify(args):
     """Verify a queued launch pointer and settled settings, printing queue metadata lines."""
-    if len(args) != 11:
-        raise QueueError("queued-verify needs pointer, project, workdir, kind, driver, model, effort, effort_policy, tools, data and untrusted_instructions")
+    if len(args) not in (11, 12):
+        raise QueueError("queued-verify needs pointer, project, workdir, kind, driver, model, effort, effort_policy, tools, data, untrusted_instructions and optional pulse")
     (pointer, project, workdir, kind, driver, model, effort, effort_policy,
-     tools, data, untrusted) = args
+     tools, data, untrusted) = args[:11]
+    pulse = args[11] if len(args) == 12 else ""
     queue_dir, item_id, attempt_id = parse_pointer(pointer)
     record = load_record(queue_dir)
     real_queue = os.path.realpath(queue_dir)
@@ -4982,6 +5003,11 @@ def cmd_queued_verify(args):
         raise QueueError("queued launch settings differ from pinned data")
     if bool(pinned.get("untrusted_instructions")) != arg_bool(untrusted):
         raise QueueError("queued launch settings differ from pinned untrusted_instructions")
+    if kind == "worker":
+        pinned_pulse = pinned.get("pulse") or "normal"
+        settled_pulse = pulse or "normal"
+        if pinned_pulse != settled_pulse:
+            raise QueueError(f"queued launch settings differ from pinned pulse: got {settled_pulse!r}, pinned {pinned_pulse!r}")
     queue_id = record.get("id") or os.path.basename(queue_dir)
     print(queue_id)
     print(item_id)
