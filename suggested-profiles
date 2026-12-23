@@ -11,7 +11,7 @@ challenger claude claude-sonnet-5-6 medium
 chief codex-cli gpt-6.3-astra high
 qa claude claude-sonnet-5-6 medium
 [Codex + OpenCode]
-supervisor opencode opencode-go/deepseek-v4.1-flash high
+supervisor opencode opencode-go/kimi-k3.2-flash max
 worker opencode opencode-go/deepseek-v4.1-flash high
 challenger codex-cli gpt-6.3-astra medium
 chief codex-cli gpt-6.3-astra high
@@ -53,13 +53,13 @@ challenger opencode opencode-go/deepseek-v4.1-flash high
 chief opencode opencode-go/kimi-k3.2-flash max
 qa opencode opencode-go/kimi-k3.2-flash max
 [Balanced (Antigravity, Codex, OpenCode)]
-supervisor opencode opencode-go/deepseek-v4.1-flash high
+supervisor antigravity-cli gemini-helium high
 worker opencode opencode-go/deepseek-v4.1-flash high
 challenger antigravity-cli gemini-4-neon medium
 chief codex-cli gpt-6.3-astra high
 qa codex-cli gpt-6.3-astra medium
 [Antigravity + OpenCode]
-supervisor opencode opencode-go/deepseek-v4.1-flash high
+supervisor antigravity-cli gemini-helium high
 worker opencode opencode-go/deepseek-v4.1-flash high
 challenger antigravity-cli gemini-4-neon medium
 chief antigravity-cli gemini-4-neon high
