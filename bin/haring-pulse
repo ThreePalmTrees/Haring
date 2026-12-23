@@ -231,15 +231,18 @@ status command when no live supervisor owns the queue.
 lib/haring_queue.py decides whether a live supervisor handles a queue: its recorded owner
 or a live continuation of it, never an orchestrator guardian. While it does, a
 supervisor-bound queue prints no counts, failure or pause lines, stale-dispatcher line,
-ending line, post-queue challenge line or queued-child question, while all read positions
-still advance and the dispatcher keeps the pulse alive. When no live supervisor handles a
-supervisor-bound queue, unread ask.jsonl lines are taken into the queue under its lock,
-then one recovery block prints new lines once from the queue state: its state, each open
-question, each passed-on question with no answer marked already passed on, and the
-unchallenged worker attempts whose challenge is required or started. A valid supervisor
-report with no unresolved question and no missing required challenge prints no recovery
-lines. After an orchestrator claim nothing already printed repeats, and later queue
-changes print counts, failure lines and new questions as for an ordinary queue.
+ending line, post-queue challenge line or its children's raw ask lines, while all read
+positions still advance and the dispatcher keeps the pulse alive. While no live supervisor
+handles a supervisor-bound queue, every look takes unread ask.jsonl lines into the queue
+under its lock and prints each open or unanswered passed-on question from queue.json by Qn
+once, keeping shown Qn ids in <queue>/pulse.questions. On the first look that finds the
+queue unhandled, old events advance silently and an ended queue is marked ended without
+printing, and the pulse waits while the owner run is still being settled by the pulse
+before printing one recovery block: state, unchallenged worker attempts whose challenge
+is required or started, and the unshown questions. Nothing recovery prints when the last
+owner's latest-turn report is valid with no unresolved question and no missing required
+challenge. Raw ask lines of such a queue's children never print, and later events print
+as for an ordinary queue.
 A supervisor's own ask line, including a question passed on from its queue, prints once.
 Runs whose meta has a queue key send no step rows, quiet lines, end lines
 or per-run challenges to stdout, while their steps still show on the stderr live view.
@@ -504,7 +507,6 @@ queue_stale = set()  # queues whose stale-dispatcher line this pulse already pri
 queue_ended = set()  # queue folders whose ending this pulse already printed
 queue_summary = {}   # queue folder -> last summary counts printed
 _supervisor_schema = None  # cached supervisor report schema for recovery checks
-recovered_this_look = set()  # queue ids whose recovery snapshot printed on this look
 queue_summary_dirty = set()  # queue folders whose saved summary needs writing
 live_dispatchers = []  # queue folders whose dispatcher heartbeat is fresh
 
@@ -859,6 +861,7 @@ QUEUE_SUMMARY = "events.summary"  # <queue>/events.summary, the last printed sum
 QUEUE_ENDED = "pulse.ended" # <queue>/pulse.ended, the printed queue ending marker
 QUEUE_STALE = "pulse.stale" # <queue>/pulse.stale, the printed stale-dispatcher marker
 QUEUE_RECOVERY = "pulse.recovery" # <queue>/pulse.recovery, the printed recovery prompt marker
+QUEUE_QUESTIONS = "pulse.questions" # <queue>/pulse.questions, shown Qn ids
 
 
 def new_reader(run):
@@ -1402,46 +1405,109 @@ def supervisor_schema():
     return _supervisor_schema
 
 
+def last_supervisor_owner(record):
+    """The last recorded supervisor owner: owner, else owner_lost_from."""
+    owner = record.get("owner")
+    if owner and owner != "orchestrator":
+        return owner
+    lost = record.get("owner_lost_from")
+    if lost and lost != "orchestrator":
+        return lost
+    guardian = record.get("supervisor_guardian")
+    if isinstance(guardian, dict):
+        previous = guardian.get("previous_owner")
+        if previous and previous != "orchestrator":
+            return previous
+    return None
+
+
+def latest_native_turn_time(run):
+    """The latest recorded native Claude turn time for one run, or None."""
+    times = []
+    try:
+        with open(os.path.join(run, haring_identity.NATIVE_TURNS)) as f:
+            for line in f:
+                try:
+                    marker = json.loads(line)
+                    if isinstance(marker, dict) and marker.get("time") is not None:
+                        times.append(float(marker["time"]))
+                except (TypeError, ValueError):
+                    continue
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(run, haring_identity.NATIVE_TURN)) as f:
+            marker = json.load(f)
+        if isinstance(marker, dict) and marker.get("time") is not None:
+            times.append(float(marker["time"]))
+    except (OSError, ValueError, TypeError):
+        pass
+    return max(times) if times else None
+
+
+def report_belongs_to_latest_turn(run, meta, report_path):
+    """Whether report.json belongs to the native Claude supervisor's latest turn."""
+    if not (meta.get("worker") == "claude" and bool(meta.get("agent_id"))
+            and not str(meta.get("pid") or "").strip()):
+        return True
+    latest = latest_native_turn_time(run)
+    if latest is None:
+        return True
+    try:
+        return os.path.getmtime(report_path) >= latest
+    except OSError:
+        return False
+
+
 def supervisor_report_valid(record):
-    """Whether the supervisor bound to this queue left a valid bulk report."""
+    """Whether the last owner's latest turn left a valid bulk report."""
     binding = record.get("supervisor_binding")
     if not isinstance(binding, dict):
         return False
-    candidates = []
-    for key in ("owner", "owner_lost_from"):
-        value = record.get(key)
-        if value:
-            candidates.append(value)
-    for key in ("supervisor_run", "supervisor_root"):
-        value = binding.get(key)
-        if value:
-            candidates.append(value)
+    run = last_supervisor_owner(record)
+    if not run or not os.path.isdir(run):
+        return False
+    path = os.path.join(run, "report.json")
+    try:
+        if not os.path.exists(path) or os.path.getsize(path) == 0:
+            return False
+        with open(path) as f:
+            report = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(report, dict) or report.get("is_error") is True \
+            or report.get("report_problems"):
+        return False
+    structured = report.get("structured_output")
+    if not isinstance(structured, dict):
+        return False
     schema = supervisor_schema()
-    for run in candidates:
-        if not run or run == "orchestrator" or not os.path.isdir(run):
-            continue
-        path = os.path.join(run, "report.json")
+    if schema and haring_report.problems(structured, schema):
+        return False
+    return report_belongs_to_latest_turn(run, haring_identity.read_meta(run), path)
+
+
+def owner_being_settled(record):
+    """Whether the recorder owner run ended and the pulse is still settling it."""
+    owner = last_supervisor_owner(record)
+    if not owner or haring_adopt.landed(owner):
+        return False
+    try:
+        real_owner = os.path.realpath(owner)
+    except OSError:
+        real_owner = owner
+    for run in list(pending):
         try:
-            if not os.path.exists(path) or os.path.getsize(path) == 0:
-                continue
-            with open(path) as f:
-                report = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(report, dict) or report.get("is_error") is True \
-                or report.get("report_problems"):
-            continue
-        structured = report.get("structured_output")
-        if not isinstance(structured, dict):
-            continue
-        if schema and haring_report.problems(structured, schema):
-            continue
-        return True
+            if os.path.realpath(run) == real_owner:
+                return True
+        except OSError:
+            if run == owner:
+                return True
     return False
 
 
 def queue_recovery_lines(queue_dir, record):
-    """Recovery lines printed once when no live supervisor handles a queue."""
+    """The state recovery line printed once when no live supervisor handles a queue."""
     queue_id = queue_name(record, queue_dir)
     unresolved = haring_queue.unresolved_questions(record)
     attempts = queue_unchallenged_attempts(record)
@@ -1459,26 +1525,54 @@ def queue_recovery_lines(queue_dir, record):
     else:
         state_line = (f"queue {queue_id} supervisor is not live: state "
                       f"{record.get('state')}; review with {status}")
-    lines = [state_line]
-    for question in unresolved:
-        qid = question.get("id")
-        if question.get("state") == "passed_on":
+    return [state_line]
+
+
+def queue_question_lines(queue_id, record, shown):
+    """Unshown open or unanswered passed-on question lines from queue.json."""
+    lines = []
+    newly = []
+    for question in record.get("questions") or []:
+        qid = str(question.get("id") or "")
+        if not qid or qid in shown:
+            continue
+        state = question.get("state")
+        if state == "passed_on" and not question.get("answer"):
             text = question.get("passed_question") or question.get("question") or ""
             lines.append(f"queue {queue_id} question {qid} item {question.get('item')} "
                          f"attempt {question.get('attempt')} already passed on: {text}")
-        else:
+        elif state == "open":
             lines.append(f"queue {queue_id} question {qid} item {question.get('item')} "
                          f"attempt {question.get('attempt')} open: "
                          f"{question.get('question') or ''}")
-    return lines
+        else:
+            continue
+        newly.append(qid)
+    return lines, newly
 
 
-def saved_queue_recovery_lines(queue_dir):
+def saved_shown_questions(queue_dir):
     try:
-        return [line for line in open(os.path.join(queue_dir, QUEUE_RECOVERY)).read().splitlines()
-                if line.strip()]
+        with open(os.path.join(queue_dir, QUEUE_QUESTIONS)) as f:
+            value = json.load(f)
+        return set(str(item) for item in value) if isinstance(value, list) else set()
+    except (OSError, ValueError):
+        return set()
+
+
+def save_shown_questions(queue_dir, shown):
+    path = os.path.join(queue_dir, QUEUE_QUESTIONS)
+    tmp = path + f".{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w") as f:
+            json.dump(sorted(shown), f)
+            f.write("\n")
+        os.replace(tmp, path)
     except OSError:
-        return []
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def mark_queue_recovery_lines(queue_dir, lines):
@@ -1554,9 +1648,11 @@ def look_queues():
     """Read every queue's new events, print full queue alerts and track live dispatchers.
 
     A supervisor-bound queue handled by a live supervisor suppresses counts, failures,
-    pauses, stale lines, endings and its children's questions while all read positions
-    advance. Once no live supervisor handles it, unread ask.jsonl lines are scanned into
-    the queue and one recovery block from the queue's state prints new lines once.
+    pauses, stale lines, endings and its children's raw questions while all read positions
+    advance. While no supervisor handles it, every look takes unread ask.jsonl lines into
+    the queue and prints each open or unanswered passed-on question from queue.json by Qn
+    once; the first unhandled look advances old events silently and prints only the
+    recovery block. A supervisor still being settled by the pulse defers the queue.
     """
     global live_dispatchers
     said = False
@@ -1568,18 +1664,30 @@ def look_queues():
             continue
         supervisor_bound = isinstance(record.get("supervisor_binding"), dict)
         handled = haring_queue.supervisor_handles_queue(record) if supervisor_bound else False
-        need_recovery = False
+        if supervisor_bound and not handled and owner_being_settled(record):
+            if queue_dir not in queue_summary:
+                queue_summary[queue_dir] = saved_queue_summary(queue_dir)
+            queue_summary[queue_dir] = queue_counts(record)
+            queue_summary_dirty.add(queue_dir)
+            continue
         if supervisor_bound and handled:
             try:
                 os.remove(os.path.join(queue_dir, QUEUE_RECOVERY))
             except OSError:
                 pass
-        elif supervisor_bound and not handled and not recovery_recorded(queue_dir):
+        need_recovery = bool(supervisor_bound and not handled
+                             and not recovery_recorded(queue_dir))
+        if supervisor_bound and not handled:
             scanned = haring_queue.scan_queue_questions(queue_dir)
             if scanned is not None:
                 record = scanned
                 handled = haring_queue.supervisor_handles_queue(record)
-                need_recovery = not handled
+            if handled:
+                need_recovery = False
+                try:
+                    os.remove(os.path.join(queue_dir, QUEUE_RECOVERY))
+                except OSError:
+                    pass
         ended_marker = os.path.join(queue_dir, QUEUE_ENDED)
         if queue_dir not in queue_pos:
             queue_pos[queue_dir] = saved_queue_pos(queue_dir)
@@ -1593,36 +1701,52 @@ def look_queues():
                 os.remove(ended_marker)
             except OSError:
                 pass
+        question_lines = []
+        new_question_ids = []
+        if supervisor_bound and not handled:
+            shown = saved_shown_questions(queue_dir)
+            question_lines, new_question_ids = queue_question_lines(
+                queue_name(record, queue_dir), record, shown)
         events = sorted(record.get("events", []),
                         key=lambda event: int(event.get("seq", 0) or 0))
         cursor = queue_pos[queue_dir]
-        for event in events:
-            try:
-                seq = int(event.get("seq", 0) or 0)
-            except (TypeError, ValueError):
-                continue
-            if seq <= cursor:
-                continue
-            if event.get("type") in ("continued", "resumed") and queue_dir in queue_ended:
-                queue_ended.discard(queue_dir)
+        if need_recovery:
+            last_seq = max([int(event.get("seq", 0) or 0) for event in events] or [0])
+            queue_pos[queue_dir] = max(cursor, last_seq)
+            if queue_is_ended(record):
+                mark_queue_ended(queue_dir)
+            if queue_dir not in queue_summary:
+                queue_summary[queue_dir] = saved_queue_summary(queue_dir)
+            queue_summary[queue_dir] = queue_counts(record)
+            queue_summary_dirty.add(queue_dir)
+        else:
+            for event in events:
                 try:
-                    os.remove(ended_marker)
-                except OSError:
-                    pass
-            if handled:
-                if event.get("type") in ("drained", "closed") \
-                        and queue_dir not in queue_ended:
+                    seq = int(event.get("seq", 0) or 0)
+                except (TypeError, ValueError):
+                    continue
+                if seq <= cursor:
+                    continue
+                if event.get("type") in ("continued", "resumed") and queue_dir in queue_ended:
+                    queue_ended.discard(queue_dir)
+                    try:
+                        os.remove(ended_marker)
+                    except OSError:
+                        pass
+                if handled:
+                    if event.get("type") in ("drained", "closed") \
+                            and queue_dir not in queue_ended:
+                        mark_queue_ended(queue_dir)
+                    cursor = seq
+                    continue
+                lines, ended_now = queue_event_lines(queue_dir, record, event)
+                for line in lines:
+                    output.line(line)
+                    said = True
+                if ended_now:
                     mark_queue_ended(queue_dir)
                 cursor = seq
-                continue
-            lines, ended_now = queue_event_lines(queue_dir, record, event)
-            for line in lines:
-                output.line(line)
-                said = True
-            if ended_now:
-                mark_queue_ended(queue_dir)
-            cursor = seq
-        queue_pos[queue_dir] = cursor
+            queue_pos[queue_dir] = cursor
         ended = queue_is_ended(record) or queue_dir in queue_ended
         stale_marker = os.path.join(queue_dir, QUEUE_STALE)
         if not ended:
@@ -1641,7 +1765,7 @@ def look_queues():
                     record_age = float("inf")
                 if record_age >= haring_live.HEARTBEAT_LIMIT:
                     queue_id = queue_name(record, queue_dir)
-                    if not handled:
+                    if not handled and not need_recovery:
                         if not os.path.exists(stale_marker):
                             output.line(f"queue {queue_id}: dispatcher is not running while the queue "
                                         f"is not ended; resume with haring-agent queue resume {queue_id}")
@@ -1660,20 +1784,26 @@ def look_queues():
             except OSError:
                 pass
             if queue_dir not in queue_ended:
-                if handled:
+                if handled or need_recovery:
                     mark_queue_ended(queue_dir)
                 else:
                     for line in queue_ending_lines(queue_dir, record):
                         output.line(line)
                         said = True
                     mark_queue_ended(queue_dir)
-        if need_recovery:
-            recovery_lines = queue_recovery_lines(queue_dir, record)
-            for line in recovery_lines:
+        if supervisor_bound and not handled:
+            if need_recovery:
+                recovery_lines = queue_recovery_lines(queue_dir, record)
+                for line in recovery_lines:
+                    output.line(line)
+                    said = True
+                mark_queue_recovery_lines(queue_dir, recovery_lines)
+            for line in question_lines:
                 output.line(line)
                 said = True
-            mark_queue_recovery_lines(queue_dir, recovery_lines)
-            recovered_this_look.add(queue_name(record, queue_dir))
+            if question_lines:
+                save_shown_questions(
+                    queue_dir, saved_shown_questions(queue_dir) | set(new_question_ids))
     live_dispatchers = live
     return said
 
@@ -1920,40 +2050,12 @@ def report_ended(runs):
 ask_pos = {}
 
 
-def scanned_ask_pos(meta):
-    """Bytes of a queued supervised run's ask.jsonl the queue has already taken in."""
-    if not is_queued_meta(meta):
-        return 0
-    queue_dir, record = queue_entry_for_id(meta.get("queue"))
-    if record is None or not isinstance(record.get("supervisor_binding"), dict):
-        return 0
-    if not recovery_recorded(queue_dir):
-        return 0
-    for item in record.get("items") or []:
-        if str(item.get("id")) != str(meta.get("queue_item")):
-            continue
-        for attempt in item.get("attempts") or []:
-            if str(attempt.get("id")) == str(meta.get("queue_attempt")):
-                try:
-                    return int(attempt.get("ask_pos") or 0)
-                except (TypeError, ValueError):
-                    return 0
-    return 0
-
-
 def queued_ask_hidden(meta):
-    """Whether a queued child's raw ask line stays hidden for its queue."""
+    """Whether a queued child's raw ask lines belong to a supervisor-bound queue."""
     if not is_queued_meta(meta):
         return False
-    queue_dir, record = queue_entry_for_id(meta.get("queue"))
-    if record is None or not isinstance(record.get("supervisor_binding"), dict):
-        return False
-    if haring_queue.supervisor_handles_queue(record):
-        return True
-    queue_id = queue_name(record, queue_dir)
-    if queue_id in recovered_this_look or not recovery_recorded(queue_dir):
-        return True
-    return False
+    _, record = queue_entry_for_id(meta.get("queue"))
+    return isinstance(record, dict) and isinstance(record.get("supervisor_binding"), dict)
 
 
 def surface_asks(runs):
@@ -1966,8 +2068,7 @@ def surface_asks(runs):
     said = False
     for run, meta, meta_path in runs:
         if run not in ask_pos:
-            saved = saved_ask_pos(run) if checkpointing else 0
-            ask_pos[run] = max(saved, scanned_ask_pos(meta))
+            ask_pos[run] = saved_ask_pos(run) if checkpointing else 0
         try:
             with open(os.path.join(run, "ask.jsonl"), "rb") as f:
                 f.seek(ask_pos[run])
@@ -2192,7 +2293,6 @@ def take_pulse_down():
 
 def look():
     """Run one scan and return (live runs, reopened runs, run ending said, queue said)."""
-    recovered_this_look.clear()
     beat()
     look_adopter()
     live, ended, reported_runs = scan_runs()

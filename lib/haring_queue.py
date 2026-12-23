@@ -1566,7 +1566,7 @@ def check_say_caller(record, info, command="say"):
     if not isinstance(record.get("supervisor_binding"), dict):
         raise QueueError(f"queue {command} applies only to a supervisor-bound queue")
     if info.get("kind") == "supervisor":
-        return check_challenge_supervisor(record, info)
+        return check_supervisor_owner(record, info, command)
     if info.get("kind") == "orchestrator":
         if supervisor_handles_queue(record):
             raise QueueError(f"only the live supervisor that owns this queue can run {command}; "
@@ -1773,7 +1773,7 @@ def cmd_pass_on(args):
         record = load_record(queue_dir)
         if not isinstance(record.get("supervisor_binding"), dict):
             raise QueueError("queue pass-on applies only to a supervisor-bound queue")
-        check_challenge_supervisor(record, info)
+        check_supervisor_owner(record, info, "pass-on")
         changed = scan_questions_locked(queue_dir, record)
         try:
             question = find_question(record, qref)
@@ -2799,6 +2799,11 @@ def cmd_claim(args):
         handover_owner = None
         if supervisor_bound:
             if info.get("kind") == "orchestrator" and identity == "orchestrator":
+                owner = record.get("owner")
+                if owner and owner != "orchestrator":
+                    if owner_is_lost(record.get("project"), owner):
+                        check_owner_loss_locked(record, queue_dir,
+                                                owner_grace_from_env(), time.time())
                 check_owner(record, "claim", identity)
                 orchestrator_claim = True
             elif info.get("kind") == "supervisor":
@@ -4126,17 +4131,20 @@ def supervisor_live_for_challenge(run, info=None):
     return True, ""
 
 
-def check_challenge_supervisor(record, info):
+def check_supervisor_owner(record, info, command):
     """Verify the caller is the live, verified, exact-owner supervisor of this queue."""
     if info.get("kind") != "supervisor" or not info.get("run"):
-        raise QueueError("queue challenge is supervisor-only; refused caller kind "
-                         f"{info.get('kind') or 'orchestrator'}")
-    check_supervisor_binding(record, info, "challenge")
+        extra = (" without an attested live supervisor identity (use a headless "
+                 "supervisor or a native Claude supervisor)"
+                 if command == "challenge" else "")
+        raise QueueError(f"queue {command} is supervisor-only; refused caller kind "
+                         f"{info.get('kind') or 'orchestrator'}{extra}")
+    check_supervisor_binding(record, info, command)
     run = canonical(info.get("run"))
     binding = validate_supervisor_binding(record)
     owner = record.get("owner")
     if not owner or not owner_matches(owner, run):
-        raise QueueError(f"only the exact queue owner can run challenge; this queue is owned by {owner or 'nobody'}")
+        raise QueueError(f"only the exact queue owner can run {command}; this queue is owned by {owner or 'nobody'}")
     if canonical(haring_runs.project_of_run(run) or "") != binding["project"]:
         raise QueueError("supervisor run is not under the queue project")
     if canonical(haring_identity.job_of_run(run) or "") != binding["job"]:
@@ -4149,11 +4157,17 @@ def check_challenge_supervisor(record, info):
     if not live:
         raise QueueError(f"supervisor is not live and verified: {why}")
     if record.get("owner_lost_at") is not None:
-        raise QueueError("queue owner loss is recorded; challenge is unavailable until the queue is claimed")
-    if record.get("state") in ("stopping", "closed"):
-        raise QueueError(f"queue state {record.get('state')} does not allow challenge")
+        raise QueueError(f"queue owner loss is recorded; {command} is unavailable until the queue is claimed")
     if not supervisor_bound_owner_live(record):
         raise QueueError("queue does not have a live entitled supervisor owner")
+    return binding
+
+
+def check_challenge_supervisor(record, info):
+    """Verify one challenge caller: exact live owner and a challenge-allowed state."""
+    binding = check_supervisor_owner(record, info, "challenge")
+    if record.get("state") in ("stopping", "closed"):
+        raise QueueError(f"queue state {record.get('state')} does not allow challenge")
     return binding
 
 
