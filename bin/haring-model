@@ -4,14 +4,14 @@
 #   haring-model
 #   haring-model [--driver <name>] --kind <kind> --model <model> [--effort <level>]
 #   haring-model [--driver <name>] --kind <kind> --model <model> [--effort <level>] [[--driver <name>] --kind <kind> --model <model> [--effort <level>]]...
-#   haring-model [--profile "<profile>"] [--driver <name>] --kind <kind> --model <model> [--effort <level>] ...
+#   haring-model [--profile "<profile>"] [--as "<name>"] [--driver <name>] --kind <kind> --model <model> [--effort <level>] ...
 #   haring-model --profiles
 #   haring-model --show "<profile>"
 #   haring-model --create "<profile>" [--from "<other>"]
 #   haring-model --use "<profile>"
 #   haring-model --remove "<profile>"
 #   haring-model --rename "<old>" --to "<new>"
-#   haring-model --restore-defaults "<profile>"
+#   haring-model --restore-defaults "<profile>" [--kind <kind>]
 #
 # With no argument, prints one aligned row per kind, in the order supervisor, worker, challenger, chief and qa.
 # Once <haring-root>/profiles exists, a first line Profile: <active> (Haring-wide) names the active profile, with ; differs from Haring's version: <roles> when the active Haring-provided profile's live rows differ.
@@ -69,18 +69,25 @@
 # An interrupted switch leaves a switching record; the next haring-model call finishes it under the lock from the resolved rows, says so in one line, then runs its own command.
 # Switching to a profile without a supervisor removes the Haring-wide supervisor line and prints the supervisor not set line.
 # A plain role change edits the live settings and keeps the active name; on a Haring-provided profile it prints that the change lasts until that profile is set again or another profile is chosen, with a --create command that keeps it.
+# haring-agent-driver prints the same note when it changes a role's driver Haring-wide while a Haring-provided profile is active.
 # The Profile line and haring-meta add "differs from Haring's version: <roles>" when the live settings on a Haring-provided active profile differ from its rows.
-# --restore-defaults "<profile>" replaces the profile's kinds from the tracked suggested-profiles setup of the same name; for the active profile it writes live with the same checks, writes and supervisor rule as --use, and an inactive Haring-provided profile is refused because it has nothing to restore.
-# With --profile naming an inactive user-created profile, a setting writes only that profile's entry; without --driver it keeps the profile's driver for the kind.
-# With --profile naming the active user-created profile, a setting is exactly a plain write; a Haring-provided name is refused.
+# --restore-defaults "<profile>" [--kind <kind>] restores the driver, model and effort of all roles or one from the shipped base of <profile>.
+# A Haring-provided profile that is active resets the live settings; a user-created profile resets itself, live when active and stored when inactive; a user-created profile without a shipped base is refused.
+# A live single-role reset writes models before drivers so an interruption leaves the old role working.
+# A Haring-provided profile that is not active has nothing to reset: the output lists the copies made from it with their reset commands.
+# --profile "<profile>" changes a copy for a shipped or user-created profile; --as "<name>" names the destination, and without --as the destination is "<profile> (custom)".
+# Without --as, "<profile> (custom)" is reused only when its copy record says it was made from <profile>, made when free, and otherwise the next free "<profile> (custom 2)" is made.
+# --as naming an existing user-created profile edits that profile itself; --as naming the active user-created profile edits the live settings as a plain write does; --as naming <profile> repairs an incomplete user-created profile.
+# A Haring-provided name as destination is refused; nothing is activated; the output names the destination and says made or reused.
+# A missing --driver is taken from the destination when it exists, else from <profile>.
 # --profiles and --show write nothing.
 # haring-model plain writes and Haring-wide haring-agent-driver writes take the shared profiles lock, with no nested lock between them.
 # The longest profile name is 60 characters.
-# Only one of --profiles, --show, --create, --use, --remove, --rename and --restore-defaults can be given, and none can be combined with a --kind setting; --from works only with --create and --to only with --rename.
+# Only one of --profiles, --show, --create, --use, --remove, --rename and --restore-defaults can be given, and none can be combined with a --kind setting; --from works only with --create, --to only with --rename, --as only with --profile, and --kind with --restore-defaults only names the one role to reset.
 #
 # project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
-# Exits 2 when called wrongly: an unknown option or kind, a bare word, --driver without a name, --effort without --model, a level the driver's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a driver name with no folder under workers/, a repeated option or kind, a stray --driver in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a Haring-provided name used with --create, --rename, --remove or --profile, a mixed action, or a refused profile removal.
+# Exits 2 when called wrongly: an unknown option or kind, a bare word, --driver without a name, --effort without --model, a level the driver's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a driver name with no folder under workers/, a repeated option or kind, a stray --driver in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a Haring-provided name used with --create, --rename or --remove or as a destination, a user-created profile with no shipped base set to restore-defaults, a mixed action, or a refused profile removal.
 # Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, the driver's agents could not be reinstalled, or the catalog or suggested profiles file cannot be read or parsed.
 set -e
 
@@ -93,14 +100,14 @@ usage() {
   echo "usage: haring-model" >&2
   echo "       haring-model [--driver <name>] --kind <kind> --model <model> [--effort <level>]" >&2
   echo "       haring-model [--driver <name>] --kind <kind> --model <model> [--effort <level>] [[--driver <name>] --kind <kind> --model <model> [--effort <level>]]..." >&2
-  echo "       haring-model [--profile \"<profile>\"] [--driver <name>] --kind <kind> --model <model> [--effort <level>] ..." >&2
+  echo "       haring-model [--profile \"<profile>\"] [--as \"<name>\"] [--driver <name>] --kind <kind> --model <model> [--effort <level>] ..." >&2
   echo "       haring-model --profiles" >&2
   echo "       haring-model --show \"<profile>\"" >&2
   echo "       haring-model --create \"<profile>\" [--from \"<other>\"]" >&2
   echo "       haring-model --use \"<profile>\"" >&2
   echo "       haring-model --remove \"<profile>\"" >&2
   echo "       haring-model --rename \"<old>\" --to \"<new>\"" >&2
-  echo "       haring-model --restore-defaults \"<profile>\"" >&2
+  echo "       haring-model --restore-defaults \"<profile>\" [--kind <kind>]" >&2
   exit 2
 }
 
@@ -359,7 +366,7 @@ validate_destination() {  # validate_destination <profile name> <rows>
   done <<EOF
 $v_rows
 EOF
-  fill_cmd="haring-model --profile \"$v_name\""
+  fill_cmd="haring-model --profile \"$v_name\" --as \"$v_name\""
   missing_any=0
   missing_kinds=""
   for kind in $KINDS; do
@@ -462,8 +469,9 @@ to_set=0
 profile_name=""
 profile_set=0
 profile_is_active=0
-profile_canonical=""
-active_shipped=""
+as_profile=""
+as_set=0
+restore_kind=""
 
 records=""
 while [ $# -gt 0 ]; do
@@ -536,6 +544,16 @@ while [ $# -gt 0 ]; do
               profile_set=1
               shift ;;
           esac ;;
+    --as)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --as needs a profile name" >&2; usage ;;
+            *)
+              [ "$as_set" -eq 0 ] || { echo "haring-model: --as is named twice" >&2; usage; }
+              as_profile=$1
+              as_set=1
+              shift ;;
+          esac ;;
     --driver)
           shift
           # The name is required: a following flag, or nothing, leaves it unset and
@@ -562,8 +580,37 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -n "$action" ]; then
+  if [ "$action" = "restore-defaults" ] && [ -n "$records" ]; then
+    restore_count=0
+    while IFS= read -r record; do
+      [ -n "$record" ] || continue
+      record_typ=${record%%"$tab"*}
+      record_val=${record#*"$tab"}
+      if [ "$record_typ" != "kind" ]; then
+        echo "haring-model: --restore-defaults takes only --kind <kind>" >&2
+        usage
+      fi
+      restore_kind=$record_val
+      restore_count=$((restore_count + 1))
+    done <<EOF
+$records
+EOF
+    [ "$restore_count" -le 1 ] || {
+      echo "haring-model: --restore-defaults takes only one --kind" >&2; usage; }
+    case "$restore_kind" in
+      worker|qa|challenger|chief|supervisor) ;;
+      *) echo "haring-model: unknown kind: $restore_kind" >&2
+         echo "  the kinds are: worker qa challenger chief supervisor" >&2
+         usage ;;
+    esac
+    records=""
+  fi
   if [ -n "$records" ] || [ "$profile_set" -eq 1 ]; then
     echo "haring-model: an action cannot be combined with a setting" >&2
+    usage
+  fi
+  if [ "$as_set" -eq 1 ]; then
+    echo "haring-model: --as works only with --profile" >&2
     usage
   fi
   if [ "$from_set" -eq 1 ] && [ "$action" != "create" ]; then
@@ -585,6 +632,10 @@ else
   fi
   if [ "$to_set" -eq 1 ]; then
     echo "haring-model: --to works only with --rename" >&2
+    usage
+  fi
+  if [ "$as_set" -eq 1 ] && [ "$profile_set" -eq 0 ]; then
+    echo "haring-model: --as works only with --profile" >&2
     usage
   fi
 fi
@@ -655,7 +706,11 @@ EOF
   exit 0
 fi
 if [ "$action" = "restore-defaults" ]; then
-  restore_output=$(python3 "$HARING/lib/haring_profiles.py" restore-rows "$action_value") || exit $?
+  if [ -n "$restore_kind" ]; then
+    restore_output=$(python3 "$HARING/lib/haring_profiles.py" restore-rows "$action_value" "$restore_kind") || exit $?
+  else
+    restore_output=$(python3 "$HARING/lib/haring_profiles.py" restore-rows "$action_value") || exit $?
+  fi
   restore_first=1
   restore_status=""
   restore_name=""
@@ -673,11 +728,19 @@ EOF
 $restore_output
 EOF
   if [ "$restore_status" = "inactive" ]; then
-    python3 "$HARING/lib/haring_profiles.py" restore-inactive "$action_value"
+    if [ -n "$restore_kind" ]; then
+      python3 "$HARING/lib/haring_profiles.py" restore-inactive "$action_value" "$restore_kind" || exit $?
+    else
+      python3 "$HARING/lib/haring_profiles.py" restore-inactive "$action_value" || exit $?
+    fi
     exit 0
   fi
   validate_destination "$restore_name" "$restore_rows"
-  restore_meta=$(python3 "$HARING/lib/haring_profiles.py" restore-active "$action_value") || exit $?
+  if [ -n "$restore_kind" ]; then
+    restore_meta=$(python3 "$HARING/lib/haring_profiles.py" restore-active "$action_value" "$restore_kind") || exit $?
+  else
+    restore_meta=$(python3 "$HARING/lib/haring_profiles.py" restore-active "$action_value") || exit $?
+  fi
   IFS="$tab" read -r restore_tag restore_active_name restore_workers restore_unset <<EOF
 $restore_meta
 EOF
@@ -700,19 +763,21 @@ if [ -z "$records" ]; then
   exit 0
 fi
 
-# Resolve the named profile, or check that an existing catalog parses for a plain write.
+# Resolve the edit destination, or check that an existing catalog parses for a plain write.
 if [ "$profile_set" -eq 1 ]; then
-  status_output=$(python3 "$HARING/lib/haring_profiles.py" status "$profile_name") || exit $?
-  IFS=$(printf '\t') read -r profile_kind profile_canonical <<EOF
-$status_output
+  if [ "$as_set" -eq 1 ]; then
+    plan_output=$(python3 "$HARING/lib/haring_profiles.py" edit-plan "$profile_name" "$as_profile") || exit $?
+  else
+    plan_output=$(python3 "$HARING/lib/haring_profiles.py" edit-plan "$profile_name") || exit $?
+  fi
+  IFS=$(printf '\t') read -r plan_tag edit_dest_kind edit_dest edit_mode edit_source_kind edit_source <<EOF
+$plan_output
 EOF
-  case "$profile_kind" in
-    active) profile_is_active=1 ;;
-    inactive) profile_is_active=0 ;;
-    shipped)
-      echo "haring-model: refused — $profile_canonical is a profile Haring provides and cannot be changed; make your own with haring-model --create \"$profile_canonical (custom)\" --from \"$profile_canonical\", or write without --profile to change the live settings" >&2
-      exit 2 ;;
-  esac
+  if [ "$edit_dest_kind" = "active" ]; then
+    profile_is_active=1
+  else
+    profile_is_active=0
+  fi
 else
   catalog_active=$(python3 "$HARING/lib/haring_profiles.py" active-if-exists) || exit $?
 fi
@@ -805,10 +870,6 @@ if [ "${HARING_PROFILES_LOCK_HELD-}" != "1" ] && { [ "$profile_set" -eq 0 ] || [
   return 0
 fi
 
-if [ "$profile_set" -eq 0 ] || [ "$profile_is_active" -eq 1 ]; then
-  active_shipped=$(python3 "$HARING/lib/haring_profiles.py" active-shipped) || exit $?
-fi
-
 # Check every setting before writing anything; a refusal exits 2.
 settings=""
 seen_kinds=" "
@@ -873,8 +934,12 @@ EOF
   if [ "$cnt_worker" -eq 1 ]; then
     save_driver=1
     worker_write=$s_worker
-  elif [ "$profile_set" -eq 1 ] && [ "$profile_is_active" -eq 0 ]; then
-    worker_write=$(python3 "$HARING/lib/haring_profiles.py" driver "$profile_name" "$s_kind") || exit $?
+  elif [ "$profile_set" -eq 1 ] && [ "$edit_dest_kind" != "active" ]; then
+    if [ "$edit_dest_kind" = "new" ]; then
+      worker_write=$(python3 "$HARING/lib/haring_profiles.py" driver "$profile_name" "$s_kind") || exit $?
+    else
+      worker_write=$(python3 "$HARING/lib/haring_profiles.py" driver "$edit_dest" "$s_kind") || exit $?
+    fi
   else
     saved_driver_of "$s_kind"
     if [ -z "$saved_driver" ] || [ "$saved_driver" = "not set" ]; then
@@ -900,8 +965,20 @@ EOF
   si=$((si + 1))
 done
 
-if [ "$profile_set" -eq 1 ] && [ "$profile_is_active" -eq 0 ]; then
-  printf '%s\n' "$settings" | python3 "$HARING/lib/haring_profiles.py" set-kinds "$profile_name"
+if [ "$profile_set" -eq 1 ] && [ "$edit_dest_kind" != "active" ]; then
+  if [ "$as_set" -eq 1 ]; then
+    edit_output=$(printf '%s\n' "$settings" | python3 "$HARING/lib/haring_profiles.py" edit-profile "$profile_name" "$as_profile") || exit $?
+  else
+    edit_output=$(printf '%s\n' "$settings" | python3 "$HARING/lib/haring_profiles.py" edit-profile "$profile_name") || exit $?
+  fi
+  IFS="$tab" read -r edit_tag edit_dest_kind edit_dest edit_mode edit_source <<EOF
+$edit_output
+EOF
+  if [ "$edit_mode" = "made" ]; then
+    echo "profile $edit_dest: made from $edit_source"
+  else
+    echo "profile $edit_dest: reused"
+  fi
   while IFS= read -r setting_line; do
     [ -n "$setting_line" ] || continue
     setting_rest=$setting_line
@@ -912,14 +989,18 @@ if [ "$profile_set" -eq 1 ] && [ "$profile_is_active" -eq 0 ]; then
     setting_save=${setting_rest%%"$tab"*}
     effort_suffix=""
     [ "$setting_effort" = "-" ] || effort_suffix=" effort $setting_effort"
-    echo "$setting_worker $setting_kind: $setting_model$effort_suffix -> $HARING/profiles (profile $profile_canonical)"
+    echo "$setting_worker $setting_kind: $setting_model$effort_suffix -> $HARING/profiles (profile $edit_dest)"
     if [ "$setting_save" = "1" ]; then
-      echo "$setting_kind runs on $setting_worker in profile $profile_canonical"
+      echo "$setting_kind runs on $setting_worker in profile $edit_dest"
     fi
   done <<EOF
 $settings
 EOF
   exit 0
+fi
+
+if [ "$profile_set" -eq 1 ]; then
+  echo "profile $edit_dest: reused"
 fi
 
 write_models
@@ -937,7 +1018,7 @@ while IFS= read -r setting_line; do
   [ "$setting_effort" = "-" ] || effort_suffix=" effort $setting_effort"
   echo "$setting_worker $setting_kind: $setting_model$effort_suffix -> $HARING/models"
   if [ "$setting_save" = "1" ]; then
-    if ! "$HARING/bin/haring-agent-driver" --kind "$setting_kind" --driver "$setting_worker" >&2; then
+    if ! HARING_DRIVER_NOTE_SKIPPED=1 "$HARING/bin/haring-agent-driver" --kind "$setting_kind" --driver "$setting_worker" >&2; then
       echo "haring-model: the models file was written for all settings, but the driver for $setting_kind was not saved; drivers after it were not tried." >&2
       exit 1
     fi
@@ -967,8 +1048,9 @@ for worker in $install_workers; do
     fi
   fi
 done
-if [ -n "$active_shipped" ]; then
-  echo "note: this change to $active_shipped lasts until $active_shipped is set again or another profile is chosen; keep it with haring-model --create \"<name>\""
+note_line=$(python3 "$HARING/lib/haring_profiles.py" lifetime-note) || note_line=""
+if [ -n "$note_line" ]; then
+  printf '%s\n' "$note_line"
 fi
 exit 0
 }

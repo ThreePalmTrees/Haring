@@ -316,14 +316,23 @@ def _clear_copy_sources(catalog, name):
     catalog.copies = updated
 
 
+def _copy_source(catalog, name):
+    _, entry = _copy_entry(catalog, name)
+    return entry[1] if entry else None
+
+
+def _custom_name(base, number):
+    tail = " (custom)" if number == 1 else f" (custom {number})"
+    head = base
+    if len(head) + len(tail) > MAX_NAME:
+        head = head[:MAX_NAME - len(tail)].rstrip(" ")
+    return head + tail
+
+
 def _free_custom_name(base, used):
     number = 1
     while True:
-        tail = " (custom)" if number == 1 else f" (custom {number})"
-        head = base
-        if len(head) + len(tail) > MAX_NAME:
-            head = head[:MAX_NAME - len(tail)].rstrip(" ")
-        candidate = head + tail
+        candidate = _custom_name(base, number)
         if candidate.casefold() not in used:
             return candidate
         number += 1
@@ -570,6 +579,14 @@ def active_shipped_name(haring):
     return shipped_name or ""
 
 
+def lifetime_note(haring):
+    shipped_name = active_shipped_name(haring)
+    if not shipped_name:
+        return ""
+    return (f'note: this change to {shipped_name} lasts until {shipped_name} is set '
+            f'again or another profile is chosen; keep it with haring-model --create "<name>"')
+
+
 def list_profiles(haring):
     catalog = load_catalog(haring)
     suggested = read_suggested(haring)
@@ -664,12 +681,6 @@ def _refuse_shipped_create(name):
     raise ProfileError(
         f'refused — {name} is a profile Haring provides; use it with haring-model --use "{name}" '
         f'or make your own with haring-model --create "{name} (custom)" --from "{name}"')
-
-
-def _refuse_shipped_edit(name):
-    raise ProfileError(
-        f'refused — {name} is a profile Haring provides and cannot be changed; '
-        f'make your own with haring-model --create "{name} (custom)" --from "{name}"')
 
 
 def create_profile(haring, raw_name, raw_from=None):
@@ -808,31 +819,93 @@ def rename_profile(haring, raw_old, raw_new):
     return [f"profile {old_name}: renamed to {new_name} -> {profiles_path(haring)}"]
 
 
-def set_kinds(haring, raw_profile, records):
-    def refuse_if_needed(catalog):
-        name = normalize_name(raw_profile)
-        shipped_name = suggested_name_for(haring, name)
-        if shipped_name is not None:
-            _refuse_shipped_edit(shipped_name)
-        if same_name(name, catalog.active):
-            raise ProfileError(
-                f"profile {catalog.active} is active; edit it with a plain haring-model write")
-        for profile_name, rows in catalog.profiles:
-            if same_name(name, profile_name):
-                return profile_name, rows
-        suggested = read_suggested(haring)
-        names = ", ".join(catalog.all_names(name for name, _ in suggested))
-        raise ProfileError(f"unknown profile: {name}\n  the profiles are: {names}")
+def _used_names(catalog, suggested):
+    used = {catalog.active.casefold()}
+    used.update(name.casefold() for name, _ in catalog.profiles)
+    used.update(name.casefold() for name, _ in suggested)
+    return used
 
-    refuse_if_needed(load_catalog(haring))
+
+def _user_profile_destination(haring, catalog, suggested, name):
+    if same_name(name, catalog.active):
+        shipped_name, _ = _suggested_for(haring, catalog.active, suggested)
+        if shipped_name is None:
+            return "active", catalog.active
+    for profile_name, _ in catalog.profiles:
+        if same_name(name, profile_name):
+            return "inactive", profile_name
+    return None, None
+
+
+def _resolve_edit_plan(haring, catalog, suggested, raw_source, raw_as=None):
+    source_kind, source_name, _ = resolve_named(haring, catalog, raw_source, suggested)
+    if raw_as is not None:
+        dest = normalize_name(raw_as)
+        shipped_dest, _ = _suggested_for(haring, dest, suggested)
+        if shipped_dest is not None:
+            raise ProfileError(
+                f'refused — {shipped_dest} is a profile Haring provides and cannot be the destination; '
+                f'choose another name')
+        dest_kind, dest_name = _user_profile_destination(haring, catalog, suggested, dest)
+        if dest_kind is not None:
+            own_profile = source_kind != "shipped" and same_name(source_name, dest_name)
+            earlier_copy = same_name(_copy_source(catalog, dest_name), source_name)
+            if own_profile or earlier_copy:
+                return dest_kind, dest_name, "reused", source_kind, source_name
+            raise ProfileError(
+                f"refused — a profile named {dest_name} already exists and is not a copy made "
+                f"from {source_name}; choose another name")
+        return "new", dest, "made", source_kind, source_name
+    candidate = _custom_name(source_name, 1)
+    used = _used_names(catalog, suggested)
+    if candidate.casefold() in used:
+        dest_kind, dest_name = _user_profile_destination(haring, catalog, suggested, candidate)
+        if dest_kind is not None and same_name(_copy_source(catalog, dest_name), source_name):
+            return dest_kind, dest_name, "reused", source_kind, source_name
+        number = 2
+        while True:
+            candidate = _custom_name(source_name, number)
+            if candidate.casefold() not in used:
+                return "new", candidate, "made", source_kind, source_name
+            number += 1
+    return "new", candidate, "made", source_kind, source_name
+
+
+def edit_plan(haring, raw_source, raw_as=None):
+    catalog = load_catalog(haring)
+    suggested = read_suggested(haring)
+    return _resolve_edit_plan(haring, catalog, suggested, raw_source, raw_as)
+
+
+def edit_profile(haring, raw_source, records, raw_as=None):
     with locked(haring):
         catalog = load_catalog(haring)
-        name, rows = refuse_if_needed(catalog)
+        suggested = read_suggested(haring)
+        dest_kind, dest_name, mode, source_kind, source_name = _resolve_edit_plan(
+            haring, catalog, suggested, raw_source, raw_as)
+        if dest_kind == "active":
+            raise ProfileError(
+                f"profile {dest_name} is active; edit it with a plain haring-model write")
+        if dest_kind == "new":
+            _, _, source_rows = resolve_named(haring, catalog, raw_source, suggested)
+            rows = stored_rows(source_rows)
+            base = source_name if source_kind == "shipped" else _base_for(catalog, source_name)
+            catalog.profiles.append((dest_name, rows))
+            _set_copy(catalog, dest_name, source_name, base)
+        else:
+            rows = None
+            for profile_name, profile_rows in catalog.profiles:
+                if same_name(profile_name, dest_name):
+                    dest_name, rows = profile_name, profile_rows
+                    break
+            if rows is None:
+                raise ProfileError(f"profile {dest_name} was removed before the edit could be written")
         for kind, driver, model, effort in records:
             if kind not in KINDS:
                 raise ProfileError(f"unknown kind: {kind}")
             rows[kind] = (driver, model, effort)
         write_catalog(haring, catalog)
+    return dest_kind, dest_name, mode, source_name
 
 
 def format_rows(rows):
@@ -958,6 +1031,66 @@ def _write_switch_live(haring, rows):
     return workers
 
 
+def _model_line(driver, kind, model, effort):
+    line = f"{driver} {kind} {model}"
+    if effort:
+        line += f" {effort}"
+    return line
+
+
+def _write_role_live(haring, kind, row):
+    """Reset one role live, writing models before drivers so an interruption keeps the old role working."""
+    driver, model, effort = row
+    models_path = os.path.join(haring, "models")
+    model_lines = _read_lines(models_path)
+    last_model = None
+    for index, line in enumerate(model_lines):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            fields = stripped.split()
+            if len(fields) >= 2 and fields[0] == driver and fields[1] == kind:
+                last_model = index
+    new_models = []
+    replaced = False
+    for index, line in enumerate(model_lines):
+        stripped = line.strip()
+        fields = stripped.split() if stripped and not stripped.startswith("#") else []
+        if len(fields) >= 2 and fields[0] == driver and fields[1] == kind:
+            if index == last_model and not replaced:
+                new_models.append(_model_line(driver, kind, model, effort))
+                replaced = True
+            continue
+        new_models.append(line)
+    if not replaced:
+        new_models.append(_model_line(driver, kind, model, effort))
+    _write_file(models_path, _join_lines(new_models))
+
+    drivers_path = os.path.join(haring, "drivers")
+    driver_lines = _read_lines(drivers_path)
+    last_driver = None
+    for index, line in enumerate(driver_lines):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            fields = stripped.split()
+            if fields and fields[0] == kind:
+                last_driver = index
+    new_drivers = []
+    replaced = False
+    for index, line in enumerate(driver_lines):
+        stripped = line.strip()
+        fields = stripped.split() if stripped and not stripped.startswith("#") else []
+        if fields and fields[0] == kind:
+            if index == last_driver and not replaced:
+                new_drivers.append(f"{kind} {driver}")
+                replaced = True
+            continue
+        new_drivers.append(line)
+    if not replaced:
+        new_drivers.append(f"{kind} {driver}")
+    _write_file(drivers_path, _join_lines(new_drivers))
+    return [driver]
+
+
 def use_profile(haring, raw_to, project=None):
     with locked(haring):
         catalog = load_catalog(haring)
@@ -1047,68 +1180,128 @@ def recover_switch(haring):
     return from_name, dest_name, workers, "supervisor" not in dest_rows
 
 
-def _suggested_rows_for(haring, profile_name):
-    suggested = read_suggested(haring)
-    for name, rows in suggested:
-        if same_name(name, profile_name):
-            return name, rows
-    names = ", ".join(name for name, _ in suggested)
-    raise ProfileError(
-        f"refused — profile {profile_name} has no suggested setup; the suggested profiles are: {names}\n"
-        f'  --create "<name>" --from cannot carry a suggested setup to another name')
+def _normalize_restore_kind(kind):
+    if kind is not None and kind not in KINDS:
+        raise ProfileError(f"unknown kind: {kind}\n  the kinds are: {' '.join(KINDS)}")
+    return kind
 
 
-def restore_rows(haring, raw_profile):
-    catalog = load_catalog(haring)
-    kind_found, profile_name, _ = resolve_named(haring, catalog, raw_profile)
-    _, suggested_rows = _suggested_rows_for(haring, profile_name)
+def _restore_context(haring, catalog, suggested, raw_profile):
+    kind_found, name, rows = resolve_named(haring, catalog, raw_profile, suggested)
     if kind_found == "shipped":
-        status_name = "active" if same_name(profile_name, catalog.active) else "inactive"
-    elif kind_found == "active":
-        status_name = "active"
-    else:
-        status_name = "inactive"
-    return [f"{status_name}\t{profile_name}"] + format_rows(suggested_rows)
-
-
-def restore_inactive(haring, raw_profile):
-    catalog = load_catalog(haring)
-    name = normalize_name(raw_profile)
-    shipped_name = suggested_name_for(haring, name)
-    if shipped_name is not None:
-        if same_name(shipped_name, catalog.active):
-            raise ProfileError(f"profile {shipped_name} is active; restore it as the active profile")
+        status = "active_shipped" if same_name(name, catalog.active) else "inactive_shipped"
+        return status, name, name, dict(rows)
+    base = _base_for(catalog, name)
+    if base is None:
         raise ProfileError(
-            f"profile {shipped_name} is provided by Haring and is not active; nothing to restore")
-    kind_found, profile_name, _ = resolve_named(haring, catalog, raw_profile)
-    if kind_found == "active":
-        raise ProfileError(f"profile {profile_name} is active; restore it as the active profile")
-    _suggested_rows_for(haring, profile_name)
+            f"refused — profile {name} is user-created and has no shipped base; "
+            f"copy a Haring-provided profile first")
+    shipped_base, shipped_rows = _suggested_for(haring, base, suggested)
+    if shipped_base is None:
+        raise ProfileError(
+            f"refused — profile {name} has shipped base {base}, which Haring no longer provides")
+    status = "active_user" if kind_found == "active" else "inactive_user"
+    return status, name, shipped_base, dict(shipped_rows)
 
 
-def restore_active(haring, raw_profile):
+def restore_rows(haring, raw_profile, kind=None):
+    kind = _normalize_restore_kind(kind)
     catalog = load_catalog(haring)
-    kind_found, profile_name, _ = resolve_named(haring, catalog, raw_profile)
-    if not same_name(profile_name, catalog.active):
-        raise ProfileError(f"profile {profile_name} is not active; restore it as an inactive profile")
-    _, suggested_rows = _suggested_rows_for(haring, profile_name)
+    suggested = read_suggested(haring)
+    status, name, base_name, base_rows = _restore_context(haring, catalog, suggested, raw_profile)
+    if kind is not None and kind not in base_rows:
+        raise ProfileError(f"profile {base_name} has no {kind} role to restore")
+    status_name = "active" if status.startswith("active") else "inactive"
+    return [f"{status_name}\t{name}"] + format_rows(base_rows)
+
+
+def restore_inactive(haring, raw_profile, kind=None):
+    kind = _normalize_restore_kind(kind)
+    catalog = load_catalog(haring)
+    suggested = read_suggested(haring)
+    status, name, base_name, base_rows = _restore_context(haring, catalog, suggested, raw_profile)
+    if status.startswith("active"):
+        raise ProfileError(f"profile {name} is active; restore it as the active profile")
+    if kind is not None and kind not in base_rows:
+        raise ProfileError(f"profile {base_name} has no {kind} role to restore")
+    if status == "inactive_shipped":
+        lines = [f"profile {name} is provided by Haring and is not active; nothing to reset."]
+        copies = {}
+        for cname, source, base in catalog.copies:
+            if base is not None and same_name(base, base_name):
+                dest_kind, _ = _user_profile_destination(haring, catalog, suggested, cname)
+                if dest_kind is not None:
+                    copies[cname.casefold()] = cname
+        suffix = f" --kind {kind}" if kind else ""
+        if copies:
+            for cname in sorted(copies.values(), key=lambda item: (item.casefold(), item)):
+                lines.append(
+                    f'  copy {cname}: reset it with haring-model --restore-defaults "{cname}"{suffix}')
+        else:
+            lines.append(f"  no copies of {name} exist")
+        return lines
     with locked(haring):
         catalog = load_catalog(haring)
-        kind_found, profile_name, _ = resolve_named(haring, catalog, raw_profile)
-        if not same_name(profile_name, catalog.active):
-            raise ProfileError(f"profile {profile_name} is not active; restore it as an inactive profile")
-        _, suggested_rows = _suggested_rows_for(haring, profile_name)
-        _require_complete(suggested_rows, profile_name)
-        workers = _write_switch_live(haring, suggested_rows)
-    return profile_name, workers, "supervisor" not in suggested_rows
+        suggested = read_suggested(haring)
+        status, name, base_name, base_rows = _restore_context(haring, catalog, suggested, raw_profile)
+        if status != "inactive_user":
+            raise ProfileError(f"profile {name} is active; restore it as the active profile")
+        if kind is not None and kind not in base_rows:
+            raise ProfileError(f"profile {base_name} has no {kind} role to restore")
+        updated = False
+        new_profiles = []
+        for profile_name, rows in catalog.profiles:
+            if same_name(profile_name, name):
+                if kind is None:
+                    new_profiles.append((profile_name, dict(base_rows)))
+                else:
+                    rows[kind] = base_rows[kind]
+                    new_profiles.append((profile_name, rows))
+                updated = True
+            else:
+                new_profiles.append((profile_name, rows))
+        if not updated:
+            raise ProfileError(f"profile {name} was removed before the restore could be written")
+        catalog.profiles = new_profiles
+        write_catalog(haring, catalog)
+    label_kind = f" ({kind})" if kind else ""
+    return [f"profile {name}: restored defaults{label_kind} -> {profiles_path(haring)}"]
+
+
+def restore_active(haring, raw_profile, kind=None):
+    kind = _normalize_restore_kind(kind)
+    catalog = load_catalog(haring)
+    suggested = read_suggested(haring)
+    status, name, base_name, base_rows = _restore_context(haring, catalog, suggested, raw_profile)
+    if not status.startswith("active"):
+        raise ProfileError(f"profile {name} is not active; restore it as an inactive profile")
+    if kind is not None and kind not in base_rows:
+        raise ProfileError(f"profile {base_name} has no {kind} role to restore")
+    with locked(haring):
+        catalog = load_catalog(haring)
+        suggested = read_suggested(haring)
+        status, name, base_name, base_rows = _restore_context(haring, catalog, suggested, raw_profile)
+        if not status.startswith("active"):
+            raise ProfileError(f"profile {name} is not active; restore it as an inactive profile")
+        if kind is not None and kind not in base_rows:
+            raise ProfileError(f"profile {base_name} has no {kind} role to restore")
+        if kind is not None:
+            workers = _write_role_live(haring, kind, base_rows[kind])
+            unset = False
+        else:
+            _require_complete(base_rows, base_name)
+            workers = _write_switch_live(haring, base_rows)
+            unset = "supervisor" not in base_rows
+    return name, workers, unset
 
 
 USAGE = ("usage: haring_profiles.py list | show-rows <profile> | active-if-exists | "
-         "profile-header | active-shipped | differs <profile> | status <profile> | "
+         "profile-header | active-shipped | lifetime-note | differs <profile> | status <profile> | "
          "driver <profile> <kind> | rows <profile> | create <profile> [--from <profile>] | "
-         "remove <profile> | rename <old> <new> | set-kinds <profile> | use <profile> [<project>] | "
-         "recover | restore-rows <profile> | restore-inactive <profile> | "
-         "restore-active <profile> | run-locked <haring> <command...>")
+         "remove <profile> | rename <old> <new> | edit-plan <profile> [<destination>] | "
+         "edit-profile <profile> [<destination>] | use <profile> [<project>] | "
+         "recover | restore-rows <profile> [<kind>] | restore-inactive <profile> [<kind>] | "
+         "restore-active <profile> [<kind>] | run-locked <haring> <command...>")
 
 
 def _run_command(haring, argv):
@@ -1138,6 +1331,11 @@ def _run_command(haring, argv):
         if shipped_name:
             print(shipped_name)
         return 0
+    if command == "lifetime-note" and len(argv) == 2:
+        note = lifetime_note(haring)
+        if note:
+            print(note)
+        return 0
     if command == "differs" and len(argv) == 3:
         print(" ".join(profile_differences(haring, argv[2])))
         return 0
@@ -1163,7 +1361,12 @@ def _run_command(haring, argv):
         for line in rename_profile(haring, argv[2], argv[3]):
             print(line)
         return 0
-    if command == "set-kinds" and len(argv) == 3:
+    if command == "edit-plan" and len(argv) in (3, 4):
+        dest_kind, dest_name, mode, source_kind, source_name = edit_plan(
+            haring, argv[2], argv[3] if len(argv) == 4 else None)
+        print("\t".join(["plan", dest_kind, dest_name, mode, source_kind, source_name]))
+        return 0
+    if command == "edit-profile" and len(argv) in (3, 4):
         records = []
         for line in sys.stdin.read().splitlines():
             if not line:
@@ -1174,7 +1377,9 @@ def _run_command(haring, argv):
             kind, model, effort_field, driver, _ = fields
             effort = None if effort_field == "-" else effort_field
             records.append((kind, driver, model, effort))
-        set_kinds(haring, argv[2], records)
+        dest_kind, dest_name, mode, source_name = edit_profile(
+            haring, argv[2], records, argv[3] if len(argv) == 4 else None)
+        print("\t".join(["edited", dest_kind, dest_name, mode, source_name]))
         return 0
     if command == "use" and len(argv) in (3, 4):
         old_name, to_name, workers, unset, messages = use_profile(
@@ -1191,16 +1396,17 @@ def _run_command(haring, argv):
         else:
             drain_notices()
         return 0
-    if command == "restore-rows" and len(argv) == 3:
-        for line in restore_rows(haring, argv[2]):
+    if command == "restore-rows" and len(argv) in (3, 4):
+        for line in restore_rows(haring, argv[2], argv[3] if len(argv) == 4 else None):
             print(line)
         return 0
-    if command == "restore-inactive" and len(argv) == 3:
-        for line in restore_inactive(haring, argv[2]):
+    if command == "restore-inactive" and len(argv) in (3, 4):
+        for line in restore_inactive(haring, argv[2], argv[3] if len(argv) == 4 else None):
             print(line)
         return 0
-    if command == "restore-active" and len(argv) == 3:
-        profile_name, workers, unset = restore_active(haring, argv[2])
+    if command == "restore-active" and len(argv) in (3, 4):
+        profile_name, workers, unset = restore_active(
+            haring, argv[2], argv[3] if len(argv) == 4 else None)
         print("\t".join(["restored", profile_name, " ".join(workers), "1" if unset else "0"]))
         return 0
     print(USAGE, file=sys.stderr)
@@ -1210,7 +1416,8 @@ def _run_command(haring, argv):
 def main(argv):
     haring = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     quiet_notices = len(argv) > 1 and argv[1] in (
-        "status", "rows", "driver", "active-if-exists", "restore-rows")
+        "status", "rows", "driver", "active-if-exists", "restore-rows",
+        "active-shipped", "lifetime-note", "edit-plan")
     try:
         code = _run_command(haring, argv)
     except ProfileError as exc:

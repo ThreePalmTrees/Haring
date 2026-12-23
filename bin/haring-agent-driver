@@ -14,6 +14,7 @@
 # With no argument, prints each kind and its saved driver, with the file the driver came from, or not set.
 #
 # --driver writes the driver for every kind whose driver can run it, and --kind writes it for one.
+# A Haring-wide driver change while a Haring-provided profile is active prints the same lifetime note as a plain haring-model change.
 # A driver carries the supervisor kind exactly when lib/haring_driver.py says so.
 # --kind supervisor with any other driver is refused with exit 2 and writes nothing; --driver with
 # any other driver saves every other kind and skips supervisor with one line saying why. With
@@ -291,4 +292,9 @@ else
     fi
     write_driver "$drivers_file" "$kind" "$driver_flag"
   done
+fi
+
+if [ -z "$project_flag" ] && [ -n "$driver_flag" ] && [ -z "${HARING_DRIVER_NOTE_SKIPPED-}" ]; then
+  driver_note=$(python3 "$HARING/lib/haring_profiles.py" lifetime-note 2>/dev/null) || driver_note=""
+  [ -z "$driver_note" ] || printf '%s\n' "$driver_note"
 fi
