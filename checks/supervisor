@@ -6265,6 +6265,88 @@ sys.exit(1)
           f"live=({r_claim_live.returncode},{r_claim_live.stderr!r},"
           f"{rec_live.get('owner')!r})")
 
+
+    # 60. Wait and status remember per supervisor run which said.jsonl bytes and
+    #     open questions were already announced, so preexisting arrivals wake wait
+    #     once and two runs of one queue do not share the memory.
+    project = make_project("qa-wait-remember")
+    job = fixture_job(project, "qa-wait-remember-job")
+    sup_one = fixture_supervisor(project, job,
+                                 name="2026-01-01-000000-supervisor-wait-one",
+                                 live=True, worker="opencode")
+    sup_two = fixture_supervisor(project, job,
+                                 name="2026-01-01-000001-supervisor-wait-two",
+                                 live=True, worker="opencode", resumed_from=sup_one)
+    r_wait = queued_run(project, job, "2026-01-01-000002-worker-wait-remember",
+                        "q-wait-remember", "item-1", 1, worker="opencode")
+    q_wait = fixture_queue(project, job, "q-wait-remember", sup_one, [
+        {"id": "item-1", "state": "running", "task_content": "wait remember\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_wait,
+                       "tools": "read,glob", "correction": False}]}],
+        state="paused", settings_tools="read,glob")
+    keep_alive(os.path.join(q_wait, "alive"))
+    with open(os.path.join(sup_one, "said.jsonl"), "w") as f:
+        f.write(json.dumps({"at": "2026-01-01T00:00:00Z",
+                            "content": "OLD MESSAGE FOR ONE " + "x" * 160}) + "\n")
+    with open(os.path.join(sup_two, "said.jsonl"), "w") as f:
+        f.write(json.dumps({"at": "2026-01-01T00:00:01Z",
+                            "content": "OLD MESSAGE FOR TWO"}) + "\n")
+    w_msg1 = run_agent(["queue", "wait", q_wait, "--timeout", "0.3"],
+                       project, nested=sup_one)
+    w_msg2 = run_agent(["queue", "wait", q_wait, "--timeout", "0.3"],
+                       project, nested=sup_one)
+    with open(os.path.join(r_wait, "ask.jsonl"), "a") as f:
+        f.write(json.dumps({"content": "QUESTION BEFORE WAIT"}) + "\n")
+    run_agent(["queue", "status", q_wait], project)
+    w_q1 = run_agent(["queue", "wait", q_wait, "--timeout", "0.3"],
+                     project, nested=sup_one)
+    w_q2 = run_agent(["queue", "wait", q_wait, "--timeout", "0.3"],
+                     project, nested=sup_one)
+    w_two_msg = run_agent(["queue", "wait", q_wait, "--timeout", "0.3"],
+                          project, nested=sup_two)
+    w_two_q1 = run_agent(["queue", "wait", q_wait, "--timeout", "0.3"],
+                         project, nested=sup_two)
+    w_two_q2 = run_agent(["queue", "wait", q_wait, "--timeout", "0.3"],
+                         project, nested=sup_two)
+    with open(os.path.join(r_wait, "ask.jsonl"), "a") as f:
+        f.write(json.dumps({"content": "QUESTION LISTED BY STATUS"}) + "\n")
+    st_one = run_agent(["queue", "status", q_wait], project, nested=sup_one)
+    w_status_listed = run_agent(["queue", "wait", q_wait, "--timeout", "0.3"],
+                                project, nested=sup_one)
+    waiter_state = os.path.join(q_wait, "wait-steps.json")
+    waiter_files = sorted(name for name in os.listdir(q_wait)
+                          if name.startswith("wait-"))
+    check("qa-wait-remembers-said-and-open-questions-per-supervisor-run",
+          w_msg1.returncode == 0
+          and w_msg1.stdout.strip() == "a message for the supervisor has arrived."
+          and w_msg2.returncode == 4
+          and "a message for the supervisor has arrived." not in w_msg2.stdout
+          and w_q1.returncode == 0
+          and "state:" in w_q1.stdout and "questions:" in w_q1.stdout
+          and "Q1" in w_q1.stdout and "QUESTION BEFORE WAIT" in w_q1.stdout
+          and "a message for the supervisor has arrived." not in w_q1.stdout
+          and w_q2.returncode == 4 and "Q1" in w_q2.stdout
+          and w_two_msg.returncode == 0
+          and w_two_msg.stdout.strip() == "a message for the supervisor has arrived."
+          and w_two_q1.returncode == 0 and "Q1" in w_two_q1.stdout
+          and "state:" in w_two_q1.stdout
+          and w_two_q2.returncode == 4 and "Q1" in w_two_q2.stdout
+          and st_one.returncode == 0 and "Q2" in st_one.stdout
+          and w_status_listed.returncode == 4
+          and "Q2" in w_status_listed.stdout
+          and os.path.isfile(waiter_state)
+          and waiter_files == ["wait-steps.json"],
+          f"msg1=({w_msg1.returncode},{w_msg1.stdout!r}) "
+          f"msg2=({w_msg2.returncode},{w_msg2.stdout!r}) "
+          f"q1=({w_q1.returncode},{w_q1.stdout!r}) "
+          f"q2=({w_q2.returncode},{w_q2.stdout!r}) "
+          f"two_msg=({w_two_msg.returncode},{w_two_msg.stdout!r}) "
+          f"two_q1=({w_two_q1.returncode},{w_two_q1.stdout!r}) "
+          f"two_q2=({w_two_q2.returncode},{w_two_q2.stdout!r}) "
+          f"status=({st_one.returncode},{st_one.stdout!r}) "
+          f"status_wait=({w_status_listed.returncode},{w_status_listed.stdout!r}) "
+          f"state={os.path.isfile(waiter_state)} files={waiter_files!r}")
+
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

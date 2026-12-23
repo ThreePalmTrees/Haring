@@ -42,9 +42,13 @@ questions.md or wait progress. A supervisor-bound queue is handled by a live sup
 only when supervisor_handles_queue() sees its recorded owner or a live continuation of
 it; an orchestrator guardian does not count. When no supervisor handles it, the
 orchestrator may use queue say. On wait timeout, queue wait prints up to three new steps
-per running item or how long it has been unchanged. For a supervisor caller, queue wait
-also watches the size of its own said.jsonl and returns 0 at once with one line saying a
-message for the supervisor has arrived when it grows.
+per running item or how long it has been unchanged. For a supervisor caller on a
+supervisor-bound queue, wait-steps.json also remembers per supervisor run how much of its
+said.jsonl a wait announced and which open questions wait or status listed. queue wait
+returns 0 at once with one line saying a message for the supervisor has arrived when
+said.jsonl holds more than was announced, and without --after returns 0 at once with its
+header when an open question was not listed yet. Each message is announced once and an
+open question already listed does not end another wait.
 """
 
 import contextlib, errno, fcntl, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time, uuid
@@ -2935,15 +2939,22 @@ def cmd_status(args):
     if len(positional) != 1:
         raise QueueError("status needs one queue")
     queue_dir = resolve_queue_arg(positional[0])
+    info = caller_info()
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
-        check_supervisor_binding(record, caller_info(), "status")
+        check_supervisor_binding(record, info, "status")
         changed = reconcile_challenges_locked(queue_dir, record)
         if isinstance(record.get("supervisor_binding"), dict) \
                 and scan_questions_locked(queue_dir, record):
             changed = True
         if changed:
             save_record_locked(queue_dir, record)
+    if info.get("kind") == "supervisor" and info.get("run") \
+            and isinstance(record.get("supervisor_binding"), dict):
+        open_ids = [question.get("id") for question in record.get("questions") or []
+                    if question.get("state") == "open" and question.get("id") is not None]
+        if open_ids:
+            update_supervisor_wait_state(queue_dir, info["run"], listed_questions=open_ids)
     if as_json:
         output = json.loads(json.dumps(record))
         output["folder"] = queue_dir
@@ -3042,77 +3053,139 @@ def pending_challenge_wait_lines(record, now=None):
 WAIT_STEPS_FILE = "wait-steps.json"
 
 
+def wait_state_read(queue_dir):
+    """The combined wait state from wait-steps.json, migrating old flat step maps."""
+    state_path = os.path.join(queue_dir, WAIT_STEPS_FILE)
+    try:
+        with open(state_path) as f:
+            loaded = json.load(f)
+    except (OSError, ValueError):
+        loaded = {}
+    if not isinstance(loaded, dict):
+        loaded = {}
+    if "steps" in loaded or "supervisors" in loaded:
+        steps = loaded.get("steps")
+        supervisors = loaded.get("supervisors")
+        return {
+            "steps": steps if isinstance(steps, dict) else {},
+            "supervisors": supervisors if isinstance(supervisors, dict) else {},
+        }
+    return {"steps": loaded, "supervisors": {}}
+
+
+def write_wait_state(queue_dir, state):
+    """Atomically replace wait-steps.json with the combined wait state."""
+    state_path = os.path.join(queue_dir, WAIT_STEPS_FILE)
+    fd, tmp = tempfile.mkstemp(prefix=".wait-steps.", suffix=".tmp", dir=queue_dir)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(state, f, indent=2)
+            f.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, state_path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def wait_supervisor_state(queue_dir, run):
+    """What wait or status already announced for one supervisor run in this queue."""
+    entry = wait_state_read(queue_dir)["supervisors"].get(canonical(run))
+    if not isinstance(entry, dict):
+        entry = {}
+    try:
+        said_size = int(entry.get("said_size") or 0)
+    except (TypeError, ValueError):
+        said_size = 0
+    listed = entry.get("listed_questions")
+    if not isinstance(listed, list):
+        listed = []
+    return {
+        "said_size": max(0, said_size),
+        "listed_questions": [str(value) for value in listed if isinstance(value, str)],
+    }
+
+
+def update_supervisor_wait_state(queue_dir, run, said_size=None, listed_questions=None):
+    """Save one supervisor run's announced said.jsonl size or listed open questions."""
+    key = canonical(run)
+    with queue_lock(queue_dir):
+        state = wait_state_read(queue_dir)
+        entry = state["supervisors"].get(key)
+        if not isinstance(entry, dict):
+            entry = {}
+        if said_size is not None:
+            entry["said_size"] = int(said_size)
+        if listed_questions:
+            existing = entry.get("listed_questions")
+            ids = ([str(value) for value in existing if isinstance(value, str)]
+                   if isinstance(existing, list) else [])
+            for qid in listed_questions:
+                qid = str(qid)
+                if qid not in ids:
+                    ids.append(qid)
+            entry["listed_questions"] = ids
+        if not entry:
+            return
+        state["supervisors"][key] = entry
+        write_wait_state(queue_dir, state)
+
+
 def wait_timeout_progress(queue_dir, record, now=None):
     """Up to three new step rows per running item since the last wait timeout, or its unchanged age."""
     if not isinstance(record.get("supervisor_binding"), dict):
         return []
     if now is None:
         now = time.time()
-    state = {}
-    state_path = os.path.join(queue_dir, WAIT_STEPS_FILE)
-    try:
-        with open(state_path) as f:
-            loaded = json.load(f)
-        if isinstance(loaded, dict):
-            state = loaded
-    except (OSError, ValueError):
-        state = {}
-    lines = []
-    touched = False
-    for item in record.get("items", []):
-        if item.get("state") != "running":
-            continue
-        attempt = next((entry for entry in reversed(item.get("attempts") or [])
-                        if entry.get("state") == "running"), None)
-        if attempt is None:
-            continue
-        touched = True
-        key = f"{item.get('id')}:{attempt.get('id')}"
-        run = attempt.get("run")
-        events_path = os.path.join(run, "events.jsonl") if run else ""
-        try:
-            start = float(attempt.get("started_at") or attempt.get("created_at") or now)
-        except (TypeError, ValueError):
-            start = now
-        entries = []
-        pos = int(state.get(key) or 0)
-        if run and os.path.isfile(events_path):
-            reader = haring_events.RunReader()
-            reader.pos = pos
+    with queue_lock(queue_dir):
+        state = wait_state_read(queue_dir)
+        steps = state["steps"]
+        lines = []
+        touched = False
+        for item in record.get("items", []):
+            if item.get("state") != "running":
+                continue
+            attempt = next((entry for entry in reversed(item.get("attempts") or [])
+                            if entry.get("state") == "running"), None)
+            if attempt is None:
+                continue
+            touched = True
+            key = f"{item.get('id')}:{attempt.get('id')}"
+            run = attempt.get("run")
+            events_path = os.path.join(run, "events.jsonl") if run else ""
             try:
-                entries = reader.read(events_path)
-            except Exception:
-                entries = []
-            state[key] = reader.pos
-        rows = haring_view.step_rows(start, entries, now) if entries else []
-        if rows:
-            for row in rows[-3:]:
-                lines.append(f"  {item.get('id')} attempt {attempt.get('id')} step: {row}")
-        else:
-            try:
-                changed_at = (os.path.getmtime(events_path)
-                              if run and os.path.exists(events_path) else start)
-            except OSError:
-                changed_at = start
-            unchanged = max(0.0, now - changed_at)
-            lines.append(f"  {item.get('id')} attempt {attempt.get('id')} unchanged for "
-                         f"{haring_view.fmt_elapsed(unchanged)}")
-    if touched:
-        fd, tmp = tempfile.mkstemp(prefix=".wait-steps.", suffix=".tmp", dir=queue_dir)
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(state, f, indent=2)
-                f.write("\n")
-            os.chmod(tmp, 0o644)
-            os.replace(tmp, state_path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    return lines
-
+                start = float(attempt.get("started_at") or attempt.get("created_at") or now)
+            except (TypeError, ValueError):
+                start = now
+            entries = []
+            pos = int(steps.get(key) or 0)
+            if run and os.path.isfile(events_path):
+                reader = haring_events.RunReader()
+                reader.pos = pos
+                try:
+                    entries = reader.read(events_path)
+                except Exception:
+                    entries = []
+                steps[key] = reader.pos
+            rows = haring_view.step_rows(start, entries, now) if entries else []
+            if rows:
+                for row in rows[-3:]:
+                    lines.append(f"  {item.get('id')} attempt {attempt.get('id')} step: {row}")
+            else:
+                try:
+                    changed_at = (os.path.getmtime(events_path)
+                                  if run and os.path.exists(events_path) else start)
+                except OSError:
+                    changed_at = start
+                unchanged = max(0.0, now - changed_at)
+                lines.append(f"  {item.get('id')} attempt {attempt.get('id')} unchanged for "
+                             f"{haring_view.fmt_elapsed(unchanged)}")
+        if touched:
+            write_wait_state(queue_dir, state)
+        return lines
 
 def wait_header(queue_dir, record, cursor, new_events, compact=False):
     """The full header and item snapshot, or only new events and changed items."""
@@ -3250,32 +3323,41 @@ def parse_wait(args):
     return queue_arg, after, timeout, compact
 
 
+def emit_wait_header(queue_dir, record, cursor, new_events, compact, supervisor_run=None):
+    """Print a wait header and remember the open questions it listed for a supervisor run."""
+    print(wait_header(queue_dir, record, cursor, new_events, compact))
+    if supervisor_run and isinstance(record.get("supervisor_binding"), dict):
+        open_ids = [question.get("id") for question in record.get("questions") or []
+                    if question.get("state") == "open" and question.get("id") is not None]
+        if open_ids:
+            update_supervisor_wait_state(queue_dir, supervisor_run, listed_questions=open_ids)
+
+
 def cmd_wait(args):
     """Wait for events after the cursor, timeout, queue end or a stopped dispatcher."""
     queue_arg, after, timeout, compact = parse_wait(args)
     queue_dir = resolve_queue_arg(queue_arg)
     info = caller_info()
-    supervisor_said = None
-    said_size = 0
-    if info.get("kind") == "supervisor" and info.get("run"):
-        supervisor_said = os.path.join(info["run"], "said.jsonl")
-        try:
-            said_size = os.path.getsize(supervisor_said)
-        except OSError:
-            said_size = 0
+    supervisor_run = info.get("run") if info.get("kind") == "supervisor" else None
+    without_after = after is None
     deadline = time.monotonic() + timeout
     while True:
         record = load_record(queue_dir)
         check_supervisor_binding(record, info, "wait")
-        if supervisor_said is not None:
+        supervised = isinstance(record.get("supervisor_binding"), dict)
+        if supervised and supervisor_run:
+            said_path = os.path.join(supervisor_run, "said.jsonl")
+            announced = wait_supervisor_state(queue_dir, supervisor_run)["said_size"]
             try:
-                current_size = os.path.getsize(supervisor_said)
+                current_size = os.path.getsize(said_path)
             except OSError:
-                current_size = said_size
-            if current_size > said_size:
+                current_size = announced
+            if current_size > announced:
+                update_supervisor_wait_state(queue_dir, supervisor_run,
+                                             said_size=current_size)
                 print("a message for the supervisor has arrived.")
                 return 0
-        if isinstance(record.get("supervisor_binding"), dict):
+        if supervised:
             with queue_lock(queue_dir):
                 record = load_record(queue_dir)
                 if scan_questions_locked(queue_dir, record):
@@ -3288,25 +3370,34 @@ def cmd_wait(args):
             key=lambda event: int(event.get("seq", 0)))
         if new_events:
             cursor = int(new_events[-1].get("seq", after))
-            print(wait_header(queue_dir, record, cursor, new_events, compact))
+            emit_wait_header(queue_dir, record, cursor, new_events, compact, supervisor_run)
             return 0
+        if without_after and supervised and supervisor_run:
+            listed = set(wait_supervisor_state(queue_dir, supervisor_run)["listed_questions"])
+            unlisted = [question.get("id")
+                        for question in record.get("questions") or []
+                        if question.get("state") == "open"
+                        and question.get("id") is not None
+                        and str(question.get("id")) not in listed]
+            if unlisted:
+                emit_wait_header(queue_dir, record, after, [], compact, supervisor_run)
+                return 0
         if queue_ended(record):
-            print(wait_header(queue_dir, record, after, [], compact))
+            emit_wait_header(queue_dir, record, after, [], compact, supervisor_run)
             return 5
         paused_for_answer = (
-            isinstance(record.get("supervisor_binding"), dict)
+            supervised
             and record.get("state") == "paused"
             and any(question.get("state") == "passed_on" and not question.get("answer")
                     for question in record.get("questions") or []))
         if not paused_for_answer and not haring_live.fresh(os.path.join(queue_dir, "alive")):
-            header = wait_header(queue_dir, record, after, [], compact)
+            emit_wait_header(queue_dir, record, after, [], compact, supervisor_run)
             queue_id = record.get("id") or os.path.basename(queue_dir)
-            print(header)
             print(f"resume: haring-agent queue resume {queue_id}")
             return 6
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            print(wait_header(queue_dir, record, after, [], compact))
+            emit_wait_header(queue_dir, record, after, [], compact, supervisor_run)
             for line in wait_timeout_progress(queue_dir, record):
                 print(line)
             return 4
