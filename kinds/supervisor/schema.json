@@ -4,7 +4,7 @@
  "properties": {
   "queue": {
    "type": "string",
-   "description": "the queue id or folder this bulk report covers"
+   "description": "the ids of every queue this bulk report covers, separated by commas"
   },
   "questions": {
    "type": [

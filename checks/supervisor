@@ -1224,6 +1224,178 @@ try:
           f"good=({good_tolerant_run.returncode},{good_err!r}) "
           f"bad=({bad_tolerant_run.returncode},{bad_err!r})")
 
+    # 4d. A supervisor report over two owned queues with the same item ids is clean
+    #     for every real queue string form; foreign queues warn while owned queues
+    #     stay compared; a mismatch in either queue warns; questions and stopped_early
+    #     are checked once for the compared queues.
+    multi_project = make_project("multi-queue-report")
+    multi_job_name = "2026-12-23-151959-18163"
+    multi_job = fixture_job(multi_project, multi_job_name)
+    multi_sup = fixture_supervisor(
+        multi_project, multi_job,
+        name="2026-01-01-000000-supervisor-multi", live=False)
+    q_first = "2026-12-23-152052-18163"
+    q_second = "2026-12-23-152428-23261-2"
+    q_foreign = "2026-12-23-153000-55555"
+    for queue_id in (q_first, q_second):
+        fixture_queue(multi_project, multi_job, queue_id, multi_sup, [
+            {"id": item_id, "state": "done", "validation_result": "done",
+             "attempts": [{"id": 1, "state": "done", "run": None,
+                           "result": "done", "correction": False,
+                           "tools": "read,glob",
+                           "validation_result": "done"}]}
+            for item_id in ("item-1", "item-2")
+        ], state="closed", settings_tools="read,glob")
+
+    def multi_bulk(queue_text, questions=None, stopped_early="none"):
+        entries = []
+        challenges = []
+        for queue_id in (q_first, q_second):
+            for item_id in ("item-1", "item-2"):
+                entries.append({
+                    "queue": queue_id, "item": item_id, "attempt": 1,
+                    "task": f"tasks/{item_id}.md", "run": None,
+                    "result": "done", "summary": "done", "problems": [],
+                    "decisions": [], "untrusted": False, "fixed_commit": None})
+                challenges.append({
+                    "queue": queue_id, "item": item_id, "attempt": 1,
+                    "status": "missing", "reason": "no challenge recorded",
+                    "worker": None, "challenger": None, "findings": ""})
+        return {
+            "queue": queue_text, "questions": questions,
+            "task_as_i_read_it": "Report both queues.",
+            "items": entries, "challenges": challenges,
+            "stopped_early": stopped_early, "stop_detail": "",
+            "doubts": {"needs_the_client": [], "did_not_check": [],
+                       "weak_evidence": []}}
+
+    multi_report_path = os.path.join(multi_sup, "report.json")
+
+    def run_multi_bulk(bulk_value):
+        with open(multi_report_path, "w") as f:
+            json.dump({"type": "result", "subtype": "success", "is_error": False,
+                       "structured_output": bulk_value}, f)
+        return subprocess.run(
+            [os.path.join(tree, "bin", "haring-report"), multi_sup],
+            cwd=multi_project, env=env_for(), capture_output=True, text=True,
+            timeout=30)
+
+    string_forms = [
+        f"{q_first} (plan), {q_second} (analysis)",
+        f"plan {q_first}; analysis {q_second}",
+        f"plan {q_first} and analysis {q_second} (both closed), "
+        f"under .haring/runs/{multi_job_name}/queues/",
+        q_first,
+    ]
+    form_results = []
+    for text in string_forms:
+        res = run_multi_bulk(multi_bulk(text))
+        form_results.append((text, res.returncode, res.stderr))
+    check("report-two-owned-queues-no-warning-for-each-queue-string-form",
+          all(rc == 0 and "WARNING: supervisor report mismatches" not in err
+              for _, rc, err in form_results),
+          f"forms={form_results!r}")
+
+    foreign_string_bulk = multi_bulk(
+        f"{q_first} (plan), {q_second} (analysis), {q_foreign} (foreign)")
+    foreign_string_result = run_multi_bulk(foreign_string_bulk)
+    foreign_entry_bulk = multi_bulk(f"{q_first}, {q_second}")
+    for entry in foreign_entry_bulk["items"]:
+        if entry["queue"] == q_first and entry["item"] == "item-1":
+            entry["queue"] = q_foreign
+        if entry["queue"] == q_second and entry["item"] == "item-2":
+            entry["result"] = "failed"
+    foreign_entry_result = run_multi_bulk(foreign_entry_bulk)
+    foreign_challenge_bulk = multi_bulk(f"{q_first}, {q_second}")
+    foreign_challenge_bulk["challenges"][0]["queue"] = q_foreign
+    foreign_challenge_result = run_multi_bulk(foreign_challenge_bulk)
+    check("report-unowned-queue-in-string-or-entry-warns-and-compares-owned-queues",
+          foreign_string_result.returncode == 0
+          and "WARNING: supervisor report mismatches" in foreign_string_result.stderr
+          and q_foreign in foreign_string_result.stderr
+          and f"mismatches queue {q_first}" not in foreign_string_result.stderr
+          and f"mismatches queue {q_second}" not in foreign_string_result.stderr
+          and foreign_entry_result.returncode == 0
+          and "WARNING: supervisor report mismatches" in foreign_entry_result.stderr
+          and q_foreign in foreign_entry_result.stderr
+          and f"mismatches queue {q_first}" in foreign_entry_result.stderr
+          and "missing item item-1" in foreign_entry_result.stderr
+          and f"mismatches queue {q_second}" in foreign_entry_result.stderr
+          and "wrong state" in foreign_entry_result.stderr
+          and foreign_challenge_result.returncode == 0
+          and q_foreign in foreign_challenge_result.stderr
+          and f"mismatches queue {q_first}" in foreign_challenge_result.stderr
+          and "missing challenge for item item-1 attempt 1"
+              in foreign_challenge_result.stderr,
+          f"string=({foreign_string_result.returncode},"
+          f"{foreign_string_result.stderr!r}) "
+          f"entry=({foreign_entry_result.returncode},"
+          f"{foreign_entry_result.stderr!r}) "
+          f"challenge=({foreign_challenge_result.returncode},"
+          f"{foreign_challenge_result.stderr!r})")
+
+    first_bad_bulk = multi_bulk(f"{q_first}, {q_second}")
+    for entry in first_bad_bulk["items"]:
+        if entry["queue"] == q_first and entry["item"] == "item-1":
+            entry["result"] = "failed"
+    first_bad_result = run_multi_bulk(first_bad_bulk)
+    second_bad_bulk = multi_bulk(f"{q_first}, {q_second}")
+    for entry in second_bad_bulk["items"]:
+        if entry["queue"] == q_second and entry["item"] == "item-2":
+            entry["result"] = "failed"
+    second_bad_result = run_multi_bulk(second_bad_bulk)
+    check("report-mismatch-in-either-queue-warns-for-that-queue",
+          first_bad_result.returncode == 0
+          and f"mismatches queue {q_first}" in first_bad_result.stderr
+          and "wrong state" in first_bad_result.stderr
+          and f"mismatches queue {q_second}" not in first_bad_result.stderr
+          and second_bad_result.returncode == 0
+          and f"mismatches queue {q_second}" in second_bad_result.stderr
+          and "wrong state" in second_bad_result.stderr
+          and f"mismatches queue {q_first}" not in second_bad_result.stderr,
+          f"first=({first_bad_result.returncode},{first_bad_result.stderr!r}) "
+          f"second=({second_bad_result.returncode},{second_bad_result.stderr!r})")
+
+    q_first_dir = os.path.join(multi_job, "queues", q_first)
+    q_second_dir = os.path.join(multi_job, "queues", q_second)
+    for queue_dir in (q_first_dir, q_second_dir):
+        with open(os.path.join(queue_dir, "questions.md"), "w") as f:
+            f.write("# Questions\n")
+    rec_first = read_queue(q_first_dir)
+    rec_second = read_queue(q_second_dir)
+    rec_first["stopped_early"] = "run_died"
+    rec_second["stopped_early"] = "two_failed_checks"
+    write_queue(q_first_dir, rec_first)
+    write_queue(q_second_dir, rec_second)
+    relative_questions = os.path.join(
+        ".haring", "runs", multi_job_name, "queues", q_first, "questions.md")
+    multi_ok = run_multi_bulk(multi_bulk(
+        f"{q_first}, {q_second}", questions=relative_questions,
+        stopped_early="run_died"))
+    multi_bad = run_multi_bulk(multi_bulk(
+        f"{q_first}, {q_second}", questions="/wrong/questions.md",
+        stopped_early="none"))
+    schema_multi = json.load(open(os.path.join(
+        tree, "kinds", "supervisor", "schema.json")))
+    rules_multi = open(os.path.join(
+        tree, "kinds", "supervisor", "rules.md")).read()
+    check("report-multiple-queues-checks-questions-and-stopped-early-once",
+          multi_ok.returncode == 0
+          and "WARNING: supervisor report mismatches" not in multi_ok.stderr
+          and "two_failed_checks" in multi_ok.stderr
+          and multi_bad.returncode == 0
+          and "WARNING: supervisor report mismatches" in multi_bad.stderr
+          and "wrong questions path" in multi_bad.stderr
+          and "stopped_early" in multi_bad.stderr
+          and "run_died" in multi_bad.stderr
+          and "two_failed_checks" in multi_bad.stderr
+          and schema_multi["properties"]["queue"]["type"] == "string"
+          and "separated by commas"
+              in schema_multi["properties"]["queue"]["description"]
+          and "separated by commas" in rules_multi,
+          f"ok=({multi_ok.returncode},{multi_ok.stderr!r}) "
+          f"bad=({multi_bad.returncode},{multi_bad.stderr!r})")
+
     # 5. A driver supports supervisor according to the driver facts table; native
     #    Codex is withdrawn and points at the supported headless codex-cli driver.
     supported_drivers = ("antigravity-cli", "claude", "codex-cli", "copilot-cli", "opencode")

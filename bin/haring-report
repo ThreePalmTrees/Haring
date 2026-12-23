@@ -491,7 +491,280 @@ def fixed_commit_matches(expected, got, workdir):
     return len(short) >= 7 and full.lower().startswith(short.lower())
 
 
-def report_queue_mismatches(structured, record, queue_dir):
+QUEUE_ID_PATTERN = re.compile(
+    r"(?<![0-9A-Za-z_.-])\d{4}-\d{2}-\d{2}-\d{6}-\d+(?:-\d+)?(?![0-9A-Za-z_.-])")
+PATH_TOKEN_PATTERN = re.compile(
+    r"(?:\.{0,2}/|/)?(?:[A-Za-z0-9_.~+-]+/)+[A-Za-z0-9_.~+-]*")
+TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def queue_label(queue_dir, record):
+    """The queue id a record or its folder names."""
+    return str(record.get("id") or os.path.basename(queue_dir))
+
+
+def queue_project(record):
+    """The project path a queue record carries, from itself or its supervisor binding."""
+    binding = record.get("supervisor_binding")
+    return record.get("project") or (
+        binding.get("project") if isinstance(binding, dict) else None)
+
+
+def path_matches_queue(value, queue_dir, project):
+    """Whether a path names exactly this queue folder, resolving a relative path."""
+    raw = value.strip().strip("'\"")
+    if not raw:
+        return False
+    candidates = [raw]
+    if not os.path.isabs(raw) and project:
+        candidates.append(os.path.join(project, raw))
+    target = canonical_path(queue_dir)
+    for candidate in candidates:
+        try:
+            if canonical_path(candidate) == target:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def exact_queue_reference(raw, queues, project):
+    """Owned queues named by an exact queue id or queue folder path."""
+    text = raw.strip().strip("'\"")
+    if not text:
+        return []
+    found = []
+    for queue_dir, record in queues:
+        if text == queue_label(queue_dir, record) or path_matches_queue(
+                text, queue_dir, queue_project(record) or project):
+            found.append((queue_dir, record))
+    return found
+
+
+def queue_references(text, queues, project=None):
+    """Owned queues and unowned ids named by a report's queue string."""
+    raw = text.strip()
+    if not raw:
+        return [], []
+    exact = exact_queue_reference(raw, queues, project)
+    if exact:
+        return exact, []
+    matches = []
+    seen = set()
+    unowned = []
+
+    def add_match(queue):
+        key = canonical_path(queue[0])
+        if key not in seen:
+            seen.add(key)
+            matches.append(queue)
+
+    def add_unowned(ref):
+        if ref not in unowned:
+            unowned.append(ref)
+
+    path_spans = []
+    for token_match in PATH_TOKEN_PATTERN.finditer(raw):
+        path_spans.append(token_match.span())
+        token = token_match.group(0).strip("'\"()[]<>").rstrip(".,;:")
+        for queue in exact_queue_reference(token, queues, project):
+            add_match(queue)
+    prose_chars = list(raw)
+    for start, end in path_spans:
+        for index in range(start, end):
+            prose_chars[index] = " "
+    prose = "".join(prose_chars)
+    matched_spans = []
+
+    def overlaps(span):
+        return any(span[0] < other[1] and other[0] < span[1]
+                   for other in matched_spans)
+
+    ordered = sorted(queues, key=lambda queue: -len(queue_label(queue[0], queue[1])))
+    for queue_dir, record in ordered:
+        queue_id = queue_label(queue_dir, record)
+        if not queue_id:
+            continue
+        pattern = re.compile(
+            r"(?<![0-9A-Za-z_.-])" + re.escape(queue_id) + r"(?![0-9A-Za-z_.-])")
+        for found in pattern.finditer(prose):
+            if overlaps(found.span()):
+                continue
+            matched_spans.append(found.span())
+            add_match((queue_dir, record))
+    for found in QUEUE_ID_PATTERN.finditer(prose):
+        if overlaps(found.span()):
+            continue
+        matched_spans.append(found.span())
+        ref = found.group(0)
+        owned = [(qdir, rec) for qdir, rec in queues
+                 if queue_label(qdir, rec) == ref]
+        if owned:
+            for queue in owned:
+                add_match(queue)
+        else:
+            add_unowned(ref)
+    rest_chars = list(prose)
+    for start, end in matched_spans:
+        for index in range(start, end):
+            rest_chars[index] = " "
+    rest = "".join(rest_chars)
+    for found in TOKEN_PATTERN.finditer(rest):
+        token = found.group(0).strip(".-")
+        if "-" not in token:
+            continue
+        if not (token.startswith("q-") or any(char.isdigit() for char in token)):
+            continue
+        add_unowned(token)
+    return matches, unowned
+
+
+def resolve_entry_reference(ref, queues, project=None):
+    """One owned queue an item or challenge entry names, or a warning detail."""
+    owned, unowned = queue_references(ref, queues, project)
+    if len(owned) == 1 and not unowned:
+        return owned[0], None
+    if len(owned) > 1 or (owned and unowned):
+        return None, f"names queue {ref!r}, which is not one bound queue"
+    return None, f"names queue {ref!r}, not a bound queue"
+
+
+def entry_has_queue(entry):
+    """Whether an entry carries a nonempty queue reference string."""
+    return (isinstance(entry, dict) and isinstance(entry.get("queue"), str)
+            and bool(entry.get("queue").strip()))
+
+
+def report_entries_by_queue(structured, queues, project=None):
+    """Partition items and challenges by each entry's own queue reference."""
+    items = structured.get("items") if isinstance(structured.get("items"), list) else []
+    challenges = (structured.get("challenges")
+                  if isinstance(structured.get("challenges"), list) else [])
+    carries = any(entry_has_queue(entry) for entry in items + challenges)
+    item_map = {}
+    challenge_map = {}
+    referenced = []
+    non_object_challenges = []
+    warnings = []
+    if not carries:
+        return False, item_map, challenge_map, non_object_challenges, referenced, warnings
+    seen_ref = set()
+
+    def add_ref(queue):
+        key = canonical_path(queue[0])
+        if key not in seen_ref:
+            seen_ref.add(key)
+            referenced.append(queue)
+
+    for kind, entries, target in (("item", items, item_map),
+                                  ("challenge", challenges, challenge_map)):
+        for entry in entries:
+            if not isinstance(entry, dict):
+                if kind == "challenge":
+                    non_object_challenges.append(entry)
+                continue
+            if kind == "challenge":
+                label = (f"challenge for item {entry.get('item')} "
+                         f"attempt {entry.get('attempt')}")
+            else:
+                label = f"item {entry.get('item')}"
+            ref = entry.get("queue")
+            if not isinstance(ref, str) or not ref.strip():
+                warnings.append(f"{label} has no queue reference")
+                continue
+            queue, problem = resolve_entry_reference(ref, queues, project)
+            if queue is None:
+                warnings.append(f"{label} {problem}")
+                continue
+            add_ref(queue)
+            target.setdefault(canonical_path(queue[0]), []).append(entry)
+    return True, item_map, challenge_map, non_object_challenges, referenced, warnings
+
+
+def report_questions_problems(structured, checked, default_project):
+    """Ways the report's single questions path disagrees with the compared queues."""
+    problems = []
+    expected_paths = [os.path.join(queue_dir, "questions.md")
+                      for queue_dir, _ in checked]
+    if "questions" not in structured:
+        message = "report is missing questions path"
+        if len(checked) == 1:
+            message = f"queue {queue_label(*checked[0])}: {message}"
+        return [message]
+    got_questions = structured.get("questions")
+    if got_questions is None:
+        return []
+    matches = False
+    if isinstance(got_questions, str) and got_questions.strip():
+        value = got_questions.strip()
+        for queue_dir, record in checked:
+            expected = os.path.join(queue_dir, "questions.md")
+            project = queue_project(record) or default_project
+            candidates = [value]
+            if not os.path.isabs(value):
+                if project:
+                    candidates.append(os.path.join(project, value))
+                candidates.append(os.path.join(queue_dir, value))
+            try:
+                target = canonical_path(expected)
+                if any(canonical_path(candidate) == target for candidate in candidates):
+                    matches = True
+                    break
+            except OSError:
+                continue
+    if not matches:
+        if len(checked) == 1:
+            problems.append(f"queue {queue_label(*checked[0])}: report has wrong "
+                            f"questions path {got_questions!r}, queue questions are "
+                            f"{expected_paths[0]!r}")
+        else:
+            problems.append(f"report has wrong questions path {got_questions!r}, "
+                            f"queue questions are "
+                            f"{', '.join(repr(path) for path in expected_paths)}")
+    return problems
+
+
+def report_stopped_problems(structured, checked):
+    """Ways the report's single stopped_early disagrees with the compared queues."""
+    problems = []
+    notes = []
+    recorded = [(queue_label(queue_dir, record), record.get("stopped_early"))
+                for queue_dir, record in checked
+                if record.get("stopped_early") not in (None, "", "none")]
+    got_stopped = structured.get("stopped_early")
+    if recorded:
+        reasons = [reason for _, reason in recorded]
+        if got_stopped not in reasons:
+            if len(checked) == 1:
+                queue_id, reason = recorded[0]
+                problems.append(f"queue {queue_id}: report has stopped_early "
+                                f"{got_stopped!r}, queue has {reason!r}")
+            else:
+                listed = ", ".join(f"{queue_id}={reason!r}"
+                                   for queue_id, reason in recorded)
+                problems.append(f"report has stopped_early {got_stopped!r}, "
+                                f"queues have {listed}")
+        else:
+            seen = set()
+            for queue_id, reason in recorded:
+                if reason == got_stopped or reason in seen:
+                    continue
+                seen.add(reason)
+                notes.append(f"supervisor report: queue {queue_id} recorded "
+                             f"stopped_early {reason!r}, report names {got_stopped!r}")
+    elif got_stopped == "contradicts_plan":
+        if len(checked) == 1:
+            problems.append(f"queue {queue_label(*checked[0])}: report says "
+                            "stopped_early 'contradicts_plan', but the queue recorded "
+                            "no stopped_early reason")
+        else:
+            problems.append("report says stopped_early 'contradicts_plan', but the "
+                            "queues recorded no stopped_early reason")
+    return problems, notes
+
+
+def report_queue_mismatches(structured, record, queue_dir,
+                            entries=None, challenges=None):
     """Every way a supervisor bulk report disagrees with one settled queue record."""
     problems = []
     queue_id = str(record.get("id") or os.path.basename(queue_dir))
@@ -499,39 +772,12 @@ def report_queue_mismatches(structured, record, queue_dir):
     project = record.get("project") or (binding.get("project") if isinstance(binding, dict) else None)
     if not isinstance(structured, dict):
         return [f"queue {queue_id}: report has no structured output to compare"]
-    report_queue = structured.get("queue")
-    if isinstance(report_queue, str) and report_queue:
-        ref = os.path.basename(report_queue.rstrip(os.sep))
-        if ref != queue_id and canonical_path(report_queue) != canonical_path(queue_dir):
-            problems.append(f"queue {queue_id}: report names queue {report_queue!r}")
-    expected_questions = os.path.join(queue_dir, "questions.md")
-    if "questions" not in structured:
-        problems.append(f"queue {queue_id}: report is missing questions path")
-    else:
-        got_questions = structured.get("questions")
-        if got_questions is not None:
-            matches = False
-            if isinstance(got_questions, str) and got_questions.strip():
-                value = got_questions.strip()
-                try:
-                    if canonical_path(value) == canonical_path(expected_questions):
-                        matches = True
-                    elif not os.path.isabs(value) and canonical_path(
-                            os.path.join(queue_dir, value)) == canonical_path(expected_questions):
-                        matches = True
-                    elif value == os.path.basename(expected_questions):
-                        matches = True
-                except OSError:
-                    matches = False
-            if not matches:
-                problems.append(f"queue {queue_id}: report has wrong questions path "
-                                f"{got_questions!r}, queue questions are {expected_questions!r}")
     for question in haring_queue.unresolved_questions(record):
         state = question.get("state")
         label = "passed on with no answer" if state == "passed_on" else state
         problems.append(f"queue {queue_id}: question {question.get('id')} is unresolved "
                         f"({label})")
-    entries = structured.get("items")
+    entries = structured.get("items") if entries is None else entries
     if not isinstance(entries, list):
         return problems + [f"queue {queue_id}: report items is not a list"]
     by_item = {}
@@ -576,17 +822,7 @@ def report_queue_mismatches(structured, record, queue_dir):
     extra = sorted(set(by_item) - known_items)
     for item_id in extra:
         problems.append(f"queue {queue_id}: report has item {item_id} not in the queue")
-    queue_stopped = record.get("stopped_early")
-    queue_recorded_reason = queue_stopped not in (None, "", "none")
-    got_stopped = structured.get("stopped_early")
-    if queue_recorded_reason:
-        if got_stopped != queue_stopped:
-            problems.append(f"queue {queue_id}: report has stopped_early {got_stopped!r}, "
-                            f"queue has {queue_stopped!r}")
-    elif got_stopped == "contradicts_plan":
-        problems.append(f"queue {queue_id}: report says stopped_early 'contradicts_plan', "
-                        "but the queue recorded no stopped_early reason")
-    challenges = structured.get("challenges")
+    challenges = structured.get("challenges") if challenges is None else challenges
     if not isinstance(challenges, list):
         problems.append(f"queue {queue_id}: report challenges is not a list")
         return problems
@@ -602,12 +838,6 @@ def report_queue_mismatches(structured, record, queue_dir):
         item_id = entry.get("item")
         attempt_id = entry.get("attempt")
         key = (str(item_id), str(attempt_id))
-        report_queue_name = entry.get("queue")
-        if isinstance(report_queue_name, str) and report_queue_name:
-            ref = os.path.basename(report_queue_name.rstrip(os.sep))
-            if ref != queue_id and canonical_path(report_queue_name) != canonical_path(queue_dir):
-                problems.append(f"queue {queue_id}: challenge for item {item_id} attempt "
-                                f"{attempt_id} names queue {report_queue_name!r}")
         if key in by_attempt:
             problems.append(f"queue {queue_id}: duplicate challenge for item {item_id} "
                             f"attempt {attempt_id}")
@@ -929,21 +1159,56 @@ if is_supervisor:
               f"the orchestrator's Agent tool result.")
         print_queue_recovery(run, meta, supervisor_queues)
     structured = d.get("structured_output")
+    supervisor_project = (unquote(meta.get("workdir"))
+                          if isinstance(meta.get("workdir"), str) else None)
     queue_ref = structured.get("queue") if isinstance(structured, dict) else None
     checked = supervisor_queues
-    if isinstance(queue_ref, str) and queue_ref:
-        ref_name = os.path.basename(queue_ref.rstrip(os.sep))
-        matching = [(queue_dir, record) for queue_dir, record in supervisor_queues
-                    if str(record.get("id") or os.path.basename(queue_dir)) == ref_name
-                    or canonical_path(queue_dir) == canonical_path(queue_ref)]
-        if matching:
-            checked = matching
-        elif supervisor_queues:
-            print(f"!! WARNING: supervisor report mismatches its queue: report names "
-                  f"queue {queue_ref!r}, bound queues are "
-                  f"{', '.join(str(record.get('id') or os.path.basename(queue_dir)) for queue_dir, record in supervisor_queues)}",
-                  file=sys.stderr)
-            checked = []
+    reference_warnings = []
+    carries_entries = False
+    item_map = {}
+    challenge_map = {}
+    non_object_challenges = []
+    report_problems = []
+    stopped_notes = []
+    if isinstance(structured, dict) and supervisor_queues:
+        string_owned = []
+        if isinstance(queue_ref, str) and queue_ref:
+            string_owned, unowned_refs = queue_references(
+                queue_ref, supervisor_queues, supervisor_project)
+            if not string_owned and not unowned_refs:
+                reference_warnings.append(f"report names queue {queue_ref!r}")
+            for ref in unowned_refs:
+                reference_warnings.append(f"report names queue {ref!r}")
+        (carries_entries, item_map, challenge_map, non_object_challenges,
+         entry_owned, entry_warnings) = report_entries_by_queue(
+            structured, supervisor_queues, supervisor_project)
+        reference_warnings.extend(entry_warnings)
+        if carries_entries:
+            referenced_keys = {canonical_path(queue[0])
+                               for queue in string_owned + entry_owned}
+            checked = [(queue_dir, record) for queue_dir, record in supervisor_queues
+                       if canonical_path(queue_dir) in referenced_keys]
+        elif string_owned:
+            string_keys = {canonical_path(queue[0]) for queue in string_owned}
+            checked = [(queue_dir, record) for queue_dir, record in supervisor_queues
+                       if canonical_path(queue_dir) in string_keys]
+        else:
+            checked = supervisor_queues
+    bound_text = ", ".join(queue_label(queue_dir, record)
+                           for queue_dir, record in supervisor_queues)
+    for warning in reference_warnings:
+        print(f"!! WARNING: supervisor report mismatches its queue: {warning}, "
+              f"bound queues are {bound_text}", file=sys.stderr)
+    if isinstance(structured, dict) and checked:
+        report_problems = report_questions_problems(
+            structured, checked, supervisor_project)
+        stopped_problems, stopped_notes = report_stopped_problems(structured, checked)
+        report_problems.extend(stopped_problems)
+        if len(checked) != 1 and report_problems:
+            print("!! WARNING: supervisor report mismatches its queue: "
+                  + "; ".join(report_problems), file=sys.stderr)
+        for note in stopped_notes:
+            print(note, file=sys.stderr)
     for queue_dir, record in checked:
         queue_id = record.get("id") or os.path.basename(queue_dir)
         for fixed_item in record.get("items") or []:
@@ -954,7 +1219,22 @@ if is_supervisor:
                           f"attempt {fixed_attempt.get('id')}: "
                           f"fixed={fixed_attempt.get('fixed_commit')} files={files}",
                           file=sys.stderr)
-        mismatches = report_queue_mismatches(structured, record, queue_dir)
+        if carries_entries:
+            key = canonical_path(queue_dir)
+            entries = (item_map.get(key, [])
+                       if isinstance(structured.get("items"), list) else None)
+            challenges = (challenge_map.get(key, [])
+                          if isinstance(structured.get("challenges"), list) else None)
+            if (challenges is not None and checked
+                    and canonical_path(checked[0][0]) == key):
+                challenges = challenges + non_object_challenges
+        else:
+            entries = None
+            challenges = None
+        mismatches = report_queue_mismatches(
+            structured, record, queue_dir, entries, challenges)
+        if len(checked) == 1:
+            mismatches = report_problems + mismatches
         if mismatches:
             print(f"!! WARNING: supervisor report mismatches queue {queue_id} "
                   f"revision {record.get('revision')}: " + "; ".join(mismatches),
