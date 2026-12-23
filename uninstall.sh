@@ -11,7 +11,7 @@
 # A plain file named haring* in one of the folders install.sh writes to is listed at the end, to delete by hand.
 # Nothing else is touched: no project's .haring/ folder or .gitignore is read or written.
 #
-# A full uninstall that succeeds removes <haring-root>/models, <haring-root>/drivers, <haring-root>/profiles and <haring-root>/profiles.lock and says so in one line each; a missing file is not an error.
+# A full uninstall that succeeds removes <haring-root>/models, <haring-root>/drivers, <haring-root>/profiles, <haring-root>/profiles.old and <haring-root>/profiles.lock and says so in one line each; a missing file is not an error.
 # --preserve-preferences runs the same uninstall and keeps those files, saying so in one line.
 # When the uninstall fails, those preference files are kept so a failed uninstall never loses them.
 # --driver runs only that driver's agents-config remove, so one driver's agent links go and every other link stays, and it never touches any preference file.
@@ -172,11 +172,12 @@ if [ "$failed" != 0 ]; then
   exit 1
 fi
 if [ -n "$preserve" ]; then
-  echo "preferences kept: $HARING/models, $HARING/drivers, $HARING/profiles and $HARING/profiles.lock (--preserve-preferences)"
+  echo "preferences kept: $HARING/models, $HARING/drivers, $HARING/profiles, $HARING/profiles.old and $HARING/profiles.lock (--preserve-preferences)"
 else
   remove_preference models
   remove_preference drivers
   remove_preference profiles
+  remove_preference profiles.old
   remove_preference profiles.lock
 fi
 if [ "$leftover" -gt 0 ]; then

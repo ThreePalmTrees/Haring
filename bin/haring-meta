@@ -272,10 +272,15 @@ def build(root, with_job=False):
             entries.append(f"{kind} {driver} {model}")
     try:
         active_profile = haring_profiles.active_if_exists(haring)
+        differs = (haring_profiles.profile_differences(haring, active_profile)
+                   if active_profile else [])
     except haring_profiles.CatalogError as exc:
         print(f"haring-meta: {exc}; the profile name is left out", file=sys.stderr)
         active_profile = ""
-    profile_suffix = f" (profile {active_profile})" if active_profile else ""
+        differs = []
+    profile_diff = (f"; differs from Haring's version: {', '.join(differs)}"
+                    if differs else "")
+    profile_suffix = f" (profile {active_profile}{profile_diff})" if active_profile else ""
     L.append("Drivers and models: " + ", ".join(entries) + profile_suffix)
     parallel_count, _ = haring_driver.settle_max_parallel(root, haring)
     L.append(f"Parallel workers: {parallel_count} (at most {parallel_count} haring-agent runs at once in a project)")

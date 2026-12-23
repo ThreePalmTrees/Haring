@@ -14,7 +14,7 @@
 #   haring-model --restore-defaults "<profile>"
 #
 # With no argument, prints one aligned row per kind, in the order supervisor, worker, challenger, chief and qa.
-# Once <haring-root>/profiles exists, a first line Profile: <active> (Haring-wide) names the active profile.
+# Once <haring-root>/profiles exists, a first line Profile: <active> (Haring-wide) names the active profile, with ; differs from Haring's version: <roles> when the active Haring-provided profile's live rows differ.
 # Each row has columns for the kind with its colon, the driver, the model and the saved effort, padded to the widest value plus two spaces, and the last printed cell has no trailing spaces.
 # A kind with no saved driver shows not set in the driver column.
 # A kind with a saved driver but no saved model shows the driver and model not set.
@@ -51,28 +51,36 @@
 # A model write needs at least one kind and a model, and an effort only beside a model.
 # A --driver flag needs a driver name.
 #
-# The live Haring-wide settings are the active profile, read from <haring-root>/drivers and <haring-root>/models only.
-# A named profile in <haring-root>/profiles holds the driver, model and effort per kind for inactive profiles.
-# When that catalog is missing, profile commands seed it in memory with active Current and the suggested profiles from <haring-root>/suggested-profiles.
-# --profiles lists every profile, sorted by name, with * before the active one and (suggested) after a suggested name.
-# --show "<profile>" prints the stored rows of that profile in the plain table layout, with the full model id and a separate usability note column.
-# --create "<profile>" [--from "<other>"] copies the active profile or <other> into a new inactive profile without switching.
-# --remove "<profile>" deletes an inactive profile; the active profile and the only remaining profile are refused.
-# --rename "<old>" --to "<new>" renames a profile, changing only active when the old profile is active.
+# The live Haring-wide settings are read from <haring-root>/drivers and <haring-root>/models only.
+# A name from <haring-root>/suggested-profiles always means Haring's rows, also when that profile is active; names compare without regard to case.
+# A user-created profile in <haring-root>/profiles holds the driver, model and effort per kind for inactive user-created profiles; Current is user-created.
+# The catalog also holds tab-separated single lines: format 2, a switching record and copy records with the source and first shipped base.
+# An old-format catalog is backed up once as <haring-root>/profiles.old and rewritten as format 2 at its first write, dropping saved copies of Haring profiles and naming any that differed.
+# A format 2 section whose name Haring now provides is renamed to a free "<name> (custom)" so the user's profile is kept.
+# --profiles lists every profile, sorted by name, with * before the active one and (suggested) after a Haring-provided name.
+# --show "<profile>" prints the rows that name means in the plain table layout, with the full model id and a separate usability note column.
+# --create "<profile>" [--from "<other>"] copies the live settings or the resolved rows of <other> into a new inactive user-created profile with a copy record, without switching; a Haring-provided name is refused.
+# --remove "<profile>" deletes an inactive user-created profile and its copy record; a Haring-provided name, the active profile and the only profile are refused.
+# --rename "<old>" --to "<new>" renames a user-created profile, changing only active when the old profile is active and keeping copy records right; a Haring-provided old or new name is refused.
 # --use "<profile>" checks the destination, switches under the profiles lock through the recorded order, reinstalls affected drivers once and prints the new table.
+# --use on a Haring-provided profile writes Haring's rows live, also when it is active, and prints one line per replaced role and one per role a project drivers file overrides; leaving it drops and prints its live changes.
+# --use on an active user-created profile prints that it is already active and changes nothing; leaving one saves its live settings.
 # A refused switch exits 2, writes nothing and prints one haring-model command filling every missing kind, then says to run --use again.
-# An interrupted switch leaves a switching line; the next haring-model call finishes it under the lock, says so in one line, then runs its own command.
+# An interrupted switch leaves a switching record; the next haring-model call finishes it under the lock from the resolved rows, says so in one line, then runs its own command.
 # Switching to a profile without a supervisor removes the Haring-wide supervisor line and prints the supervisor not set line.
-# --restore-defaults "<profile>" replaces the profile's kinds from the tracked suggested-profiles setup of the same name; for the active profile it writes live with the same checks, writes and supervisor rule as --use.
-# With --profile naming an inactive profile, a setting writes only that profile's entry; without --driver it keeps the profile's driver for the kind.
-# With --profile naming the active profile, a setting is exactly a plain write.
+# A plain role change edits the live settings and keeps the active name; on a Haring-provided profile it prints that the change lasts until that profile is set again or another profile is chosen, with a --create command that keeps it.
+# The Profile line and haring-meta add "differs from Haring's version: <roles>" when the live settings on a Haring-provided active profile differ from its rows.
+# --restore-defaults "<profile>" replaces the profile's kinds from the tracked suggested-profiles setup of the same name; for the active profile it writes live with the same checks, writes and supervisor rule as --use, and an inactive Haring-provided profile is refused because it has nothing to restore.
+# With --profile naming an inactive user-created profile, a setting writes only that profile's entry; without --driver it keeps the profile's driver for the kind.
+# With --profile naming the active user-created profile, a setting is exactly a plain write; a Haring-provided name is refused.
 # --profiles and --show write nothing.
 # haring-model plain writes and Haring-wide haring-agent-driver writes take the shared profiles lock, with no nested lock between them.
+# The longest profile name is 60 characters.
 # Only one of --profiles, --show, --create, --use, --remove, --rename and --restore-defaults can be given, and none can be combined with a --kind setting; --from works only with --create and --to only with --rename.
 #
 # project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
-# Exits 2 when called wrongly: an unknown option or kind, a bare word, --driver without a name, --effort without --model, a level the driver's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a driver name with no folder under workers/, a repeated option or kind, a stray --driver in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a mixed action, or a refused profile removal.
+# Exits 2 when called wrongly: an unknown option or kind, a bare word, --driver without a name, --effort without --model, a level the driver's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a driver name with no folder under workers/, a repeated option or kind, a stray --driver in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a Haring-provided name used with --create, --rename, --remove or --profile, a mixed action, or a refused profile removal.
 # Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, the driver's agents could not be reinstalled, or the catalog or suggested profiles file cannot be read or parsed.
 set -e
 
@@ -408,9 +416,9 @@ EOF
 
 # Print the aligned kind table and the Profile line when the catalog exists.
 print_plain_table() {
-  catalog_active=$(python3 "$HARING/lib/haring_profiles.py" active-if-exists) || exit $?
-  if [ -n "$catalog_active" ]; then
-    printf 'Profile: %s (Haring-wide)\n' "$catalog_active"
+  profile_line=$(python3 "$HARING/lib/haring_profiles.py" profile-header) || exit $?
+  if [ -n "$profile_line" ]; then
+    printf '%s\n' "$profile_line"
   fi
   rows=""
   show_location=0
@@ -455,6 +463,7 @@ profile_name=""
 profile_set=0
 profile_is_active=0
 profile_canonical=""
+active_shipped=""
 
 records=""
 while [ $# -gt 0 ]; do
@@ -618,10 +627,24 @@ EOF
   fi
   use_rows=$(python3 "$HARING/lib/haring_profiles.py" rows "$action_value") || exit $?
   validate_destination "$use_name" "$use_rows"
-  use_output=$(python3 "$HARING/lib/haring_profiles.py" use "$action_value") || exit $?
-  IFS="$tab" read -r use_tag use_from use_to use_workers use_unset <<EOF
+  use_output=$(python3 "$HARING/lib/haring_profiles.py" use "$action_value" "$project") || exit $?
+  use_meta=""
+  use_messages=""
+  while IFS= read -r use_line; do
+    if [ -z "$use_meta" ]; then
+      use_meta=$use_line
+    else
+      use_messages="${use_messages:+$use_messages$nl}$use_line"
+    fi
+  done <<EOF
 $use_output
 EOF
+  IFS="$tab" read -r use_tag use_from use_to use_workers use_unset <<EOF
+$use_meta
+EOF
+  if [ -n "$use_messages" ]; then
+    printf '%s\n' "$use_messages"
+  fi
   if [ -n "$use_workers" ]; then
     reinstall_switch_workers switch $use_workers
   fi
@@ -683,11 +706,13 @@ if [ "$profile_set" -eq 1 ]; then
   IFS=$(printf '\t') read -r profile_kind profile_canonical <<EOF
 $status_output
 EOF
-  if [ "$profile_kind" = "active" ]; then
-    profile_is_active=1
-  else
-    profile_is_active=0
-  fi
+  case "$profile_kind" in
+    active) profile_is_active=1 ;;
+    inactive) profile_is_active=0 ;;
+    shipped)
+      echo "haring-model: refused — $profile_canonical is a profile Haring provides and cannot be changed; make your own with haring-model --create \"$profile_canonical (custom)\" --from \"$profile_canonical\", or write without --profile to change the live settings" >&2
+      exit 2 ;;
+  esac
 else
   catalog_active=$(python3 "$HARING/lib/haring_profiles.py" active-if-exists) || exit $?
 fi
@@ -778,6 +803,10 @@ fi
 if [ "${HARING_PROFILES_LOCK_HELD-}" != "1" ] && { [ "$profile_set" -eq 0 ] || [ "$profile_is_active" -eq 1 ]; }; then
   need_lock=1
   return 0
+fi
+
+if [ "$profile_set" -eq 0 ] || [ "$profile_is_active" -eq 1 ]; then
+  active_shipped=$(python3 "$HARING/lib/haring_profiles.py" active-shipped) || exit $?
 fi
 
 # Check every setting before writing anything; a refusal exits 2.
@@ -938,6 +967,9 @@ for worker in $install_workers; do
     fi
   fi
 done
+if [ -n "$active_shipped" ]; then
+  echo "note: this change to $active_shipped lasts until $active_shipped is set again or another profile is chosen; keep it with haring-model --create \"<name>\""
+fi
 exit 0
 }
 

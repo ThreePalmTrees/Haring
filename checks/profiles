@@ -9,10 +9,10 @@ It proves:
 - seeding: --profiles lists Current and the suggested profiles sorted by name, --profiles and --show write nothing, and live models and drivers stay byte for byte the same;
 - show: every kind is listed in plain haring-model order, a missing kind shows not set, a live driver with no model shows model not set, a native driver under another orchestrator shows its stored model with the usability note in a separate column, and an unknown profile is refused;
 - a hand edit of models shows in the active profile;
-- create: copying the active profile and copying another profile work, live files stay unchanged, duplicate names in another case are refused, invalid names are refused, and nothing is written on any refusal;
-- edits: a --profile edit of the active profile equals a plain write, an edit of an inactive profile leaves live files unchanged and keeps its driver without --driver, and a profile without that kind's driver is refused;
-- rename: an inactive profile renames, renaming the active profile changes only active, renaming away from a suggested name loses its suggested setup, and duplicate, invalid and unknown names are refused;
-- remove: an inactive profile removes, the active profile is refused with the switch message, the only profile is refused as the main profile, and unknown names are refused;
+- create: copying the live settings and copying another resolved profile work, write a copy record, live files stay unchanged, duplicate names in another case are refused, invalid names are refused, nothing is written on any refusal, and a Haring-provided name is refused with a command to use instead;
+- edits: a --profile edit of the active user-created profile equals a plain write, an edit of an inactive user-created profile leaves live files unchanged and keeps its driver without --driver, a profile without that kind's driver is refused, and a Haring-provided name is refused;
+- rename: an inactive user-created profile renames, renaming the active user-created profile changes active and keeps copy records right, a Haring-provided old or new name is refused, and duplicate, invalid and unknown names are refused;
+- remove: an inactive user-created profile removes and cleans its copy record, a Haring-provided name is refused, the active profile is refused with the switch message, the only profile is refused as the main profile, and unknown names are refused;
 - malformed catalog: unreadable or unparseable catalogs are refused with exit 1 naming the file and left untouched;
 - mixed actions: combining actions, settings or misplaced --from and --to exits 2 and writes nothing;
 - suggested-profiles: every kind line names a driver folder, so a line without a driver fails the check;
@@ -21,8 +21,13 @@ It proves:
 - haring-meta: the Drivers and models line ends with the active profile name once a catalog exists and has no suffix without one;
 - failed reinstall: exits 1 saying the switch was saved and which worker did not reinstall;
 - recovery: a switch interrupted after step (a) or step (b) is finished by the next call, which then runs its own command;
-- restore-defaults: restores an inactive profile without switching, refuses names without a suggested setup, writes the active profile live in place with the supervisor rule, and a repeat leaves files byte-for-byte the same;
-- names: control characters including tab and double quotes are refused;
+- restore-defaults: an inactive Haring-provided profile has nothing to restore, refuses names without a suggested setup, writes the active Haring-provided profile live in place with the supervisor rule, and a repeat leaves files byte-for-byte the same;
+- names: control characters including tab and double quotes are refused, and the longest profile name is 60 characters;
+- shipped refresh: --use on a Haring-provided profile ends with exactly its rows live when a stored copy differs, when it is active with changes, and when a refresh was interrupted between the two live files;
+- user profile: a user-created profile is set as saved, and leaving it saves its live settings;
+- migration: an old-format file becomes format 2 at its first write with profiles.old kept once and the notice printed, and a format 2 section whose name is now shipped is renamed and kept;
+- output: --use prints replaced roles and project driver overrides, a plain role change on a shipped profile prints the lifetime notice and --create command, and haring-model and haring-meta show the differs text;
+- copy records: create writes them, rename follows and remove clears them, and a switching name with an arrow reads back;
 - catalog decoding: invalid UTF-8 in profiles or suggested-profiles exits 1 cleanly in haring-model and warns and continues in haring-meta;
 - plain write: the lock is taken before validation, so variants and the effort warning run once.
 
@@ -116,7 +121,7 @@ def run(args, env=None):
 
 def prefs():
     out = {}
-    for name in ("models", "drivers", "profiles", "suggested-profiles", "profiles.lock"):
+    for name in ("models", "drivers", "profiles", "profiles.old", "suggested-profiles", "profiles.lock"):
         path = os.path.join(haring, name)
         out[name] = open(path, "rb").read() if os.path.exists(path) else None
     out["tmp"] = sorted(glob.glob(os.path.join(haring, "profiles.tmp.*")))
@@ -124,7 +129,7 @@ def prefs():
 
 
 def restore_prefs(saved):
-    for name in ("models", "drivers", "profiles", "profiles.lock"):
+    for name in ("models", "drivers", "profiles", "profiles.old", "profiles.lock"):
         path = os.path.join(haring, name)
         data = saved[name]
         if data is None:
@@ -156,6 +161,16 @@ def profile_rows(name):
             fields = line.split()
             rows[fields[0]] = tuple(fields[1:])
     return rows
+
+
+def copy_record(name):
+    for line in catalog_text().splitlines():
+        fields = line.split("\t")
+        if len(fields) == 4 and fields[0] == "copy" and fields[1].casefold() == name.casefold():
+            source = None if fields[2] == "-" else fields[2]
+            base = None if fields[3] == "-" else fields[3]
+            return (source, base)
+    return None
 
 
 def section_text(name):
@@ -249,32 +264,37 @@ def format_live_rows(rows):
     return lines
 
 
+def write_live_rows(rows):
+    driver_lines = []
+    model_lines = []
+    for kind in KINDS:
+        if kind not in rows:
+            continue
+        driver, model, effort = rows[kind]
+        driver_lines.append(f"{kind} {driver}")
+        line = f"{driver} {kind} {model}"
+        if effort:
+            line += f" {effort}"
+        model_lines.append(line)
+    write_lines(os.path.join(haring, "drivers"), driver_lines)
+    write_lines(os.path.join(haring, "models"), model_lines)
+
+
 def make_step_a_catalog(destination_name):
     lines = catalog_text().splitlines()
     active = lines[0].split(None, 1)[1]
     body = drop_section(lines[1:], active)
-    if not any(line == f"[{destination_name}]" for line in body):
-        suggested_lines = open(os.path.join(haring, "suggested-profiles")).read().splitlines()
-        section = []
-        inside = False
-        for line in suggested_lines:
-            if line.startswith("["):
-                if inside:
-                    break
-                inside = line == f"[{destination_name}]"
-                if inside:
-                    section.append(line)
-            elif inside:
-                section.append(line)
-        body.extend(section)
+    if "format 2" in body:
+        body.remove("format 2")
     outgoing = format_live_rows(live_settings())
-    out = ([f"active {active}", f"switching {active} -> {destination_name}"] + body
+    out = ([f"active {active}", "format 2",
+            f"switching\t{active}\t{destination_name}"] + body
            + [f"[{active}]"] + outgoing)
     write_lines(os.path.join(haring, "profiles"), out)
 
 
 def clear_prefs():
-    for name in ("models", "drivers", "profiles", "profiles.lock"):
+    for name in ("models", "drivers", "profiles", "profiles.old", "profiles.lock"):
         path = os.path.join(haring, name)
         if os.path.exists(path):
             os.remove(path)
@@ -524,7 +544,9 @@ try:
     refused_dup = run(["--create", "Balanced"])
     refused_bad = run(["--create", "bad[name]"])
     refused_ok = (
-        refused_dup.returncode == 2 and "already exists" in refused_dup.stderr
+        refused_dup.returncode == 2 and "Haring provides" in refused_dup.stderr
+        and 'haring-model --use "Balanced"' in refused_dup.stderr
+        and 'haring-model --create "Balanced (custom)" --from "Balanced"' in refused_dup.stderr
         and refused_bad.returncode == 2 and "invalid profile name" in refused_bad.stderr
         and prefs() == after_reads
     )
@@ -546,10 +568,14 @@ try:
 
     # Case 2: create seeds the catalog and copies live settings; create --from copies another profile.
     r_create = run(["--create", "Mine"])
+    suggested_rows = parse_suggested_profiles()
     create_ok = (
         r_create.returncode == 0 and "Mine" in r_create.stdout and "created" in r_create.stdout
         and catalog_text().splitlines()[0] == "active Current"
-        and all(f"[{name}]" in catalog_text() for name in SUGGESTED + ["Mine"])
+        and catalog_text().splitlines()[1] == "format 2"
+        and "[Mine]" in catalog_text().splitlines()
+        and all(f"[{name}]" not in catalog_text().splitlines() for name in SUGGESTED)
+        and copy_record("Mine") == ("Current", None)
         and profile_rows("Mine") == {
             "worker": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
             "qa": ("opencode", "opencode-go/kimi-k3.2-flash", "high"),
@@ -563,9 +589,11 @@ try:
     r_from_case = run(["--create", "Copy Case", "--from", "claude only"])
     from_ok = (
         r_from.returncode == 0 and "Copy" in r_from.stdout and "Balanced" in r_from.stdout
-        and profile_rows("Copy") == profile_rows("Balanced")
+        and profile_rows("Copy") == suggested_rows["Balanced"]
+        and copy_record("Copy") == ("Balanced", "Balanced")
         and r_from_case.returncode == 0
-        and profile_rows("Copy Case") == profile_rows("Claude Only")
+        and profile_rows("Copy Case") == suggested_rows["Claude Only"]
+        and copy_record("Copy Case") == ("Claude Only", "Claude Only")
         and live_bytes() == live_before
     )
     before_bad_from = prefs()
@@ -583,14 +611,20 @@ try:
 
     # Case 3: duplicate names in another case, invalid names, and valid spaces/+.
     before_names = prefs()
+    r_create_shipped = run(["--create", "balanced"])
+    shipped_name_ok = (
+        r_create_shipped.returncode == 2
+        and "Haring provides" in r_create_shipped.stderr
+        and 'haring-model --use "Balanced"' in r_create_shipped.stderr
+        and 'haring-model --create "Balanced (custom)" --from "Balanced"' in r_create_shipped.stderr
+    )
     dup_results = [
-        run(["--create", "balanced"]),
         run(["--create", "mine"]),
         run(["--create", "Current"]),
         run(["--create", "  mine  "]),
     ]
     dup_ok = all(r.returncode == 2 and "already exists" in r.stderr for r in dup_results)
-    invalid_names = ["", "   ", "a[b]", "a]b", "-dash", "x" * 41, "a\nb"]
+    invalid_names = ["", "   ", "a[b]", "a]b", "-dash", "x" * 61, "a\nb"]
     invalid_results = [run(["--create", name]) for name in invalid_names]
     invalid_ok = (
         all(r.returncode == 2 for r in invalid_results)
@@ -600,14 +634,24 @@ try:
     unchanged_names = prefs() == before_names
     r_space = run(["--create", "  Space + Plus  "])
     space_ok = (
-        r_space.returncode == 0 and "[Space + Plus]" in catalog_text()
+        r_space.returncode == 0 and "[Space + Plus]" in catalog_text().splitlines()
         and "Space + Plus" in r_space.stdout
+        and copy_record("Space + Plus") == ("Current", None)
     )
-    check("names: duplicates in another case and invalid names are refused with nothing written, and spaces and + are allowed",
-          dup_ok and invalid_ok and unchanged_names and space_ok,
+    r_longest = run(["--create", "z" * 60])
+    r_too_long = run(["--create", "z" * 61])
+    longest_ok = (
+        r_longest.returncode == 0 and f"[{'z' * 60}]" in catalog_text().splitlines()
+        and r_too_long.returncode == 2
+        and "longer than 60 characters" in r_too_long.stderr
+    )
+    check("names: duplicates in another case, Haring-provided names and invalid names are refused with nothing written, and spaces, + and 60 characters are allowed",
+          shipped_name_ok and dup_ok and invalid_ok and unchanged_names and space_ok and longest_ok,
+          f"shipped {r_create_shipped.returncode} {r_create_shipped.stderr!r}, "
           f"dup {[(r.returncode, r.stderr) for r in dup_results]!r}, "
           f"invalid {[(r.returncode, r.stderr) for r in invalid_results]!r}, "
-          f"unchanged {unchanged_names}, space {r_space.returncode} {r_space.stdout!r} {r_space.stderr!r}")
+          f"unchanged {unchanged_names}, space {r_space.returncode} {r_space.stdout!r} {r_space.stderr!r}, "
+          f"longest {r_longest.returncode} {r_longest.stderr!r} {r_too_long.returncode} {r_too_long.stderr!r}")
 
     # Case 4: show details, native driver under another orchestrator, not set, model not set.
     r_show_bal = run(["--show", "Balanced"])
@@ -724,6 +768,7 @@ try:
     r_bad_effort = run(["--profile", "Mine", "--kind", "qa", "--model", "bad-model",
                         "--effort", "bogus"])
     r_unknown_edit = run(["--profile", "Nope", "--kind", "worker", "--model", "x"])
+    r_profile_shipped = run(["--profile", "Claude Only", "--kind", "worker", "--model", "x"])
     inactive_refusals_ok = (
         r_missing_driver.returncode == 2
         and "driver is not set in profile No Supervisor" in r_missing_driver.stderr
@@ -731,9 +776,12 @@ try:
         and "unknown effort level" in r_bad_effort.stderr
         and r_unknown_edit.returncode == 2
         and "unknown profile" in r_unknown_edit.stderr
+        and r_profile_shipped.returncode == 2
+        and "Haring provides" in r_profile_shipped.stderr
+        and 'haring-model --create "Claude Only (custom)" --from "Claude Only"' in r_profile_shipped.stderr
         and prefs() == before_missing_driver
     )
-    check("edits: active edit equals a plain write, inactive edit keeps live unchanged, and missing driver or bad effort is refused",
+    check("edits: active edit equals a plain write, inactive edit keeps live unchanged, missing driver, bad effort and a Haring-provided name are refused",
           active_edit_ok and inactive_ok and inactive_refusals_ok,
           f"active {active_edit_ok} profile={r_profile_edit.returncode} {r_profile_edit.stdout!r} {r_profile_edit.stderr!r} "
           f"plain={r_plain_edit.returncode} {r_plain_edit.stdout!r} {r_plain_edit.stderr!r}, "
@@ -741,31 +789,38 @@ try:
           f"{r_inactive_driver.returncode} {r_inactive_driver.stderr!r} "
           f"{r_inactive_multi.returncode} {r_inactive_multi.stderr!r}, "
           f"missing {r_missing_driver.returncode} {r_missing_driver.stderr!r}, "
-          f"effort {r_bad_effort.returncode} {r_bad_effort.stderr!r}, unknown {r_unknown_edit.returncode} {r_unknown_edit.stderr!r}")
+          f"effort {r_bad_effort.returncode} {r_bad_effort.stderr!r}, unknown {r_unknown_edit.returncode} {r_unknown_edit.stderr!r}, "
+          f"shipped {r_profile_shipped.returncode} {r_profile_shipped.stderr!r}")
 
-    # Case 7: rename inactive, active, away from a suggested name, and refusals.
+    # Case 7: rename inactive, active, Haring-provided refusals, and copy records.
     live_before_rename = live_bytes()
     r_rename = run(["--rename", "Space + Plus", "--to", "Renamed Space"])
     rename_ok = (
-        r_rename.returncode == 0 and "[Renamed Space]" in catalog_text()
-        and "[Space + Plus]" not in catalog_text()
+        r_rename.returncode == 0 and "[Renamed Space]" in catalog_text().splitlines()
+        and "[Space + Plus]" not in catalog_text().splitlines()
+        and copy_record("Renamed Space") == ("Current", None)
+        and copy_record("Space + Plus") is None
         and live_bytes() == live_before_rename
     )
     inactive_before_active_rename = catalog_text().splitlines()[1:]
     r_rename_active = run(["--rename", "Current", "--to", "Main"])
     after_active_rename = catalog_text()
+    copy_during_active_rename = copy_record("Renamed Space")
     r_list_main_active = run(["--profiles"])
     r_plain_main_active = run([])
     r_rename_back = run(["--rename", "Main", "--to", "Current"])
     active_rename_ok = (
         r_rename_active.returncode == 0
         and after_active_rename.splitlines()[0] == "active Main"
-        and after_active_rename.splitlines()[1:] == inactive_before_active_rename
+        and [line for line in after_active_rename.splitlines()[1:] if not line.startswith("copy\t")]
+            == [line for line in inactive_before_active_rename if not line.startswith("copy\t")]
+        and copy_during_active_rename == ("Main", None)
         and "* Main (Haring-wide)" in r_list_main_active.stdout.splitlines()
         and r_plain_main_active.returncode == 0
         and r_plain_main_active.stdout.splitlines()[0] == "Profile: Main (Haring-wide)"
         and r_rename_back.returncode == 0
         and catalog_text().splitlines()[0] == "active Current"
+        and copy_record("Renamed Space") == ("Current", None)
         and live_bytes() == live_before_rename
     )
     r_list_main = run(["--profiles"])
@@ -775,33 +830,18 @@ try:
         and r_plain_after.returncode == 0
         and r_plain_after.stdout.splitlines()[0] == "Profile: Current (Haring-wide)"
     )
-    balanced_before = profile_rows("Balanced")
-    r_rename_away = run(["--rename", "Balanced", "--to", "My Balanced"])
-    r_list_away = run(["--profiles"])
-    away_ok = (
-        r_rename_away.returncode == 0 and "suggested" in r_rename_away.stdout
-        and "lost" in r_rename_away.stdout
-        and "[My Balanced]" in catalog_text() and "[Balanced]" not in catalog_text()
-        and profile_rows("My Balanced") == balanced_before
-        and "My Balanced" in r_list_away.stdout.splitlines()
-        and "My Balanced (suggested)" not in r_list_away.stdout
-    )
-    r_create_balanced = run(["--create", "balanced", "--from", "Current"])
-    r_list_balanced = run(["--profiles"])
-    suggested_case_ok = (
-        r_create_balanced.returncode == 0
-        and "balanced (suggested)" in r_list_balanced.stdout.splitlines()
-    )
-    r_remove_balanced = run(["--remove", "balanced"])
-    r_rename_back_balanced = run(["--rename", "My Balanced", "--to", "Balanced"])
-    rename_back_suggested_ok = (
-        r_remove_balanced.returncode == 0 and r_rename_back_balanced.returncode == 0
-        and "Balanced (suggested)" in run(["--profiles"]).stdout.splitlines()
-        and profile_rows("Balanced") == balanced_before
-    )
     before_rename_refusals = prefs()
+    r_rename_shipped = run(["--rename", "Balanced", "--to", "My Balanced"])
+    r_rename_to_shipped = run(["--rename", "Mine", "--to", "balanced"])
+    shipped_rename_ok = (
+        r_rename_shipped.returncode == 2
+        and "Balanced is a profile Haring provides and cannot be renamed" in r_rename_shipped.stderr
+        and 'haring-model --create "My Balanced" --from "Balanced"' in r_rename_shipped.stderr
+        and r_rename_to_shipped.returncode == 2
+        and "Haring provides" in r_rename_to_shipped.stderr
+    )
     rename_refusals = [
-        run(["--rename", "Mine", "--to", "balanced"]),
+        run(["--rename", "Mine", "--to", "Renamed Space"]),
         run(["--rename", "Mine", "--to", "bad[name]"]),
         run(["--rename", "Mine", "--to", "  "]),
         run(["--rename", "Mine", "--to", "Current"]),
@@ -816,32 +856,38 @@ try:
         and "unknown profile" in rename_refusals[4].stderr
         and prefs() == before_rename_refusals
     )
-    check("rename: inactive and active rename, away from a suggested name loses it, suggested matching ignores case, and refusals write nothing",
-          rename_ok and active_rename_ok and profile_line_ok and away_ok and suggested_case_ok
-          and rename_back_suggested_ok and rename_refusals_ok,
+    check("rename: inactive and active user profiles rename, copy records follow, Haring-provided names are refused with a command, and refusals write nothing",
+          rename_ok and active_rename_ok and profile_line_ok and shipped_rename_ok and rename_refusals_ok,
+          f"rename_ok={rename_ok} active={active_rename_ok} profile={profile_line_ok} shipped={shipped_rename_ok} refusals={rename_refusals_ok}, "
+          f"before={inactive_before_active_rename!r} after={after_active_rename.splitlines()[1:]!r} "
+          f"copy={copy_record('Renamed Space')!r}, "
           f"rename {r_rename.returncode} {r_rename.stderr!r}, active {r_rename_active.returncode} {r_rename_active.stderr!r} "
           f"back {r_rename_back.returncode} {r_rename_back.stderr!r}, profile-line {r_plain_after.returncode} {r_plain_after.stdout!r}, "
-          f"away {r_rename_away.returncode} {r_rename_away.stdout!r} {r_rename_away.stderr!r}, "
-          f"case {r_create_balanced.returncode} {r_list_balanced.stdout!r}, "
-          f"back-suggested {r_rename_back_balanced.returncode} {r_rename_back_balanced.stderr!r}, "
+          f"shipped {r_rename_shipped.returncode} {r_rename_shipped.stderr!r}, "
+          f"to-shipped {r_rename_to_shipped.returncode} {r_rename_to_shipped.stderr!r}, "
           f"refusals {[(r.returncode, r.stderr) for r in rename_refusals]!r}")
 
-    # Case 8: remove inactive, active, only profile, unknown.
+    # Case 8: remove inactive, Haring-provided refusal, active, only profile, unknown, and copy records.
     live_before_remove = live_bytes()
     r_remove = run(["--remove", "Copy Case"])
     remove_ok = (
-        r_remove.returncode == 0 and "[Copy Case]" not in catalog_text()
+        r_remove.returncode == 0 and "[Copy Case]" not in catalog_text().splitlines()
+        and copy_record("Copy Case") is None
         and "removed" in r_remove.stdout and live_bytes() == live_before_remove
     )
     before_remove_refusals = prefs()
     r_remove_active = run(["--remove", "Current"])
     r_remove_unknown = run(["--remove", "Nope"])
+    r_remove_shipped = run(["--remove", "Balanced"])
     remove_refusals_ok = (
         r_remove_active.returncode == 2
         and 'switch to another profile with haring-model --use "<other>" before removing the active profile'
             in r_remove_active.stderr
         and r_remove_unknown.returncode == 2
         and "unknown profile" in r_remove_unknown.stderr
+        and r_remove_shipped.returncode == 2
+        and "Balanced is a profile Haring provides and cannot be removed" in r_remove_shipped.stderr
+        and 'haring-model --profile "Balanced"' in r_remove_shipped.stderr
         and prefs() == before_remove_refusals
     )
     saved_catalog = prefs()
@@ -855,11 +901,15 @@ try:
     )
     restore_prefs(saved_catalog)
     r_remove_case = run(["--remove", "mine"])
-    remove_case_ok = r_remove_case.returncode == 0 and "[Mine]" not in catalog_text()
-    check("remove: inactive removes, active refuses with the switch message, the only profile refuses as main, and unknown refuses",
+    remove_case_ok = (
+        r_remove_case.returncode == 0 and "[Mine]" not in catalog_text().splitlines()
+        and copy_record("Mine") is None
+    )
+    check("remove: inactive removes and clears its copy record, Haring-provided, active, only and unknown profiles refuse",
           remove_ok and remove_refusals_ok and only_ok and remove_case_ok,
           f"remove {r_remove.returncode} {r_remove.stdout!r} {r_remove.stderr!r}, "
           f"active {r_remove_active.returncode} {r_remove_active.stderr!r}, unknown {r_remove_unknown.returncode} {r_remove_unknown.stderr!r}, "
+          f"shipped {r_remove_shipped.returncode} {r_remove_shipped.stderr!r}, "
           f"only {r_remove_only.returncode} {r_remove_only.stderr!r}, case {r_remove_case.returncode} {r_remove_case.stderr!r}")
 
     # Case 9: malformed catalogs are refused with exit 1 naming the file and left untouched.
@@ -1148,16 +1198,15 @@ try:
           f"step-a {r_rec_a.returncode} {r_rec_a.stdout!r} {r_rec_a.stderr!r}, settings {live_settings()}, "
           f"step-b {r_rec_b.returncode} {r_rec_b.stdout!r} {r_rec_b.stderr!r} bytes-same {after_step_b_recover == before_step_b_recover}")
 
-    # Case 16: restore-defaults of an inactive profile and its refusals.
-    run(["--profile", "Claude Only", "--driver", "copilot-cli", "--kind", "worker",
-         "--model", "changed", "--effort", "high"])
+    # Case 16: restore-defaults of an inactive Haring-provided profile and its refusals.
     live_before_restore = live_bytes()
+    before_restore_inactive = prefs()
     r_restore_inactive = run(["--restore-defaults", "claude only"])
     restore_inactive_ok = (
-        r_restore_inactive.returncode == 0
-        and "restored defaults" in r_restore_inactive.stdout
-        and profile_rows("Claude Only") == CLAUDE_ROWS
+        r_restore_inactive.returncode == 2
+        and "Claude Only is provided by Haring and is not active; nothing to restore" in r_restore_inactive.stderr
         and live_bytes() == live_before_restore
+        and prefs() == before_restore_inactive
         and catalog_text().splitlines()[0] == "active Current"
     )
     run(["--create", "My Own", "--from", "Current"])
@@ -1177,25 +1226,27 @@ try:
         and "no suggested setup" in r_restore_active_current.stderr
         and prefs() == before_restore_refusals
     )
-    check("restore-defaults inactive: restores the suggested setup without switching, and refusals write nothing",
+    check("restore-defaults inactive: an inactive Haring-provided profile has nothing to restore, and refusals write nothing",
           restore_inactive_ok and restore_refusals_ok,
           f"restore {r_restore_inactive.returncode} {r_restore_inactive.stdout!r} {r_restore_inactive.stderr!r}, "
-          f"rows {profile_rows('Claude Only')}, no-suggested {r_restore_no_suggested.returncode} {r_restore_no_suggested.stderr!r}, "
+          f"live-same {live_bytes() == live_before_restore}, "
+          f"no-suggested {r_restore_no_suggested.returncode} {r_restore_no_suggested.stderr!r}, "
           f"unknown {r_restore_unknown.returncode} {r_restore_unknown.stderr!r}, current {r_restore_active_current.returncode} {r_restore_active_current.stderr!r}")
 
-    # Case 17: restore-defaults of the active profile writes live in place with its supervisor.
-    run(["--remove", "Claude Only"])
-    run(["--rename", "Current", "--to", "Claude Only"])
-    run(["--profile", "Claude Only", "--kind", "worker", "--model", "changed"])
+    # Case 17: restore-defaults of the active Haring-provided profile writes live in place with its supervisor.
+    r_use_claude_restore = run(["--use", "Claude Only"])
+    r_change_restore = run(["--kind", "worker", "--model", "changed"])
     r_restore_active = run(["--restore-defaults", "Claude Only"])
     restore_active_ok = (
-        r_restore_active.returncode == 0
+        r_use_claude_restore.returncode == 0
+        and r_change_restore.returncode == 0
+        and r_restore_active.returncode == 0
         and live_settings() == CLAUDE_ROWS
         and catalog_text().splitlines()[0] == "active Claude Only"
         and "Profile: Claude Only (Haring-wide)" in r_restore_active.stdout.splitlines()
+        and "differs from Haring's version" not in r_restore_active.stdout
     )
-    run(["--remove", "Codex Only"])
-    run(["--rename", "Claude Only", "--to", "Codex Only"])
+    r_use_codex_restore = run(["--use", "Codex Only"])
     r_restore_active_codex = run(["--restore-defaults", "Codex Only"])
     restore_codex_bytes = (
         open(os.path.join(haring, "drivers"), "rb").read(),
@@ -1207,7 +1258,8 @@ try:
         open(os.path.join(haring, "models"), "rb").read(),
     )
     restore_active_codex_ok = (
-        r_restore_active_codex.returncode == 0
+        r_use_codex_restore.returncode == 0
+        and r_restore_active_codex.returncode == 0
         and live_settings() == CODEX_ROWS
         and "supervisor codex-cli" in open(os.path.join(haring, "drivers")).read().splitlines()
         and "claude worker claude-sonnet-5-6 medium" in open(os.path.join(haring, "models")).read().splitlines()
@@ -1218,7 +1270,9 @@ try:
     restore_prefs(saved_before_switch)
     check("restore-defaults active: writes the suggested setup live in place, its supervisor line, and a repeat leaves files byte-for-byte the same",
           restore_active_ok and restore_active_codex_ok,
+          f"use-active {r_use_claude_restore.returncode} {r_use_claude_restore.stderr!r}, "
           f"active {r_restore_active.returncode} {r_restore_active.stdout!r} {r_restore_active.stderr!r}, "
+          f"codex-use {r_use_codex_restore.returncode} {r_use_codex_restore.stderr!r}, "
           f"codex {r_restore_active_codex.returncode} {r_restore_active_codex.stdout!r} {r_restore_active_codex.stderr!r}, "
           f"again {r_restore_active_again.returncode} bytes-same {restore_again_bytes == restore_codex_bytes}, "
           f"settings {live_settings()}")
@@ -1316,6 +1370,373 @@ try:
     check("plain write: the lock is taken before validation, so variants and the effort warning run once",
           single_ok,
           f"rc={r_single.returncode} variants={variant_calls!r} stdout={r_single.stdout!r} stderr={r_single.stderr!r}")
+
+    # Case 21: shipped refresh ends with Haring's rows when a saved copy differs, when active with changes, and after an interrupted refresh.
+    saved_final = prefs()
+    clear_prefs()
+    write_live_rows(CLAUDE_ROWS)
+    suggested = parse_suggested_profiles()
+    stale_rows = dict(CLAUDE_ROWS)
+    stale_rows["worker"] = ("claude", "stale-model", "high")
+    stale_text_lines = ["active Current", "[Claude Only]"] + format_live_rows(stale_rows)
+    stale_text = "\n".join(stale_text_lines) + "\n"
+    write_lines(os.path.join(haring, "profiles"), stale_text_lines)
+    r_stale_use = run(["--use", "claude only"])
+    stale_use_ok = (
+        r_stale_use.returncode == 0
+        and live_settings() == suggested["Claude Only"]
+        and catalog_text().splitlines()[0] == "active Claude Only"
+        and catalog_text().splitlines()[1] == "format 2"
+        and "[Claude Only]" not in catalog_text().splitlines()
+        and open(os.path.join(haring, "profiles.old")).read() == stale_text
+        and "profiles migrated to format 2" in r_stale_use.stderr
+        and "Claude Only" in r_stale_use.stderr
+        and os.path.join(haring, "profiles.old") in r_stale_use.stderr
+    )
+    r_active_edit = run(["--kind", "worker", "--model", "changed"])
+    r_active_use = run(["--use", "Claude Only"])
+    active_use_ok = (
+        r_active_edit.returncode == 0
+        and r_active_use.returncode == 0
+        and live_settings() == suggested["Claude Only"]
+        and "already active" not in r_active_use.stdout
+        and "profile Claude Only: replaced worker:" in r_active_use.stdout
+        and catalog_text().splitlines()[0] == "active Claude Only"
+        and not any(line.startswith("switching") for line in catalog_text().splitlines())
+    )
+    r_active_edit2 = run(["--kind", "worker", "--model", "changed-again"])
+    lines = catalog_text().splitlines()
+    switching_lines = lines[:2] + ["switching\tClaude Only\tClaude Only"] + lines[2:]
+    write_lines(os.path.join(haring, "profiles"), switching_lines)
+    write_lines(os.path.join(haring, "drivers"), SIMPLE_DRIVERS)
+    write_lines(os.path.join(haring, "models"), [
+        line if " worker " not in line else
+        "claude worker changed-again high" for line in SIMPLE_MODELS])
+    r_rec_refresh = run(["--profiles"])
+    refresh_recover_ok = (
+        r_active_edit2.returncode == 0
+        and r_rec_refresh.returncode == 0
+        and r_rec_refresh.stdout.splitlines()[0]
+            == "haring-model: finished interrupted switch Claude Only -> Claude Only"
+        and live_settings() == suggested["Claude Only"]
+        and catalog_text().splitlines()[0] == "active Claude Only"
+        and not any(line.startswith("switching") for line in catalog_text().splitlines())
+    )
+    clear_prefs()
+    write_live_rows(CLAUDE_ROWS)
+    arrow_rows = format_live_rows(CLAUDE_ROWS)
+    write_lines(os.path.join(haring, "profiles"), [
+        "active Current", "format 2", "switching\tCurrent\tOdd -> Name",
+        "[Odd -> Name]"] + arrow_rows)
+    r_arrow_rec = run(["--profiles"])
+    arrow_recover_ok = (
+        r_arrow_rec.returncode == 0
+        and r_arrow_rec.stdout.splitlines()[0]
+            == "haring-model: finished interrupted switch Current -> Odd -> Name"
+        and live_settings() == CLAUDE_ROWS
+        and catalog_text().splitlines()[0] == "active Odd -> Name"
+        and not any(line.startswith("switching") for line in catalog_text().splitlines())
+    )
+    restore_prefs(saved_final)
+    check("shipped refresh: --use ends with Haring's rows when a saved copy differs, when active with changes, and after an interrupted refresh between the two live files; a tab switching name with an arrow reads back",
+          stale_use_ok and active_use_ok and refresh_recover_ok and arrow_recover_ok,
+          f"stale {r_stale_use.returncode} {r_stale_use.stdout!r} {r_stale_use.stderr!r}, live {live_settings()}, "
+          f"catalog={catalog_text()!r}, active-edit {r_active_edit.returncode} {r_active_edit.stderr!r}, "
+          f"active-use {r_active_use.returncode} {r_active_use.stdout!r} {r_active_use.stderr!r}, "
+          f"refresh {r_rec_refresh.returncode} {r_rec_refresh.stdout!r} {r_rec_refresh.stderr!r}, "
+          f"arrow {r_arrow_rec.returncode} {r_arrow_rec.stdout!r} {r_arrow_rec.stderr!r}")
+
+    # Case 22: a user-created profile is set as saved and leaving it saves its live settings.
+    saved_final = prefs()
+    clear_prefs()
+    write_live_rows(CLAUDE_ROWS)
+    r_create_user = run(["--create", "Mine"])
+    r_edit_user = run(["--profile", "Mine", "--driver", "claude", "--kind", "worker",
+                       "--model", "saved-model", "--effort", "high"])
+    r_use_user = run(["--use", "Mine"])
+    use_live_worker = live_settings().get("worker")
+    use_active = catalog_text().splitlines()[0]
+    use_copy = copy_record("Mine")
+    r_edit_live_user = run(["--kind", "worker", "--model", "live-model"])
+    live_edit_worker = live_settings().get("worker")
+    r_leave_user = run(["--use", "Claude Only"])
+    user_leave_live = live_settings()
+    user_leave_catalog = catalog_text().splitlines()
+    saved_user_rows = profile_rows("Mine")
+    live_saved_ok = (
+        r_create_user.returncode == 0
+        and r_edit_user.returncode == 0
+        and r_use_user.returncode == 0
+        and use_live_worker == ("claude", "saved-model", "high")
+        and use_active == "active Mine"
+        and use_copy == ("Current", None)
+        and r_edit_live_user.returncode == 0
+        and "lasts until" not in r_edit_live_user.stdout
+        and live_edit_worker == ("claude", "live-model", None)
+        and r_leave_user.returncode == 0
+        and saved_user_rows["worker"] == ("claude", "live-model")
+        and "dropped change" not in r_leave_user.stdout
+        and user_leave_live == CLAUDE_ROWS
+        and "[Mine]" in user_leave_catalog
+    )
+    r_back_user = run(["--use", "Mine"])
+    back_user_ok = (
+        r_back_user.returncode == 0
+        and live_settings()["worker"] == ("claude", "live-model", None)
+        and catalog_text().splitlines()[0] == "active Mine"
+        and "[Mine]" not in catalog_text().splitlines()
+        and copy_record("Mine") == ("Current", None)
+    )
+    restore_prefs(saved_final)
+    check("user profile: a user-created profile is set as it was saved, and leaving it saves its live settings",
+          live_saved_ok and back_user_ok,
+          f"live_saved={live_saved_ok} back={back_user_ok}, create {r_create_user.returncode} {r_create_user.stderr!r}, edit {r_edit_user.returncode} {r_edit_user.stderr!r}, "
+          f"use {r_use_user.returncode} {r_use_user.stdout!r} {r_use_user.stderr!r}, "
+          f"live-edit {r_edit_live_user.returncode} {r_edit_live_user.stdout!r} {r_edit_live_user.stderr!r}, "
+          f"leave {r_leave_user.returncode} {r_leave_user.stdout!r} {r_leave_user.stderr!r}, saved={saved_user_rows!r}, "
+          f"back {r_back_user.returncode} {r_back_user.stdout!r} {r_back_user.stderr!r}")
+
+    # Case 23: old-format migration keeps profiles.old once with a notice, a format 2 shipped-name section is renamed and kept, and an old arrow switch finishes with Haring's rows.
+    saved_final = prefs()
+    clear_prefs()
+    write_live_rows(CLAUDE_ROWS)
+    mine_rows = dict(CLAUDE_ROWS)
+    mine_rows["worker"] = ("claude", "mine-model", "low")
+    differing_shipped = dict(CLAUDE_ROWS)
+    differing_shipped["worker"] = ("claude", "stale-model", "high")
+    old_lines = (["active Current", "[Claude Only]"] + format_live_rows(differing_shipped)
+                 + ["[Codex Only]"] + format_live_rows(CODEX_ROWS)
+                 + ["[Mine]"] + format_live_rows(mine_rows))
+    old_text = "\n".join(old_lines) + "\n"
+    write_lines(os.path.join(haring, "profiles"), old_lines)
+    r_old_read = run(["--profiles"])
+    r_old_show = run(["--show", "Claude Only"])
+    old_read_ok = (
+        r_old_read.returncode == 0
+        and "format 2" not in catalog_text()
+        and not os.path.exists(os.path.join(haring, "profiles.old"))
+        and row_tokens(r_old_show.stdout)[1] == ["worker:", "claude", "claude-sonnet-5-6", "medium"]
+    )
+    r_migrate = run(["--create", "New", "--from", "Current"])
+    migrated_lines = catalog_text().splitlines()
+    migrate_ok = (
+        r_migrate.returncode == 0
+        and migrated_lines[0] == "active Current"
+        and migrated_lines[1] == "format 2"
+        and open(os.path.join(haring, "profiles.old")).read() == old_text
+        and "profiles migrated to format 2" in r_migrate.stderr
+        and "Claude Only" in r_migrate.stderr
+        and "Codex Only" not in r_migrate.stderr
+        and os.path.join(haring, "profiles.old") in r_migrate.stderr
+        and "[Claude Only]" not in migrated_lines
+        and "[Codex Only]" not in migrated_lines
+        and "[Mine]" in migrated_lines
+        and profile_rows("Mine") == {k: tuple(v) for k, v in mine_rows.items()}
+        and "[New]" in migrated_lines
+        and copy_record("New") == ("Current", None)
+    )
+    backup_before = open(os.path.join(haring, "profiles.old"), "rb").read()
+    r_migrate_again = run(["--create", "Another"])
+    backup_once_ok = (
+        r_migrate_again.returncode == 0
+        and open(os.path.join(haring, "profiles.old"), "rb").read() == backup_before
+    )
+    clear_prefs()
+    write_live_rows(CLAUDE_ROWS)
+    custom_rows = dict(CLAUDE_ROWS)
+    custom_rows["worker"] = ("claude", "custom-model", "high")
+    occupied_rows = dict(CLAUDE_ROWS)
+    occupied_rows["worker"] = ("claude", "occupied-model", "high")
+    write_lines(os.path.join(haring, "profiles"), (
+        ["active Current", "format 2", "copy\tClaude Only\tBalanced\tBalanced",
+         "copy\tChild\tClaude Only\t-", "[Claude Only]"] + format_live_rows(custom_rows)
+        + ["[Claude Only (custom)]"] + format_live_rows(occupied_rows)))
+    r_collision_list = run(["--profiles"])
+    collision_read_ok = (
+        r_collision_list.returncode == 0
+        and "Claude Only (custom 2)" in r_collision_list.stdout.splitlines()
+        and "Claude Only (custom)" in r_collision_list.stdout.splitlines()
+        and "Claude Only (suggested)" in r_collision_list.stdout.splitlines()
+        and r_collision_list.stderr.count("Haring now provides profile Claude Only") == 1
+        and "Claude Only (custom 2)" in r_collision_list.stderr
+        and "[Claude Only]" in catalog_text().splitlines()
+    )
+    r_collision_write = run(["--create", "Persist"])
+    written_lines = catalog_text().splitlines()
+    r_collision_show = run(["--show", "Claude Only (custom 2)"])
+    r_collision_shipped = run(["--show", "Claude Only"])
+    collision_write_ok = (
+        r_collision_write.returncode == 0
+        and "[Claude Only]" not in written_lines
+        and "[Claude Only (custom 2)]" in written_lines
+        and "[Claude Only (custom)]" in written_lines
+        and profile_rows("Claude Only (custom 2)") == {k: tuple(v) for k, v in custom_rows.items()}
+        and profile_rows("Claude Only (custom)") == {k: tuple(v) for k, v in occupied_rows.items()}
+        and copy_record("Claude Only (custom 2)") == ("Balanced", "Balanced")
+        and copy_record("Child") == ("Claude Only (custom 2)", None)
+        and copy_record("Claude Only") is None
+        and row_tokens(r_collision_show.stdout)[1] == ["worker:", "claude", "custom-model", "high"]
+        and row_tokens(r_collision_shipped.stdout)[1] == ["worker:", "claude", "claude-sonnet-5-6", "medium"]
+    )
+    clear_prefs()
+    write_live_rows(CLAUDE_ROWS)
+    old_switch_lines = ["active Current", "switching Current -> Claude Only",
+                        "[Claude Only]"] + format_live_rows(differing_shipped) + ["[Current]"] + format_live_rows(CLAUDE_ROWS)
+    old_switch_text = "\n".join(old_switch_lines) + "\n"
+    write_lines(os.path.join(haring, "profiles"), old_switch_lines)
+    r_old_switch = run(["--profiles"])
+    old_switch_ok = (
+        r_old_switch.returncode == 0
+        and r_old_switch.stdout.splitlines()[0]
+            == "haring-model: finished interrupted switch Current -> Claude Only"
+        and live_settings() == suggested["Claude Only"]
+        and catalog_text().splitlines()[0] == "active Claude Only"
+        and catalog_text().splitlines()[1] == "format 2"
+        and "[Claude Only]" not in catalog_text().splitlines()
+        and "[Current]" in catalog_text().splitlines()
+        and open(os.path.join(haring, "profiles.old")).read() == old_switch_text
+        and "profiles migrated to format 2" in r_old_switch.stderr
+    )
+    restore_prefs(saved_final)
+    check("migration: old format becomes format 2 at first write with profiles.old kept once and notice; a format 2 shipped-name section is renamed and kept; old arrow switch finishes with Haring's rows",
+          old_read_ok and migrate_ok and backup_once_ok and collision_read_ok
+          and collision_write_ok and old_switch_ok,
+          f"read {r_old_read.returncode} {r_old_read.stdout!r}, show {r_old_show.returncode} {r_old_show.stderr!r}, "
+          f"migrate {r_migrate.returncode} {r_migrate.stderr!r} catalog={catalog_text()!r}, "
+          f"again {r_migrate_again.returncode}, backup-once {backup_once_ok}, "
+          f"collision-read {r_collision_list.returncode} {r_collision_list.stdout!r} {r_collision_list.stderr!r}, "
+          f"collision-write {r_collision_write.returncode} {r_collision_write.stderr!r} catalog={catalog_text()!r}, "
+          f"collision-show {r_collision_show.returncode} {r_collision_show.stdout!r}, shipped-show {r_collision_shipped.returncode} {r_collision_shipped.stdout!r}, "
+          f"old-switch {r_old_switch.returncode} {r_old_switch.stdout!r} {r_old_switch.stderr!r}")
+
+    # Case 24: --use prints replaced roles and project overrides, a plain shipped change prints its lifetime notice and --create command, the differs text shows in haring-model and haring-meta, and leaving drops and prints changes.
+    saved_final = prefs()
+    clear_prefs()
+    live_missing = {kind: row for kind, row in CLAUDE_ROWS.items() if kind != "supervisor"}
+    live_missing["worker"] = ("claude", "old-model", "low")
+    write_live_rows(live_missing)
+    project_drivers = os.path.join(project, ".haring", "drivers")
+    os.makedirs(os.path.dirname(project_drivers), exist_ok=True)
+    write_lines(project_drivers, ["worker codex-cli", "qa claude"])
+    r_output_use = run(["--use", "Claude Only"])
+    replaced_lines = [line for line in r_output_use.stdout.splitlines()
+                      if line.startswith("profile Claude Only: replaced ")]
+    override_lines = [line for line in r_output_use.stdout.splitlines()
+                      if line.startswith("project override: ")]
+    output_use_ok = (
+        r_output_use.returncode == 0
+        and live_settings() == CLAUDE_ROWS
+        and any("replaced supervisor:" in line for line in replaced_lines)
+        and any("replaced worker:" in line for line in replaced_lines)
+        and not any("replaced qa:" in line for line in replaced_lines)
+        and len(override_lines) == 1
+        and override_lines[0].startswith("project override: worker runs on codex-cli in this project")
+        and f"({os.path.realpath(project_drivers)})" in override_lines[0]
+        and override_lines[0].endswith(", not claude")
+    )
+    r_plain_shipped = run(["--kind", "worker", "--model", "changed"])
+    plain_notice_ok = (
+        r_plain_shipped.returncode == 0
+        and live_settings()["worker"] == ("claude", "changed", None)
+        and "lasts until Claude Only is set again or another profile is chosen" in r_plain_shipped.stdout
+        and 'haring-model --create "<name>"' in r_plain_shipped.stdout
+    )
+    r_table_diff = run([])
+    profile_line = r_table_diff.stdout.splitlines()[0] if r_table_diff.stdout else ""
+    r_meta_diff = run_meta()
+    meta_line = line_with(r_meta_diff.stdout, "Drivers and models:")
+    differs_ok = (
+        r_table_diff.returncode == 0
+        and profile_line == "Profile: Claude Only (Haring-wide; differs from Haring's version: worker)"
+        and "differs from Haring's version: worker" in meta_line
+        and "(profile Claude Only; differs from Haring's version: worker)" in meta_line
+    )
+    r_show_shipped_after = run(["--show", "Claude Only"])
+    r_drop_shipped = run(["--use", "Codex Only"])
+    drop_lines = [line for line in r_drop_shipped.stdout.splitlines()
+                  if line.startswith("profile Claude Only: dropped change to ")]
+    drop_ok = (
+        r_show_shipped_after.returncode == 0
+        and row_tokens(r_show_shipped_after.stdout)[1] == ["worker:", "claude", "claude-sonnet-5-6", "medium"]
+        and r_drop_shipped.returncode == 0
+        and live_settings() == CODEX_ROWS
+        and len(drop_lines) == 1
+        and "dropped change to worker:" in drop_lines[0]
+        and "changed" in drop_lines[0]
+        and "[Claude Only]" not in catalog_text().splitlines()
+    )
+    if os.path.exists(project_drivers):
+        os.remove(project_drivers)
+    restore_prefs(saved_final)
+    check("output: --use prints one line per replaced role and per different project driver, a plain shipped change prints the lifetime and --create notice, haring-model and haring-meta show differs, and leaving drops and prints changes",
+          output_use_ok and plain_notice_ok and differs_ok and drop_ok,
+          f"ok={output_use_ok}/{plain_notice_ok}/{differs_ok}/{drop_ok}, use {r_output_use.returncode} {r_output_use.stdout!r} {r_output_use.stderr!r}, "
+          f"plain {r_plain_shipped.returncode} {r_plain_shipped.stdout!r} {r_plain_shipped.stderr!r}, "
+          f"profile-line {profile_line!r}, meta {meta_line!r}, "
+          f"show-shipped {r_show_shipped_after.returncode} {r_show_shipped_after.stdout!r}, "
+          f"drop {r_drop_shipped.returncode} {r_drop_shipped.stdout!r} {r_drop_shipped.stderr!r}")
+
+    # Case 25: rename, remove and create refuse Haring-provided names with a command, and rename and remove keep copy records right.
+    saved_final = prefs()
+    clear_prefs()
+    write_live_rows(CLAUDE_ROWS)
+    r_create_a = run(["--create", "A", "--from", "Claude Only"])
+    r_create_b = run(["--create", "B", "--from", "A"])
+    records_create_ok = (
+        r_create_a.returncode == 0 and copy_record("A") == ("Claude Only", "Claude Only")
+        and r_create_b.returncode == 0 and copy_record("B") == ("A", "Claude Only")
+        and profile_rows("B") == {k: tuple(v) for k, v in CLAUDE_ROWS.items()}
+    )
+    r_rename_a = run(["--rename", "A", "--to", "A2"])
+    records_rename_ok = (
+        r_rename_a.returncode == 0
+        and copy_record("A2") == ("Claude Only", "Claude Only")
+        and copy_record("A") is None
+        and copy_record("B") == ("A2", "Claude Only")
+    )
+    r_remove_a2 = run(["--remove", "A2"])
+    copy_b_after_a2_remove = copy_record("B")
+    r_remove_b = run(["--remove", "B"])
+    records_remove_ok = (
+        r_remove_a2.returncode == 0
+        and copy_record("A2") is None
+        and copy_b_after_a2_remove == (None, "Claude Only")
+        and r_remove_b.returncode == 0
+        and copy_record("B") is None
+    )
+    before_refusals = prefs()
+    r_rename_refuse = run(["--rename", "Claude Only", "--to", "Mine2"])
+    r_remove_refuse = run(["--remove", "Claude Only"])
+    r_create_refuse = run(["--create", "Claude Only"])
+    r_create_refuse_case = run(["--create", "claude only"])
+    refusals_ok = (
+        r_rename_refuse.returncode == 2
+        and "Claude Only is a profile Haring provides and cannot be renamed" in r_rename_refuse.stderr
+        and 'haring-model --create "Mine2" --from "Claude Only"' in r_rename_refuse.stderr
+        and r_remove_refuse.returncode == 2
+        and "Claude Only is a profile Haring provides and cannot be removed" in r_remove_refuse.stderr
+        and 'haring-model --profile "Claude Only"' in r_remove_refuse.stderr
+        and r_create_refuse.returncode == 2
+        and "Claude Only is a profile Haring provides" in r_create_refuse.stderr
+        and 'haring-model --use "Claude Only"' in r_create_refuse.stderr
+        and 'haring-model --create "Claude Only (custom)" --from "Claude Only"' in r_create_refuse.stderr
+        and r_create_refuse_case.returncode == 2
+        and "Claude Only is a profile Haring provides" in r_create_refuse_case.stderr
+        and prefs() == before_refusals
+    )
+    refusals_unchanged = prefs() == before_refusals
+    restore_prefs(saved_final)
+    check("copy records: create writes them, rename follows and remove clears them; rename, remove and create refuse Haring-provided names with a command to use instead",
+          records_create_ok and records_rename_ok and records_remove_ok and refusals_ok,
+          f"ok={records_create_ok}/{records_rename_ok}/{records_remove_ok}/{refusals_ok}, create-a {r_create_a.returncode} {r_create_a.stderr!r}, create-b {r_create_b.returncode} {r_create_b.stderr!r}, "
+          f"rename {r_rename_a.returncode} {r_rename_a.stderr!r}, remove-a2 {r_remove_a2.returncode} {r_remove_a2.stderr!r}, "
+          f"remove-b {r_remove_b.returncode} {r_remove_b.stderr!r}, "
+          f"rename-refuse {r_rename_refuse.returncode} {r_rename_refuse.stderr!r}, "
+          f"remove-refuse {r_remove_refuse.returncode} {r_remove_refuse.stderr!r}, "
+          f"create-refuse {r_create_refuse.returncode} {r_create_refuse.stderr!r}, "
+          f"create-refuse-case {r_create_refuse_case.returncode} {r_create_refuse_case.stderr!r}, "
+          f"unchanged {refusals_unchanged}")
+
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

@@ -4,6 +4,7 @@ contrails
 /drivers
 /models
 /profiles
+/profiles.old
 /profiles.lock
 /installed-links
 /installed-flavor
