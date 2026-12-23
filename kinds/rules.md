@@ -226,7 +226,7 @@ In `blocked` give the obstacle in `hit` and exactly what you need in `needed_to_
 **When:** the task does not settle a decision you must make in order to continue.
 Asking early avoids a design the orchestrator did not choose.
 Ask with `haring-ask "<question>"`, in one or two sentences naming the choice and what you would pick.
-It returns immediately and alerts the orchestrator.
+It returns immediately; outside a supervisor's queue it alerts the orchestrator, and inside one the supervisor answers first and passes the question on only when the answer would change the plan.
 Then carry on with whatever does not depend on the answer, and stop and report blocked — as above — only when nothing is left that does not depend on it.
 Never wait inside a command for the answer: a worker's turn cannot end while it is inside one, so a question that waited for its reply could never be answered.
 

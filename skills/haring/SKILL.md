@@ -411,10 +411,12 @@ A queue takes the `worker` and `qa` kinds only, on a driver with a start program
 - `haring-agent queue continue <queue> <item> <task-file>` adds an attempt that continues the item's last run with a new task file.
 - `haring-agent queue result <queue> <item> <done|failed_check> --detail <text> [--fixed <commit>]` records the supervisor's validation outcome, with its own fix commit for a done item.
 - `haring-agent queue challenge <queue> <item> <attempt> [--brief <text>] [--skip <reason>] [--effort <level>]` reserves and launches one challenger bound to a finished worker attempt for a live supervisor.
+- `haring-agent queue say <queue> <item> "<message>" [--answers <Qn>]` steers the item's latest attempt or answers its question; `queue say <queue> <item> --noted <Qn>` closes a question that needs no answer.
+- `haring-agent queue pass-on <queue> <Qn> "<question>"` pauses a supervisor's queue and passes its question to the orchestrator once.
 - `haring-agent queue close <queue>` closes a drained queue owned by a run that has no pending challenge; a supervisor's queue also needs a result on every finished item.
 - `haring-agent queue claim <queue>` claims a queue with no owner.
-- `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders.
-- `haring-agent queue wait <queue> [--after <seq>] [--timeout S]` waits for the next queue event after the cursor.
+- `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders, and every open or passed-on question.
+- `haring-agent queue wait <queue> [--after <seq>] [--timeout S]` waits for the next queue event after the cursor, lists open and passed-on questions, and on timeout shows up to three new steps per running item.
 
 Read every report in one script over `haring-agent queue status <id> --json`.
 Read every failure in full.
@@ -465,23 +467,27 @@ Independent tasks may run together with `--parallel <N>` and must touch separate
 
 It reviews each result and records it.
 For rework it chooses the cheaper way: a small fix in its own commit, recorded on the item, or a correction by the item's existing worker.
-It returns early after two failed corrections of the same item, a dead worker, a worker tool outside its list, or an event its rules do not cover.
+It returns early after two failed corrections of the same item, a dead worker, or a worker tool outside its list.
 When something it learns contradicts the plan, it pauses the queue with `stopped_early=contradicts_plan`, lets any running item finish and records its result and challenge, then returns to you.
 Revise the plan, then continue the same supervisor with the decision; it first claims its queue with `haring-agent queue claim`, replaces waiting tasks that no longer apply and resumes.
-It asks smaller questions with `haring-ask`.
-It never talks to the client and never merges.
+Its workers ask it with `haring-ask`, and it answers from the plan, the task and the code with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
+It passes a question on with `haring-agent queue pass-on <queue> <Qn> "<question>"` only when the answer would change the plan's goal, a closed decision, its scope, a task or its check.
+It steers a worker of its own queue with `haring-agent queue say <queue> <item> "<message>"` and stops a wrong task with `queue stop-item`.
+It never calls `haring-say`, `haring-kill` or the client, and never merges.
 
 When the challenge target is `worker-only` or `both`, a live supervisor challenges its own finished workers, one at a time, as the challenger setting says.
 It reads the transcripts and reports what each challenge showed, so do not read them by routine; open one when an item looks wrong.
 A challenge it could not run is reported as a gap.
 A supervisor is never challenged itself.
-If the supervisor dies, queue recovery lists the attempts nobody challenged, and you may challenge them through the worker-run route.
+If the supervisor dies, queue recovery lists the queue state, open and passed-on unanswered questions and the attempts nobody challenged, once.
 
 #### Review its report
 
 Run the checks yourself over every item; do not trust the bulk report alone.
 Run `haring-report --audit <job>`.
+Read the queue's `questions.md`.
 Read the whole diff of every item the report lists under `problems`, every corrected or failed item, and every commit the supervisor made itself, because nobody else has reviewed those.
+Read the whole diff of an item where an answer decided something, or where the answer's delivery is `not_delivered` or `unknown`.
 Sample one or two of the others.
 A mismatch between the report and its queue is not clean: rerun or reject that item.
 `haring-report <supervisor-run>` prints the queue's recovery summary when a supervisor has no report.
@@ -647,7 +653,7 @@ Never run challengers together or challenge the orchestrator after an ordinary w
 A live supervisor challenges its own finished worker runs one at a time through its bound queue under `worker-only` or `both`, reads each transcript and reports what each challenge showed, so open a supervised transcript only when an item looks wrong.
 A supervisor run, including a continuation, is never a challenge target.
 No challenges follow QA or challengers.
-Restart the pulse first if needed because only it delivers questions to you.
+Restart the pulse first if needed because only it delivers questions to you when a worker, a challenger or a supervisor has none in a queue.
 Read the challenger's transcript, whose path `haring-report <challenger run>` prints, alongside the worker's report before deciding.
 Any due QA follows.
 During challenges the pulse reports at least every two minutes.
@@ -860,10 +866,11 @@ Read every report in order.
 
 `haring-report --audit <job>` prints each run's tool counts, outside-workdir and `.haring` paths, denied tools with their path summaries, and shell, edit or write warnings, and ends `clean:` only when every run's evidence is complete and matches its pinned tools.
 For a supervisor-launched challenger it keeps the run block, tool counts, violations and artifact references while hiding shell command text and challenge dialogue.
+For a supervised run it hides the text of ask, say and pass-on calls while keeping their shell lines and tool counts.
 It normalizes tool names, including OpenCode `Bash` to `shell` and `write` to `edit`, and compares every recorded call with the run's meta `tools` line when present.
 Legacy runs without a `tools` line keep the broader shell and write warnings.
 For a supervisor with no report, `haring-report` lists every queue item and attempt with state, validation, run folders, whether it is a correction, fixed commit and files, unfinished, killed and never-started flags and per-attempt challenge status, reason, target worker, challenger run and findings before the no-report refusal.
-When a supervisor report exists, it warns on a mismatch in items, states, run folders, attempts, fixed commits, stopped_early or challenge entries.
+When a supervisor report exists, it warns on a mismatch in items, states, run folders, attempts, fixed commits, stopped_early, challenge entries, the questions path or an unresolved question.
 A continued native Claude supervisor keeps its first report; `haring-report` shows the current queue recovery summary and points to the orchestrator's Agent tool result for the latest bulk answer.
 
 ### A worker that stops on a contradiction has done the right thing

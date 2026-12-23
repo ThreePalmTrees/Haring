@@ -31,8 +31,9 @@ For a supervisor run, haring-report reads its bound queue record.
 A supervisor-launched challenger's audit block keeps its run, tool counts, violations and artifact references while hiding shell command text and challenge dialogue.
 With no report it lists every item and attempt with state, validation outcome, run folders, unfinished, killed, never-started and fixed-commit flags before the no-report refusal.
 Each attempt recovery output is followed by its challenge status, reason, target worker run, challenger run reference and findings.
-With a report it warns when the bulk report disagrees with the queue's settled revision on missing items, states, run folders, attempts, fixed commits, stopped_early or challenge entries.
+With a report it warns when the bulk report disagrees with the queue's settled revision on missing items, states, run folders, attempts, fixed commits, stopped_early, challenge entries, the questions path or unresolved questions.
 It warns when the challenges list misses an attempt or disagrees on status, reason, target worker, challenger run reference or findings.
+The audit hides the command text of ask, say and pass-on calls for supervised runs while keeping their shell lines and tool counts.
 It also prints each supervisor fix commit and the files it touched.
 A continued native
 supervisor keeps its first report, so haring-report always shows the current queue
@@ -503,6 +504,33 @@ def report_queue_mismatches(structured, record, queue_dir):
         ref = os.path.basename(report_queue.rstrip(os.sep))
         if ref != queue_id and canonical_path(report_queue) != canonical_path(queue_dir):
             problems.append(f"queue {queue_id}: report names queue {report_queue!r}")
+    expected_questions = os.path.join(queue_dir, "questions.md")
+    if "questions" not in structured:
+        problems.append(f"queue {queue_id}: report is missing questions path")
+    else:
+        got_questions = structured.get("questions")
+        if got_questions is not None:
+            matches = False
+            if isinstance(got_questions, str) and got_questions.strip():
+                value = got_questions.strip()
+                try:
+                    if canonical_path(value) == canonical_path(expected_questions):
+                        matches = True
+                    elif not os.path.isabs(value) and canonical_path(
+                            os.path.join(queue_dir, value)) == canonical_path(expected_questions):
+                        matches = True
+                    elif value == os.path.basename(expected_questions):
+                        matches = True
+                except OSError:
+                    matches = False
+            if not matches:
+                problems.append(f"queue {queue_id}: report has wrong questions path "
+                                f"{got_questions!r}, queue questions are {expected_questions!r}")
+    for question in haring_queue.unresolved_questions(record):
+        state = question.get("state")
+        label = "passed on with no answer" if state == "passed_on" else state
+        problems.append(f"queue {queue_id}: question {question.get('id')} is unresolved "
+                        f"({label})")
     entries = structured.get("items")
     if not isinstance(entries, list):
         return problems + [f"queue {queue_id}: report items is not a list"]
@@ -661,6 +689,40 @@ def report_queue_mismatches(structured, record, queue_dir):
     return problems
 
 
+def queue_binding_for_run(run, queue_id):
+    """The supervisor binding of the queue a run's queue meta names, or None."""
+    wanted = str(queue_id or "").strip().strip("'\"")
+    if not wanted:
+        return None
+    job_dir = os.path.dirname(os.path.dirname(os.path.abspath(run)))
+    for path in sorted(glob.glob(os.path.join(job_dir, "queues", "*", "queue.json"))):
+        try:
+            with open(path) as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        if str(record.get("id") or os.path.basename(os.path.dirname(path))) != wanted:
+            continue
+        binding = record.get("supervisor_binding")
+        return binding if isinstance(binding, dict) else None
+    return None
+
+
+def ask_say_passon_label(text):
+    """The hidden call kind when a shell command runs ask, say or pass-on, else empty."""
+    value = str(text or "")
+    if re.search(r"(?<![A-Za-z0-9_-])haring-ask(?![A-Za-z0-9_-])", value):
+        return "haring-ask"
+    if re.search(r"(?<![A-Za-z0-9_-])haring-say(?![A-Za-z0-9_-])", value):
+        return "haring-say"
+    match = re.search(r"haring-agent\s+queue\s+(say|pass-on)(?![A-Za-z0-9_-])", value)
+    if match:
+        return "haring-agent queue " + match.group(1)
+    return ""
+
+
 def audit_block(run):
     """One audit block for a run folder, and whether its evidence is complete and clean."""
     name = os.path.basename(run)
@@ -680,6 +742,8 @@ def audit_block(run):
         lines.append("  untrusted_instructions=1")
     supervised_challenge = (kind == "challenger"
                             and bool(fields.get("challenge_launch")))
+    supervised_context = kind == "supervisor" or bool(
+        queue_binding_for_run(run, fields.get("queue")))
     if supervised_challenge:
         lines.append(f"  artifact: haring-transcript {name}")
 
@@ -770,6 +834,11 @@ def audit_block(run):
         summary = call_summary(call, workdir)
         shell_text = tool.lower() in SHELL_TOOLS
         suppressed = supervised_challenge and shell_text
+        if supervised_context and shell_text and not supervised_challenge:
+            command = call["args"].get("command")
+            label = ask_say_passon_label(command if command is not None else summary)
+            if label:
+                summary = f"{label} <text hidden>"
         if shell_text:
             calls_flagged.append(f"shell: {tool} "
                                  f"{hidden if suppressed else summary}{safe_note}".rstrip())

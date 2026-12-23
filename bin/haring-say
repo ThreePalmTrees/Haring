@@ -7,7 +7,9 @@
 The message is posted into the worker's live session with steer delivery, and
 the worker takes it at its next step and answers it before its run ends: steering is for a worker doing the right task by a
 wrong route, and it is worth a whole restart when the mistake is one sentence long.
-A worker on the wrong task is still a matter for haring-kill.
+A worker on the wrong task is still a matter for haring-kill. The orchestrator uses
+haring-say for direct workers; a supervisor steers or answers a worker of its own queue
+with `haring-agent queue say`, because haring-say stays refused inside a supervisor.
 
 Delivery is said only when it happened: when the worker's own program has admitted the
 message into a session that is still working. Each delivered message is written to
@@ -51,7 +53,7 @@ caller_info = haring_identity.caller()
 if caller_info.get("kind") == "invalid_supervisor":
     die("the native supervisor marker did not verify.", 2)
 if caller_info.get("kind") == "supervisor":
-    die("you are inside a supervisor. A supervisor never steers runs or talks to the client.", 2)
+    die("you are inside a supervisor. Use haring-agent queue say for a worker of your own queue; haring-say is for the orchestrator, and a supervisor never talks to the client.", 2)
 nested = os.environ.get("HARING_NESTED")
 if nested:
     die(f"you are inside a worker ({nested}). Workers do not steer runs; the orchestrator "

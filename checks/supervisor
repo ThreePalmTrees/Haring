@@ -14,9 +14,10 @@ binding isolation, cap and parallel refusals, supervisor-tools widening and hist
 correction inheritance and repeated corrections, per-item failed corrections pausing,
 in-order and parallel supervisor queues, supervisor hand-over and result lifecycle,
 native Claude supervisor identity and hook behaviour, queued qa workflow isolation,
-and part A queue questions: numbered states and delivery, status and wait listings,
+part A queue questions: numbered states and delivery, status and wait listings,
 queue say and --noted through shared delivery, pass-on and early stops, guards,
-questions.md, recovered and restarted scans, and wait timeout progress.
+questions.md, recovered and restarted scans, and wait timeout progress, and part B
+pulse routing and recovery, supervisor health, report questions warnings and audit hiding.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
@@ -285,6 +286,7 @@ for item in record["items"]:
         })
 emit({
     "queue": record["id"],
+    "questions": str(pathlib.Path(queue_dir) / "questions.md"),
     "task_as_i_read_it": "Run three stub workers through one supervisor queue and return a bulk report." if not die_case
                          else "Run three stub workers through one supervisor queue and return early when one dies.",
     "items": items,
@@ -776,6 +778,7 @@ try:
                        (child_run, "CHILD_QUESTION_PLEASE")):
         with open(os.path.join(path, "ask.jsonl"), "w") as f:
             f.write(json.dumps({"content": text}) + "\n")
+    child_ask_bytes = len((json.dumps({"content": "CHILD_QUESTION_PLEASE"}) + "\n").encode())
     queue_dir = os.path.join(orchestrator, "queues", "q-pulse")
     os.makedirs(queue_dir, exist_ok=True)
     queue_record = {
@@ -784,7 +787,8 @@ try:
         "job": orchestrator, "settings": {"driver": "stub", "model": "stub-model",
                                           "effort": "high", "tools": "read,glob"},
         "items": [{"id": "item-1", "state": "running", "task": "task-1",
-                   "attempts": [{"id": 1, "state": "running", "run": child_run}]}],
+                   "attempts": [{"id": 1, "state": "running", "run": child_run,
+                                 "ask_pos": child_ask_bytes}]}],
         "events": [{"seq": 1, "type": "created"}],
         "supervisor_binding": {"project": project, "job": orchestrator,
                                "supervisor_run": sup_run, "supervisor_root": sup_run},
@@ -840,7 +844,13 @@ try:
             after_child_gone = open(pulse_out).read()
             with open(os.path.join(sup_run, "report.json"), "w") as f:
                 json.dump({"type": "result", "subtype": "success", "is_error": False,
-                           "structured_output": {"queue": "q-pulse", "items": []}}, f)
+                           "structured_output": {
+                               "queue": "q-pulse", "questions": None,
+                               "task_as_i_read_it": "Bulk report.",
+                               "items": [], "challenges": [],
+                               "stopped_early": "none", "stop_detail": "",
+                               "doubts": {"needs_the_client": [], "did_not_check": [],
+                                          "weak_evidence": []}}}, f)
             deadline = time.time() + 8
             while time.time() < deadline:
                 if "ended, reported" in open(pulse_out).read():
@@ -861,8 +871,10 @@ try:
         "SUPERVISOR_ROUTINE_STEP" not in final_pulse
         and "CHILD_ROUTINE_STEP" not in final_pulse
         and "SUPERVISOR_QUESTION_PLEASE" in final_pulse
-        and "CHILD_QUESTION_PLEASE" in final_pulse
-        and "queue q-pulse: 1 running" in final_pulse
+        and "CHILD_QUESTION_PLEASE" not in final_pulse
+        and "queue q-pulse: 1 running" not in while_child_live
+        and "queue q-pulse: 1 running" not in final_pulse
+        and "supervisor is not live" not in final_pulse
         and not any("no action for" in line or "silent for" in line
                     for line in while_child_live.splitlines())
         and bool(quiet_lines)
@@ -982,7 +994,7 @@ try:
     }
     with open(os.path.join(q_dir, "queue.json"), "w") as f:
         json.dump(record, f)
-    bulk = {"queue": "q-mismatch", "task_as_i_read_it": "Return the bulk results.",
+    bulk = {"queue": "q-mismatch", "questions": None, "task_as_i_read_it": "Return the bulk results.",
             "items": [
                 {"queue": "q-mismatch", "item": "item-1", "attempt": 1,
                  "task": "task-1", "run": "/wrong/run/one", "result": "failed",
@@ -1119,7 +1131,7 @@ try:
     with open(os.path.join(tolerant_queue_dir, "queue.json"), "w") as f:
         json.dump(tolerant_record, f)
     good_tolerant = {
-        "queue": tolerant_queue_id, "task_as_i_read_it": "Tolerant report.",
+        "queue": tolerant_queue_id, "questions": None, "task_as_i_read_it": "Tolerant report.",
         "items": [
             {"queue": tolerant_queue_id, "item": "item-1", "attempt": 1,
              "task": "tasks/item-1.md", "run": os.path.basename(c1), "result": "done",
@@ -2848,6 +2860,7 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
     record = read_queue(q_dir)
     bulk = {
         "queue": queue_id,
+        "questions": None,
         "task_as_i_read_it": "Report every attempt challenge status.",
         "items": [
             {"queue": queue_id, "item": "item-1", "attempt": 2,
@@ -3235,7 +3248,8 @@ print(json.dumps({"result": "bound replay answer", "is_error": False,
           and "WORKER_VISIBLE_STEP" in live_out
           and "ORDINARY_CHALLENGER_VISIBLE_STEP" in live_out
           and "ORDINARY_CHALLENGER_VISIBLE_ASK_TEXT" in live_out
-          and "queue q-sup-pulse ended:" in live_out
+          and "queue q-sup-pulse ended:" not in live_out
+          and "queue q-sup-pulse ended:" not in final_out
           and "queue q-sup-pulse challenge" not in live_out
           and "supervisor is not live" not in live_out
           and bool(ended_supervisor)
@@ -4073,7 +4087,7 @@ if args and args[0] == "api":
     sys.exit(1)
 if args and args[0] == "run":
     session = args[args.index("-s") + 1] if "-s" in args else "ses_fake"
-    report = {"queue": "none", "task_as_i_read_it": "Report no bound queue work.",
+    report = {"queue": "none", "questions": None, "task_as_i_read_it": "Report no bound queue work.",
               "items": [], "challenges": [], "stopped_early": "none",
               "stop_detail": "",
               "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []}}
@@ -4403,6 +4417,7 @@ sys.exit(1)
         cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
     bulk_fixed = {
         "queue": "q-fixed",
+        "questions": None,
         "task_as_i_read_it": "Report the fixed item.",
         "items": [
             {"queue": "q-fixed", "item": "item-1", "attempt": 1,
@@ -4542,6 +4557,7 @@ sys.exit(1)
     rec_dr = read_queue(q_dr)
     bulk_contra = {
         "queue": "q-contra-drained",
+        "questions": None,
         "task_as_i_read_it": "Report the contradicted plan.",
         "items": [
             {"queue": "q-contra-drained", "item": "item-1", "attempt": 1,
@@ -4659,6 +4675,7 @@ sys.exit(1)
     record = read_queue(q_dir)
     bulk_na = {
         "queue": queue_id,
+        "questions": None,
         "task_as_i_read_it": "Report every attempt challenge status.",
         "items": [
             {"queue": queue_id, "item": "item-1", "attempt": 1,
@@ -4760,12 +4777,14 @@ sys.exit(1)
         "recovery-pending-none", "none", "running")
     check("supervisor-recovery-line-follows-required-challenge-and-pending-state",
           r_recovery_orch.returncode == 0
-          and "supervisor is not live" not in r_recovery_orch.stdout
+          and "supervisor is not live: state drained" in r_recovery_orch.stdout
+          and "unchallenged worker attempts" not in r_recovery_orch.stdout
           and r_recovery_none.returncode == 0
-          and "supervisor is not live" not in r_recovery_none.stdout
+          and "supervisor is not live: state drained" in r_recovery_none.stdout
+          and "unchallenged worker attempts" not in r_recovery_none.stdout
           and r_recovery_worker.returncode == 0
           and "supervisor is not live" in r_recovery_worker.stdout
-          and "item-1 attempt 1 (missing)" in r_recovery_worker.stdout
+          and "unchallenged worker attempts item item-1 attempt 1 (missing)" in r_recovery_worker.stdout
           and r_recovery_pending.returncode == 0
           and "supervisor is not live" in r_recovery_pending.stdout
           and "item-1 attempt 1 (running)" in r_recovery_pending.stdout
@@ -5456,6 +5475,396 @@ sys.exit(1)
           f"w1=({r_prog_wait1.returncode},{r_prog_wait1.stdout!r},{r_prog_wait1.stderr!r}) "
           f"w2=({r_prog_wait2.returncode},{r_prog_wait2.stdout!r}) "
           f"w3=({r_prog_wait3.returncode},{r_prog_wait3.stdout!r})")
+
+
+    # 49. Part B: a live supervisor's queue hides counts, events and its child's
+    #     questions while the supervisor's own ask lines print; on death the pulse
+    #     prints the recovery lines once; after an orchestrator claim later changes
+    #     print counts, failures and new questions as for an ordinary queue.
+    project = make_project("part-b-death")
+    job = fixture_job(project, "death-job")
+    sup_run = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-die",
+                                 live=True, worker="opencode")
+    keep_alive(os.path.join(sup_run, "alive"))
+    with open(os.path.join(sup_run, "ask.jsonl"), "w") as f:
+        f.write(json.dumps({"content": "Q9: Passed on supervisor question"}) + "\n")
+    q_die = fixture_queue(project, job, "q-die", sup_run, [
+        {"id": f"item-{n}", "state": "done", "task_content": f"done {n}\n",
+         "attempts": [{"id": 1, "state": "done", "run": None, "tools": "read,glob",
+                       "result": "done", "correction": False}]}
+        for n in (1, 2, 3)
+    ], state="paused", settings_tools="read,glob")
+    rec_die = read_queue(q_die)
+    now = time.time()
+    rec_die["questions"] = [
+        {"id": "Q1", "item": "item-1", "attempt": 1, "run": None,
+         "question": "Open death question?", "asked_at": now, "source_offset": 0,
+         "event": 2, "state": "open", "delivery": None},
+        {"id": "Q2", "item": "item-2", "attempt": 1, "run": None,
+         "question": "Worker passed question?", "asked_at": now, "source_offset": 0,
+         "event": 3, "state": "passed_on", "delivery": None,
+         "passed_question": "Asked orchestrator?", "passed_on_at": now,
+         "passed_on_by": sup_run},
+        {"id": "Q3", "item": "item-3", "attempt": 1, "run": None,
+         "question": "Answered death question?", "asked_at": now, "source_offset": 0,
+         "event": 4, "state": "answered", "delivery": "delivered",
+         "answer": "already answered", "answered_at": now, "answered_by": sup_run},
+    ]
+    rec_die["events"] = [{"seq": 1, "at": now, "type": "created", "message": "created"}]
+    write_queue(q_die, rec_die)
+    keep_alive(os.path.join(q_die, "alive"))
+    death_out = os.path.join(scratch, "part-b-death.out")
+    death_err = os.path.join(scratch, "part-b-death.err")
+    death_env = env_for()
+    death_env.update({"CLAUDE_CODE_SESSION_ID": "", "OPENCODE_SESSION_ID": "",
+                      "CODEX_SESSION_ID": "", "COPILOT_AGENT_SESSION_ID": "",
+                      "ANTIGRAVITY_CONVERSATION_ID": "",
+                      "ANTIGRAVITY_ROOT_CONVERSATION_ID": ""})
+    death_proc = subprocess.Popen(
+        [os.path.join(tree, "bin", "haring-pulse"), project, "--first", "1", "--every", "1"],
+        cwd=project, env=death_env, stdout=open(death_out, "w"), stderr=open(death_err, "w"))
+    try:
+        time.sleep(1.8)
+        before_death = open(death_out).read()
+        os.remove(os.path.join(sup_run, "alive"))
+        wait_until(lambda: "question Q1 item item-1 attempt 1 open" in open(death_out).read(),
+                   timeout=8)
+        time.sleep(1.3)
+        after_death = open(death_out).read()
+        death_lines = [line for line in after_death.splitlines()
+                       if line.startswith("queue q-die ")]
+        expected_death_lines = [
+            "queue q-die supervisor is not live: state paused; review with "
+            "haring-agent queue status q-die",
+            "queue q-die question Q1 item item-1 attempt 1 open: Open death question?",
+            "queue q-die question Q2 item item-2 attempt 1 already passed on: "
+            "Asked orchestrator?",
+        ]
+        # Claim the dead queue as the orchestrator and make later changes ordinary.
+        rec_claim = read_queue(q_die)
+        rec_claim["owner"] = None
+        rec_claim["owner_lost_from"] = sup_run
+        write_queue(q_die, rec_claim)
+        r_b_claim = run_agent(["queue", "claim", q_die], project)
+        new_run = queued_run(project, job, "2026-01-01-000001-worker-new", "q-die",
+                             "item-4", 2, worker="opencode",
+                             ask="NEW QUESTION AFTER CLAIM")
+        rec_later = read_queue(q_die)
+        rec_later["items"][0]["state"] = "failed"
+        rec_later["items"][0]["attempts"][0]["state"] = "failed"
+        rec_later["items"][0]["attempts"][0]["result"] = "crashed"
+        next_seq = max([int(e.get("seq", 0)) for e in rec_later.get("events", [])] or [0]) + 1
+        rec_later["events"].append(
+            {"seq": next_seq, "at": time.time(), "type": "attempt_state",
+             "message": "item-1 attempt 1 failed", "item": "item-1",
+             "attempt": 1, "state": "failed", "result": "crashed"})
+        rec_later["items"].append(
+            {"id": "item-4", "state": "running", "task": "new task",
+             "created_at": time.time(), "updated_at": time.time(),
+             "attempts": [{"id": 2, "state": "running", "run": new_run,
+                           "tools": "read,glob", "correction": False,
+                           "created_at": time.time(), "updated_at": time.time()}]})
+        write_queue(q_die, rec_later)
+        wait_until(lambda: "NEW QUESTION AFTER CLAIM" in open(death_out).read()
+                   and "queue q-die: " in open(death_out).read(), timeout=8)
+        time.sleep(0.8)
+        final_death = open(death_out).read()
+    finally:
+        death_proc.terminate()
+        try:
+            death_proc.wait(timeout=5)
+        except Exception:
+            death_proc.kill()
+    later_lines = [line for line in final_death.splitlines()
+                   if line.startswith("queue q-die ")]
+    check("supervisor-pulse-routing-death-once-claim-later-changes-ordinary",
+          "Q9: Passed on supervisor question" in before_death
+          and before_death.count("Q9: Passed on supervisor question") == 1
+          and "queue q-die" not in before_death
+          and death_lines == expected_death_lines
+          and final_death.count("queue q-die supervisor is not live") == 1
+          and final_death.count("queue q-die question Q1") == 1
+          and final_death.count("queue q-die question Q2") == 1
+          and "queue q-die question Q3" not in final_death
+          and r_b_claim.returncode == 0
+          and "queue q-die: 2 done, 1 failed, 1 running" in final_death
+          and "queue q-die: item item-1 attempt 1 failed: crashed" in final_death
+          and "ask NEW QUESTION AFTER CLAIM" in final_death,
+          f"before={before_death!r} death={death_lines!r} "
+          f"expected={expected_death_lines!r} final={final_death!r} later={later_lines!r}")
+
+    # 49b. A question passed on from the live supervisor's queue writes to the
+    #      supervisor's own ask.jsonl and the pulse prints it once.
+    pass_proj = make_project("part-b-passon-pulse")
+    pass_job = fixture_job(pass_proj, "passon-pulse-job")
+    pass_sup = fixture_supervisor(pass_proj, pass_job,
+                                  name="2026-01-01-000000-supervisor-pass-pulse",
+                                  live=True, worker="opencode")
+    keep_alive(os.path.join(pass_sup, "alive"))
+    pass_child = queued_run(pass_proj, pass_job,
+                            "2026-01-01-000001-worker-pass-child", "q-pp",
+                            "item-1", 1, worker="opencode", ask="Worker question?")
+    q_pp = fixture_queue(pass_proj, pass_job, "q-pp", pass_sup, [
+        {"id": "item-1", "state": "running", "task_content": "pp\n",
+         "attempts": [{"id": 1, "state": "running", "run": pass_child,
+                       "tools": "read,glob", "correction": False}]}],
+        state="running", settings_tools="read,glob")
+    run_agent(["queue", "status", q_pp], pass_proj, nested=pass_sup)
+    r_pp_passon = run_agent(["queue", "pass-on", q_pp, "Q1", "Passed on question text"],
+                            pass_proj, nested=pass_sup)
+    keep_alive(os.path.join(q_pp, "alive"))
+    pp_env = env_for()
+    pp_env.update({"CLAUDE_CODE_SESSION_ID": "", "OPENCODE_SESSION_ID": "",
+                   "CODEX_SESSION_ID": "", "COPILOT_AGENT_SESSION_ID": "",
+                   "ANTIGRAVITY_CONVERSATION_ID": "",
+                   "ANTIGRAVITY_ROOT_CONVERSATION_ID": ""})
+    r_pp_pulse = subprocess.run(
+        [os.path.join(tree, "bin", "haring-pulse"), pass_proj, "--once"],
+        cwd=pass_proj, env=pp_env, capture_output=True, text=True, timeout=20)
+    check("supervisor-own-passed-on-ask-line-prints-once",
+          r_pp_passon.returncode == 0
+          and r_pp_pulse.returncode == 0
+          and r_pp_pulse.stdout.count("Passed on question text") == 1
+          and "Q1: Passed on question text" in r_pp_pulse.stdout
+          and "Worker question?" not in r_pp_pulse.stdout,
+          f"passon=({r_pp_passon.returncode},{r_pp_passon.stderr!r}) "
+          f"pulse=({r_pp_pulse.returncode},{r_pp_pulse.stdout!r},"
+          f"{r_pp_pulse.stderr!r})")
+
+    # 50. Dead dispatcher unread questions are scanned in before recovery, and a
+    #     drained queue with an invalid report prints its state; a valid report prints
+    #     no recovery lines.
+    project = make_project("part-b-unread")
+    job = fixture_job(project, "unread-job")
+    sup_unread = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-unread",
+                                    live=False)
+    r_unread = queued_run(project, job, "2026-01-01-000001-worker-unread", "q-unread",
+                          "item-1", 1, worker="opencode", ask="UNREAD DISPATCHER QUESTION")
+    q_unread = fixture_queue(project, job, "q-unread", sup_unread, [
+        {"id": "item-1", "state": "running", "task_content": "unread\n",
+         "attempts": [{"id": 1, "state": "running", "run": r_unread,
+                       "tools": "read,glob", "correction": False}]}],
+        state="running", settings_tools="read,glob")
+    unread_env = env_for()
+    unread_env.update({"CLAUDE_CODE_SESSION_ID": "", "OPENCODE_SESSION_ID": "",
+                       "CODEX_SESSION_ID": "", "COPILOT_AGENT_SESSION_ID": "",
+                       "ANTIGRAVITY_CONVERSATION_ID": "",
+                       "ANTIGRAVITY_ROOT_CONVERSATION_ID": ""})
+    r_unread_pulse = subprocess.run(
+        [os.path.join(tree, "bin", "haring-pulse"), project, "--once"],
+        cwd=project, env=unread_env, capture_output=True, text=True, timeout=20)
+    rec_unread = read_queue(q_unread)
+    drain_proj = make_project("part-b-drain")
+    drain_job = fixture_job(drain_proj, "drain-job")
+    drain_sup = fixture_supervisor(drain_proj, drain_job,
+                                   name="2026-01-01-000000-supervisor-drain", live=False)
+    q_invalid = fixture_queue(drain_proj, drain_job, "q-invalid", drain_sup, [],
+                              state="drained")
+    with open(os.path.join(drain_sup, "report.json"), "w") as f:
+        json.dump({"type": "result", "is_error": False,
+                   "structured_output": {"queue": "q-invalid"}}, f)
+    valid_proj = make_project("part-b-valid")
+    valid_job = fixture_job(valid_proj, "valid-job")
+    valid_sup = fixture_supervisor(valid_proj, valid_job,
+                                   name="2026-01-01-000000-supervisor-valid", live=False)
+    q_valid = fixture_queue(valid_proj, valid_job, "q-valid", valid_sup, [],
+                            state="drained")
+    with open(os.path.join(valid_sup, "report.json"), "w") as f:
+        json.dump({"type": "result", "is_error": False, "structured_output": {
+            "queue": "q-valid", "questions": None,
+            "task_as_i_read_it": "done", "items": [], "challenges": [],
+            "stopped_early": "none", "stop_detail": "",
+            "doubts": {"needs_the_client": [], "did_not_check": [],
+                       "weak_evidence": []}}}, f)
+    r_invalid_pulse = subprocess.run(
+        [os.path.join(tree, "bin", "haring-pulse"), drain_proj, "--once"],
+        cwd=drain_proj, env=unread_env, capture_output=True, text=True, timeout=20)
+    r_valid_pulse = subprocess.run(
+        [os.path.join(tree, "bin", "haring-pulse"), valid_proj, "--once"],
+        cwd=valid_proj, env=unread_env, capture_output=True, text=True, timeout=20)
+    check("supervisor-pulse-dead-dispatcher-unread-and-invalid-valid-reports",
+          r_unread_pulse.returncode == 0
+          and "queue q-unread supervisor is not live: state running" in r_unread_pulse.stdout
+          and "queue q-unread question Q1 item item-1 attempt 1 open: "
+              "UNREAD DISPATCHER QUESTION" in r_unread_pulse.stdout
+          and len(rec_unread.get("questions", [])) == 1
+          and rec_unread["questions"][0].get("state") == "open"
+          and "UNREAD DISPATCHER QUESTION"
+              in open(os.path.join(q_unread, "questions.md")).read()
+          and r_invalid_pulse.returncode == 0
+          and "queue q-invalid supervisor is not live: state drained"
+              in r_invalid_pulse.stdout
+          and r_valid_pulse.returncode == 0
+          and "queue q-valid supervisor is not live" not in r_valid_pulse.stdout,
+          f"unread=({r_unread_pulse.returncode},{r_unread_pulse.stdout!r},"
+          f"{r_unread_pulse.stderr!r},{rec_unread.get('questions')!r}) "
+          f"invalid=({r_invalid_pulse.returncode},{r_invalid_pulse.stdout!r}) "
+          f"valid=({r_valid_pulse.returncode},{r_valid_pulse.stdout!r},"
+          f"{r_valid_pulse.stderr!r})")
+
+    # 51. A supervisor silent with a live child warns after its longer threshold, and a
+    #     live supervisor's queue prints no stale-dispatcher line.
+    health_proj = make_project("part-b-health")
+    health_orch = os.path.join(health_proj, ".haring", "runs", "health-orchestrator")
+    health_agents = os.path.join(health_orch, "agents")
+    os.makedirs(health_agents, exist_ok=True)
+    with open(os.path.join(health_orch, "orchestrator"), "w") as f:
+        f.write("id=health-orchestrator\nlabel=health\nharness=claude\nsession=\ncreated=0\n")
+    health_sup = fixture_supervisor(health_proj, health_orch,
+                                    name="2026-01-01-000000-supervisor-health", live=True,
+                                    worker="opencode")
+    keep_alive(os.path.join(health_sup, "alive"))
+    health_child = queued_run(health_proj, health_orch,
+                              "2026-01-01-000001-worker-health-child", "q-health",
+                              "item-1", 1, worker="opencode", alive=True)
+    health_queue = fixture_queue(health_proj, health_orch, "q-health", health_sup, [
+        {"id": "item-1", "state": "running", "task_content": "health\n",
+         "attempts": [{"id": 1, "state": "running", "run": health_child,
+                       "tools": "read,glob", "correction": False}]}],
+        state="running", settings_tools="read,glob")
+    old = time.time() - 30
+    os.utime(os.path.join(health_queue, "queue.json"), (old, old))
+    with open(os.path.join(health_sup, "events.jsonl"), "w") as f:
+        pass
+    health_pulse = os.path.join(tree, "bin", "haring-pulse-health")
+    health_src = open(os.path.join(tree, "bin", "haring-pulse")).read().replace(
+        "SUPERVISOR_QUIET_AFTER = 600", "SUPERVISOR_QUIET_AFTER = 1", 1)
+    with open(health_pulse, "w") as f:
+        f.write(health_src)
+    os.chmod(health_pulse, 0o755)
+    health_out = os.path.join(scratch, "part-b-health.out")
+    health_err = os.path.join(scratch, "part-b-health.err")
+    health_proc = subprocess.Popen(
+        [health_pulse, health_proj, "--first", "1", "--every", "1"],
+        cwd=health_proj, env=death_env, stdout=open(health_out, "w"),
+        stderr=open(health_err, "w"))
+    try:
+        wait_until(lambda: "no action for" in open(health_out).read()
+                   or "silent for" in open(health_out).read(), timeout=8)
+        time.sleep(1.2)
+        health_text = open(health_out).read()
+    finally:
+        health_proc.terminate()
+        try:
+            health_proc.wait(timeout=5)
+        except Exception:
+            health_proc.kill()
+    check("supervisor-pulse-health-silent-child-live-and-no-stale-line",
+          "supervisor-health" in health_text
+          and ("no action for" in health_text or "silent for" in health_text)
+          and "queue q-health: dispatcher is not running" not in health_text,
+          f"out={health_text!r} err={open(health_err).read()!r}")
+
+    # 52. Report questions path and unresolved warnings, and audit hiding of ask, say
+    #     and pass-on text on supervised runs while ordinary shell text stays visible.
+    project = make_project("part-b-report")
+    job = fixture_job(project, "report-job")
+    sup_rep = fixture_supervisor(project, job, name="2026-01-01-000000-supervisor-report",
+                                 live=False)
+    q_rep = fixture_queue(project, job, "q-report", sup_rep, [], state="drained")
+    with open(os.path.join(q_rep, "questions.md"), "w") as f:
+        f.write("# Questions\n")
+    rec_rep = read_queue(q_rep)
+    rec_rep["questions"] = [
+        {"id": "Q1", "item": "item-1", "attempt": 1, "run": None,
+         "question": "still open?", "asked_at": time.time(), "source_offset": 0,
+         "event": 1, "state": "noted", "delivery": None}]
+    write_queue(q_rep, rec_rep)
+
+    def report_bulk(questions_value, include=True):
+        value = {
+            "queue": "q-report",
+            "task_as_i_read_it": "Report the question.",
+            "items": [], "challenges": [],
+            "stopped_early": "none", "stop_detail": "",
+            "doubts": {"needs_the_client": [], "did_not_check": [],
+                       "weak_evidence": []},
+        }
+        if include:
+            value["questions"] = questions_value
+        return value
+
+    def run_report_bulk(bulk_value):
+        with open(os.path.join(sup_rep, "report.json"), "w") as f:
+            json.dump({"type": "result", "subtype": "success", "is_error": False,
+                       "structured_output": bulk_value}, f)
+        return subprocess.run(
+            [os.path.join(tree, "bin", "haring-report"), sup_rep],
+            cwd=project, env=env_for(), capture_output=True, text=True, timeout=30)
+
+    r_rep_good = run_report_bulk(report_bulk(os.path.join(q_rep, "questions.md")))
+    r_rep_missing = run_report_bulk(report_bulk(None, include=False))
+    r_rep_wrong = run_report_bulk(report_bulk("/wrong/questions.md"))
+    rec_rep["questions"][0]["state"] = "open"
+    write_queue(q_rep, rec_rep)
+    r_rep_unresolved = run_report_bulk(report_bulk(os.path.join(q_rep, "questions.md")))
+    rec_rep["questions"][0]["state"] = "noted"
+    write_queue(q_rep, rec_rep)
+    r_rep_resolved = run_report_bulk(report_bulk(None))
+    audit_proj = make_project("part-b-audit")
+    audit_job = fixture_job(audit_proj, "audit-job")
+    audit_sup = fixture_supervisor(audit_proj, audit_job,
+                                   name="2026-01-01-000000-supervisor-audit", live=False,
+                                   worker="opencode")
+    q_audit = fixture_queue(audit_proj, audit_job, "q-audit", audit_sup, [],
+                            state="paused")
+    audit_worker = queued_run(audit_proj, audit_job,
+                              "2026-01-01-000001-worker-audit-child", "q-audit",
+                              "item-1", 1, worker="opencode", alive=False)
+    with open(os.path.join(audit_sup, "events.jsonl"), "w") as f:
+        for index, command in enumerate((
+                "haring-ask \"SECRET_CHILD_ASK\"",
+                "haring-agent queue say q-audit item-1 \"SECRET_CHILD_SAY\"",
+                "haring-agent queue pass-on q-audit Q1 \"SECRET_CHILD_PASS\"")):
+            f.write(json.dumps({
+                "type": "tool_use", "timestamp": 1797000000000 + index,
+                "sessionID": "ses_audit_b",
+                "part": {"id": f"pa{index}", "tool": "shell",
+                         "state": {"status": "completed",
+                                   "input": {"command": command}}}}) + "\n")
+    with open(os.path.join(audit_worker, "events.jsonl"), "w") as f:
+        f.write(json.dumps({
+            "type": "tool_use", "timestamp": 1797000000010,
+            "sessionID": "ses_audit_child",
+            "part": {"id": "pc1", "tool": "shell",
+                     "state": {"status": "completed",
+                               "input": {"command": "haring-ask \"SECRET_WORKER_ASK\""}}}}) + "\n")
+    ordinary_run = os.path.join(audit_job, "agents", "2026-01-01-000002-worker-ordinary")
+    write_meta(ordinary_run, [("kind", "worker"), ("workdir", f"'{audit_proj}'"),
+                              ("model", "stub-model"), ("worker", "opencode"),
+                              ("pid", "999901")])
+    with open(os.path.join(ordinary_run, "events.jsonl"), "w") as f:
+        f.write(json.dumps({
+            "type": "tool_use", "timestamp": 1797000000020,
+            "sessionID": "ses_audit_ord",
+            "part": {"id": "po1", "tool": "shell",
+                     "state": {"status": "completed",
+                               "input": {"command": "haring-ask \"VISIBLE_ORDINARY_ASK\""}}}}) + "\n")
+    r_b_audit = subprocess.run(
+        [os.path.join(tree, "bin", "haring-report"), "--audit", audit_job],
+        cwd=audit_proj, env=env_for(), capture_output=True, text=True, timeout=30)
+    check("supervisor-report-questions-field-and-audit-hides-supervised-ask-say-passon",
+          r_rep_good.returncode == 0
+          and "WARNING: supervisor report mismatches" not in r_rep_good.stderr
+          and "missing questions path" in r_rep_missing.stderr
+          and "wrong questions path" in r_rep_wrong.stderr
+          and "question Q1 is unresolved" in r_rep_unresolved.stderr
+          and "question Q1 is unresolved" not in r_rep_resolved.stderr
+          and r_b_audit.returncode == 0
+          and "SECRET_CHILD_ASK" not in r_b_audit.stdout
+          and "SECRET_CHILD_SAY" not in r_b_audit.stdout
+          and "SECRET_CHILD_PASS" not in r_b_audit.stdout
+          and "SECRET_WORKER_ASK" not in r_b_audit.stdout
+          and "haring-ask <text hidden>" in r_b_audit.stdout
+          and "haring-agent queue say <text hidden>" in r_b_audit.stdout
+          and "haring-agent queue pass-on <text hidden>" in r_b_audit.stdout
+          and "VISIBLE_ORDINARY_ASK" in r_b_audit.stdout,
+          f"good=({r_rep_good.returncode},{r_rep_good.stderr!r}) "
+          f"missing=({r_rep_missing.returncode},{r_rep_missing.stderr!r}) "
+          f"wrong=({r_rep_wrong.returncode},{r_rep_wrong.stderr!r}) "
+          f"unresolved=({r_rep_unresolved.returncode},{r_rep_unresolved.stderr!r}) "
+          f"resolved=({r_rep_resolved.returncode},{r_rep_resolved.stderr!r}) "
+          f"audit=({r_b_audit.returncode},{r_b_audit.stdout!r},{r_b_audit.stderr!r})")
 
 finally:
     shutil.rmtree(scratch, ignore_errors=True)

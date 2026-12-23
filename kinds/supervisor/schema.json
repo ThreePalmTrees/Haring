@@ -6,6 +6,13 @@
    "type": "string",
    "description": "the queue id or folder this bulk report covers"
   },
+  "questions": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "description": "the path of the queue's questions.md, or null"
+  },
   "task_as_i_read_it": {
    "type": "string",
    "description": "the task as you read it, in your own words, one or two sentences, written before the work"
@@ -192,6 +199,7 @@
  },
  "required": [
   "queue",
+  "questions",
   "task_as_i_read_it",
   "items",
   "challenges",

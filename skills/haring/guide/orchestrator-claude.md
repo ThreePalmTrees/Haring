@@ -61,6 +61,7 @@ QA tries to break the reviewed change and reports only defects.
 - `haring-report --audit <job>` prints each run's tool counts, denied tools against meta `tools`, and shell, edit or write warnings, and ends `clean:` only when every run's evidence is complete and matches.
   For a supervisor it also prints the queue recovery summary when there is no report or it is a continued native Claude supervisor, lists each attempt's challenge status, findings, and fixed commit with its files, and warns when a report mismatches its queue or fixed commits.
   For a supervisor-launched challenger it keeps tool counts, violations and artifact references while hiding shell text and challenge dialogue.
+  For a supervised run it hides the text of ask, say and pass-on calls while keeping their shell lines and tool counts.
 - `haring-stats <run-folder>` gives one line of numbers.
 - `haring-stats-page [project] [--out file]` shows all runs in one offline HTML page.
 - `haring-session [dir] [-l|-n N]` gives this orchestrator session's cost so far.
@@ -97,11 +98,13 @@ The pulse checks between passes and exits within a second or two of the last wor
 `ended, reported: haring-report <run>` names the report.
 Pulse lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
-The pulse prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, owner loss and cleanup, a queue ending with its status command, and one challenge line per finished queue only when no live supervisor owns it.
+For a queue without a live supervisor, the pulse prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, owner loss and cleanup, a queue ending with its status command, and one challenge line per finished queue.
 The steps, ending, question dialogue and shell text of supervisor-launched challengers stay out of both pulse streams; evidence counts, violations, artifact references, the supervisor's own status and independent worker asks remain visible.
 When a supervisor-bound queue has finished worker attempts without a terminal challenge and the supervisor is gone, the queue recovery line lists those attempts for manual challenges through the worker-run route.
-Queued runs and a supervisor hide routine live, final and recovered step rows; their questions still print, and a supervisor's ending, queue alerts and stuck warnings still print.
-A supervisor silent while it has a live child is not stuck.
+Queued runs and a supervisor hide routine live, final and recovered step rows; a supervisor's own questions, ending and stuck warnings still print.
+While a live supervisor handles its queue, the queue's counts, failure and pause alerts, stale-dispatcher line, ending line and its children's questions do not print.
+When no live supervisor handles a supervisor-bound queue, the pulse prints its state, each open question and each passed-on question with no answer once from the queue record, plus unchallenged attempts.
+A supervisor silent while it has a live child prints the silent warning after 10 minutes.
 After a native Claude supervisor's adopted run appears, or to widen its child tools, run `haring-agent supervisor-tools <run> <comma-list>`.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
 On nonzero exit read the pulse's stdout for the error and usage.
@@ -120,4 +123,4 @@ A worker may treat `haring-say` as the entire task, so follow "A steering messag
 When correcting one item after a report, say nothing remains in progress.
 Name the item and one command proving the fix and say nothing else reopens.
 A precise correction saves repeating the whole check and commit.
-The pulse shows worker questions on an `ask` line immediately, before the next pass.
+The pulse shows a direct worker's, challenger's or supervisor's question on an `ask` line immediately, before the next pass; a supervised worker's question stays in its queue.

@@ -118,7 +118,7 @@ The orchestrator starts it natively with Copilot CLI's `task` tool, and haring r
   The orchestrator starts a direct subagent with the `task` tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill` and `haring-say` exit 1 and name the agent id.
   `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
-`lib/haring_driver.py` states three facts for each driver in its table: how it launches (`native`, `headless` or `both`), whether it carries the supervisor kind, and whether it takes a per-launch effort policy (`orchestrator-decides`). The core reads those facts instead of inferring them from files or names.
+`lib/haring_driver.py` states four facts for each driver in its table: how it launches (`native`, `headless` or `both`), whether it carries the supervisor kind, whether it takes a per-launch effort policy (`orchestrator-decides`), and whether its live session can receive an answer while running. The core reads those facts instead of inferring them from files or names.
 
 ## 2. Thinking, fork and steering
 
@@ -380,8 +380,8 @@ Exit 0 means the session accepted the message.
 Exit 1 means it did not, with the reason on standard error.
 Exit 2 means the call was wrong, with a usage line on standard error.
 
-`haring-say` is the only caller.
-It stops with exit 1 when `steer` returns non-zero.
+`haring-say` and `haring-agent queue say` are the callers through `lib/haring_say.py`.
+They stop with exit 1 when `steer` returns non-zero; a queue answer records `not_delivered` and a plain queue message is refused.
 
 ### stop
 
@@ -536,7 +536,7 @@ A module without `session`, `entries` or `summary` raises `AttributeError` when 
 A missing `start` stops a launch before the run folder exists: `haring-agent` exits 2 and names the path.
 A worker the orchestrator starts with its own tools has no `start` program; the orchestrator starts it with its own tool instead.
 
-A missing `steer` makes `haring-say` exit 1 before waiting, with the line that says this worker has no steer program and the orchestrator steers it with its own tools, followed by the run's `agent_id` from `meta` when there is one.
+A missing `steer` makes `haring-say` exit 1 before waiting, with the line that says this worker has no steer program and the orchestrator steers it with its own tools, followed by the run's `agent_id` from `meta` when there is one. A queue answer on such a run is saved `not_delivered` and a plain queue message is refused.
 A missing `stop` makes `haring-kill` exit 1 before it writes a stop request, with the same line for stop; it writes no `stopped` marker.
 The watchdog ignores a missing `stop`'s output and exit code and still kills the run's process group.
 

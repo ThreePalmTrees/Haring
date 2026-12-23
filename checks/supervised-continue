@@ -175,6 +175,7 @@ if not line:
 if os.environ.get("STUB_CAPTURE_ONLY") == "1":
     bulk = {
         "queue": "captured",
+        "questions": None,
         "task_as_i_read_it": "captured supervised continuation",
         "items": [], "challenges": [],
         "stopped_early": "none", "stop_detail": "",
@@ -219,6 +220,7 @@ if not run_path:
     sys.exit(1)
 bulk = {
     "queue": pathlib.Path(queue_dir).name,
+    "questions": None,
     "task_as_i_read_it": "supervised continued worker",
     "items": [{
         "queue": pathlib.Path(queue_dir).name,
@@ -301,7 +303,8 @@ def select_job(project, job_name):
 
 def valid_supervisor_report(queue_name):
     return {"is_error": False, "structured_output": {
-        "queue": queue_name, "task_as_i_read_it": "old supervisor",
+        "queue": queue_name, "questions": None,
+        "task_as_i_read_it": "old supervisor",
         "items": [], "challenges": [], "stopped_early": "none", "stop_detail": "",
         "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []}}}
 

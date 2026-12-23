@@ -105,6 +105,7 @@ worker_report = {
 }
 supervisor_report = {
     "queue": "none",
+    "questions": None,
     "task_as_i_read_it": "fake supervisor report",
     "items": [],
     "challenges": [],

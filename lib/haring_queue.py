@@ -578,6 +578,32 @@ def question_label(question):
             f"attempt {question.get('attempt')}, {question.get('state')})")
 
 
+def unresolved_questions(record):
+    """Questions still open, or passed on with no answer yet."""
+    found = []
+    for question in record.get("questions") or []:
+        if question.get("state") == "open":
+            found.append(question)
+        elif question.get("state") == "passed_on" and not question.get("answer"):
+            found.append(question)
+    return found
+
+
+def scan_queue_questions(queue_dir):
+    """Take unread ask.jsonl lines into a supervisor-bound queue under its lock.
+
+    Returns the queue record after the scan, or None when the record cannot be read.
+    Ordinary queues are left untouched.
+    """
+    with queue_lock(queue_dir):
+        record = load_record(queue_dir)
+        if not isinstance(record.get("supervisor_binding"), dict):
+            return record
+        if scan_questions_locked(queue_dir, record):
+            save_record_locked(queue_dir, record)
+        return record
+
+
 def detail_names_question(detail, qid):
     """Whether a result detail names one question id as a separate token."""
     pattern = r"(?<![A-Za-z0-9])" + re.escape(str(qid)) + r"(?![A-Za-z0-9])"
