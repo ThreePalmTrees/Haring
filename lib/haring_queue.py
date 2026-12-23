@@ -2887,7 +2887,7 @@ def item_run_folders(item):
 
 
 def item_lines(record):
-    """One line per item plus one line per attempt, naming state, attempts and runs."""
+    """One line per item plus one per attempt; attempt numbers count across the queue."""
     lines = []
     items = record.get("items", [])
     if not items:
@@ -2897,7 +2897,8 @@ def item_lines(record):
         runs = item_run_folders(item)
         lines.append(
             f"  {item.get('id')}: {item.get('state')} task={item.get('task', '-')} "
-            f"attempts={len(attempts)} runs={','.join(runs) if runs else '-'}")
+            f"latest_attempt={attempts[-1].get('id') if attempts else '-'} "
+            f"runs={','.join(runs) if runs else '-'}")
         for attempt in attempts:
             run = attempt.get("run") or "-"
             extra = ""

@@ -1481,7 +1481,7 @@ try:
          "attempts": [{"id": 1, "state": "done", "run": "/runs/one", "result": "done",
                        "launch_error": None, "correction": False, "tools": "read"}]},
         {"id": "item-2", "state": "failed", "task": "tasks/item-2-task.md",
-         "attempts": [{"id": 1, "state": "failed", "run": "/runs/two",
+         "attempts": [{"id": 2, "state": "failed", "run": "/runs/two",
                        "result": "failed:stalled", "launch_error": None,
                        "correction": False, "tools": ""}]}]
     write_record(q_ctrl, rec_status)
@@ -1502,6 +1502,8 @@ try:
           and status_data["items"][0].get("run_folders") == ["/runs/one"]
           and status_data["items"][1].get("run_folders") == ["/runs/two"]
           and r_status.returncode == 0 and "item-1: done" in r_status.stdout
+          and "item-1: done task=tasks/item-1-task.md latest_attempt=1 " in r_status.stdout
+          and "item-2: failed task=tasks/item-2-task.md latest_attempt=2 " in r_status.stdout
           and "/runs/two" in r_status.stdout,
           f"add={r_add.returncode}:{r_add.stderr!r} order={order_add} copy={copied_add!r} "
           f"move={r_move.returncode}:{r_move.stderr!r} order={order_move} "
