@@ -16,9 +16,9 @@ Keep execution state separate from your validation result.
 ## Questions and steering
 
 Read open and passed-on questions with `haring-agent queue wait` or `haring-agent queue status`.
-Answer a question that the plan, the task or the code already settles yourself with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
-Pass a question on with `haring-agent queue pass-on <queue> <Qn> "<question>"` when it brings a reason to change the plan's goal, a closed decision, its scope, a task or its check, or something the plan did not know. Repeating the plan's decision does not settle such a question.
-Decide every other question yourself.
+Before you answer a worker's question, check whether it gives a reason to change the plan: a fact that shows the plan may be wrong, or a sign that the client may want something else.
+If it does, pass it on with `haring-agent queue pass-on <queue> <Qn> "<question>"`, also when the plan already decides that point, because the plan was made without that reason.
+Answer every other question yourself, from the plan, the task and the code, with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
 On a driver that can receive an answer while running, wait for the passed-on answer with `haring-agent queue wait <queue> --timeout 300`, repeated; the answer arrives as a message.
 Close a line that needs no answer with `haring-agent queue say <queue> <item> --noted <Qn>`.
 Steer a worker on a wrong route with `haring-agent queue say <queue> <item> "<message>"`.

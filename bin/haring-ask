@@ -3,18 +3,14 @@
 
     haring-ask "<question>"
 
-The question is appended to ask.jsonl in this run's folder. Outside a supervised queue,
-haring-pulse prints it to the orchestrator the moment it lands. In a supervisor-bound
-queue the queue records it and the supervisor answers a question that the plan, the task
-or the code already settles, passes a question on with `haring-agent queue pass-on` when
-it brings a reason to change the plan's goal, a closed decision, its scope, a task or its
-check, or something the plan did not know, and decides every other question itself.
-Repeating the plan's decision does not settle such a question. Only a passed-on question
-reaches the orchestrator. The answer comes back the way every word reaches a worker
-already: haring-say posts it into this worker's live session, and the worker takes it at
-its next step. So this waits for nothing — a worker's turn cannot end while it is inside
-a command, so a question that waited for its reply could never be answered. It returns
-at once, and the worker carries on with whatever does not depend on the answer.
+The question is appended to ask.jsonl in this run's folder, and haring-ask returns
+immediately: outside a supervisor's queue it alerts the orchestrator, and inside one the
+supervisor answers, or passes the question on when it gives a reason to change the plan.
+The answer comes back the way every word reaches a worker already: haring-say posts it
+into this worker's live session, and the worker takes it at its next step. So this waits
+for nothing — a worker's turn cannot end while it is inside a command, so a question that
+waited for its reply could never be answered. It returns at once, and the worker carries
+on with whatever does not depend on the answer.
 
 This is the worker's side of the channel and nothing else. It takes no run folder: the
 run it belongs to is the one this worker was started in, named by HARING_NESTED. An
