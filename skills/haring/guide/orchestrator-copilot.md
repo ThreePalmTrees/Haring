@@ -87,6 +87,7 @@ They show thoughts, speech and calls with arguments in order, without tool outpu
 If steps were omitted, the pulse names the run and missing character count.
 Read `haring-transcript <run>` for the rest.
 Give the client one short sentence per pass naming what the worker is doing.
+A quiet worker prints only its ending, question, sleep gaps and a stuck line, so the client sees nothing of it until it ends, asks or is stuck.
 Never paste the stream.
 
 Each pass costs a turn, so `--first` defaults to 180 seconds from discovery and `--every` to 300 thereafter.

@@ -68,8 +68,11 @@
 # --quiet and --no-quiet, on a worker launch or continue only, choose whether haring-pulse
 # prints that worker's routine steps and short-silence lines. The choice is recorded in
 # the run's meta as pulse=quiet or pulse=normal; a continue keeps the previous run's choice
-# unless a flag changes it. A supervised continue ignores the flags with one line, since
-# its supervisor already keeps its workers away.
+# unless a flag changes it. Without a flag or inherited choice, a fresh run uses the active
+# profile's worker-pulse value, else the all-profiles value, else normal. A catalog that
+# cannot be read never stops a launch: it uses normal and says so in one line. A supervised
+# continue ignores the flags with one line, since its supervisor already keeps its workers
+# away.
 # haring-agent pulse <run-folder> quiet|normal changes one live worker run's pulse choice
 # in its meta; the running haring-pulse sees it within a second or two.
 # --data gives the run its own <run>/schema.json with the kind's schema plus a required top-level data object of type object; the first message and every report check use that file.
@@ -618,7 +621,15 @@ if [ "$kind" = worker ]; then
   elif [ -n "$resume_id" ] && { [ "$prev_pulse" = quiet ] || [ "$prev_pulse" = normal ]; }; then
     pulse=$prev_pulse
   else
-    pulse=normal
+    pulse_default=$(python3 "$HARING/lib/haring_profiles.py" worker-pulse 2>/dev/null) || pulse_default=""
+    if [ "$pulse_default" = quiet ] || [ "$pulse_default" = normal ]; then
+      pulse=$pulse_default
+    else
+      if [ -z "$pulse_default" ]; then
+        echo "haring-agent: the profiles file cannot be read; the worker pulse default is normal." >&2
+      fi
+      pulse=normal
+    fi
   fi
 fi
 

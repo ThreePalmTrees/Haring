@@ -48,7 +48,9 @@ said.jsonl a wait announced and which open questions wait or status listed. queu
 returns 0 at once with one line saying a message for the supervisor has arrived when
 said.jsonl holds more than was announced, and without --after returns 0 at once with its
 header when an open question was not listed yet. Each message is announced once and an
-open question already listed does not end another wait.
+open question already listed does not end another wait. A worker queue's pulse choice
+comes from --quiet or --no-quiet, else the active profile, else all profiles, else normal,
+and the settled choice is recorded once in the queue record and used for all its attempts.
 """
 
 import contextlib, errno, fcntl, glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time, uuid
@@ -831,8 +833,6 @@ def cmd_start(args):
         raise QueueError(f"queue start supports worker and qa only, not {kind}")
     if options["pulse"] is not None and kind != "worker":
         raise QueueError("--quiet and --no-quiet are only for worker queues")
-    if kind == "worker" and options["pulse"] is None:
-        options["pulse"] = "normal"
     cwd = os.getcwd()
     info = caller_info()
     supervisor = info.get("kind") == "supervisor"
@@ -985,7 +985,7 @@ def cmd_start(args):
             "untrusted_instructions": bool(settled["untrusted_instructions"]),
         }
         if kind == "worker":
-            settings["pulse"] = settled.get("pulse") or options["pulse"] or "normal"
+            settings["pulse"] = settled.get("pulse") or "normal"
         record = {
             "id": queue_id,
             "revision": 0,

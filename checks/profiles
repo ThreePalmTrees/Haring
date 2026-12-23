@@ -32,6 +32,7 @@ It proves:
 - restore role: --restore-defaults X --kind K resets driver, model and effort of one role live and in a copy of a copy, and lists copies of an inactive shipped profile;
 - driver note: haring-agent-driver prints the shipped-profile lifetime note on a Haring-wide driver change and not with --project or a pass setting;
 - catalog decoding: invalid UTF-8 in profiles or suggested-profiles exits 1 cleanly in haring-model and warns and continues in haring-meta;
+- worker pulse: --worker-pulse stores all-profile and single-profile values as format 2 lines, creates the catalog when missing, clears and names singles on an all-profile write, returns a profile to the shared value with default, carries values through create, copy, rename and remove and a clashing-name rename, changes no role or copy, survives switching to a shipped profile again, and shows in haring-model and haring-meta;
 - plain write: the lock is taken before validation, so variants and the effort warning run once.
 
 It prints one line per case, ok or FAIL and why.
@@ -2075,6 +2076,155 @@ try:
           f"project {r_driver_project.returncode} {r_driver_project.stdout!r} {r_driver_project.stderr!r}, "
           f"pass {r_driver_pass.returncode} {r_driver_pass.stdout!r} {r_driver_pass.stderr!r}, "
           f"plain {r_plain_driver.returncode} {r_plain_driver.stdout!r} {r_plain_driver.stderr!r}")
+
+    # Case 30: worker pulse values live as format 2 lines, survive switching, copy, create, rename and remove, and show in haring-model and haring-meta.
+    saved_pulse = prefs()
+    clear_prefs()
+    write_live_rows(CLAUDE_ROWS)
+    live_before_pulse = live_bytes()
+    r_pulse_set = run(["--worker-pulse", "quiet"])
+    pulse_lines = catalog_text().splitlines()
+    pulse_plain = run([])
+    pulse_meta = run_meta()
+    pulse_create_catalog_ok = (
+        r_pulse_set.returncode == 0
+        and r_pulse_set.stderr == ""
+        and "quiet for all profiles" in r_pulse_set.stdout
+        and "no single-profile values to clear" in r_pulse_set.stdout
+        and pulse_lines == ["active Current", "format 2", "worker-pulse\t*\tquiet"]
+        and live_bytes() == live_before_pulse
+        and "Profile: Current (Haring-wide)" in pulse_plain.stdout.splitlines()
+        and "Worker pulse: quiet" in pulse_plain.stdout.splitlines()
+        and "Worker pulse: quiet" in pulse_meta.stdout.splitlines()
+    )
+    r_pulse_profile = run(["--profile", "Balanced", "--worker-pulse", "normal"])
+    pulse_profile_ok = (
+        r_pulse_profile.returncode == 0
+        and "worker-pulse\tBalanced\tnormal" in catalog_text().splitlines()
+        and "[Balanced]" not in catalog_text().splitlines()
+        and copy_record("Balanced") is None
+        and live_bytes() == live_before_pulse
+    )
+    r_pulse_current = run(["--profile", "Current", "--worker-pulse", "quiet"])
+    r_pulse_claude = run(["--profile", "Claude Only", "--worker-pulse", "quiet"])
+    r_pulse_all = run(["--worker-pulse", "quiet"])
+    pulse_all_ok = (
+        r_pulse_current.returncode == 0 and r_pulse_claude.returncode == 0
+        and r_pulse_all.returncode == 0
+        and "cleared single-profile values for:" in r_pulse_all.stdout
+        and "Balanced" in r_pulse_all.stdout
+        and "Current" in r_pulse_all.stdout
+        and "Claude Only" in r_pulse_all.stdout
+        and not any(line.startswith("worker-pulse\t") and not line.startswith("worker-pulse\t*\t")
+                    for line in catalog_text().splitlines())
+        and "worker-pulse\t*\tquiet" in catalog_text().splitlines()
+        and live_bytes() == live_before_pulse
+    )
+    r_pulse_ship_set = run(["--profile", "Balanced", "--worker-pulse", "quiet"])
+    r_use_balanced = run(["--use", "Balanced"])
+    balanced_meta = run_meta()
+    r_use_current = run(["--use", "Current"])
+    r_use_balanced_again = run(["--use", "Balanced"])
+    balanced_meta_again = run_meta()
+    pulse_ship_ok = (
+        r_pulse_ship_set.returncode == 0 and r_use_balanced.returncode == 0
+        and r_use_current.returncode == 0 and r_use_balanced_again.returncode == 0
+        and "worker-pulse\tBalanced\tquiet" in catalog_text().splitlines()
+        and "[Balanced]" not in catalog_text().splitlines()
+        and copy_record("Balanced") is None
+        and "Worker pulse: quiet" in balanced_meta.stdout.splitlines()
+        and "Worker pulse: quiet" in balanced_meta_again.stdout.splitlines()
+    )
+    r_pulse_balanced_normal = run(["--profile", "Balanced", "--worker-pulse", "normal"])
+    normal_meta = run_meta()
+    r_pulse_balanced_default = run(["--profile", "Balanced", "--worker-pulse", "default"])
+    default_meta = run_meta()
+    pulse_default_ok = (
+        r_pulse_balanced_normal.returncode == 0
+        and "Worker pulse: normal" in normal_meta.stdout.splitlines()
+        and r_pulse_balanced_default.returncode == 0
+        and "default (all profiles: quiet)" in r_pulse_balanced_default.stdout
+        and not any(line.startswith("worker-pulse\tBalanced\t")
+                    for line in catalog_text().splitlines())
+        and "Worker pulse: quiet" in default_meta.stdout.splitlines()
+    )
+    r_pulse_create = run(["--create", "Pulse Source", "--from", "Claude Only"])
+    r_pulse_source_set = run(["--profile", "Pulse Source", "--worker-pulse", "quiet"])
+    r_pulse_create_carry = run(["--create", "Pulse Child", "--from", "Pulse Source"])
+    r_pulse_claude_quiet = run(["--profile", "Claude Only", "--worker-pulse", "quiet"])
+    r_pulse_copy_new = run(["--profile", "Claude Only", "--kind", "qa", "--model", "pulse-qa"])
+    r_pulse_claude_normal = run(["--profile", "Claude Only", "--worker-pulse", "normal"])
+    r_pulse_copy_reuse = run(["--profile", "Claude Only", "--as", "Claude Only (custom)",
+                              "--kind", "qa", "--model", "pulse-qa-2"])
+    pulse_carry_ok = (
+        r_pulse_create.returncode == 0 and r_pulse_source_set.returncode == 0
+        and r_pulse_create_carry.returncode == 0
+        and "worker-pulse\tPulse Child\tquiet" in catalog_text().splitlines()
+        and r_pulse_claude_quiet.returncode == 0
+        and r_pulse_copy_new.returncode == 0
+        and "worker-pulse\tClaude Only (custom)\tquiet" in catalog_text().splitlines()
+        and r_pulse_claude_normal.returncode == 0
+        and "worker-pulse\tClaude Only\tnormal" in catalog_text().splitlines()
+        and r_pulse_copy_reuse.returncode == 0
+        and "profile Claude Only (custom): reused" in r_pulse_copy_reuse.stdout.splitlines()
+        and "worker-pulse\tClaude Only (custom)\tquiet" in catalog_text().splitlines()
+    )
+    r_pulse_rename = run(["--rename", "Pulse Child", "--to", "Pulse Renamed"])
+    pulse_rename_ok = (
+        r_pulse_rename.returncode == 0
+        and "worker-pulse\tPulse Renamed\tquiet" in catalog_text().splitlines()
+        and not any(line.startswith("worker-pulse\tPulse Child\t")
+                    for line in catalog_text().splitlines())
+    )
+    r_pulse_remove = run(["--remove", "Pulse Renamed"])
+    pulse_remove_ok = (
+        r_pulse_remove.returncode == 0
+        and not any(line.startswith("worker-pulse\tPulse Renamed\t")
+                    for line in catalog_text().splitlines())
+    )
+    clash_rows = dict(CLAUDE_ROWS)
+    clash_rows["worker"] = ("claude", "clash-model", "high")
+    write_lines(os.path.join(haring, "profiles"), (
+        ["active Current", "format 2",
+         "worker-pulse\tClaude Only\tquiet",
+         "worker-pulse\tChild\tnormal",
+         "[Claude Only]"] + format_live_rows(clash_rows) + ["[Child]"] + format_live_rows(clash_rows)))
+    r_pulse_clash_list = run(["--profiles"])
+    r_pulse_clash_write = run(["--create", "Pulse Clash"])
+    clash_text = catalog_text().splitlines()
+    pulse_clash_ok = (
+        r_pulse_clash_list.returncode == 0
+        and "Claude Only (custom)" in r_pulse_clash_list.stderr
+        and r_pulse_clash_write.returncode == 0
+        and "worker-pulse\tClaude Only (custom)\tquiet" in clash_text
+        and "worker-pulse\tChild\tnormal" in clash_text
+        and not any(line.startswith("worker-pulse\tClaude Only\t")
+                    for line in clash_text)
+    )
+    before_pulse_bad = prefs()
+    r_pulse_bad_value = run(["--worker-pulse", "loud"])
+    r_pulse_bad_name = run(["--profile", "*", "--worker-pulse", "quiet"])
+    r_pulse_bad_mix = run(["--worker-pulse", "quiet", "--kind", "worker", "--model", "x"])
+    r_pulse_bad_action = run(["--profiles", "--worker-pulse", "quiet"])
+    pulse_refuse_ok = (
+        all(r.returncode == 2 for r in (r_pulse_bad_value, r_pulse_bad_name, r_pulse_bad_mix, r_pulse_bad_action))
+        and "invalid profile name" in r_pulse_bad_name.stderr
+        and prefs() == before_pulse_bad
+    )
+    restore_prefs(saved_pulse)
+    check("worker pulse: values are format 2 lines, all-profile write clears and names singles, default returns to shared, values carry through create/copy/rename/remove and clashing rename, change no role or copy, survive shipped switch, and show in model and meta",
+          pulse_create_catalog_ok and pulse_profile_ok and pulse_all_ok and pulse_ship_ok
+          and pulse_default_ok and pulse_carry_ok and pulse_rename_ok and pulse_remove_ok
+          and pulse_clash_ok and pulse_refuse_ok,
+          f"set {r_pulse_set.returncode} {r_pulse_set.stdout!r} {r_pulse_set.stderr!r} cat={pulse_lines!r} plain={pulse_plain.stdout!r} meta={pulse_meta.stdout!r}, "
+          f"profile {r_pulse_profile.returncode} {r_pulse_profile.stderr!r}, "
+          f"all {r_pulse_current.returncode} {r_pulse_claude.returncode} {r_pulse_all.returncode} {r_pulse_all.stdout!r} cat={catalog_text()!r}, "
+          f"ship {r_pulse_ship_set.returncode} {r_use_balanced.returncode} {r_use_current.returncode} {r_use_balanced_again.returncode} meta={balanced_meta.stdout!r}/{balanced_meta_again.stdout!r} cat={catalog_text()!r}, "
+          f"default {r_pulse_balanced_normal.returncode} {normal_meta.stdout!r} {r_pulse_balanced_default.returncode} {r_pulse_balanced_default.stdout!r} {default_meta.stdout!r} cat={catalog_text()!r}, "
+          f"carry {r_pulse_create.returncode} {r_pulse_source_set.returncode} {r_pulse_create_carry.returncode} {r_pulse_copy_new.returncode} {r_pulse_claude_normal.returncode} {r_pulse_copy_reuse.returncode} cat={catalog_text()!r}, "
+          f"rename {r_pulse_rename.returncode} {r_pulse_rename.stderr!r}, remove {r_pulse_remove.returncode} {r_pulse_remove.stderr!r}, "
+          f"clash {r_pulse_clash_list.returncode} {r_pulse_clash_list.stderr!r} {r_pulse_clash_write.returncode} cat={clash_text!r}, "
+          f"refuse {[(r.returncode, r.stderr) for r in (r_pulse_bad_value, r_pulse_bad_name, r_pulse_bad_mix, r_pulse_bad_action)]!r}")
 
 finally:
     shutil.rmtree(scratch, ignore_errors=True)

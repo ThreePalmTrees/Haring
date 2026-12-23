@@ -16,6 +16,7 @@ A question for you ends the poll and appears on stdout.
 The next poll resumes without repeats.
 Always specify `--once` because `ANTIGRAVITY_CONVERSATION_ID` implies polling only without another orchestrator's session variable.
 Read the pulse output as your progress report and give the client one short sentence per pass naming what the worker is doing.
+A quiet worker prints only its ending, question, sleep gaps and a stuck line, so the client sees nothing of it until it ends, asks or is stuck.
 Never paste the stream.
 Never run a continuous pulse, pipe the poll or start another watcher.
 Leave nothing running when the job ends.

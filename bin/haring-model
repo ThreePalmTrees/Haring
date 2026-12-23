@@ -12,9 +12,10 @@
 #   haring-model --remove "<profile>"
 #   haring-model --rename "<old>" --to "<new>"
 #   haring-model --restore-defaults "<profile>" [--kind <kind>]
+#   haring-model [--profile "<profile>"] --worker-pulse quiet|normal|default
 #
 # With no argument, prints one aligned row per kind, in the order supervisor, worker, challenger, chief and qa.
-# Once <haring-root>/profiles exists, a first line Profile: <active> (Haring-wide) names the active profile, with ; differs from Haring's version: <roles> when the active Haring-provided profile's live rows differ.
+# Once <haring-root>/profiles exists, a first line Profile: <active> (Haring-wide) names the active profile, with ; differs from Haring's version: <roles> when the active Haring-provided profile's live rows differ, and a Worker pulse: <quiet|normal> line shows the worker pulse choice in force.
 # Each row has columns for the kind with its colon, the driver, the model and the saved effort, padded to the widest value plus two spaces, and the last printed cell has no trailing spaces.
 # A kind with no saved driver shows not set in the driver column.
 # A kind with a saved driver but no saved model shows the driver and model not set.
@@ -54,7 +55,9 @@
 # The live Haring-wide settings are read from <haring-root>/drivers and <haring-root>/models only.
 # A name from <haring-root>/suggested-profiles always means Haring's rows, also when that profile is active; names compare without regard to case.
 # A user-created profile in <haring-root>/profiles holds the driver, model and effort per kind for inactive user-created profiles; Current is user-created.
-# The catalog also holds tab-separated single lines: format 2, a switching record and copy records with the source and first shipped base.
+# The catalog also holds tab-separated single lines: format 2, a switching record, copy records with the source and first shipped base, and worker-pulse values: worker-pulse<TAB>*<TAB>quiet|normal for all profiles and worker-pulse<TAB><profile><TAB>quiet|normal for one. * is not a valid profile name.
+# --worker-pulse quiet|normal sets the all-profiles worker pulse default, clears every single-profile value and names the profiles whose values it cleared; with --profile "<profile>" it sets that profile, and default removes that profile's value so it follows the all-profiles value.
+# A worker launch uses --quiet or --no-quiet, then its active profile's value, then the all-profiles value, then normal; a launch or adoption whose catalog cannot be read uses normal, and a launch says so in one line.
 # An old-format catalog is backed up once as <haring-root>/profiles.old and rewritten as format 2 at its first write, dropping saved copies of Haring profiles and naming any that differed.
 # A format 2 section whose name Haring now provides is renamed to a free "<name> (custom)" so the user's profile is kept.
 # --profiles lists every profile, sorted by name, with * before the active one and (suggested) after a Haring-provided name.
@@ -83,11 +86,11 @@
 # --profiles and --show write nothing.
 # haring-model plain writes and Haring-wide haring-agent-driver writes take the shared profiles lock, with no nested lock between them.
 # The longest profile name is 60 characters.
-# Only one of --profiles, --show, --create, --use, --remove, --rename and --restore-defaults can be given, and none can be combined with a --kind setting; --from works only with --create, --to only with --rename, --as only with --profile, and --kind with --restore-defaults only names the one role to reset.
+# Only one of --profiles, --show, --create, --use, --remove, --rename and --restore-defaults can be given, and none can be combined with a --kind setting; --from works only with --create, --to only with --rename, --as only with --profile, and --kind with --restore-defaults only names the one role to reset. --worker-pulse combines only with --profile and no setting.
 #
 # project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
-# Exits 2 when called wrongly: an unknown option or kind, a bare word, --driver without a name, --effort without --model, a level the driver's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a driver name with no folder under workers/, a repeated option or kind, a stray --driver in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a Haring-provided name used with --create, --rename or --remove or as a destination, a user-created profile with no shipped base set to restore-defaults, a mixed action, or a refused profile removal.
+# Exits 2 when called wrongly: an unknown option or kind, a bare word, --driver without a name, --effort without --model, a level the driver's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a driver name with no folder under workers/, a repeated option or kind, a stray --driver in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a Haring-provided name used with --create, --rename or --remove or as a destination, a user-created profile with no shipped base set to restore-defaults, a bad --worker-pulse value, a mixed action, or a refused profile removal.
 # Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, the driver's agents could not be reinstalled, or the catalog or suggested profiles file cannot be read or parsed.
 set -e
 
@@ -108,6 +111,7 @@ usage() {
   echo "       haring-model --remove \"<profile>\"" >&2
   echo "       haring-model --rename \"<old>\" --to \"<new>\"" >&2
   echo "       haring-model --restore-defaults \"<profile>\" [--kind <kind>]" >&2
+  echo "       haring-model [--profile \"<profile>\"] --worker-pulse quiet|normal|default" >&2
   exit 2
 }
 
@@ -426,6 +430,8 @@ print_plain_table() {
   profile_line=$(python3 "$HARING/lib/haring_profiles.py" profile-header) || exit $?
   if [ -n "$profile_line" ]; then
     printf '%s\n' "$profile_line"
+    pulse_line=$(python3 "$HARING/lib/haring_profiles.py" worker-pulse) || exit $?
+    printf 'Worker pulse: %s\n' "$pulse_line"
   fi
   rows=""
   show_location=0
@@ -472,6 +478,8 @@ profile_is_active=0
 as_profile=""
 as_set=0
 restore_kind=""
+worker_pulse_value=""
+worker_pulse_set=0
 
 records=""
 while [ $# -gt 0 ]; do
@@ -554,6 +562,16 @@ while [ $# -gt 0 ]; do
               as_set=1
               shift ;;
           esac ;;
+    --worker-pulse)
+          shift
+          case "${1-}" in
+            ''|--*) echo "haring-model: --worker-pulse needs quiet, normal or default" >&2; usage ;;
+            *)
+              [ "$worker_pulse_set" -eq 0 ] || { echo "haring-model: --worker-pulse is named twice" >&2; usage; }
+              worker_pulse_value=$1
+              worker_pulse_set=1
+              shift ;;
+          esac ;;
     --driver)
           shift
           # The name is required: a following flag, or nothing, leaves it unset and
@@ -621,6 +639,10 @@ EOF
     echo "haring-model: --to works only with --rename" >&2
     usage
   fi
+  if [ "$worker_pulse_set" -eq 1 ]; then
+    echo "haring-model: --worker-pulse cannot be combined with an action or a setting" >&2
+    usage
+  fi
   if [ "$action" = "rename" ] && [ "$to_set" -eq 0 ]; then
     echo "haring-model: --rename needs --to <new>" >&2
     usage
@@ -634,7 +656,20 @@ else
     echo "haring-model: --to works only with --rename" >&2
     usage
   fi
-  if [ "$as_set" -eq 1 ] && [ "$profile_set" -eq 0 ]; then
+  if [ "$worker_pulse_set" -eq 1 ]; then
+    if [ -n "$records" ]; then
+      echo "haring-model: --worker-pulse cannot be combined with a setting" >&2
+      usage
+    fi
+    if [ "$as_set" -eq 1 ]; then
+      echo "haring-model: --as cannot be combined with --worker-pulse" >&2
+      usage
+    fi
+    case "$worker_pulse_value" in
+      quiet|normal|default) ;;
+      *) echo "haring-model: --worker-pulse needs quiet, normal or default" >&2; usage ;;
+    esac
+  elif [ "$as_set" -eq 1 ] && [ "$profile_set" -eq 0 ]; then
     echo "haring-model: --as works only with --profile" >&2
     usage
   fi
@@ -642,6 +677,14 @@ fi
 
 recover_if_needed
 
+if [ "$worker_pulse_set" -eq 1 ]; then
+  if [ "$profile_set" -eq 1 ]; then
+    python3 "$HARING/lib/haring_profiles.py" set-worker-pulse "$worker_pulse_value" "$profile_name"
+  else
+    python3 "$HARING/lib/haring_profiles.py" set-worker-pulse "$worker_pulse_value"
+  fi
+  exit $?
+fi
 if [ "$action" = "profiles" ]; then
   python3 "$HARING/lib/haring_profiles.py" list
   exit 0

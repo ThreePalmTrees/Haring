@@ -118,6 +118,7 @@ Just tell the orchestrator:
 - `Switch to profile Balanced`
 - `Set haring qa model to Opus 5.6 on low`
 - `Run chief only when I ask`
+- `Make workers quiet`
 
 ### Suggested profiles
 

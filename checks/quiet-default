@@ -1,0 +1,512 @@
+#!/usr/bin/env python3
+"""checks/quiet-default — prove worker pulse defaults resolve and show as the plan says.
+
+    checks/quiet-default
+
+It copies this checkout into a temporary folder, adds a stub worker driver and uses a
+temporary home and session roots. It covers:
+- launch order: --quiet/--no-quiet, then the active profile, then all profiles, then normal;
+- a continue keeps its previous run's choice, and an unreadable catalog uses normal and
+  says so in one line on a launch;
+- queue order: a worker queue records the settled choice once in its record and every
+  attempt's meta uses it;
+- adopted native subagents get the active-profile or all-profiles default for a worker and
+  no pulse line for another kind, and an unreadable catalog still adopts with normal;
+- haring-meta and haring-model show `Worker pulse: <quiet|normal>`.
+
+It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
+1 otherwise, and 2 when called wrongly.
+"""
+import datetime, glob, json, os, shutil, subprocess, sys, tempfile, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/quiet-default", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-quiet-default."))
+haring = os.path.join(scratch, "haring")
+for name in ("bin", "lib", "workers", "kinds", "skills"):
+    shutil.copytree(os.path.join(ROOT, name), os.path.join(haring, name),
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+shutil.copy2(os.path.join(ROOT, "suggested-profiles"),
+             os.path.join(haring, "suggested-profiles"))
+MODEL = os.path.join(haring, "bin", "haring-model")
+META = os.path.join(haring, "bin", "haring-meta")
+AGENT = os.path.join(haring, "bin", "haring-agent")
+PULSE = os.path.join(haring, "bin", "haring-pulse")
+
+home = os.path.join(scratch, "home")
+fake_bin = os.path.join(scratch, "fake-bin")
+os.makedirs(os.path.join(home, ".config", "opencode", "agents"))
+os.makedirs(fake_bin)
+for kind in ("worker", "qa", "challenger", "chief", "supervisor"):
+    open(os.path.join(home, ".config", "opencode", "agents", f"haring-{kind}.md"), "w").close()
+with open(os.path.join(fake_bin, "opencode"), "w") as f:
+    f.write("#!/bin/sh\nexit 0\n")
+os.chmod(os.path.join(fake_bin, "opencode"), 0o755)
+
+fake_worker = os.path.join(haring, "workers", "fake")
+os.makedirs(fake_worker)
+with open(os.path.join(fake_worker, "start"), "w") as f:
+    f.write("""#!/usr/bin/env python3
+import json, os, sys
+message = sys.argv[-1]
+run = os.path.dirname(os.path.abspath(message))
+def write_report(report):
+    tmp = os.path.join(run, "report.json.fake")
+    with open(tmp, "w") as rf:
+        json.dump(report, rf)
+    os.replace(tmp, os.path.join(run, "report.json"))
+write_report({"type": "result", "subtype": "success", "is_error": False,
+              "structured_output": {"ok": True}, "result": "done",
+              "session_id": "ses_fake"})
+""")
+os.chmod(os.path.join(fake_worker, "start"), 0o755)
+for name, body in (("stop", "#!/bin/sh\nexit 0\n"),
+                   ("agents-config", "#!/bin/sh\nexit 0\n")):
+    path = os.path.join(fake_worker, name)
+    with open(path, "w") as f:
+        f.write(body)
+    os.chmod(path, 0o755)
+with open(os.path.join(fake_worker, "efforts"), "w") as f:
+    f.write("low high max\n")
+with open(os.path.join(fake_worker, "tools"), "w") as f:
+    f.write("read glob grep shell edit\n")
+with open(os.path.join(fake_worker, "events.py"), "w") as f:
+    f.write("""import time
+def entries(event, seen):
+    return []
+def session(event):
+    return event.get("session") or ""
+def summary(rows, base=None):
+    return {"tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+                       "reasoning": 0, "cost": 0.0},
+            "session": "", "final": "", "error": None, "steps": len(rows),
+            "last": time.time(), "reason": "end"}
+""")
+with open(os.path.join(haring, "drivers"), "w") as f:
+    f.write("worker fake\nqa fake\n")
+with open(os.path.join(haring, "models"), "w") as f:
+    f.write("fake worker fake-model high\nfake qa fake-model high\n")
+
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def base_env(session="check-quiet-default", claude_session=""):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("HARING_NESTED", "HARING_ALLOW_NESTING", "MAX_PARALLEL_WORKERS",
+                        "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER",
+                        "HARING_QUEUE_EFFORT_POLICY", "HARING_QUEUE_PROGRESS_SECONDS",
+                        "HARING_CHALLENGE_LAUNCH", "HARING_CHALLENGE_EFFORT_POLICY",
+                        "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                        "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID",
+                        "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+                        "CODEX_HOME", "COPILOT_HOME")}
+    env.update({
+        "HOME": home,
+        "PATH": fake_bin + os.pathsep + env.get("PATH", ""),
+        "CODEX_HOME": os.path.join(scratch, "codex-home"),
+        "COPILOT_HOME": os.path.join(scratch, "copilot-home"),
+        "HARING_CLAUDE_PROJECTS": os.path.join(scratch, "claude-projects"),
+        "HARING_CODEX_SESSIONS": os.path.join(scratch, "codex-sessions"),
+        "HARING_COPILOT_STATE": os.path.join(scratch, "copilot-state"),
+        "CLAUDE_CODE_SESSION_ID": session,
+        "CODEX_SESSION_ID": "",
+        "COPILOT_AGENT_SESSION_ID": "",
+        "OPENCODE_SESSION_ID": "",
+        "ANTIGRAVITY_CONVERSATION_ID": "",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
+    })
+    if claude_session is not None:
+        env["CLAUDE_CODE_SESSION_ID"] = claude_session
+    return env
+
+
+def run_model(args, env=None):
+    return subprocess.run([MODEL, *args], cwd=scratch, env=env or base_env(),
+                          capture_output=True, text=True)
+
+
+def make_project(name):
+    project = os.path.join(scratch, name)
+    os.makedirs(os.path.join(project, ".haring", "runs", "check-orchestrator", "agents"))
+    subprocess.run(["git", "init", "-q", project], check=True)
+    orchestrator = os.path.join(project, ".haring", "runs", "check-orchestrator")
+    with open(os.path.join(orchestrator, "orchestrator"), "w") as f:
+        f.write("id=check-orchestrator\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
+    return project
+
+
+def fresh_pulse(project):
+    path = os.path.join(project, ".haring", "pulse")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "a").close()
+    os.utime(path, None)
+
+
+def meta_fields(run):
+    fields = {}
+    try:
+        for line in open(os.path.join(run, "meta")):
+            key, sep, value = line.rstrip("\n").partition("=")
+            if sep:
+                fields[key] = value.strip().strip("'")
+    except OSError:
+        pass
+    return fields
+
+
+def wait_report(run):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if os.path.exists(os.path.join(run, "report.json")):
+                return True
+        except OSError:
+            pass
+        time.sleep(0.05)
+    return False
+
+
+def wait_until(predicate, timeout=15.0, interval=0.1):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if predicate():
+                return True
+        except Exception:
+            pass
+        time.sleep(interval)
+    return False
+
+
+def launch(project, task, *extra, env=None):
+    result = subprocess.run([AGENT, "worker", project, task, "--no-pulse", *extra],
+                            cwd=project, env=env or base_env(),
+                            capture_output=True, text=True, timeout=30)
+    run = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
+    if run:
+        wait_report(run)
+    return result, run
+
+
+def continue_run(project, previous, task, *extra, env=None):
+    result = subprocess.run([AGENT, "continue", "worker", previous, task, "--no-pulse", *extra],
+                            cwd=project, env=env or base_env(),
+                            capture_output=True, text=True, timeout=30)
+    run = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
+    if run:
+        wait_report(run)
+    return result, run
+
+
+def write_task(name):
+    path = os.path.join(scratch, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write("Task for the worker pulse default check.\n")
+    return path
+
+
+def meta_output(project):
+    result = subprocess.run([META, "--no-guide", project], cwd=project, env=base_env(),
+                            capture_output=True, text=True)
+    return next((line for line in result.stdout.splitlines()
+                 if line.startswith("Worker pulse:")), "")
+
+
+def model_output():
+    result = run_model([])
+    return result.returncode, next((line for line in result.stdout.splitlines()
+                                    if line.startswith("Worker pulse:")), "")
+
+
+def write_claude_agent(base, session_id, agent_id, kind):
+    stamp = datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
+    folder = os.path.join(base, "claude-projects", "haring-check", session_id, "subagents")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"agent-{agent_id}.meta.json"), "w") as f:
+        json.dump({"agentType": f"haring-{kind}", "finished": True}, f)
+    lines = [
+        {"type": "user", "timestamp": stamp, "cwd": base,
+         "message": {"role": "user", "content": "Check quiet default adoption."}},
+        {"type": "assistant", "timestamp": stamp, "cwd": base,
+         "message": {"role": "assistant", "model": "claude-sonnet-5",
+                     "content": [{"type": "text", "text": "done"}]}},
+    ]
+    with open(os.path.join(folder, f"agent-{agent_id}.jsonl"), "w") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+
+
+try:
+    project = make_project("launch")
+    task = write_task("launch-task.md")
+
+    r_plain0, run0 = launch(project, task)
+    # All profiles quiet, then the active profile normal beats it, then default returns to shared.
+    r_all_quiet = run_model(["--worker-pulse", "quiet"])
+    r_plain_quiet, run_quiet = launch(project, task)
+    model_rc_quiet, model_line_quiet = model_output()
+    meta_line_quiet = meta_output(project)
+    r_active_normal = run_model(["--profile", "Current", "--worker-pulse", "normal"])
+    r_plain_normal, run_normal = launch(project, task)
+    model_rc_normal, model_line_normal = model_output()
+    meta_line_normal = meta_output(project)
+    r_flag_quiet, run_flag_quiet = launch(project, task, "--quiet")
+    r_default = run_model(["--profile", "Current", "--worker-pulse", "default"])
+    r_all_quiet_again, run_all_quiet = launch(project, task)
+    r_flag_normal, run_flag_normal = launch(project, task, "--no-quiet")
+    r_all_normal = run_model(["--worker-pulse", "normal"])
+    r_plain_after_normal, run_after_normal = launch(project, task)
+    launch_ok = (
+        r_plain0.returncode == 0 and meta_fields(run0).get("pulse") == "normal"
+        and r_all_quiet.returncode == 0
+        and r_plain_quiet.returncode == 0 and meta_fields(run_quiet).get("pulse") == "quiet"
+        and model_rc_quiet == 0 and model_line_quiet == "Worker pulse: quiet"
+        and meta_line_quiet == "Worker pulse: quiet"
+        and r_active_normal.returncode == 0
+        and r_plain_normal.returncode == 0 and meta_fields(run_normal).get("pulse") == "normal"
+        and model_rc_normal == 0 and model_line_normal == "Worker pulse: normal"
+        and meta_line_normal == "Worker pulse: normal"
+        and r_flag_quiet.returncode == 0 and meta_fields(run_flag_quiet).get("pulse") == "quiet"
+        and r_default.returncode == 0
+        and r_all_quiet_again.returncode == 0
+        and meta_fields(run_all_quiet).get("pulse") == "quiet"
+        and r_flag_normal.returncode == 0 and meta_fields(run_flag_normal).get("pulse") == "normal"
+        and r_all_normal.returncode == 0
+        and r_plain_after_normal.returncode == 0
+        and meta_fields(run_after_normal).get("pulse") == "normal"
+    )
+    check("launch-order-and-display", launch_ok,
+          f"plain0 {r_plain0.returncode} {meta_fields(run0)}, quiet {r_plain_quiet.returncode} "
+          f"{meta_fields(run_quiet)} model={model_line_quiet!r} meta={meta_line_quiet!r}, "
+          f"normal {r_plain_normal.returncode} {meta_fields(run_normal)} model={model_line_normal!r} "
+          f"meta={meta_line_normal!r}, flag-quiet {r_flag_quiet.returncode} "
+          f"{meta_fields(run_flag_quiet)}, default {r_default.returncode} {r_default.stderr!r} "
+          f"all-quiet {meta_fields(run_all_quiet)}, flag-normal {r_flag_normal.returncode} "
+          f"{meta_fields(run_flag_normal)}, after-normal {meta_fields(run_after_normal)}")
+
+    # Continue keeps the quiet run's choice even after the default changes; --no-quiet changes it.
+    r_continue = run_model(["--worker-pulse", "normal"])
+    r_inherit, run_inherit = continue_run(project, run_quiet, task)
+    r_override, run_override = continue_run(project, run_quiet, task, "--no-quiet")
+    continue_ok = (
+        r_continue.returncode == 0
+        and r_inherit.returncode == 0 and meta_fields(run_inherit).get("pulse") == "quiet"
+        and r_override.returncode == 0 and meta_fields(run_override).get("pulse") == "normal"
+    )
+    check("continue-inherits-and-flag-changes", continue_ok,
+          f"inherit {r_inherit.returncode} {r_inherit.stderr!r} {meta_fields(run_inherit)}, "
+          f"override {r_override.returncode} {r_override.stderr!r} {meta_fields(run_override)}")
+
+    # Unreadable catalog: a launch still runs with normal and says so in one line.
+    profiles_path = os.path.join(haring, "profiles")
+    with open(profiles_path, "wb") as f:
+        f.write(b"active Current\n\xff\xfe\n")
+    r_bad, run_bad = launch(project, task)
+    bad_lines = [line for line in r_bad.stderr.splitlines() if "cannot be read" in line]
+    unreadable_ok = (
+        r_bad.returncode == 0 and run_bad
+        and meta_fields(run_bad).get("pulse") == "normal"
+        and len(bad_lines) == 1 and "normal" in bad_lines[0]
+    )
+    os.remove(profiles_path)
+    if os.path.exists(os.path.join(haring, "profiles.lock")):
+        os.remove(os.path.join(haring, "profiles.lock"))
+    check("unreadable-catalog-launch-normal-one-line", unreadable_ok,
+          f"rc={r_bad.returncode} stderr={r_bad.stderr!r} pulse={meta_fields(run_bad).get('pulse') if run_bad else None}")
+
+    # Queue order: flag, active profile, all profiles, normal; the record pins it once and
+    # every attempt's meta carries it. An unreadable catalog still starts a queue with normal.
+    queue_project = make_project("queue")
+    fresh_pulse(queue_project)
+    queue_task = write_task("queue-task.md")
+    r_q_all_quiet = run_model(["--worker-pulse", "quiet"])
+    r_q_active_normal = run_model(["--profile", "Current", "--worker-pulse", "normal"])
+    fresh_pulse(queue_project)
+    q_plain = subprocess.run([AGENT, "queue", "start", "worker", queue_project, queue_task],
+                             cwd=queue_project, env=base_env(), capture_output=True, text=True)
+    q_plain_dir = q_plain.stdout.strip().splitlines()[0] if q_plain.returncode == 0 and q_plain.stdout.strip() else ""
+    q_plain_done = bool(q_plain_dir) and wait_until(
+        lambda: json.load(open(os.path.join(q_plain_dir, "queue.json"))).get("state")
+        in ("drained", "closed"), timeout=15)
+    q_plain_record = json.load(open(os.path.join(q_plain_dir, "queue.json"))) if q_plain_dir else {}
+    fresh_pulse(queue_project)
+    q_flag = subprocess.run([AGENT, "queue", "start", "worker", queue_project, queue_task, "--quiet"],
+                            cwd=queue_project, env=base_env(), capture_output=True, text=True)
+    q_flag_dir = q_flag.stdout.strip().splitlines()[0] if q_flag.returncode == 0 and q_flag.stdout.strip() else ""
+    q_flag_done = bool(q_flag_dir) and wait_until(
+        lambda: json.load(open(os.path.join(q_flag_dir, "queue.json"))).get("state")
+        in ("drained", "closed"), timeout=15)
+    q_flag_record = json.load(open(os.path.join(q_flag_dir, "queue.json"))) if q_flag_dir else {}
+    r_q_all_normal = run_model(["--worker-pulse", "normal"])
+    fresh_pulse(queue_project)
+    q_normal = subprocess.run([AGENT, "queue", "start", "worker", queue_project, queue_task],
+                              cwd=queue_project, env=base_env(), capture_output=True, text=True)
+    q_normal_dir = q_normal.stdout.strip().splitlines()[0] if q_normal.returncode == 0 and q_normal.stdout.strip() else ""
+    q_normal_done = bool(q_normal_dir) and wait_until(
+        lambda: json.load(open(os.path.join(q_normal_dir, "queue.json"))).get("state")
+        in ("drained", "closed"), timeout=15)
+    q_normal_record = json.load(open(os.path.join(q_normal_dir, "queue.json"))) if q_normal_dir else {}
+    r_q_all_quiet2 = run_model(["--worker-pulse", "quiet"])
+    r_q_active_normal2 = run_model(["--profile", "Current", "--worker-pulse", "normal"])
+    r_q_default = run_model(["--profile", "Current", "--worker-pulse", "default"])
+    fresh_pulse(queue_project)
+    q_all = subprocess.run([AGENT, "queue", "start", "worker", queue_project, queue_task, "--no-quiet"],
+                           cwd=queue_project, env=base_env(), capture_output=True, text=True)
+    q_all_dir = q_all.stdout.strip().splitlines()[0] if q_all.returncode == 0 and q_all.stdout.strip() else ""
+    q_all_done = bool(q_all_dir) and wait_until(
+        lambda: json.load(open(os.path.join(q_all_dir, "queue.json"))).get("state")
+        in ("drained", "closed"), timeout=15)
+    q_all_record = json.load(open(os.path.join(q_all_dir, "queue.json"))) if q_all_dir else {}
+    fresh_pulse(queue_project)
+    q_all_quiet = subprocess.run([AGENT, "queue", "start", "worker", queue_project, queue_task],
+                                 cwd=queue_project, env=base_env(), capture_output=True, text=True)
+    q_all_dir2 = q_all_quiet.stdout.strip().splitlines()[0] if q_all_quiet.returncode == 0 and q_all_quiet.stdout.strip() else ""
+    q_all_done2 = bool(q_all_dir2) and wait_until(
+        lambda: json.load(open(os.path.join(q_all_dir2, "queue.json"))).get("state")
+        in ("drained", "closed"), timeout=15)
+    q_all_record2 = json.load(open(os.path.join(q_all_dir2, "queue.json"))) if q_all_dir2 else {}
+    q_attempt_run = next((attempt.get("run") for item in q_all_record2.get("items", [])
+                          for attempt in item.get("attempts", []) if attempt.get("run")), "")
+    with open(profiles_path, "wb") as f:
+        f.write(b"active Current\n\xff\xfe\n")
+    fresh_pulse(queue_project)
+    q_bad = subprocess.run([AGENT, "queue", "start", "worker", queue_project, queue_task],
+                           cwd=queue_project, env=base_env(), capture_output=True, text=True)
+    q_bad_dir = q_bad.stdout.strip().splitlines()[0] if q_bad.returncode == 0 and q_bad.stdout.strip() else ""
+    q_bad_done = bool(q_bad_dir) and wait_until(
+        lambda: json.load(open(os.path.join(q_bad_dir, "queue.json"))).get("state")
+        in ("drained", "closed"), timeout=15)
+    q_bad_record = json.load(open(os.path.join(q_bad_dir, "queue.json"))) if q_bad_dir else {}
+    os.remove(profiles_path)
+    if os.path.exists(os.path.join(haring, "profiles.lock")):
+        os.remove(os.path.join(haring, "profiles.lock"))
+    queue_ok = (
+        r_q_all_quiet.returncode == 0 and r_q_active_normal.returncode == 0
+        and q_plain.returncode == 0 and q_plain_done
+        and (q_plain_record.get("settings") or {}).get("pulse") == "normal"
+        and q_flag.returncode == 0 and q_flag_done
+        and (q_flag_record.get("settings") or {}).get("pulse") == "quiet"
+        and r_q_all_normal.returncode == 0 and q_normal.returncode == 0 and q_normal_done
+        and q_normal_record.get("settings", {}).get("pulse") == "normal"
+        and r_q_all_quiet2.returncode == 0 and r_q_active_normal2.returncode == 0
+        and r_q_default.returncode == 0
+        and q_all.returncode == 0 and q_all_done and q_all_record.get("settings", {}).get("pulse") == "normal"
+        and q_all_quiet.returncode == 0 and q_all_done2
+        and q_all_record2.get("settings", {}).get("pulse") == "quiet"
+        and meta_fields(q_attempt_run).get("pulse") == "quiet"
+        and q_bad.returncode == 0 and q_bad_done
+        and q_bad_record.get("settings", {}).get("pulse") == "normal"
+        and q_bad.stderr.count("cannot be read") == 1
+    )
+    check("queue-order-record-and-attempt-pulse", queue_ok,
+          f"plain {q_plain.returncode} {q_plain.stderr!r} {q_plain_record.get('settings')}, "
+          f"flag {q_flag.returncode} {q_flag.stderr!r} {q_flag_record.get('settings')}, "
+          f"all {q_all.returncode} {q_all.stderr!r} {q_all_record.get('settings')}, "
+          f"all2 {q_all_quiet.returncode} {q_all_quiet.stderr!r} {q_all_record2.get('settings')} "
+          f"attempt={meta_fields(q_attempt_run).get('pulse') if q_attempt_run else None}, "
+          f"bad {q_bad.returncode} {q_bad.stderr!r} {q_bad_record.get('settings')}")
+
+    # Adopted native worker: active profile beats all profiles, default follows all profiles;
+    # a native qa gets no pulse line; an unreadable catalog still adopts with normal.
+    adopt_project = make_project("adopt")
+    adopt_session = "check-quiet-default-adopt"
+    run_model(["--worker-pulse", "quiet"])
+    run_model(["--profile", "Current", "--worker-pulse", "normal"])
+    write_claude_agent(scratch, adopt_session, "check-adopt-one", "worker")
+    write_claude_agent(scratch, adopt_session, "check-adopt-qa", "qa")
+    out = os.path.join(scratch, "adopt-pulse.out")
+    err = os.path.join(scratch, "adopt-pulse.err")
+    env = base_env(claude_session=adopt_session)
+    with open(out, "w") as stdout, open(err, "w") as stderr:
+        pulse = subprocess.Popen([PULSE, adopt_project], cwd=adopt_project, env=env,
+                                 stdout=stdout, stderr=stderr)
+    try:
+        def adopt_metas():
+            found = {}
+            for kind, agent in (("worker", "check-adopt-one"), ("qa", "check-adopt-qa")):
+                for path in glob.glob(os.path.join(adopt_project, ".haring", "runs", "*", "agents",
+                                                  f"*-{agent}", "meta")):
+                    found[kind] = path
+            return found
+        wait_until(lambda: len(adopt_metas()) == 2, timeout=12)
+        first = adopt_metas()
+        first_worker = meta_fields(os.path.dirname(first["worker"])) if "worker" in first else {}
+        first_qa = meta_fields(os.path.dirname(first["qa"])) if "qa" in first else {}
+        r_adopt_default = run_model(["--profile", "Current", "--worker-pulse", "default"])
+        write_claude_agent(scratch, adopt_session, "check-adopt-two", "worker")
+        wait_until(lambda: any(glob.glob(os.path.join(adopt_project, ".haring", "runs", "*",
+                                                      "agents", "*-check-adopt-two", "meta"))),
+                   timeout=12)
+        second_paths = glob.glob(os.path.join(adopt_project, ".haring", "runs", "*",
+                                              "agents", "*-check-adopt-two", "meta"))
+        second_worker = meta_fields(os.path.dirname(second_paths[0])) if second_paths else {}
+        r_adopt_normal = run_model(["--worker-pulse", "normal"])
+        write_claude_agent(scratch, adopt_session, "check-adopt-three", "worker")
+        wait_until(lambda: any(glob.glob(os.path.join(adopt_project, ".haring", "runs", "*",
+                                                      "agents", "*-check-adopt-three", "meta"))),
+                   timeout=12)
+        third_paths = glob.glob(os.path.join(adopt_project, ".haring", "runs", "*",
+                                             "agents", "*-check-adopt-three", "meta"))
+        third_worker = meta_fields(os.path.dirname(third_paths[0])) if third_paths else {}
+    finally:
+        if pulse.poll() is None:
+            pulse.terminate()
+            try:
+                pulse.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pulse.kill()
+    with open(profiles_path, "wb") as f:
+        f.write(b"active Current\n\xff\xfe\n")
+    bad_project = make_project("adopt-bad")
+    bad_session = "check-quiet-default-bad"
+    write_claude_agent(scratch, bad_session, "check-adopt-bad", "worker")
+    bad_out = os.path.join(scratch, "adopt-bad.out")
+    bad_err = os.path.join(scratch, "adopt-bad.err")
+    with open(bad_out, "w") as stdout, open(bad_err, "w") as stderr:
+        bad_pulse = subprocess.Popen([PULSE, bad_project], cwd=bad_project,
+                                     env=base_env(claude_session=bad_session),
+                                     stdout=stdout, stderr=stderr)
+    try:
+        wait_until(lambda: any(glob.glob(os.path.join(bad_project, ".haring", "runs", "*",
+                                                      "agents", "*-check-adopt-bad", "meta"))),
+                   timeout=12)
+        bad_paths = glob.glob(os.path.join(bad_project, ".haring", "runs", "*",
+                                           "agents", "*-check-adopt-bad", "meta"))
+        bad_meta = meta_fields(os.path.dirname(bad_paths[0])) if bad_paths else {}
+    finally:
+        if bad_pulse.poll() is None:
+            bad_pulse.terminate()
+            try:
+                bad_pulse.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                bad_pulse.kill()
+    os.remove(profiles_path)
+    if os.path.exists(os.path.join(haring, "profiles.lock")):
+        os.remove(os.path.join(haring, "profiles.lock"))
+    adoption_ok = (
+        first_worker.get("kind") == "worker" and first_worker.get("pulse") == "normal"
+        and first_qa.get("kind") == "qa" and "pulse" not in first_qa
+        and r_adopt_default.returncode == 0
+        and second_worker.get("kind") == "worker" and second_worker.get("pulse") == "quiet"
+        and r_adopt_normal.returncode == 0
+        and third_worker.get("kind") == "worker" and third_worker.get("pulse") == "normal"
+        and bad_meta.get("kind") == "worker" and bad_meta.get("pulse") == "normal"
+    )
+    check("adopted-native-worker-default-and-pulse-line", adoption_ok,
+          f"first-worker={first_worker.get('pulse')} first-qa={first_qa!r} "
+          f"second-worker={second_worker.get('pulse')} third-worker={third_worker.get('pulse')} "
+          f"bad={bad_meta.get('pulse')} pulse-out={open(out).read()!r} pulse-err={open(err).read()!r}")
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)
