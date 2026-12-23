@@ -768,6 +768,13 @@ try:
           f"asked={asked} ended={ended_seen} waiting_seen={waiting_seen} "
           f"lines={waiting_lines!r} question_at={question_at} waiting_at={waiting_at} "
           f"snippet_len={len(snippet)} stdout={text!r}")
+    append_ask(asker, "SECOND-QUESTION?")
+    second_asked = wait_until(lambda: "SECOND-QUESTION?" in read(out), timeout=6)
+    time.sleep(1.0)
+    repeated = [line for line in read(out).splitlines()
+                if os.path.basename(helper) in line and "waiting steps:" in line]
+    check("waiting-steps-not-repeated-by-a-second-question",
+          second_asked and len(repeated) == 1, f"asked={second_asked} lines={repeated!r}")
     supervised_stuck = lines_with(out, os.path.basename(supervised), " stuck: ")
     append_ask(challenger, "CHALLENGER-QUESTION?")
     challenger_seen = wait_until(lambda: "CHALLENGER-QUESTION?" in read(out), timeout=5)
