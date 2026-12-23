@@ -77,7 +77,7 @@
 # A Haring-provided profile that is not active has nothing to reset: the output lists the copies made from it with their reset commands.
 # --profile "<profile>" changes a copy for a shipped or user-created profile; --as "<name>" names the destination, and without --as the destination is "<profile> (custom)".
 # Without --as, "<profile> (custom)" is reused only when its copy record says it was made from <profile>, made when free, and otherwise the next free "<profile> (custom 2)" is made.
-# --as naming an existing user-created profile edits that profile itself; --as naming the active user-created profile edits the live settings as a plain write does; --as naming <profile> repairs an incomplete user-created profile.
+# --as naming user-created <profile> itself, or an earlier copy of <profile>, edits that profile, in the live settings when it is active; that is also how an incomplete one is repaired. --as naming any other existing profile is refused.
 # A Haring-provided name as destination is refused; nothing is activated; the output names the destination and says made or reused.
 # A missing --driver is taken from the destination when it exists, else from <profile>.
 # --profiles and --show write nothing.
