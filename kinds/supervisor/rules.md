@@ -18,6 +18,7 @@ Keep execution state separate from your validation result.
 Read open and passed-on questions with `haring-agent queue wait` or `haring-agent queue status`.
 Answer a worker question from the plan, the task and the code with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
 Pass a question on with `haring-agent queue pass-on <queue> <Qn> "<question>"` only when the answer would change the plan's goal, a closed decision, its scope, a task or its check.
+On a driver that can receive an answer while running, wait for the passed-on answer with `haring-agent queue wait <queue> --timeout 300`, repeated; the answer arrives as a message.
 Decide every other question yourself.
 Close a line that needs no answer with `haring-agent queue say <queue> <item> --noted <Qn>`.
 Steer a worker on a wrong route with `haring-agent queue say <queue> <item> "<message>"`.
@@ -36,7 +37,8 @@ A failed check is a run whose report the task's own validation refuses (for exam
 Record `failed_check` and continue a confirmed task defect with `queue continue`; the correction task file states what must change. If `queue result` is refused, report the item in `problems` instead.
 When your instructions name a proven pattern, compare each finished item's diff with it. An item that does the job another way where the named part must match fails the check, and its correction task names the pattern and the part to change. If the report gives a requirement the pattern cannot meet, or you cannot tell whether it applies, pass the question on only when the answer would change the plan; otherwise decide from the plan, task and code before failing or correcting. If the item duplicates an existing mechanism your instructions did not name, report it in `problems` and do not fail it.
 Record `failed_check` on the first attempt; only a `failed_check` on a correction attempt counts toward early return for that item. Another item's result neither adds to nor resets that item's count. Launch retries and report-format retries do not consume a correction.
-Pause dispatch with `queue pause` before returning early. Return early on the second failed correction of the same item, a dead worker, a worker tool outside its permitted tools, or a contradiction of the plan.
+Pause dispatch with `queue pause` before returning early. Return early on the second failed correction of the same item, a dead worker, a worker tool outside its permitted tools, an event the queue rules do not cover, or a contradiction of the plan.
+A worker's question is not an event the queue rules do not cover.
 When something you learn contradicts the plan, call `haring-agent queue pause <queue> --contradicts-plan <text>` and do not decide the contradiction yourself: the queue records `stopped_early=contradicts_plan` with that text, also when drained; after pausing, let the running item finish, judge and record it as usual (with its challenge), then return so the orchestrator can revise the plan and continue.
 Set `stopped_early` to `two_failed_checks`, `run_died`, `tool_outside_list`, `not_covered`, `contradicts_plan`, or `none`, and explain it in `stop_detail`; use `none` and an empty `stop_detail` when you finish normally. A stop request is not a confirmed stop: report `killed` only when the queue confirms it, otherwise `not_started` or `died` as the record shows.
 

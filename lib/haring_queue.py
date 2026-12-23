@@ -3270,7 +3270,12 @@ def cmd_wait(args):
         if queue_ended(record):
             print(wait_header(queue_dir, record, after, [], compact))
             return 5
-        if not haring_live.fresh(os.path.join(queue_dir, "alive")):
+        paused_for_answer = (
+            isinstance(record.get("supervisor_binding"), dict)
+            and record.get("state") == "paused"
+            and any(question.get("state") == "passed_on" and not question.get("answer")
+                    for question in record.get("questions") or []))
+        if not paused_for_answer and not haring_live.fresh(os.path.join(queue_dir, "alive")):
             header = wait_header(queue_dir, record, after, [], compact)
             queue_id = record.get("id") or os.path.basename(queue_dir)
             print(header)

@@ -5279,8 +5279,9 @@ sys.exit(1)
           and "Does the plan allow X?" in ask_lines[0].get("content", "")
           and r_passon_again.returncode == 2 and "already passed_on" in r_passon_again.stderr
           and len(ask_lines_after) == 1
-          and r_pass_wait.returncode in (4, 6)
+          and r_pass_wait.returncode == 4
           and "Q1" in r_pass_wait.stdout and "passed_on" in r_pass_wait.stdout
+          and "resume:" not in r_pass_wait.stdout
           and r_pass_ans.returncode == 0
           and read_queue(q_pass)["questions"][0].get("delivery") == "delivered"
           and r_pass_resume.returncode == 0

@@ -467,11 +467,15 @@ Independent tasks may run together with `--parallel <N>` and must touch separate
 
 It reviews each result and records it.
 For rework it chooses the cheaper way: a small fix in its own commit, recorded on the item, or a correction by the item's existing worker.
-It returns early after two failed corrections of the same item, a dead worker, or a worker tool outside its list.
+It returns early after two failed corrections of the same item, a dead worker, a worker tool outside its list, or an event its rules do not cover.
+A worker's question is not such an event.
 When something it learns contradicts the plan, it pauses the queue with `stopped_early=contradicts_plan`, lets any running item finish and records its result and challenge, then returns to you.
 Revise the plan, then continue the same supervisor with the decision; it first claims its queue with `haring-agent queue claim`, replaces waiting tasks that no longer apply and resumes.
 Its workers ask it with `haring-ask`, and it answers from the plan, the task and the code with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
 It passes a question on with `haring-agent queue pass-on <queue> <Qn> "<question>"` only when the answer would change the plan's goal, a closed decision, its scope, a task or its check.
+For a passed-on question, answer the supervisor with `haring-say <supervisor run> "<answer>"` while it is running.
+When the supervisor returned with the question instead, continue it with the answer.
+When the supervisor died, continue it, or answer the worker yourself with `queue say` once no supervisor handles the queue.
 It steers a worker of its own queue with `haring-agent queue say <queue> <item> "<message>"` and stops a wrong task with `queue stop-item`.
 It never calls `haring-say`, `haring-kill` or the client, and never merges.
 
@@ -653,7 +657,7 @@ Never run challengers together or challenge the orchestrator after an ordinary w
 A live supervisor challenges its own finished worker runs one at a time through its bound queue under `worker-only` or `both`, reads each transcript and reports what each challenge showed, so open a supervised transcript only when an item looks wrong.
 A supervisor run, including a continuation, is never a challenge target.
 No challenges follow QA or challengers.
-Restart the pulse first if needed because only it delivers questions to you when a worker, a challenger or a supervisor has none in a queue.
+Restart the pulse first if needed because only it delivers questions to you.
 Read the challenger's transcript, whose path `haring-report <challenger run>` prints, alongside the worker's report before deciding.
 Any due QA follows.
 During challenges the pulse reports at least every two minutes.
