@@ -314,10 +314,10 @@ SIMPLE_MODELS = [
     "claude qa claude-opus-5-6 low",
     "claude challenger claude-sonnet-5-6 medium",
     "claude chief claude-opus-5-6 high",
-    "claude supervisor claude-sonnet-5-6 low",
+    "claude supervisor claude-sonnet-5-6 medium",
 ]
 CLAUDE_ROWS = {
-    "supervisor": ("claude", "claude-sonnet-5-6", "low"),
+    "supervisor": ("claude", "claude-sonnet-5-6", "medium"),
     "worker": ("claude", "claude-sonnet-5-6", "medium"),
     "challenger": ("claude", "claude-sonnet-5-6", "medium"),
     "chief": ("claude", "claude-opus-5-6", "high"),
