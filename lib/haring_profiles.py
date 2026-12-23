@@ -83,7 +83,7 @@ def normalize_name(raw):
 
 
 def same_name(a, b):
-    return a.casefold() == b.casefold()
+    return a is not None and b is not None and a.casefold() == b.casefold()
 
 
 def _read_text(path):
