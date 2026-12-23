@@ -249,11 +249,21 @@ or per-run challenges to stdout, while their steps still show on the stderr live
 A worker whose meta carries pulse=quiet prints no step rows, no short-silence lines and no
 final step rows, also during a continued turn, while its stderr live view is unchanged.
 Its ending, question, observation gap and one stuck line per spell still print at once. A
-native Codex worker's Message step, its message to the orchestrator, prints at once as a
+stuck line comes after STUCK_AFTER seconds, 10 minutes, of counted silence in which
+nothing was written or only endpoint retries were, with sleep gaps not counted and
+recorded observation gaps subtracted; it says what was silent and that the run is still
+live, and <run>/pulse.stuck keeps a restarted pulse from repeating it until new activity
+clears it. It also covers a quiet worker in a queue without a live supervisor.
+When a worker or supervisor of a job asks a question, the last few steps of the other
+live quiet unsupervised workers of that job follow the question, at most about 500
+characters each and once, from memory only and dropped when the worker ends; a
+challenger's question and a question hidden by a live supervisor do not trigger them.
+A native Codex worker's Message step, its message to the orchestrator, prints at once as a
 line `<tag> (<run folder name>) <elapsed> message <text>`. `haring-agent pulse <run>
 quiet|normal` changes the choice in meta while the run is live, and the next look follows
 it. A quiet queue, whose record has settings pulse=quiet, prints no counts lines; its
-failures, questions, pauses and ending print as today.
+failures, questions, pauses and ending print as today. A poll that ends while only a queue
+dispatcher is still live names the command to start the next poll.
 A supervisor-launched challenger, whose meta has kind=challenger and names challenge_launch, sends no live steps, quiet lines, ended line, question dialogue or shell text to stdout or stderr.
 Its run is still watched to completion, and evidence counts, violations, artifact references, supervisor status and independent worker questions remain visible.
 A supervisor run also sends no routine live, final or
@@ -277,11 +287,12 @@ HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers, the adoption helpers and each tool's home folder live in
 # lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report, haring_workflow, haring_identity, haring_queue
+import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report, haring_workflow, haring_identity, haring_queue, haring_stall
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 MONITOR_LIMIT = 29 * 60  # seconds before a --monitor pulse hands its place to the next one
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
 SUPERVISOR_QUIET_AFTER = 600  # a supervisor silent this long prints its silent warning even with a live child
+STUCK_AFTER = 600    # a quiet worker silent this long prints one stuck line per spell
 # Claude Code writes the sidecar's "finished": true before the last transcript line is on
 # disk; the SubagentHandback call carrying the report can follow seconds later. An ended
 # adopted run is held this long for that call before a report is written without it.
@@ -767,6 +778,7 @@ def end_continued(run, meta, meta_path):
     except OSError:
         pass
     reported_ended.add(run)
+    forget_recent(run)
     if checkpointing:
         try:
             with open(os.path.join(run, POLL_ENDED), "w") as f:
@@ -870,6 +882,12 @@ QUEUE_ENDED = "pulse.ended" # <queue>/pulse.ended, the printed queue ending mark
 QUEUE_STALE = "pulse.stale" # <queue>/pulse.stale, the printed stale-dispatcher marker
 QUEUE_RECOVERY = "pulse.recovery" # <queue>/pulse.recovery, the printed recovery prompt marker
 QUEUE_QUESTIONS = "pulse.questions" # <queue>/pulse.questions, shown Qn ids
+STUCK_MARKER = "pulse.stuck"  # <run>/pulse.stuck, the printed stuck line marker
+RECENT_STEPS = 3      # last quiet-worker steps kept in memory for a question follow-up
+WAITING_STEP_CHARS = 160  # longest one remembered step row; three fit about 500 chars
+recent_steps = {}     # quiet run folder -> its last formatted step rows, memory only
+stuck_runs = {}       # quiet run folder -> counted silence and retry state
+live_snapshot = []    # live runs on the last scan, for waiting steps after a question
 
 
 def new_reader(run):
@@ -1005,9 +1023,11 @@ class Feed:
                           haring_view.live_rows(self.start, lines, time.time()))
         if run_is_quiet(self.run, self.meta):
             surface_messages(self.run, self.meta, lines)
+            remember_steps(self.run, self.meta, lines)
             self.pending = []
             self.printed_pos = self.reader.pos
             return
+        recent_steps.pop(self.run, None)
         self.pending.extend(lines)
 
     def take(self):
@@ -1045,13 +1065,14 @@ def challenging(runs):
     return any(meta.get("kind") == "challenger" for _, meta, _ in runs)
 
 
-def end_poll(live, awaiting=()):
+def end_poll(live, awaiting=(), dispatchers=()):
     """Leave a --once poll, first naming the runs still going and how to keep hearing them.
 
     A poll exits after each pass that printed, and nothing reaches the orchestrator about a live
     run until it starts the next one: an orchestrator that did not was told nothing more about
     a stuck subagent until the client asked. A held Claude hand-back is not live, but it
-    still needs the next poll to write its report, so its ending names that poll too.
+    still needs the next poll to write its report, so its ending names that poll too. A
+    queue whose dispatcher is still live also needs the next poll named.
     """
     visible = [item for item in live if not is_supervised_challenger_meta(item[1])]
     if visible:
@@ -1065,6 +1086,15 @@ def end_poll(live, awaiting=()):
         output.line(f"poll ends with {len(awaiting)} awaiting a Claude hand-back "
                     f"({tags}): start haring-pulse --once {project} again now to report "
                     f"it; it is not a live worker")
+    elif dispatchers:
+        names = []
+        for queue_dir in dispatchers:
+            record = load_queue_record(os.path.join(queue_dir, "queue.json"))
+            names.append(queue_name(record, queue_dir) if record else os.path.basename(queue_dir))
+        tags = ", ".join(names)
+        output.line(f"poll ends with {len(dispatchers)} queue dispatcher(s) live ({tags}): "
+                    f"start haring-pulse --once {project} again now; nothing more about the "
+                    f"queue reaches you until you do")
     sys.exit(0)
 
 
@@ -1202,6 +1232,247 @@ def surface_messages(run, meta, lines):
             continue
         for line in (text.splitlines() or [""]):
             output.line(f"{prefix} message " + haring_view.cut(line, haring_view.ROW_CAP))
+
+
+def run_is_supervised_live(meta):
+    """Whether a live supervisor handles this queued worker's queue."""
+    if not is_queued_meta(meta):
+        return False
+    _, record = queue_entry_for_id(meta.get("queue"))
+    return isinstance(record, dict) and isinstance(record.get("supervisor_binding"), dict) \
+        and haring_queue.supervisor_handles_queue(record)
+
+
+def remember_steps(run, meta, lines):
+    """Keep a quiet worker's last few formatted steps in memory for a question follow-up."""
+    entries = [entry for entry in lines if entry[0] != "api_retry"]
+    if not entries:
+        return
+    rows = haring_view.step_rows(haring_events.run_started(run, meta), entries, time.time())
+    rows = [haring_view.cut(row, WAITING_STEP_CHARS) for row in rows]
+    kept = recent_steps.setdefault(run, [])
+    kept.extend(rows)
+    if len(kept) > RECENT_STEPS:
+        del kept[:-RECENT_STEPS]
+
+
+def forget_recent(run):
+    """Drop a ended run's recent steps and watched silence from memory."""
+    recent_steps.pop(run, None)
+    stuck_runs.pop(run, None)
+
+
+def append_waiting_steps(asker_run):
+    """Add the last steps of the other quiet, unsupervised workers of the asker's job."""
+    job = haring_identity.job_of_run(asker_run)
+    if not job:
+        return
+    for run, meta, _ in list(live_snapshot):
+        if run == asker_run or haring_identity.job_of_run(run) != job:
+            continue
+        if not run_is_quiet(run, meta) or run_is_supervised_live(meta):
+            continue
+        rows = recent_steps.get(run)
+        if not rows:
+            continue
+        snippet = " | ".join(rows)
+        prefix = f"{tag_of(run, meta)} ({os.path.basename(run)}) waiting steps: "
+        budget = max(60, haring_view.ROW_CAP - len(prefix))
+        if len(snippet) > budget:
+            snippet = "…" + snippet[-(budget - 1):]
+        output.line(prefix + snippet)
+
+
+def _retry_line(raw):
+    try:
+        event = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return False
+    return isinstance(event, dict) and event.get("type") == "retry"
+
+
+def _line_time(raw):
+    try:
+        event = json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    if not isinstance(event, dict):
+        return None
+    ts = event.get("timestamp")
+    return haring_events.ts_value(ts) if ts is not None else None
+
+
+def _sleep_seconds(run, start, end):
+    """Recorded observation-gap seconds inside [start, end] from <run>/gaps."""
+    total = 0.0
+    try:
+        with open(os.path.join(run, GAPS)) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return 0.0
+    for line in lines:
+        bounds = gap_bounds(line)
+        if bounds is None:
+            continue
+        try:
+            when_from = time.mktime(time.strptime(bounds[0], "%Y-%m-%dT%H:%M:%S"))
+            when_to = time.mktime(time.strptime(bounds[1], "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            continue
+        low, high = max(start, when_from), min(end, when_to)
+        if high > low:
+            total += high - low
+    return total
+
+
+def stuck_eligible(run, meta):
+    """Whether this live run gets the quiet-worker stuck line."""
+    if not run_is_quiet(run, meta):
+        return False
+    return not run_is_supervised_live(meta)
+
+
+def _stuck_initial(run, meta, now):
+    """Start watching counted silence from the last non-retry write, minus sleep gaps."""
+    events = os.path.join(run, "events.jsonl")
+    started = haring_events.run_started(run, meta)
+    try:
+        with open(events, "rb") as f:
+            data = f.read()
+    except OSError:
+        data = b""
+    complete = data[:data.rfind(b"\n") + 1] if b"\n" in data else b""
+    last_activity = None
+    activity_offset = 0
+    retry_only = False
+    position = 0
+    for raw in complete.split(b"\n")[:-1]:
+        position += len(raw) + 1
+        if not raw.strip():
+            continue
+        if _retry_line(raw):
+            retry_only = True
+            continue
+        retry_only = False
+        activity_offset = position
+        when = _line_time(raw)
+        if when is not None:
+            last_activity = when if last_activity is None else max(last_activity, when)
+    if last_activity is None:
+        last_activity = started
+    sleep = _sleep_seconds(run, last_activity, now)
+    return {"checked": now, "silence": max(0.0, now - last_activity - sleep),
+            "offset": len(complete), "activity_offset": activity_offset,
+            "last_activity": last_activity, "retry_only": retry_only}
+
+
+def _stuck_marker_stale(run, state):
+    marker = os.path.join(run, STUCK_MARKER)
+    if not os.path.exists(marker):
+        return False
+    fields = marker_value(marker)
+    try:
+        old_offset = int(fields.get("activity_offset", "-1"))
+    except ValueError:
+        old_offset = -1
+    try:
+        old_activity = float(fields.get("last_activity", "-1"))
+    except ValueError:
+        old_activity = -1.0
+    if state["activity_offset"] != old_offset \
+            or state["last_activity"] > old_activity + 0.0005:
+        try:
+            os.remove(marker)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def _stuck_observe(run, state, now):
+    """Read new events, reset on real activity, and count silence outside sleep gaps."""
+    events = os.path.join(run, "events.jsonl")
+    try:
+        size = os.path.getsize(events)
+    except OSError:
+        size = 0
+    activity = False
+    if size < state["offset"]:
+        state["offset"] = 0
+        state["activity_offset"] = 0
+        state["silence"] = 0.0
+        state["retry_only"] = False
+        activity = True
+    try:
+        with open(events, "rb") as f:
+            f.seek(state["offset"])
+            data = f.read()
+    except OSError:
+        data = b""
+    if data and b"\n" in data:
+        complete = data[:data.rfind(b"\n") + 1]
+        position = state["offset"]
+        for raw in complete.split(b"\n")[:-1]:
+            position += len(raw) + 1
+            if not raw.strip():
+                continue
+            if _retry_line(raw):
+                state["retry_only"] = True
+                continue
+            activity = True
+            state["retry_only"] = False
+            state["activity_offset"] = position
+            when = _line_time(raw)
+            if when is not None:
+                state["last_activity"] = max(state["last_activity"], when)
+        state["offset"] = position
+    if activity:
+        state["silence"] = 0.0
+        state["last_activity"] = max(state["last_activity"], now)
+        try:
+            os.remove(os.path.join(run, STUCK_MARKER))
+        except OSError:
+            pass
+    elapsed = now - state["checked"] if state["checked"] is not None else 0.0
+    if not activity and elapsed >= 0 and elapsed <= haring_stall.OBSERVATION_GAP_SECONDS:
+        state["silence"] += elapsed
+    state["checked"] = now
+
+
+def surface_stuck(runs):
+    """Print one stuck line per silence spell for each live quiet worker."""
+    said = False
+    now = time.time()
+    live_set = {run for run, _, _ in runs}
+    for run in list(stuck_runs):
+        if run not in live_set:
+            stuck_runs.pop(run, None)
+    for run, meta, _ in runs:
+        if not stuck_eligible(run, meta):
+            continue
+        state = stuck_runs.get(run)
+        if state is None:
+            state = _stuck_initial(run, meta, now)
+            _stuck_marker_stale(run, state)
+            stuck_runs[run] = state
+        else:
+            _stuck_observe(run, state, now)
+        marker = os.path.join(run, STUCK_MARKER)
+        if state["silence"] < STUCK_AFTER or os.path.exists(marker):
+            continue
+        phrase = ("only endpoint retries were written" if state["retry_only"]
+                  else "nothing was written")
+        output.line(f"{head(run, meta)} stuck: {phrase} for "
+                    f"{haring_view.fmt_elapsed(state['silence'])}; it is still live")
+        try:
+            with open(marker, "w") as f:
+                f.write(f"at={int(time.time())}\n")
+                f.write(f"activity_offset={state['activity_offset']}\n")
+                f.write(f"last_activity={state['last_activity']:.6f}\n")
+        except OSError:
+            pass
+        said = True
+    return said
 
 
 def is_supervisor_meta(meta):
@@ -2031,6 +2302,7 @@ def report_ended(runs):
             feed.drain()
             feed.take()
             reported_ended.add(run)
+            forget_recent(run)
             if checkpointing:
                 try:
                     with open(os.path.join(run, POLL_ENDED), "w") as f:
@@ -2050,6 +2322,7 @@ def report_ended(runs):
             if surface_asks([(run, meta, meta_path)]):
                 said = True
             reported_ended.add(run)
+            forget_recent(run)
             if checkpointing:
                 try:
                     with open(os.path.join(run, POLL_ENDED), "w") as f:
@@ -2084,6 +2357,7 @@ def report_ended(runs):
         output.line(f"{head(run, meta)} {end_suffix(run)}")
         follow_up(run, meta)
         reported_ended.add(run)
+        forget_recent(run)
         if checkpointing:
             try:
                 with open(os.path.join(run, POLL_ENDED), "w") as f:
@@ -2139,6 +2413,7 @@ def surface_asks(runs):
             continue
         prefix = head(run, meta)
         rest = f"rest in {os.path.basename(run)}/ask.jsonl"
+        printed = False
         for line in fresh.decode(errors="replace").splitlines():
             try:
                 question = json.loads(line).get("content", "")
@@ -2149,6 +2424,9 @@ def surface_asks(runs):
                             + " " + rest)
             for row in (question.splitlines() or [""]):
                 output.line(f"{prefix} ask {row}")
+                printed = True
+        if printed and meta.get("kind") in ("worker", "supervisor"):
+            append_waiting_steps(run)
         said = True
     return said
 
@@ -2345,16 +2623,19 @@ def take_pulse_down():
 
 
 def look():
-    """Run one scan and return (live runs, reopened runs, run ending said, queue said)."""
+    """Run one scan and return live runs, reopened runs and what it said."""
+    global live_snapshot
     beat()
     look_adopter()
     live, ended, reported_runs = scan_runs()
+    live_snapshot = list(live)
     adopt_subagents()
     finish_subagents(ended)
     reopened = look_continued()
     ended_said = report_ended(ended + reported_runs)
     queue_said = look_queues()
-    return live, reopened, ended_said, queue_said
+    stuck_said = surface_stuck(live)
+    return live, reopened, ended_said, queue_said, stuck_said
 
 
 def live_runs(runs, reopened):
@@ -2399,7 +2680,7 @@ try:
     ever_live = False
     seed_polls()
     while True:
-        live, reopened, ended_said, queue_said = look()
+        live, reopened, ended_said, queue_said, stuck_said = look()
         if reopened:
             ever_live = True
             if once:
@@ -2412,6 +2693,9 @@ try:
             ever_live = True
             if once:
                 reported = True
+        if stuck_said:
+            ever_live = True
+            reported = True
         if live_dispatchers:
             ever_live = True
         runs = live
@@ -2477,7 +2761,7 @@ try:
             reported = True
         if once and reported and (not pending or asked_orchestrator):
             end_poll([item for item in runs + reopened if not is_queued_meta(item[1])],
-                     pending)
+                     pending, live_dispatchers)
         if ever_live:
             if not runs and not reopened and not pending and not live_dispatchers:
                 sys.exit(0)
@@ -2510,11 +2794,11 @@ try:
         deadline = time.time() + gap
         while time.time() < deadline:
             time.sleep(1)
-            live, reopened, ended_said, queue_said = look()
-            printed = ended_said or bool(reopened) or queue_said
+            live, reopened, ended_said, queue_said, stuck_said = look()
+            printed = ended_said or bool(reopened) or queue_said or stuck_said
             if once and printed:
                 reported = True
-            if queue_said and not once:
+            if (queue_said or stuck_said) and not once:
                 reported = True
             if live_dispatchers:
                 ever_live = True
@@ -2539,7 +2823,7 @@ try:
             save_queue_summaries()
             if once and reported and (not pending or asked_orchestrator):
                 end_poll([item for item in now_live + reopened
-                          if not is_queued_meta(item[1])], pending)
+                          if not is_queued_meta(item[1])], pending, live_dispatchers)
             if not now_live and not reopened and not pending and not live_dispatchers:
                 sys.exit(0)
             if monitor and not once and time.time() >= monitor_deadline:
