@@ -3366,7 +3366,10 @@ def heartbeat_loop(queue_dir, progress_limit, started):
     """Touch alive every second, and end the dispatcher when progress is too old."""
     progress_path = os.path.join(queue_dir, "progress")
     alive_path = os.path.join(queue_dir, "alive")
+    queue_record = os.path.join(queue_dir, "queue.json")
     while True:
+        if not os.path.isfile(queue_record):
+            return
         try:
             stamp = max(os.path.getmtime(progress_path), started)
         except OSError:
@@ -4707,11 +4710,15 @@ def dispatcher_main(queue_dir, progress_limit=None):
         heartbeat.start()
         dispatcher = Dispatcher(queue_dir)
         while True:
+            failed = False
             try:
                 keep_running = dispatcher.dispatcher_pass()
             except Exception as exc:
+                failed = True
                 print(f"haring-agent: queue dispatcher pass failed: {exc}", file=sys.stderr)
                 keep_running = True
+            if failed and not os.path.isfile(os.path.join(queue_dir, "queue.json")):
+                break
             touch(progress_path)
             if not keep_running:
                 break

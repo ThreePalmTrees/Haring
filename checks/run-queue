@@ -2938,6 +2938,44 @@ try:
           f"saw={saw_ord_question} events={ord_events!r} rec={rec_ord!r} "
           f"md={os.path.exists(ord_md)} steps={os.path.exists(ord_wait_steps)}")
 
+
+    # A real dispatcher ends when its queue folder is deleted; the heartbeat leaves
+    # nothing recreated and the dispatcher process exits cleanly.
+    del_proj = make_project("dispatcher-deleted", cap=2)
+    del_job = "dispatcher-deleted-job"
+    del_run = make_run_folder(del_proj, del_job, "2026-01-01-000001-worker-del",
+                              alive=True)
+    q_del = fixture_queue(del_proj, "q-deleted", state="paused", owner="orchestrator",
+                          items=[{"id": "item-1", "state": "running",
+                                  "task_content": "QUEUE_TEST=hang\n",
+                                  "attempts": [{"id": 1, "state": "running",
+                                                "run": del_run, "tools": "read,glob",
+                                                "correction": False}]}],
+                          job_name=del_job, parallel=1, project_cap=2)
+    del_env = env_for()
+    del_proc = subprocess.Popen(
+        [sys.executable, os.path.join(tree, "lib", "haring_queue.py"), "dispatcher", q_del],
+        cwd=del_proj, env=del_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(0.6)
+        was_running = del_proc.poll() is None
+        shutil.rmtree(q_del)
+        ended = wait_until(lambda: del_proc.poll() is not None, timeout=5)
+        returncode = del_proc.poll()
+        if ended:
+            time.sleep(0.8)
+        still_absent = not os.path.exists(q_del)
+    finally:
+        if del_proc.poll() is None:
+            del_proc.terminate()
+            try:
+                del_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                del_proc.kill()
+    check("dispatcher-ends-when-queue-folder-deleted-and-heartbeat-recreates-nothing",
+          was_running and ended and returncode == 0 and still_absent,
+          f"running={was_running} ended={ended} rc={returncode} absent={still_absent}")
+
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 
