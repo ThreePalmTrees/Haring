@@ -16,18 +16,30 @@ import os, select, shutil, signal, sys, termios
 
 import haring_driver
 
-ROLE_CHOICES = (("No", "on-demand"), ("Always", "always"),
-                ("Orchestrator decides", "orchestrator-decides"))
-TARGET_CHOICES = (("Orchestrator only", "orchestrator-only"),
-                  ("Workers only", "worker-only"), ("Both", "both"))
-# key, the question, its name on the last screen, its choices
+# label, saved value, what it means
+ROLE_CHOICES = (("No", "on-demand", "runs only when you ask for it"),
+                ("Always", "always", "runs in every job"),
+                ("Orchestrator decides", "orchestrator-decides",
+                 "runs when the job seems to need it"))
+TARGET_CHOICES = (("Orchestrator only", "orchestrator-only", "its plan, before work starts"),
+                  ("Workers only", "worker-only", "each worker's finished work"),
+                  ("Both", "both", "the plan and the finished work"))
+# key, the question, what it is about, its name on the last screen, its choices
 QUESTIONS = (
-    ("chief-pass", "Should a Chief be consulted?", "Chief", ROLE_CHOICES),
-    ("interrogator-pass", "Should an Interrogator be used?", "Interrogator", ROLE_CHOICES),
-    ("interrogate", "Who should the Interrogator question?", "Interrogator questions",
-     TARGET_CHOICES),
-    ("qa-pass", "Should QA run?", "QA", ROLE_CHOICES),
+    ("chief-pass", "Should a Chief be consulted?",
+     "The Chief gives a second opinion on the plan before work starts.",
+     "Chief", ROLE_CHOICES),
+    ("interrogator-pass", "Should an Interrogator be used?",
+     "The Interrogator asks short questions that help an agent spot its mistakes.",
+     "Interrogator", ROLE_CHOICES),
+    ("interrogate", "Who should the Interrogator question?",
+     "The Orchestrator is the agent you talk to. Workers do the tasks it hands out.",
+     "Interrogator questions", TARGET_CHOICES),
+    ("qa-pass", "Should QA run?",
+     "QA looks for bugs and missed requirements in the finished changes.",
+     "QA", ROLE_CHOICES),
 )
+TARGETS_ABOUT = "The tools you will start Haring from. OpenCode can only run its agents."
 OPENCODE = "opencode"
 TITLE = "HARING SETUP"
 LATER = "You can change these after setup too. Ask your agent."
@@ -84,9 +96,9 @@ def row(current, parts):
     return [("row", "  ❯ " if current else "    ")] + parts
 
 
-def option(current, selected, label):
+def option(current, selected, label, about=""):
     return row(current, [("on", "[*]") if selected else ("dim", "[ ]"),
-                         ("row" if current else "", " " + label)])
+                         ("row" if current else "", " " + label), ("dim", about)])
 
 
 def button(current, label, usable=True):
@@ -94,8 +106,9 @@ def button(current, label, usable=True):
     return row(current, [(style, "  " + label)])
 
 
-def head(question):
-    return [[], [("title", "  " + TITLE)], [], [("question", "  " + question)], []]
+def head(question, about=""):
+    lines = [[], [("title", "  " + TITLE)], [], [("question", "  " + question)]]
+    return lines + ([[("dim", "  " + about)]] if about else []) + [[]]
 
 
 def keys(text):
@@ -104,7 +117,7 @@ def keys(text):
 
 def targets_screen(targets, chosen, at):
     why = blocked(chosen)
-    lines = head("What should Haring be installed for?")
+    lines = head("What should Haring be installed for?", TARGETS_ABOUT)
     lines += [option(at == i, name in chosen, label)
               for i, (name, label) in enumerate(targets)]
     lines += [[], button(at == len(targets), "Next", not why)]
@@ -114,19 +127,20 @@ def targets_screen(targets, chosen, at):
 
 
 def question_screen(question, value, at):
-    key, text, _, choices = question
+    key, text, about, _, choices = question
+    width = max(len(label) for label, _, _ in choices) + 2
     number = [q[0] for q in QUESTIONS].index(key) + 1
-    lines = head(f"({number}/{len(QUESTIONS)}) {text}")
-    lines += [option(at == i, saved == value, label)
-              for i, (label, saved) in enumerate(choices)]
+    lines = head(f"({number}/{len(QUESTIONS)}) {text}", about)
+    lines += [option(at == i, saved == value, label.ljust(width), meaning)
+              for i, (label, saved, meaning) in enumerate(choices)]
     return lines + keys("enter choose")
 
 
 def edits_screen(values, at):
     lines = head("Any last-minute edits?")
     questions = asked(values)
-    for i, (key, _, name, choices) in enumerate(questions):
-        label = next(text for text, saved in choices if saved == values[key])
+    for i, (key, _, _, name, choices) in enumerate(questions):
+        label = next(text for text, saved, _ in choices if saved == values[key])
         lines.append(row(at == i, [("row" if at == i else "", name + ": "), ("on", label)]))
     lines += [[], [("note", "  " + LATER)], [], button(at == len(questions), "Finish")]
     return lines + keys("enter edit or finish")
@@ -257,8 +271,8 @@ def ask_targets(term, targets):
 
 
 def ask_question(term, question, value):
-    choices = question[3]
-    at = [saved for _, saved in choices].index(value)
+    choices = question[4]
+    at = [saved for _, saved, _ in choices].index(value)
     while True:
         term.show(question_screen(question, value, at))
         key = term.key()
@@ -304,7 +318,7 @@ def main():
     print("flavors=" + ",".join(name for name, _ in targets
                                 if name in chosen and name != OPENCODE))
     print("opencode=" + ("yes" if OPENCODE in chosen else "no"))
-    for key, _, _, _ in asked(values):
+    for key, *_ in asked(values):
         print(f"{key}={values[key]}")
     return 0
 

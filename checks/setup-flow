@@ -7,7 +7,7 @@ It copies this checkout into temporary folders, each with its own empty homes an
 tools, runs the real install.sh in a pseudo-terminal and presses keys. Every key press
 waits for the screen it leads to. It proves:
 - the first screen, its keys, and that Next is refused with nothing or only OpenCode chosen;
-- each question's number, choices and saved value, and enter all the way through;
+- each question's number, descriptions, choices and saved value, and enter all the way through;
 - Interrogator No skipping its second question and its row, which come back with a yes;
 - editing from the last screen, and cancelling with Esc, q and Ctrl-C;
 - the terminal's own mode and screen put back, also after a stop signal;
@@ -232,9 +232,11 @@ def main_run():
     to_next(s)
     chief = s.press(ENTER, "(1/4) Should a Chief be consulted?")
     shots.append(("3-chief", s.frame()))
-    check("a-question-shows-one-default-value-and-its-keys",
-          re.findall(r"\[(.)\] (.+)", chief) == [(" ", "No"), (" ", "Always"),
-                                                 ("*", "Orchestrator decides")]
+    check("a-question-says-what-it-and-each-value-mean-and-shows-one-default",
+          re.findall(r"\[(.)\] (.+?)  +(.+)", chief) == [
+              (" ", "No", "runs only when you ask for it"), (" ", "Always", "runs in every job"),
+              ("*", "Orchestrator decides", "runs when the job seems to need it")]
+          and "The Chief gives a second opinion on the plan before work starts." in chief
           and "❯ [*] Orchestrator decides" in chief and "↑/↓ move   enter choose" in chief, chief)
     s.press(UP, "❯ [ ] Always")
     s.press(UP, "❯ [ ] No")
