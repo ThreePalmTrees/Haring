@@ -15,8 +15,8 @@ Start a poll before every launch too or `haring-agent` refuses.
 A question for you ends the poll and appears on stdout.
 The next poll resumes without repeats.
 Always specify `--once` because `ANTIGRAVITY_CONVERSATION_ID` implies polling only without another orchestrator's session variable.
-Read the pulse output as your progress report and give the client one short sentence per pass naming what the worker is doing.
-A quiet worker prints only its ending, question, sleep gaps and a stuck line, so the client sees nothing of it until it ends, asks or is stuck.
+Read the pulse output as your progress report and give the client one short sentence per update naming what the worker is doing.
+A run sends no updates by default, so the client sees nothing of it until it ends, asks, records a sleep gap or is stuck after 10 minutes without writing.
 Never paste the stream.
 Never run a continuous pulse, pipe the poll or start another watcher.
 Leave nothing running when the job ends.
@@ -67,31 +67,25 @@ For QA on `antigravity-cli`, follow "The antigravity-cli driver" in the guide.
   Under Antigravity CLI it reads the root conversation transcript and reports the model, token counts and no cost.
   Only the running session is available, so `-l` and `-n` above 1 are refused.
 
-`haring-pulse [dir] [--first S] [--every S] [--once]` controls reporting.
+`haring-pulse [dir] [--once]` controls reporting.
 Under Antigravity CLI a pulse is a poll, so exit after each printed pass and start another while work is live.
-Each pass covers all live workers, including new ones, and excludes your own shell commands.
-Endings, questions, cadence changes and quiet lines print first in full.
-Next come the newest steps that fit since launch or the last pass.
+Each update covers the runs due for it, including new ones, and excludes your own shell commands.
+Endings, questions, sleep gaps and stuck lines print first in full.
+Next come the newest steps that fit since launch or the last update.
 They show thoughts, speech and calls with arguments in order, without tool output.
 If steps were omitted, the pulse names the run and missing character count.
 Read `haring-transcript <run>` for the rest.
-Give the client one short sentence per pass naming what the worker is doing.
+Give the client one short sentence per update naming what the worker is doing.
+A run sends no updates by default, so the client sees nothing of it until it ends, asks, records a sleep gap or is stuck after 10 minutes without writing.
+A run that goes the wrong way while still writing is noticed only at its end.
+Ask for updates only when seeing the route early would change what you do, for example for a risky or unclear change; otherwise launch without them.
+`--pulse-minutes <n>` sets updates every n minutes, the first after n minutes too, and a continue does not inherit it.
+`haring-agent pulse <run-folder> <n>|off` changes a live run, and it is the only way to give updates to native subagents.
 Never paste the stream.
 
-Each pass costs a turn, so `--first` defaults to 180 seconds from discovery and `--every` to 300 thereafter.
-To change pace mid-run, write one number of seconds to the project's `.haring/cadence`.
-The next pass uses it and the file lasts only for that pulse.
-Both flags and the file use the nearest value within 60-300 seconds.
-A `cadence` line reports values limited, taken, cleared or refused.
-
-After one minute without a step, even an empty pass names the run and times since its last step and last stream write.
-With a recorded thought it reports thinking and total thinking tokens.
-Otherwise it reports no action.
-After three minutes without writes, the line gives the silence duration.
-Silence alone need not mean failure because thoughts appear only on completion.
 `haring-agent` stops runs after 15 silent minutes.
 
-The pulse checks between passes and exits within a second or two of the last worker or after about two minutes if none starts.
+The pulse checks between updates and exits within a second or two of the last worker or after about two minutes if none starts.
 `ended, reported: haring-report <run>` names the report.
 Pulse lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
@@ -123,7 +117,7 @@ Follow "A steering message names what is still unfinished" for `haring-say` and 
 When correcting one item after a report, say nothing remains in progress.
 Name the item and one command proving the fix and say nothing else reopens.
 A precise correction saves repeating the whole check and commit.
-The pulse shows a worker's or challenger's question on an `ask` line immediately, before the next pass.
+The pulse shows a worker's or challenger's question on an `ask` line at once.
 
 For slow runs, read `PROGRESS.md` if present, then the live `events.jsonl` stream the pulse reads.
 

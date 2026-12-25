@@ -482,7 +482,7 @@ A pulse started in an OpenCode or Antigravity CLI orchestrator shell, named by `
 An explicit `--once` is a poll whatever the environment names, including when another orchestrator's session variable is inherited beside `OPENCODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`.
 A Claude Code, Codex or Copilot session keeps the ordinary pulse and its output modes.
 A poll that ends for an orchestrator question while a Claude hand-back is still pending names that held run and asks for the next poll, without calling it a live worker.
-Without `--once` the pulse keeps its cadence, output and exit as before.
+Without `--once` the pulse keeps its output and exit as before.
 
 A command-line run this pulse watched live is held through a heartbeat gap of up to `HEARTBEAT_GRACE` seconds before it is called gone.
 A heartbeat that comes back on a later look puts the run back among the live ones under the reader it already had, so its steps continue in the same pulse.

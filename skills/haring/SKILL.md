@@ -217,11 +217,7 @@ When a "for profile <profile>" change went to a copy, "reset profile <profile> <
 Tell the client every line `haring-model` prints about replaced roles, project overrides, dropped rows and the backup file.
 "Rename profile <old> to <new>" runs `haring-model --rename "<old>" --to "<new>"`.
 "Remove profile <profile>" runs `haring-model --remove "<profile>"`.
-"Make workers quiet" or "set the worker pulse default to quiet" runs `haring-model --worker-pulse quiet` for all profiles; "normal" sets it back.
-"Make workers quiet in profile <profile>" runs `haring-model --profile "<profile>" --worker-pulse quiet`, and "reset profile <profile> worker pulse" runs `haring-model --profile "<profile>" --worker-pulse default` to follow the all-profiles value again.
-An all-profiles write clears single-profile values and names the profiles it changed; tell the client those names.
-"Run <worker> quiet" or "don't show its progress" launches with `--quiet`; "run it normal" launches with `--no-quiet`.
-Use quiet for reading and collecting work, where only the ending matters; keep building and code changes normal.
+"Give me updates from <worker> every <n> minutes" launches with `--pulse-minutes <n>`, or runs `haring-agent pulse <run-folder> <n>` on a live run; "stop the updates" runs `haring-agent pulse <run-folder> off`.
 When the active profile changes, tell the client "The default profile for Haring is now set to <name>."
 After every Haring-wide change, tell the client "The default <setting> for Haring is now set to <value>."
 
@@ -408,7 +404,7 @@ Do not use a queue for tasks where each answer should shape the next.
 A queue runs up to the project cap; use `--parallel 1` for items that touch the same files.
 A queue takes the `worker` and `qa` kinds only, on a driver with a start program: `opencode`, `codex-cli`, `antigravity-cli`, and `claude` and `copilot-cli` for headless runs; `codex` is refused.
 
-- `haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--quiet|--no-quiet] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
+- `haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--pulse-minutes <n>] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
 - `haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]` adds task files as new waiting items.
 - `haring-agent queue remove <queue> <item>` removes one waiting item.
 - `haring-agent queue move <queue> <item> --to <pos>` moves one waiting item.
@@ -419,9 +415,8 @@ A queue takes the `worker` and `qa` kinds only, on a driver with a start program
 - `haring-agent queue stop-item <queue> <item>` requests a stop on one item's running child.
 - `haring-agent queue continue <queue> <item> <task-file>` adds an attempt that continues the item's last run with a new task file.
 - `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders.
-A worker queue start takes `--quiet` or `--no-quiet`; the settled choice is recorded once in the queue record and used for every attempt, while a continue keeps it unless a flag changes it.
-A quiet queue prints no counts lines; its failures, questions, pauses and ending print as today.
-A quiet queued worker still gets its stuck line.
+A queue start takes `--pulse-minutes <n>`; the queue prints its counts line every n minutes from its start, and the number is not passed to its runs.
+Without it the queue prints no counts line; its failures, questions, pauses and ending print at once.
 
 Read every report in one script over `haring-agent queue status <id> --json`.
 Read every failure in full.
@@ -581,7 +576,7 @@ No challenges follow QA or challengers.
 Restart the pulse first if needed because only it delivers questions to you.
 Read the challenger's transcript, whose path `haring-report <challenger run>` prints, alongside the worker's report before deciding.
 Any due QA follows.
-During challenges the pulse reports at least every two minutes.
+A challenger's questions arrive at once.
 Tell the client immediately if it reports a possibly stuck subagent.
 
 Use `haring-agent-driver --challenge <choice>` for Haring or add `--project` for `<project>/.haring/drivers`.
@@ -701,8 +696,9 @@ Challenge a changed plan as in "Challenge a decision".
 ## Starting and watching a worker
 
 ```
-haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools <list>] [--quiet|--no-quiet]
-haring-agent continue <kind> <previous-run-folder> <prompt-file> [--quiet|--no-quiet]
+haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools <list>] [--pulse-minutes <n>]
+haring-agent continue <kind> <previous-run-folder> <prompt-file> [--pulse-minutes <n>]
+haring-agent pulse <run-folder> <n>|off
 ```
 
 Use `--driver <name>` to choose a driver for one fresh run; it does not change saved settings and is refused on a continue.
@@ -721,18 +717,18 @@ A continue keeps the run's tools, and `--tools` on a continue is refused.
 The `opencode`, `antigravity-cli` and `codex-cli` drivers support `--tools`, and `claude` and `copilot-cli` support it for headless runs; `codex` refuses it.
 `haring-agent --untrusted-instructions` is an opt-in opencode-only launch flag that refuses a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; default launches read instructions, and `--tools` does not remove them.
 `haring-agent --data` (opencode only) adds a required top-level `data` object to the report schema, checked and retried like the rest of the report; `haring-report` prints it whole (machine location `structured_output.data`).
-Worker launches and continues accept `--quiet` or `--no-quiet` for the worker kind, and the settled choice is recorded in the run's `meta` as `pulse=quiet` or `pulse=normal`.
-A continue keeps the previous run's pulse choice unless a flag changes it.
-Without a flag or inherited choice the choice comes from the active profile, then the all-profiles value, then normal; `haring-model` and `haring-meta` show the value in force as `Worker pulse: <quiet|normal>`.
-A quiet worker prints no routine steps, no short-silence lines and no final steps, also in a continued turn, and its stderr live view is unchanged.
-It prints at once its ending, its question, sleep gaps and one stuck line per spell.
+Worker launches and continues accept `--pulse-minutes <n>` for one whole number of minutes, n at least 1; a continue does not inherit it.
+A run sends no regular updates by default.
+It is silent until it ends, asks, records a sleep gap or is stuck after 10 minutes without writing.
+A run that goes the wrong way while still writing is noticed only at its end.
+Ask for updates only when seeing the route early would change what you do, for example for a risky or unclear change; otherwise launch without them.
+The first update comes after n minutes and then every n minutes.
+A run with updates records `pulse_minutes=<n>` and `pulse_from=<epoch seconds>` in its `meta`, the launch time or the time of the last change; without them it sends no regular updates.
+`haring-agent pulse <run-folder> <n>|off` changes one live run, and it is the only way to give updates to native subagents.
 A native Codex worker's `Message` step prints at once as an attention line; native Claude and Copilot workers have no way to ask while running, so their question comes with their ending.
-`haring-agent pulse <run-folder> quiet|normal` changes one live worker run, and the running pulse follows it within a second or two; native subagents get the default when the pulse adopts them.
 A stuck line comes after 10 minutes without written activity, not counting sleep gaps; it describes the silence or endpoint retries, never says the worker failed, prints once per spell across pulse restarts, and clears on new activity.
-When a worker of the same job asks a question, the last few steps of other quiet workers follow it once, at most about 500 characters each, kept in memory only and dropped when those workers end; a challenger's question does not trigger this.
-Each quiet single launch reports its own ending; a batch that should wake the orchestrator once goes in a queue.
+Each single launch reports its own ending; a batch that should wake the orchestrator once goes in a queue.
 A poll that ends while only a queue is still running also says how to start the next poll.
-When a worker is quiet, say so in the launch line you give the client.
 
 The command returns immediately with only the run folder on stdout.
 A separate session keeps running and reports even if you leave or stop the pulse.
@@ -745,7 +741,7 @@ Include any requested `max-parallel` or `MAX_PARALLEL_WORKERS` override.
 Challengers do not count against the cap.
 
 **Do not add timers of your own to a run you are watching.**
-The pulse already reports progress and completion so you can act early.
+The pulse already reports endings, questions and updates when asked, so you can act early.
 Extra timers create tasks the client sees.
 
 Each command for a run accepts its folder or bare name under the current project's runs.
