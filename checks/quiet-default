@@ -40,7 +40,7 @@ home = os.path.join(scratch, "home")
 fake_bin = os.path.join(scratch, "fake-bin")
 os.makedirs(os.path.join(home, ".config", "opencode", "agents"))
 os.makedirs(fake_bin)
-for kind in ("worker", "qa", "challenger", "chief", "supervisor"):
+for kind in ("worker", "qa", "challenger", "chief"):
     open(os.path.join(home, ".config", "opencode", "agents", f"haring-{kind}.md"), "w").close()
 with open(os.path.join(fake_bin, "opencode"), "w") as f:
     f.write("#!/bin/sh\nexit 0\n")

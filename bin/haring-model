@@ -14,7 +14,7 @@
 #   haring-model --restore-defaults "<profile>" [--kind <kind>]
 #   haring-model [--profile "<profile>"] --worker-pulse quiet|normal|default
 #
-# With no argument, prints one aligned row per kind, in the order supervisor, worker, challenger, chief and qa.
+# With no argument, prints one aligned row per kind, in the order worker, challenger, chief and qa.
 # Once <haring-root>/profiles exists, a first line Profile: <active> (Haring-wide) names the active profile, with ; differs from Haring's version: <roles> when the active Haring-provided profile's live rows differ, and a Worker pulse: <quiet|normal> line shows the worker pulse choice in force.
 # Each row has columns for the kind with its colon, the driver, the model and the saved effort, padded to the widest value plus two spaces, and the last printed cell has no trailing spaces.
 # A kind with no saved driver shows not set in the driver column.
@@ -41,7 +41,6 @@
 # A failed reinstall exits 1 after saying the models file was written.
 #
 # --kind <kind> --model <model> [--effort <level>] without --driver uses <kind>'s driver from <haring-root>/drivers, writes only the models line and no drivers file, and reinstalls that driver's agents.
-# A driver carries the supervisor kind exactly when lib/haring_driver.py says so; a supervisor model write for any other driver is refused with exit 2 and writes nothing.
 # When the current project's .haring/drivers names another driver for the kind, the line printed after the write says so and names that file.
 # When <haring-root>/drivers names no driver for the kind, the write is refused with exit 2 saying the kind's driver is not set.
 #
@@ -70,7 +69,6 @@
 # --use on an active user-created profile prints that it is already active and changes nothing; leaving one saves its live settings.
 # A refused switch exits 2, writes nothing and prints one haring-model command filling every missing kind, then says to run --use again.
 # An interrupted switch leaves a switching record; the next haring-model call finishes it under the lock from the resolved rows, says so in one line, then runs its own command.
-# Switching to a profile without a supervisor removes the Haring-wide supervisor line and prints the supervisor not set line.
 # A plain role change edits the live settings and keeps the active name; on a Haring-provided profile it prints that the change lasts until that profile is set again or another profile is chosen, with a --create command that keeps it.
 # haring-agent-driver prints the same note when it changes a role's driver Haring-wide while a Haring-provided profile is active.
 # The Profile line and haring-meta add "differs from Haring's version: <roles>" when the live settings on a Haring-provided active profile differ from its rows.
@@ -90,14 +88,14 @@
 #
 # project is the git top level of the current directory, resolved the same way bin/haring-agent resolves a workdir.
 #
-# Exits 2 when called wrongly: an unknown option or kind, a bare word, --driver without a name, --effort without --model, a level the driver's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a driver name with no folder under workers/, a repeated option or kind, a stray --driver in a multi-kind call, a kind whose Haring driver is not set, a supervisor write whose driver has no supervisor agent file, a bad profile name, an unknown profile, a duplicate profile name, a Haring-provided name used with --create, --rename or --remove or as a destination, a user-created profile with no shipped base set to restore-defaults, a bad --worker-pulse value, a mixed action, or a refused profile removal.
+# Exits 2 when called wrongly: an unknown option or kind, a bare word, --driver without a name, --effort without --model, a level the driver's model does not take, orchestrator-decides for a driver whose spawn tool takes no level per launch, a missing kind or model, a driver name with no folder under workers/, a repeated option or kind, a stray --driver in a multi-kind call, a kind whose Haring driver is not set, a bad profile name, an unknown profile, a duplicate profile name, a Haring-provided name used with --create, --rename or --remove or as a destination, a user-created profile with no shipped base set to restore-defaults, a bad --worker-pulse value, a mixed action, or a refused profile removal.
 # Exits 1 when haring's own directory could not be found, a model could not be written, the kind's driver could not be saved, the driver's agents could not be reinstalled, or the catalog or suggested profiles file cannot be read or parsed.
 set -e
 
 # The kinds in the order validation and messages name them.
-KINDS="worker qa challenger chief supervisor"
+KINDS="worker qa challenger chief"
 # The kinds in the order the listing prints them.
-LIST_KINDS="supervisor worker challenger chief qa"
+LIST_KINDS="worker challenger chief qa"
 
 usage() {
   echo "usage: haring-model" >&2
@@ -150,11 +148,6 @@ EOF
 # Why a saved driver cannot run under a named running orchestrator, or nothing when it can.
 driver_unusable() {  # driver_unusable <driver>
   python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import haring_driver; print(haring_driver.driver_unusable_reason(sys.argv[2]) or "")' "$HARING/lib" "$1"
-}
-
-# Why a driver cannot run the supervisor kind, or nothing when it can.
-supervisor_reason() {  # supervisor_reason <driver>
-  python3 "$HARING/lib/haring_driver.py" supervisor-reason "$1"
 }
 
 # A kind's model is the models file's line for the worker and kind, or not set.
@@ -335,19 +328,16 @@ reinstall_switch_workers() {  # reinstall_switch_workers <saved_what> <workers..
 recover_if_needed() {
   recovery_output=$(python3 "$HARING/lib/haring_profiles.py" recover) || exit $?
   [ -n "$recovery_output" ] || return 0
-  IFS="$tab" read -r rec_tag rec_from rec_to rec_workers rec_unset <<EOF
+  IFS="$tab" read -r rec_tag rec_from rec_to rec_workers <<EOF
 $recovery_output
 EOF
   echo "haring-model: finished interrupted switch $rec_from -> $rec_to"
   if [ -n "$rec_workers" ]; then
     reinstall_switch_workers switch $rec_workers
   fi
-  if [ "$rec_unset" = "1" ]; then
-    printf 'supervisor: not set (%s sets no supervisor); set one with haring-model --kind supervisor ... if a batch needs it\n' "$rec_to"
-  fi
 }
 
-# Check destination rows: completeness, worker folders, supervisor support and effort levels.
+# Check destination rows: completeness, worker folders and effort levels.
 validate_destination() {  # validate_destination <profile name> <rows>
   v_name=$1
   v_rows=$2
@@ -355,7 +345,6 @@ validate_destination() {  # validate_destination <profile name> <rows>
   qa_driver=""; qa_model=""; qa_effort=""
   c_driver=""; c_model=""; c_effort=""
   ch_driver=""; ch_model=""; ch_effort=""
-  s_driver=""; s_model=""; s_effort=""
   while IFS="$tab" read -r v_kind v_driver v_model v_effort; do
     [ -n "$v_kind" ] || continue
     [ "$v_model" = "-" ] && v_model=""
@@ -365,7 +354,6 @@ validate_destination() {  # validate_destination <profile name> <rows>
       qa) qa_driver=$v_driver; qa_model=$v_model; qa_effort=$v_effort ;;
       challenger) c_driver=$v_driver; c_model=$v_model; c_effort=$v_effort ;;
       chief) ch_driver=$v_driver; ch_model=$v_model; ch_effort=$v_effort ;;
-      supervisor) s_driver=$v_driver; s_model=$v_model; s_effort=$v_effort ;;
     esac
   done <<EOF
 $v_rows
@@ -379,11 +367,7 @@ EOF
       qa) d=$qa_driver; m=$qa_model ;;
       challenger) d=$c_driver; m=$c_model ;;
       chief) d=$ch_driver; m=$ch_model ;;
-      supervisor) d=$s_driver; m=$s_model ;;
     esac
-    if [ "$kind" = "supervisor" ] && [ -z "$d" ]; then
-      continue
-    fi
     if [ -z "$d" ]; then
       fill_cmd="$fill_cmd --driver <driver> --kind $kind --model <model>"
       missing_any=1
@@ -406,19 +390,8 @@ EOF
       qa) d=$qa_driver; m=$qa_model; e=$qa_effort ;;
       challenger) d=$c_driver; m=$c_model; e=$c_effort ;;
       chief) d=$ch_driver; m=$ch_model; e=$ch_effort ;;
-      supervisor) d=$s_driver; m=$s_model; e=$s_effort ;;
     esac
-    if [ "$kind" = "supervisor" ] && [ -z "$d" ]; then
-      continue
-    fi
     require_worker "$d"
-    if [ "$kind" = "supervisor" ]; then
-      supervisor_reason_output=$(supervisor_reason "$d")
-      if [ -n "$supervisor_reason_output" ]; then
-        echo "haring-model: refused — $supervisor_reason_output" >&2
-        exit 2
-      fi
-    fi
     if [ -n "$e" ]; then
       require_effort "$d" "$m" "$e"
     fi
@@ -616,9 +589,9 @@ EOF
     [ "$restore_count" -le 1 ] || {
       echo "haring-model: --restore-defaults takes only one --kind" >&2; usage; }
     case "$restore_kind" in
-      worker|qa|challenger|chief|supervisor) ;;
+      worker|qa|challenger|chief) ;;
       *) echo "haring-model: unknown kind: $restore_kind" >&2
-         echo "  the kinds are: worker qa challenger chief supervisor" >&2
+         echo "  the kinds are: worker qa challenger chief" >&2
          usage ;;
     esac
     records=""
@@ -733,7 +706,7 @@ EOF
   done <<EOF
 $use_output
 EOF
-  IFS="$tab" read -r use_tag use_from use_to use_workers use_unset <<EOF
+  IFS="$tab" read -r use_tag use_from use_to use_workers <<EOF
 $use_meta
 EOF
   if [ -n "$use_messages" ]; then
@@ -741,9 +714,6 @@ EOF
   fi
   if [ -n "$use_workers" ]; then
     reinstall_switch_workers switch $use_workers
-  fi
-  if [ "$use_unset" = "1" ]; then
-    printf 'supervisor: not set (%s sets no supervisor); set one with haring-model --kind supervisor ... if a batch needs it\n' "$use_to"
   fi
   print_plain_table
   exit 0
@@ -784,14 +754,11 @@ EOF
   else
     restore_meta=$(python3 "$HARING/lib/haring_profiles.py" restore-active "$action_value") || exit $?
   fi
-  IFS="$tab" read -r restore_tag restore_active_name restore_workers restore_unset <<EOF
+  IFS="$tab" read -r restore_tag restore_active_name restore_workers <<EOF
 $restore_meta
 EOF
   if [ -n "$restore_workers" ]; then
     reinstall_switch_workers restore $restore_workers
-  fi
-  if [ "$restore_unset" = "1" ]; then
-    printf 'supervisor: not set (%s sets no supervisor); set one with haring-model --kind supervisor ... if a batch needs it\n' "$restore_active_name"
   fi
   print_plain_table
   exit 0
@@ -950,9 +917,9 @@ EOF
   [ "$cnt_kind" -gt 0 ] || {
     echo "haring-model: a model write needs --kind <kind>" >&2; usage; }
   case "$s_kind" in
-    worker|qa|challenger|chief|supervisor) ;;
+    worker|qa|challenger|chief) ;;
     *) echo "haring-model: unknown kind: $s_kind" >&2
-       echo "  the kinds are: worker qa challenger chief supervisor" >&2
+       echo "  the kinds are: worker qa challenger chief" >&2
        usage ;;
   esac
   case "$seen_kinds" in
@@ -992,13 +959,6 @@ EOF
     worker_write=$saved_driver
   fi
   require_worker "$worker_write"
-  if [ "$s_kind" = "supervisor" ]; then
-    supervisor_reason_output=$(supervisor_reason "$worker_write")
-    if [ -n "$supervisor_reason_output" ]; then
-      echo "haring-model: refused — $supervisor_reason_output" >&2
-      exit 2
-    fi
-  fi
   if [ "$cnt_effort" -eq 1 ]; then
     require_effort "$worker_write" "$s_model" "$s_effort"
   fi

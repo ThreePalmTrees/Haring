@@ -4,7 +4,7 @@ A kind's driver and model are not set unless a saved line names them.
 NOT_SET is the one explicit result settle_driver and settle_model return when no line names the setting; shell callers read the same words from the command-line entry.
 Haring runs under a Claude Code orchestrator, a Codex CLI orchestrator, a Copilot CLI orchestrator or an Antigravity CLI orchestrator, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code and ANTIGRAVITY_CONVERSATION_ID under Antigravity CLI.
 When more than one of those four session variables is set, CODEX wins over COPILOT, both win over Claude, and all three win over Antigravity; an OpenCode session, named by OPENCODE_SESSION_ID, counts only when none of the four is set.
-Each driver declares four facts here: how it launches (native, headless or both), whether it carries the supervisor kind, whether it takes a per-launch effort policy, and whether its live session can receive an answer while the run is still going. A native launch is usable only under its own orchestrator; a headless launch works under any orchestrator; a driver that launches both ways uses its native path under its own orchestrator and may launch headless for supervised work. A driver outside this table is treated as headless when its start program is executable and native otherwise, so a temporary stub driver in a check keeps working.
+Each driver declares three facts here: how it launches (native, headless or both), whether it takes a per-launch effort policy, and whether its live session can receive an answer while the run is still going. A native launch is usable only under its own orchestrator; a headless launch works under any orchestrator; a driver that launches both ways uses its native path under its own orchestrator and may launch headless elsewhere. A driver outside this table is treated as headless when its start program is executable and native otherwise, so a temporary stub driver in a check keeps working.
 
 The shell commands run this file, and haring-meta imports it, so the choice is made in one place.
 """
@@ -13,17 +13,17 @@ import os, subprocess, sys
 NOT_SET = "not set"
 HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DRIVER_FACTS = {
-    "opencode": {"launch": "headless", "supervisor": True, "effort_policy": True,
+    "opencode": {"launch": "headless", "effort_policy": True,
                  "answers_while_running": True},
-    "antigravity-cli": {"launch": "headless", "supervisor": True, "effort_policy": True,
+    "antigravity-cli": {"launch": "headless", "effort_policy": True,
                         "answers_while_running": True},
-    "codex-cli": {"launch": "headless", "supervisor": True, "effort_policy": True,
+    "codex-cli": {"launch": "headless", "effort_policy": True,
                   "answers_while_running": False},
-    "claude": {"launch": "both", "supervisor": True, "effort_policy": True,
+    "claude": {"launch": "both", "effort_policy": True,
                "answers_while_running": False},
-    "codex": {"launch": "native", "supervisor": False, "effort_policy": False,
+    "codex": {"launch": "native", "effort_policy": False,
               "answers_while_running": False},
-    "copilot-cli": {"launch": "both", "supervisor": True, "effort_policy": False,
+    "copilot-cli": {"launch": "both", "effort_policy": False,
                     "answers_while_running": False},
 }
 
@@ -36,9 +36,7 @@ def driver_facts(driver, haring=None):
     root = haring or HARING
     start = os.path.join(root, "workers", driver, "start") if driver else ""
     headless = bool(start) and os.path.isfile(start) and os.access(start, os.X_OK)
-    agent = os.path.join(root, "workers", driver, "agents", "supervisor.md") if driver else ""
     return {"launch": "headless" if headless else "native",
-            "supervisor": bool(agent) and os.path.isfile(agent),
             "effort_policy": headless,
             "answers_while_running": True}
 
@@ -114,28 +112,6 @@ def headless_unusable_reason(driver, haring=None):
         if os.path.isfile(start) and os.access(start, os.X_OK):
             return None
     return driver_unusable_reason(driver, haring)
-
-
-def supports_supervisor(haring, driver):
-    """Whether a driver declares the supervisor kind."""
-    return bool(driver) and bool(driver_facts(driver, haring)["supervisor"])
-
-
-def supervisor_drivers(haring):
-    """The drivers that declare the supervisor kind, sorted by name."""
-    return sorted(name for name in DRIVER_FACTS if supports_supervisor(haring, name))
-
-
-def supervisor_unsupported_reason(haring, driver):
-    """Why a driver cannot run the supervisor kind, or None when it supports it."""
-    if supports_supervisor(haring, driver):
-        return None
-    supported = ", ".join(supervisor_drivers(haring)) or "none"
-    if driver == "codex":
-        return (f"native Codex supervisors are withdrawn; use codex-cli "
-                f"(drivers that support supervisor: {supported})")
-    return (f"supervisor is not supported by {driver} "
-            f"(drivers that support supervisor: {supported})")
 
 
 def driver_from_file(path, kind):
@@ -292,19 +268,18 @@ def settle_challenge(root, haring):
     return CHALLENGE_DEFAULT, None
 
 
-# Whether QA, the challenger, the chief and the supervisor run.
-# always: the role runs at its own place in the job flow, unless the client says to skip it; the supervisor's place is each job with two or more well-defined worker tasks.
-# orchestrator-decides: the orchestrator decides at that place whether the role runs; for the supervisor, for each job.
+# Whether QA, the challenger and the chief run.
+# always: the role runs at its own place in the job flow, unless the client says to skip it.
+# orchestrator-decides: the orchestrator decides at that place whether the role runs.
 # on-demand: the role runs only when the client asks.
 # Each setting lives in the drivers files as one line, `<kind>-pass <choice>`, settled like a kind's driver: the job's own choice, then the project's file, then haring's file, then the default.
-# The keys are qa-pass, challenger-pass, chief-pass and supervisor-pass, never qa, because `qa <driver>` already names the qa kind's driver.
-PASS_KINDS = ("qa", "challenger", "chief", "supervisor")
+# The keys are qa-pass, challenger-pass and chief-pass, never qa, because `qa <driver>` already names the qa kind's driver.
+PASS_KINDS = ("qa", "challenger", "chief")
 PASS = ("always", "orchestrator-decides", "on-demand")
 PASS_DEFAULT = {
     "qa": "orchestrator-decides",
     "challenger": "always",
     "chief": "orchestrator-decides",
-    "supervisor": "orchestrator-decides",
 }
 PASS_WORDS = {
     "qa": {
@@ -321,11 +296,6 @@ PASS_WORDS = {
         "always": "the chief reviews each plan in every job, unless the client says to skip it",
         "orchestrator-decides": "the orchestrator decides at planning whether the chief reviews the plan",
         "on-demand": "the chief only when the client asks",
-    },
-    "supervisor": {
-        "always": "a supervisor whenever a job has two or more well-defined worker tasks, unless the client says to skip it",
-        "orchestrator-decides": "the orchestrator decides for each job whether a supervisor runs",
-        "on-demand": "a supervisor only when the client asks",
     },
 }
 
@@ -444,9 +414,6 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3 and sys.argv[1] == "effort-policy":
         haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         print("yes" if supports_effort_policy(haring, sys.argv[2]) else "no")
-    elif len(sys.argv) == 3 and sys.argv[1] == "supervisor-reason":
-        haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        print(supervisor_unsupported_reason(haring, sys.argv[2]) or "")
     elif len(sys.argv) == 4 and sys.argv[1] == "levels":
         haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         levels, source, warning = effort_levels(haring, sys.argv[2], sys.argv[3])
@@ -463,5 +430,4 @@ if __name__ == "__main__":
         print("       haring_driver.py launch-mode <driver>", file=sys.stderr)
         print("       haring_driver.py effort-policy <worker>", file=sys.stderr)
         print("       haring_driver.py levels <worker> <model>", file=sys.stderr)
-        print("       haring_driver.py supervisor-reason <driver>", file=sys.stderr)
         sys.exit(2)

@@ -11,7 +11,7 @@ LIB = os.path.join(HARING, "lib")
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
 import haring_tools
-KINDS = ("worker", "qa", "challenger", "chief", "supervisor", "respondent")
+KINDS = ("worker", "qa", "challenger", "chief", "respondent")
 RECORDS = "haring-sessions"
 
 

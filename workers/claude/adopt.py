@@ -112,16 +112,6 @@ def adopt(project, known):
         if facts is None:
             continue
         kind = haring_adopt.agent_kind(state.get("agentType"))
-        if kind == "supervisor":
-            try:
-                event = {"session_id": SESSION, "transcript_path": transcript,
-                         "agent_id": agent_id}
-                run, _ = haring_identity.ensure_native_run(event)
-            except haring_identity.IdentityError:
-                continue
-            created.append(run)
-            known.add(agent_id)
-            continue
         with haring_identity.adoption_lock(project):
             run = haring_adopt.run_path(project, facts["started"], kind, agent_id)
             if os.path.exists(run):

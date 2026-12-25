@@ -18,8 +18,8 @@ import contextlib, fcntl, os, subprocess, sys, unicodedata
 
 import haring_driver
 
-KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
-LIST_KINDS = ("supervisor", "worker", "challenger", "chief", "qa")
+KINDS = ("worker", "qa", "challenger", "chief")
+LIST_KINDS = ("worker", "challenger", "chief", "qa")
 MAX_NAME = 60
 ACTIVE_NAME = "Current"
 FORMAT_LINE = "format 2"
@@ -1068,11 +1068,9 @@ def _join_lines(lines):
 
 
 def _require_complete(rows, profile_name):
-    for kind in ("worker", "qa", "challenger", "chief"):
+    for kind in KINDS:
         if kind not in rows or not rows[kind][1]:
             raise ProfileError(f"profile {profile_name} is missing a driver or model for {kind}")
-    if "supervisor" in rows and not rows["supervisor"][1]:
-        raise ProfileError(f"profile {profile_name} is missing a driver or model for supervisor")
 
 
 def _row_summary(row):
@@ -1271,7 +1269,7 @@ def use_profile(haring, raw_to, project=None):
         catalog.active = to_name
         catalog.switching = None
         write_catalog(haring, catalog)
-    return old_name, to_name, workers, "supervisor" not in dest_rows, messages
+    return old_name, to_name, workers, messages
 
 
 def recover_switch(haring):
@@ -1307,7 +1305,7 @@ def recover_switch(haring):
         catalog.active = dest_name
         catalog.switching = None
         write_catalog(haring, catalog)
-    return from_name, dest_name, workers, "supervisor" not in dest_rows
+    return from_name, dest_name, workers
 
 
 def _normalize_restore_kind(kind):
@@ -1417,12 +1415,10 @@ def restore_active(haring, raw_profile, kind=None):
             raise ProfileError(f"profile {base_name} has no {kind} role to restore")
         if kind is not None:
             workers = _write_role_live(haring, kind, base_rows[kind])
-            unset = False
         else:
             _require_complete(base_rows, base_name)
             workers = _write_switch_live(haring, base_rows)
-            unset = "supervisor" not in base_rows
-    return name, workers, unset
+    return name, workers
 
 
 USAGE = ("usage: haring_profiles.py list | show-rows <profile> | active-if-exists | "
@@ -1513,17 +1509,17 @@ def _run_command(haring, argv):
         print("\t".join(["edited", dest_kind, dest_name, mode, source_name]))
         return 0
     if command == "use" and len(argv) in (3, 4):
-        old_name, to_name, workers, unset, messages = use_profile(
+        old_name, to_name, workers, messages = use_profile(
             haring, argv[2], argv[3] if len(argv) == 4 else None)
-        print("\t".join(["switched", old_name, to_name, " ".join(workers), "1" if unset else "0"]))
+        print("\t".join(["switched", old_name, to_name, " ".join(workers)]))
         for message in messages:
             print(message)
         return 0
     if command == "recover" and len(argv) == 2:
         meta = recover_switch(haring)
         if meta:
-            old_name, to_name, workers, unset = meta
-            print("\t".join(["recovered", old_name, to_name, " ".join(workers), "1" if unset else "0"]))
+            old_name, to_name, workers = meta
+            print("\t".join(["recovered", old_name, to_name, " ".join(workers)]))
         else:
             drain_notices()
         return 0
@@ -1536,9 +1532,9 @@ def _run_command(haring, argv):
             print(line)
         return 0
     if command == "restore-active" and len(argv) in (3, 4):
-        profile_name, workers, unset = restore_active(
+        profile_name, workers = restore_active(
             haring, argv[2], argv[3] if len(argv) == 4 else None)
-        print("\t".join(["restored", profile_name, " ".join(workers), "1" if unset else "0"]))
+        print("\t".join(["restored", profile_name, " ".join(workers)]))
         return 0
     if command == "worker-pulse" and len(argv) == 2:
         print(worker_pulse_in_force(haring))

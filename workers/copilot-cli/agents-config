@@ -104,8 +104,6 @@ remove_generated() {  # remove_generated <source> <destination>
 do_install() {
   mkdir -p "$AGENTS"
   failed=0
-  # The native Copilot supervisor is withdrawn; remove an earlier installed copy this worker made.
-  remove_generated "$HERE/agents/supervisor.md" "$AGENTS/haring-supervisor.agent.md"
   for f in "$HERE"/agents/*.md; do
     [ -f "$f" ] || continue
     kind=$(basename "$f" .md)
@@ -179,11 +177,6 @@ do_check() {  # do_check <kind>
   kind=$1
   command -v copilot >/dev/null 2>&1 || {
     echo "haring-agent: copilot is not on PATH. Install GitHub Copilot CLI, then run ./install.sh again." >&2; exit 1; }
-  if [ "$kind" = "supervisor" ]; then
-    # The headless Copilot supervisor uses the start program and the prompt rules;
-    # the native subagent supervisor file is withdrawn.
-    exit 0
-  fi
   src=$HERE/agents/$kind.md
   [ -f "$src" ] || {
     echo "haring-agent: there is no Copilot subagent source for $kind at $src." >&2; exit 1; }
