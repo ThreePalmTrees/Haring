@@ -17,7 +17,7 @@ orchestrator has nobody to ask — its questions belong in the task.
 
 A Claude Code subagent has no run folder and so cannot call this form at all.
 
-A challenger has four more forms, and they wait for the answer:
+An interrogator has four more forms, and they wait for the answer:
 
     haring-ask --to <run-folder|orchestrator> "<question>" [--max N] [--timeout S]
     haring-ask --in <conversation> "<question>" [--timeout S]
@@ -44,7 +44,7 @@ once the question is written.
 import sys, os, json, time
 
 USAGE = ('usage: haring-ask "<question>"\n'
-         '       haring-ask --to <run-folder|orchestrator> "<question>"   (a challenger; see above)')
+         '       haring-ask --to <run-folder|orchestrator> "<question>"   (an interrogator; see above)')
 LIMIT = 2000   # a question that cannot be said in this is a report, not a question
 
 
@@ -55,7 +55,7 @@ def die(message, code):
     sys.exit(code)
 
 
-# A challenger's conversation forms carry one question to a finished worker run or to
+# An interrogator's conversation forms carry one question to a finished worker run or to
 # the orchestrator and wait for the answer; their code lives in lib/haring_question.py.
 # Which forms a caller may use is checked where the caller is known: a run haring-agent
 # started names itself in HARING_NESTED, and its meta says its kind. A subagent carries no
@@ -70,15 +70,15 @@ def nested_kind():
 
 
 if len(sys.argv) > 1 and sys.argv[1] in ("--to", "--in", "--wait", "--end"):
-    if nested_kind() not in (None, "challenger"):
-        die(f"the conversation forms are a challenger's; this is a {nested_kind()} run. "
+    if nested_kind() not in (None, "interrogator"):
+        die(f"the conversation forms are an interrogator's; this is a {nested_kind()} run. "
             f"Ask the orchestrator with haring-ask \"<question>\".", 1)
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
     import haring_question
     haring_question.cli(sys.argv[1:])
 
-if nested_kind() == "challenger":
-    die("a challenger asks through its conversation forms: haring-ask --to <target> "
+if nested_kind() == "interrogator":
+    die("an interrogator asks through its conversation forms: haring-ask --to <target> "
         "\"<question>\".", 1)
 
 if len(sys.argv) != 2:

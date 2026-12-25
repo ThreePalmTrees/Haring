@@ -38,8 +38,8 @@ Leave `planning.taskCreation` pending and the phase at `planning`.
 ## Stop rule
 
 Write no worker task and never start implementation, even with a ready plan.
-Launch only the challenger and chief called for in planning.
-Change project files only under `.haring/`, where the challenger plan, saved final plan and board inputs go.
+Launch only the interrogator and chief called for in planning.
+Change project files only under `.haring/`, where the interrogator plan, saved final plan and board inputs go.
 
 ## Where the result goes
 

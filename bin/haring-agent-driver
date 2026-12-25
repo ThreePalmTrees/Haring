@@ -4,9 +4,9 @@
 #   haring-agent-driver
 #   haring-agent-driver --driver <driver>
 #   haring-agent-driver --kind <kind> --driver <driver>
-#   haring-agent-driver --challenge both|orchestrator-only|worker-only|none
+#   haring-agent-driver --interrogate both|orchestrator-only|worker-only|none
 #   haring-agent-driver --qa-pass always|orchestrator-decides|on-demand
-#   haring-agent-driver --challenger-pass always|orchestrator-decides|on-demand
+#   haring-agent-driver --interrogator-pass always|orchestrator-decides|on-demand
 #   haring-agent-driver --chief-pass always|orchestrator-decides|on-demand
 #   haring-agent-driver --max-parallel <n>
 #
@@ -22,14 +22,14 @@
 # A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, and is not set when neither names the kind.
 # A native driver (claude, codex or copilot-cli) is usable only under its own orchestrator.
 #
-# --challenge writes the challenge setting, as the line `challenge <choice>` in the
+# --interrogate writes the interrogation setting, as the line `interrogate <choice>` in the
 # same file, settled the same way. orchestrator-only (the default) questions the orchestrator's plan
 # during planning and nothing after a worker run; worker-only questions each finished
 # worker run, when it can be questioned; both does both; none starts none, and the client
 # may still ask for one. With no argument the effective choices are printed last.
 #
-# --qa-pass, --challenger-pass and --chief-pass write whether QA, the challenger and the chief run, as the lines `qa-pass <choice>`, `challenger-pass <choice>` and `chief-pass <choice>` in the same file, settled the same way: always, orchestrator-decides or on-demand, each explained in lib/haring_driver.py.
-# QA and chief default to orchestrator-decides, and the challenger defaults to always.
+# --qa-pass, --interrogator-pass and --chief-pass write whether QA, the interrogator and the chief run, as the lines `qa-pass <choice>`, `interrogator-pass <choice>` and `chief-pass <choice>` in the same file, settled the same way: always, orchestrator-decides or on-demand, each explained in lib/haring_driver.py.
+# QA and chief default to orchestrator-decides, and the interrogator defaults to always.
 # The keys end in -pass, never qa, because `qa <driver>` already names the qa kind's driver.
 #
 # --max-parallel writes the most haring-agent runs that may be live at once in a project,
@@ -49,13 +49,13 @@
 # 1 when haring's own directory could not be found, or a driver could not be written.
 set -e
 
-KINDS="worker qa challenger chief"
+KINDS="worker qa interrogator chief"
 
 usage() {
   echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
-  echo "       haring-agent-driver --challenge both|orchestrator-only|worker-only|none [--project]" >&2
+  echo "       haring-agent-driver --interrogate both|orchestrator-only|worker-only|none [--project]" >&2
   echo "       haring-agent-driver --qa-pass always|orchestrator-decides|on-demand [--project]" >&2
-  echo "       haring-agent-driver --challenger-pass always|orchestrator-decides|on-demand [--project]" >&2
+  echo "       haring-agent-driver --interrogator-pass always|orchestrator-decides|on-demand [--project]" >&2
   echo "       haring-agent-driver --chief-pass always|orchestrator-decides|on-demand [--project]" >&2
   echo "       haring-agent-driver --max-parallel <n> [--project]" >&2
   echo "       haring-agent-driver" >&2
@@ -81,7 +81,7 @@ if [ -z "${HARING_PROFILES_LOCK_HELD-}" ]; then
   for arg in "$@"; do
     case "$arg" in
       --project) has_project=1 ;;
-      --driver|--challenge|--qa-pass|--challenger-pass|--chief-pass|--max-parallel)
+      --driver|--interrogate|--qa-pass|--interrogator-pass|--chief-pass|--max-parallel)
         has_write=1 ;;
     esac
   done
@@ -144,9 +144,9 @@ write_driver() {  # write_driver <file> <kind> <driver>
 project_flag=""
 kind_flag=""
 driver_flag=""
-challenge_flag=""
+interrogate_flag=""
 qa_pass_flag=""
-challenger_pass_flag=""
+interrogator_pass_flag=""
 chief_pass_flag=""
 max_parallel_flag=""
 while [ $# -gt 0 ]; do
@@ -160,20 +160,20 @@ while [ $# -gt 0 ]; do
                 ''|-*) echo "haring-agent-driver: --driver needs a driver" >&2; usage ;;
                 *) driver_flag=$2; shift 2 ;;
               esac ;;
-    --challenge) case "${2-}" in
+    --interrogate) case "${2-}" in
                      both|orchestrator-only|worker-only|none)
-                       challenge_flag=$2; shift 2 ;;
-                     *) echo "haring-agent-driver: --challenge is both, orchestrator-only, worker-only or none" >&2; usage ;;
+                       interrogate_flag=$2; shift 2 ;;
+                     *) echo "haring-agent-driver: --interrogate is both, orchestrator-only, worker-only or none" >&2; usage ;;
                    esac ;;
     --qa-pass) case "${2-}" in
                  always|orchestrator-decides|on-demand)
                    qa_pass_flag=$2; shift 2 ;;
                  *) echo "haring-agent-driver: --qa-pass is always, orchestrator-decides or on-demand" >&2; usage ;;
                esac ;;
-    --challenger-pass) case "${2-}" in
+    --interrogator-pass) case "${2-}" in
                  always|orchestrator-decides|on-demand)
-                   challenger_pass_flag=$2; shift 2 ;;
-                 *) echo "haring-agent-driver: --challenger-pass is always, orchestrator-decides or on-demand" >&2; usage ;;
+                   interrogator_pass_flag=$2; shift 2 ;;
+                 *) echo "haring-agent-driver: --interrogator-pass is always, orchestrator-decides or on-demand" >&2; usage ;;
                esac ;;
     --chief-pass) case "${2-}" in
                  always|orchestrator-decides|on-demand)
@@ -200,8 +200,8 @@ if [ -n "$kind_flag" ] && [ -z "$driver_flag" ]; then
   usage
 fi
 
-if [ -z "$driver_flag" ] && [ -z "$challenge_flag" ] && [ -z "$qa_pass_flag" ] && [ -z "$challenger_pass_flag" ] && [ -z "$chief_pass_flag" ] && [ -z "$max_parallel_flag" ]; then
-  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver, --challenge, a pass setting or --max-parallel" >&2; usage; }
+if [ -z "$driver_flag" ] && [ -z "$interrogate_flag" ] && [ -z "$qa_pass_flag" ] && [ -z "$interrogator_pass_flag" ] && [ -z "$chief_pass_flag" ] && [ -z "$max_parallel_flag" ]; then
+  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver, --interrogate, a pass setting or --max-parallel" >&2; usage; }
   for kind in $KINDS; do
     driver_of "$kind"
     if [ -z "$driver" ] || [ "$driver" = "not set" ]; then
@@ -210,11 +210,11 @@ if [ -z "$driver_flag" ] && [ -z "$challenge_flag" ] && [ -z "$qa_pass_flag" ] &
       echo "$kind: $driver ($driver_source)"
     fi
   done
-  when_settled=$(python3 "$HARING/lib/haring_driver.py" challenge "$project")
+  when_settled=$(python3 "$HARING/lib/haring_driver.py" interrogate "$project")
   when=${when_settled%%	*}
   when_source=${when_settled#*	}
-  echo "challenge: $when (${when_source:-default})"
-  for pass_kind in qa challenger chief; do
+  echo "interrogate: $when (${when_source:-default})"
+  for pass_kind in qa interrogator chief; do
     pass_settled=$(python3 "$HARING/lib/haring_driver.py" pass "$project" "$pass_kind")
     IFS=$(printf '\t') read -r pass_choice pass_source <<EOF
 $pass_settled
@@ -230,9 +230,9 @@ fi
 
 if [ -n "$kind_flag" ]; then
   case "$kind_flag" in
-    worker|qa|challenger|chief) ;;
+    worker|qa|interrogator|chief) ;;
     *) echo "haring-agent-driver: unknown kind: $kind_flag" >&2
-       echo "  the kinds are: worker qa challenger chief" >&2
+       echo "  the kinds are: worker qa interrogator chief" >&2
        usage ;;
   esac
 fi
@@ -248,9 +248,9 @@ else
   drivers_file="$HARING/drivers"
 fi
 
-[ -z "$challenge_flag" ] || write_driver "$drivers_file" challenge "$challenge_flag"
+[ -z "$interrogate_flag" ] || write_driver "$drivers_file" interrogate "$interrogate_flag"
 [ -z "$qa_pass_flag" ] || write_driver "$drivers_file" qa-pass "$qa_pass_flag"
-[ -z "$challenger_pass_flag" ] || write_driver "$drivers_file" challenger-pass "$challenger_pass_flag"
+[ -z "$interrogator_pass_flag" ] || write_driver "$drivers_file" interrogator-pass "$interrogator_pass_flag"
 [ -z "$chief_pass_flag" ] || write_driver "$drivers_file" chief-pass "$chief_pass_flag"
 [ -z "$max_parallel_flag" ] || write_driver "$drivers_file" max-parallel "$max_parallel_flag"
 if [ -z "$driver_flag" ]; then

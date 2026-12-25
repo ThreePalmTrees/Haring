@@ -1,6 +1,6 @@
-"""The challenger's conversations: where they live and how a question meets its answer.
+"""The interrogator's conversations: where they live and how a question meets its answer.
 
-A challenger reaches the one it questions only through the conversation forms of
+An interrogator reaches the one it questions only through the conversation forms of
 bin/haring-ask (--to, --in, --wait, --end), whose code is cli() below. Each
 conversation is a folder, <project>/.haring/questions/<name>/, holding:
 
@@ -12,7 +12,7 @@ conversation is a folder, <project>/.haring/questions/<name>/, holding:
     pending           the question the orchestrator has not answered yet, as JSON {n, question}
     shown             the n of the last pending question the watcher printed
     answer            the orchestrator's answer to the pending question, as JSON {n, answer}
-    ended             why the challenger ended the conversation
+    ended             why the interrogator ended the conversation
 
 A question to the orchestrator is the only one that waits on a person: haring-ask writes
 `pending` and waits for `answer`; haring-watch prints the pending question as an ask line;
@@ -208,13 +208,13 @@ def read_meta_optional(run):
 
 
 def check_conversation_access(conv, nested):
-    """Refuse a conversation another challenger run asked."""
+    """Refuse a conversation another interrogator run asked."""
     if nested:
         meta = read_meta(conv)
         asker = meta.get("asker", "")
         if not asker or not os.path.isabs(asker) or canonical_path(asker) != canonical_path(nested):
             die(f"foreign conversation {os.path.basename(conv)}: asker is "
-                f"{asker or 'unknown'}, not this challenger {nested}", 1)
+                f"{asker or 'unknown'}, not this interrogator {nested}", 1)
 
 
 def find_run(name):
@@ -291,14 +291,14 @@ def start(args):
         tag = os.path.basename(run).split("-", 4)[-1] if os.path.basename(run).count("-") >= 4 \
             else os.path.basename(run)
     if nested:
-        # One challenger run questions one target, so two threads never mix. Known for a
+        # One interrogator run questions one target, so two threads never mix. Known for a
         # run haring-agent started; a subagent carries no marker, and keeps it by its rules.
         for other in owned(project, nested):
             other_meta = read_meta(other)
             if other_meta.get("target") != meta["target"]:
-                die(f"this challenger run already questions {other_meta.get('target')} "
+                die(f"this interrogator run already questions {other_meta.get('target')} "
                     f"in {os.path.basename(other)}. One run questions one target; the orchestrator "
-                    f"starts another challenger for a second.", 1)
+                    f"starts another interrogator for a second.", 1)
     ignore_folder(project)
     name = time.strftime("%Y-%m-%d-%H%M%S") + f"-{tag}-{os.getpid()}"
     conv = os.path.join(questions_dir(project), name)
@@ -313,7 +313,7 @@ def start(args):
     open(os.path.join(conv, "transcript.jsonl"), "w").close()
     with open(os.path.join(conv, "transcript.md"), "w") as f:
         who = "the orchestrator" if meta["target"] == "orchestrator" else f"the worker run {meta['target']}"
-        f.write(f"# Challenge {name}\n\nQuestioning {who}.\n\n")
+        f.write(f"# Interrogation {name}\n\nQuestioning {who}.\n\n")
         if meta.get("respondent") == "replay":
             f.write(REPLAY_LINE + "\n\n")
     return conv
@@ -470,7 +470,7 @@ def owned(project, run):
 
 
 def conversation_problems(run, name):
-    """Why a challenger's final conversation cannot be accepted, as sentences telling it what to do next."""
+    """Why an interrogator's final conversation cannot be accepted, as sentences telling it what to do next."""
     run = os.path.abspath(run)
     project = haring_runs.project_of_run(run)
     if not project:
@@ -534,7 +534,7 @@ def end(conv, why):
             f"run haring-ask --wait {name}", 1)
     n = len(history(conv))
     if n < int(meta.get("limit", DEFAULT_LIMIT)) and meta.get("end_checked") != "yes":
-        # One look back before an early end: a narrow challenge reads as finished to
+        # One look back before an early end: a narrow interrogation reads as finished to
         # the one running it. Asked once, so a real end is never argued with.
         set_meta(conv, "end_checked", "yes")
         print("Before you end: look at the whole work and the request once more. Is there a "

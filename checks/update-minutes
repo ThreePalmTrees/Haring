@@ -34,7 +34,7 @@ shutil.copy2(os.path.join(ROOT, "suggested-profiles"),
              os.path.join(haring, "suggested-profiles"))
 AGENT = os.path.join(haring, "bin", "haring-agent")
 WATCHER = os.path.join(haring, "bin", "haring-watch")
-KINDS = ("worker", "qa", "challenger", "chief")
+KINDS = ("worker", "qa", "interrogator", "chief")
 MINUTES_MESSAGE = "haring-agent: --update-minutes needs a whole number of minutes, 1 or more"
 
 home = os.path.join(scratch, "home")
@@ -87,10 +87,10 @@ def summary(rows, base=None):
             "last": time.time(), "reason": "end"}
 """)
 with open(os.path.join(haring, "drivers"), "w") as f:
-    f.write("worker fake\nqa fake\nchallenger fake\nchief fake\n")
+    f.write("worker fake\nqa fake\ninterrogator fake\nchief fake\n")
 with open(os.path.join(haring, "models"), "w") as f:
     f.write("fake worker fake-model high\nfake qa fake-model high\n"
-            "fake challenger fake-model high\nfake chief fake-model high\n")
+            "fake interrogator fake-model high\nfake chief fake-model high\n")
 
 failed = []
 
@@ -106,7 +106,6 @@ def base_env(claude_session=""):
            if k not in ("HARING_NESTED", "HARING_ALLOW_NESTING", "MAX_PARALLEL_WORKERS",
                         "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER",
                         "HARING_QUEUE_EFFORT_POLICY", "HARING_QUEUE_PROGRESS_SECONDS",
-                        "HARING_CHALLENGE_LAUNCH", "HARING_CHALLENGE_EFFORT_POLICY",
                         "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
                         "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID",
                         "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID",

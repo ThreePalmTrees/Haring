@@ -8,7 +8,7 @@ It proves:
 
 - fresh haring-meta prints not set for every role, prints the setup block only in the orchestrator form, and keeps only the orchestrator guide section;
 - partial and complete saved settings update the Drivers and models line, the setup block and the guide sections;
-- haring-model with no argument prints aligned rows in the order worker, challenger, chief and qa, with not set in the driver column when no driver is saved, model not set after a saved driver with no model, the not-usable note for a saved native driver under a named orchestrator, and a Location line after the rows when one shows a model;
+- haring-model with no argument prints aligned rows in the order worker, interrogator, chief and qa, with not set in the driver column when no driver is saved, model not set after a saved driver with no model, the not-usable note for a saved native driver under a named orchestrator, and a Location line after the rows when one shows a model;
 - haring-agent-driver with no argument prints each unset kind as not set;
 - haring-agent --job, --step, --phase and --pass succeed with no saved roles;
 - a refused fresh launch of an unset role exits 2, says the orchestrator asks the client for its driver and model, and writes no file;
@@ -39,7 +39,7 @@ DRIVER = os.path.join(haring, "bin", "haring-agent-driver")
 META = os.path.join(haring, "bin", "haring-meta")
 MODEL = os.path.join(haring, "bin", "haring-model")
 AGENT = os.path.join(haring, "bin", "haring-agent")
-KINDS = ("worker", "qa", "challenger", "chief")
+KINDS = ("worker", "qa", "interrogator", "chief")
 SETUP_KINDS = KINDS
 failed = []
 
@@ -221,10 +221,10 @@ try:
     model_lines = r.stdout.splitlines()
     model_fresh_ok = (r.returncode == 0
                       and model_lines == [
-                          "worker:      not set",
-                          "challenger:  not set",
-                          "chief:       not set",
-                          "qa:          not set",
+                          "worker:        not set",
+                          "interrogator:  not set",
+                          "chief:         not set",
+                          "qa:            not set",
                       ])
     write_lines(os.path.join(haring, "drivers"), ["worker opencode"])
     r_driver = run([MODEL], cwd=meta_project, env=base_env)
@@ -233,11 +233,11 @@ try:
     r_model = run([MODEL], cwd=meta_project, env=base_env)
     model_ok = (r_driver.returncode == 0
                 and line_with(r_driver.stdout, "worker:")
-                    == "worker:      opencode  model not set"
-                and line_with(r_driver.stdout, "qa:") == "qa:          not set"
+                    == "worker:        opencode  model not set"
+                and line_with(r_driver.stdout, "qa:") == "qa:            not set"
                 and r_model.returncode == 0
                 and line_with(r_model.stdout, "worker:")
-                    == "worker:      opencode  test-model"
+                    == "worker:        opencode  test-model"
                 and f"Location: {os.path.join(haring, 'models')}" in r_model.stdout.splitlines())
     write_lines(os.path.join(haring, "drivers"), ["worker codex"])
     write_lines(os.path.join(haring, "models"), ["codex worker codex-test"])
@@ -245,11 +245,11 @@ try:
     r_terminal = run([MODEL], cwd=meta_project, env=base_env)
     unusable_ok = (r_unusable.returncode == 0
                    and line_with(r_unusable.stdout, "worker:")
-                       == "worker:      codex  not usable under this orchestrator (claude)"
+                       == "worker:        codex  not usable under this orchestrator (claude)"
                    and "Location:" not in r_unusable.stdout
                    and r_terminal.returncode == 0
                    and line_with(r_terminal.stdout, "worker:")
-                       == "worker:      codex  codex-test"
+                       == "worker:        codex  codex-test"
                    and f"Location: {os.path.join(haring, 'models')}" in r_terminal.stdout.splitlines())
     check("haring-model prints not set, model-not-set, the named orchestrator's unusable note and plain saved setup",
           model_fresh_ok and model_ok and unusable_ok,

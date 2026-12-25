@@ -8,7 +8,7 @@ For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a k
 `haring-agent-driver` lists drivers.
 Use `haring-agent-driver --kind <kind> --driver <driver>` for one kind or `haring-agent-driver --driver <driver>` for all.
 Add `--project` for this project only.
-`haring-agent-driver --qa-pass`, `--challenger-pass` and `--chief-pass` set `always`, `orchestrator-decides` or `on-demand` for QA (default `orchestrator-decides`), the challenger (default `always`) and the chief (default `orchestrator-decides`).
+`haring-agent-driver --qa-pass`, `--interrogator-pass` and `--chief-pass` set `always`, `orchestrator-decides` or `on-demand` for QA (default `orchestrator-decides`), the interrogator (default `always`) and the chief (default `orchestrator-decides`).
 `haring-agent --pass <kind>=<value>` sets the same choice for this job only.
 
 `haring-meta [dir]` and `haring-model` show each kind's driver, model and saved effort, or that it is not set.
@@ -99,7 +99,7 @@ The watcher checks between updates and exits within a second or two of the last 
 Watcher lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
 The watcher prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.
-With the challenge setting `worker-only` or `both` a finished queue also gets one challenge line naming its status command.
+With the interrogation setting `worker-only` or `both` a finished queue also gets one interrogation line naming its status command.
 Queued runs print no steps, sleep gaps or ended lines unless you ask for updates from that run with `haring-agent updates`; their questions print at once.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
 On nonzero exit read the watcher's stdout for the error and usage.
@@ -132,6 +132,6 @@ For slow runs, read `PROGRESS.md` if present, then the live `events.jsonl` strea
 - When the process ends, read the report.
 - For repeated identical calls on a Copilot subagent, let it finish and start a new subagent, naming the loop.
 
-The watcher shows a worker's or challenger's question on an `ask` line at once; answer a running Copilot subagent promptly with `write_agent`.
+The watcher shows a worker's or interrogator's question on an `ask` line at once; answer a running Copilot subagent promptly with `write_agent`.
 The worker reports blocked when independent work runs out.
 If the subagent has ended, send it both question and answer with `write_agent`.

@@ -607,7 +607,7 @@ try:
 
     r = subprocess.run([AGENTS_CONFIG, "install"], env=env_for("install"), capture_output=True,
                        text=True, cwd=project)
-    kinds = ("worker", "qa", "challenger", "chief")
+    kinds = ("worker", "qa", "interrogator", "chief")
     agent_paths = {k: os.path.join(data, "config", "agents", f"haring-{k}.md") for k in kinds}
     settings_file = os.path.join(data, "antigravity-cli", "settings.json")
     copy_file = os.path.join(data, "GEMINI.md")
@@ -641,7 +641,7 @@ try:
     wanted_tools = {
         "worker": ["read_file", "run_command", "write_file", "edit_file"],
         "qa": ["read_file", "run_command"],
-        "challenger": ["read_file", "run_command"],
+        "interrogator": ["read_file", "run_command"],
         "chief": ["read_file", "run_command"],
     }
     agent_ok = True

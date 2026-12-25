@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """checks/codex-guide-questions — prove the Codex orchestrator guide keeps watcher waits
-short while a challenger questions the orchestrator, and long for every other run.
+short while an interrogator questions the orchestrator, and long for every other run.
 
     checks/codex-guide-questions
 
@@ -10,7 +10,7 @@ default question timeout. Cases, one line each — ok, or FAIL and why:
   2. write-stdin-wait: the ordinary watcher loop calls write_stdin with
      yield_time_ms: 300000, so a quiet run costs one read per watcher interval.
   3. cell-wait: the enclosing code cell also waits with yield_time_ms: 300000.
-  4. challenger-wait: while a challenger questions the orchestrator, the guide sets both
+  4. interrogator-wait: while an interrogator questions the orchestrator, the guide sets both
      waits to yield_time_ms: 30000, a tenth of the question timeout.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
 Nothing is written.
@@ -61,11 +61,11 @@ cell_wait = wait_of(cell_line)
 check("cell-wait", cell_wait == 300000,
       f"code cell wait is {cell_wait}, wanted 300000")
 
-challenger_line = next((line for line in lines
-                        if "challenger that questions you" in line
+interrogator_line = next((line for line in lines
+                        if "interrogator that questions you" in line
                         and "both waits" in line), "")
-challenger_wait = wait_of(challenger_line)
-check("challenger-wait", challenger_wait == 30000 and challenger_wait * 10 <= timeout * 1000,
-      f"the wait during a challenge is {challenger_wait}, wanted 30000")
+interrogator_wait = wait_of(interrogator_line)
+check("interrogator-wait", interrogator_wait == 30000 and interrogator_wait * 10 <= timeout * 1000,
+      f"the wait during an interrogation is {interrogator_wait}, wanted 30000")
 
 sys.exit(1 if failed else 0)

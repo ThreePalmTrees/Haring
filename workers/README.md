@@ -57,7 +57,7 @@ The core uses these files.
   Five drivers support `--tools`: `workers/opencode/tools` lists `read glob grep shell edit`; `workers/antigravity-cli/tools` lists `read shell edit` because Antigravity has no glob or grep tool for these agents; `workers/codex-cli/tools` lists `read shell edit`; `workers/claude/tools` and `workers/copilot-cli/tools` each list `read glob grep shell edit` for headless runs.
   `workers/opencode/tools.py` implements the opencode-only `instructions <workdir>` check for `haring-agent --untrusted-instructions`, refusing a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; other launches read those files and `--tools` does not remove them.
   `workers/antigravity-cli/tools.py` implements `check <kind> <tools> <workdir>` for the antigravity-cli driver, refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start writes a narrowed agent file and records the kept set per session in the data folder.
-  `workers/codex-cli/tools.py` implements `check <kind> <tools> <workdir>` for the codex-cli driver, requiring both `read` and `shell` because Codex cannot drop its shell and refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start uses the read-only sandbox on fresh and resumed turns when a worker's kept list lacks `edit`, keeps workspace-write for a challenger so `haring-ask` can write questions, and keeps `qa` and `chief` read-only. A worker with `edit` also gets the repository's git-dir and git-common-dir as writable roots on every turn.
+  `workers/codex-cli/tools.py` implements `check <kind> <tools> <workdir>` for the codex-cli driver, requiring both `read` and `shell` because Codex cannot drop its shell and refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start uses the read-only sandbox on fresh and resumed turns when a worker's kept list lacks `edit`, keeps workspace-write for an interrogator so `haring-ask` can write questions, and keeps `qa` and `chief` read-only. A worker with `edit` also gets the repository's git-dir and git-common-dir as writable roots on every turn.
   `workers/claude/tools.py` and `workers/copilot-cli/tools.py` use the same shared checks and `lib/haring_tools.py` private path list.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
@@ -80,8 +80,8 @@ The OpenCode example has this shape.
 - `workers/opencode/steer` asks the OpenCode server to deliver a message with steer delivery.
 - `workers/opencode/stop` asks the OpenCode server to interrupt a session.
 - `workers/opencode/agents-config` links `agents/<kind>.md` into `~/.config/opencode/agents` as `haring-<kind>.md` and asks OpenCode to reload its configuration only when an agent link or file changed since the last reload.
-- `workers/opencode/agents/worker.md`, `qa.md` and `challenger.md` are the OpenCode agents, one for each kind.
-  `respondent.md` is the one agent that is not a kind: it has no tools at all, and `haring-ask --to` forks a finished worker's session under it so the worker answers a challenger from what it already knows.
+- `workers/opencode/agents/worker.md`, `qa.md` and `interrogator.md` are the OpenCode agents, one for each kind.
+  `respondent.md` is the one agent that is not a kind: it has no tools at all, and `haring-ask --to` forks a finished worker's session under it so the worker answers an interrogator from what it already knows.
 - `workers/opencode/api.py` builds the one `opencode api` request used by `steer`, `stop` and `variants`.
 
 The Claude Code example has this shape.
@@ -90,7 +90,7 @@ The orchestrator starts it natively with Claude Code's Agent tool, and haring re
 - `workers/claude/start`, `tools` and `tools.py` run the headless shape: `claude -p --output-format stream-json --verbose` with the message on stdin, per-kind `--tools` and `--allowedTools` (worker gets Read,Glob,Grep,Bash,Edit,Write; other kinds no Edit or Write), shared private `--disallowedTools` Read, Edit and Bash rules, fresh `--session-id`, continuation `--resume --fork-session`, retry `--resume`, and a child environment with only the calling Claude session's markers removed. A narrowed list applies on every turn.
 - `workers/claude/events.py` reads both a subagent transcript and the headless stream: its user and assistant turns, `session_id`, and token totals from assistant and result events.
 - `workers/claude/agents-config` installs `agents/<kind>.md` into `~/.claude/agents` as a generated copy named `haring-<kind>.md` when the role's claude model is saved; `check` needs claude on PATH and the source kind file.
-- `workers/claude/agents/worker.md`, `qa.md` and `challenger.md` are the Claude Code agents, one for each kind.
+- `workers/claude/agents/worker.md`, `qa.md` and `interrogator.md` are the Claude Code agents, one for each kind.
 - It has no `steer` or `stop`.
   The orchestrator starts a direct subagent with the Agent tool, steers it with SendMessage and stops it with TaskStop; `haring-agent` launches `start` only for a queued item or a continuation of a headless run.
   `haring-watch` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
@@ -102,7 +102,7 @@ The orchestrator starts it with Codex CLI's `spawn_agent`, and haring reads the 
   It turns the file into haring's entries and summary.
 - `workers/codex/agents-config` writes `agents/<kind>.md` into `<codex home>/agents` as generated `haring-<kind>.toml` copies carrying the rules and schema.
   It also writes `haring.config.toml` in that home, the profile the orchestrator starts Codex with, and keeps the lines you add to it.
-- `workers/codex/agents/worker.md`, `qa.md` and `challenger.md` are the Codex agents, one for each kind.
+- `workers/codex/agents/worker.md`, `qa.md` and `interrogator.md` are the Codex agents, one for each kind.
 - It has no `start`, `steer` or `stop`.
   The orchestrator starts the subagent with `spawn_agent`, steers it with `send_message`, continues it with `followup_task` and stops its current turn with `interrupt_agent`.
   `haring-watch` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
@@ -113,7 +113,7 @@ The orchestrator starts it natively with Copilot CLI's `task` tool, and haring r
 - `workers/copilot-cli/start`, `tools` and `tools.py` run the headless shape: `copilot -p <prompt> --output-format json` with stdin closed, per-kind `--available-tools` (view, glob, grep, bash/read_bash/write_bash/stop_bash, and edit/create only for worker), `--add-dir` only for the project's `.haring` folder and the workdir, shared private `--deny-tool read`/`write` rules, fresh `--session-id`, and `--resume=<session>` for both continuation and retry because Copilot has no fork. A prompt over 100,000 bytes becomes a short prompt naming the message file to read. The child environment drops `COPILOT_AGENT_SESSION_ID`.
 - `workers/copilot-cli/events.py` reads both the adopted session log and the headless stream: its session from `session.start`/`session.resume`, assistant messages and tool lines, token totals from `result` or usage events, and the adopted log's liveness.
 - `workers/copilot-cli/agents-config` writes `agents/<kind>.md` into `<copilot home>/agents` as generated `haring-<kind>.agent.md` copies carrying the rules and schema; `lib/haring_homes.py` gives that home as `COPILOT_HOME` or `~/.copilot`; `check` needs copilot on PATH and the source kind file.
-- `workers/copilot-cli/agents/worker.md`, `qa.md` and `challenger.md` are the Copilot agents, one for each kind.
+- `workers/copilot-cli/agents/worker.md`, `qa.md` and `interrogator.md` are the Copilot agents, one for each kind.
 - It has no `steer` or `stop`.
   The orchestrator starts a direct subagent with the `task` tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill` and `haring-say` exit 1 and name the agent id.
   `haring-watch` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
@@ -322,7 +322,7 @@ For a report retry:
 
 The arguments are:
 
-- `--kind`: one of `worker`, `qa`, `challenger` or `chief`.
+- `--kind`: one of `worker`, `qa`, `interrogator` or `chief`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line for the driver and kind, or the caller's one-run override.
   An agent file's `model:` line is not a default.
 - `--effort`: a level the worker takes for the model, from its `variants` program or else its `efforts` file.
@@ -612,9 +612,9 @@ Its `--driver <name>` form runs only that driver's `agents-config remove`.
 A name that has no folder with an `agents-config` is refused with exit 2, and the message lists the drivers that exist.
 The plain form removes the core's links too; the worker part is that loop over worker folders.
 
-## 7. A challenger's conversations
+## 7. An interrogator's conversations
 
-A challenger is a worker of the `challenger` kind, started like any other on its kind's driver.
+An interrogator is a worker of the `interrogator` kind, started like any other on its kind's driver.
 Its one way to reach the one it questions is `haring-ask --to`, which carries one question and waits for the answer.
 The waiting is what lets every driver, a subagent included, hold a conversation: `haring-ask` returns at once and its answer arrives by steering, which a subagent cannot take.
 
@@ -629,10 +629,10 @@ It keeps every question and answer verbatim in `transcript.jsonl` and `transcrip
   `haring-ask` writes `pending`; `haring-watch` prints it as `<conversation> ask Q<n>: <question>` and writes `shown`, so it is printed once even across `--once` polls; `haring-say <conversation> "<answer>"` writes `answer`; `haring-ask` reads it, appends the pair to the transcript and removes both files.
   A question waits five minutes by default, then exits 3, and `--wait` keeps waiting for the same one.
 
-One challenger run questions one target; a `haring-agent` run asking a second is refused.
-The `challenge` line in the drivers files chooses whether automatic challenge runs.
+One interrogator run questions one target; a `haring-agent` run asking a second is refused.
+The `interrogate` line in the drivers files chooses whether automatic interrogation runs.
 `orchestrator-only` (the default) questions the orchestrator's plan during planning and nothing after a worker run; `worker-only` questions each finished worker run when it can be questioned, and says when it cannot without substituting the orchestrator; `both` does both; `none` starts none.
-The choice never stops the client from asking for a challenge of either target.
+The choice never stops the client from asking for an interrogation of either target.
 The `qa-pass` setting chooses when a QA pass runs; README.md lists its values under `--qa-pass`.
 
-`checks/challenger-questions` plays both sides of a conversation with the orchestrator offline.
+`checks/interrogator-questions` plays both sides of a conversation with the orchestrator offline.

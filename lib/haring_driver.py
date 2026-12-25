@@ -233,23 +233,23 @@ def effort_levels(haring, worker, model):
     return levels, efforts, warning
 
 
-# Which automatic challenge the setting asks for. orchestrator-only: the
+# Which automatic interrogation the setting asks for. orchestrator-only: the
 # orchestrator's plan, during planning, and nothing after a worker run. worker-only: each
 # finished worker run, when it can be questioned. both: the orchestrator's plan during
 # planning, and each finished worker run when it can be questioned. none: no automatic
-# challenge; the client may still ask for one. It lives in the drivers files as one
-# line, `challenge <choice>`, settled like a kind's driver: the project's file, then
+# interrogation; the client may still ask for one. It lives in the drivers files as one
+# line, `interrogate <choice>`, settled like a kind's driver: the project's file, then
 # haring's, then the default.
-CHALLENGE = ("both", "orchestrator-only", "worker-only", "none")
-CHALLENGE_DEFAULT = "orchestrator-only"
+INTERROGATE = ("both", "orchestrator-only", "worker-only", "none")
+INTERROGATE_DEFAULT = "orchestrator-only"
 
 
-def canonical_challenge(choice):
-    """The canonical choice for a stored or typed challenge value, or None."""
-    return choice if choice in CHALLENGE else None
+def canonical_interrogate(choice):
+    """The canonical choice for a stored or typed interrogate value, or None."""
+    return choice if choice in INTERROGATE else None
 
 
-def settle_challenge(root, haring):
+def settle_interrogate(root, haring):
     for path in (os.path.join(root, ".haring", "drivers"),
                  os.path.join(haring, "drivers")):
         when = None
@@ -257,28 +257,28 @@ def settle_challenge(root, haring):
             with open(path) as f:
                 for line in f:
                     fields = line.split()
-                    if len(fields) >= 2 and fields[0] == "challenge":
-                        choice = canonical_challenge(fields[1])
+                    if len(fields) >= 2 and fields[0] == "interrogate":
+                        choice = canonical_interrogate(fields[1])
                         if choice:
                             when = choice
         except OSError:
             continue
         if when:
             return when, path
-    return CHALLENGE_DEFAULT, None
+    return INTERROGATE_DEFAULT, None
 
 
-# Whether QA, the challenger and the chief run.
+# Whether QA, the interrogator and the chief run.
 # always: the role runs at its own place in the job flow, unless the client says to skip it.
 # orchestrator-decides: the orchestrator decides at that place whether the role runs.
 # on-demand: the role runs only when the client asks.
 # Each setting lives in the drivers files as one line, `<kind>-pass <choice>`, settled like a kind's driver: the job's own choice, then the project's file, then haring's file, then the default.
-# The keys are qa-pass, challenger-pass and chief-pass, never qa, because `qa <driver>` already names the qa kind's driver.
-PASS_KINDS = ("qa", "challenger", "chief")
+# The keys are qa-pass, interrogator-pass and chief-pass, never qa, because `qa <driver>` already names the qa kind's driver.
+PASS_KINDS = ("qa", "interrogator", "chief")
 PASS = ("always", "orchestrator-decides", "on-demand")
 PASS_DEFAULT = {
     "qa": "orchestrator-decides",
-    "challenger": "always",
+    "interrogator": "always",
     "chief": "orchestrator-decides",
 }
 PASS_WORDS = {
@@ -287,10 +287,10 @@ PASS_WORDS = {
         "orchestrator-decides": "the orchestrator decides after its review whether a QA pass runs",
         "on-demand": "a QA pass only when the client asks",
     },
-    "challenger": {
-        "always": "a challenger at each place the challenge setting names, unless the client says to skip it",
-        "orchestrator-decides": "the orchestrator decides at each place the challenge setting names whether a challenger runs",
-        "on-demand": "a challenger only when the client asks",
+    "interrogator": {
+        "always": "an interrogator at each place the interrogation setting names, unless the client says to skip it",
+        "orchestrator-decides": "the orchestrator decides at each place the interrogation setting names whether an interrogator runs",
+        "on-demand": "an interrogator only when the client asks",
     },
     "chief": {
         "always": "the chief reviews each plan in every job, unless the client says to skip it",
@@ -395,8 +395,8 @@ if __name__ == "__main__":
     elif sys.argv[1:] and sys.argv[1] == "model":
         print("usage: haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
         sys.exit(2)
-    elif len(sys.argv) == 3 and sys.argv[1] == "challenge":
-        when, source = settle_challenge(
+    elif len(sys.argv) == 3 and sys.argv[1] == "interrogate":
+        when, source = settle_interrogate(
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         print(when + "\t" + (source or ""))
     elif len(sys.argv) == 4 and sys.argv[1] == "pass" and sys.argv[3] in PASS_DEFAULT:
@@ -424,7 +424,7 @@ if __name__ == "__main__":
         print("usage: haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
         print("       haring_driver.py saved-driver <kind>", file=sys.stderr)
-        print("       haring_driver.py challenge <project>", file=sys.stderr)
+        print("       haring_driver.py interrogate <project>", file=sys.stderr)
         print("       haring_driver.py pass <project> <kind>", file=sys.stderr)
         print("       haring_driver.py max-parallel <project>", file=sys.stderr)
         print("       haring_driver.py launch-mode <driver>", file=sys.stderr)

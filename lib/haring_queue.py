@@ -1039,7 +1039,7 @@ def heartbeat_loop(queue_dir, progress_limit, started):
 
 
 def live_run_count(project):
-    """Count live haring-agent runs as haring-agent counts them, challengers excluded."""
+    """Count live haring-agent runs as haring-agent counts them, interrogators excluded."""
     count = 0
     for meta_path in glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*", "meta")):
         if not os.path.isfile(meta_path):
@@ -1066,7 +1066,7 @@ def live_run_count(project):
         alive = os.path.join(run, "alive")
         if not os.path.exists(alive):
             continue
-        if fields.get("kind") == "challenger":
+        if fields.get("kind") == "interrogator":
             continue
         if haring_live.fresh(alive):
             count += 1

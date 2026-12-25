@@ -32,7 +32,7 @@ For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a k
 `haring-agent-driver` lists drivers.
 Use `haring-agent-driver --kind <kind> --driver <driver>` for one kind or `haring-agent-driver --driver <driver>` for all.
 Add `--project` for this project only.
-`haring-agent-driver --qa-pass`, `--challenger-pass` and `--chief-pass` set `always`, `orchestrator-decides` or `on-demand` for QA (default `orchestrator-decides`), the challenger (default `always`) and the chief (default `orchestrator-decides`).
+`haring-agent-driver --qa-pass`, `--interrogator-pass` and `--chief-pass` set `always`, `orchestrator-decides` or `on-demand` for QA (default `orchestrator-decides`), the interrogator (default `always`) and the chief (default `orchestrator-decides`).
 `haring-agent --pass <kind>=<value>` sets the same choice for this job only.
 
 `haring-meta [dir]` and `haring-model` show each kind's driver, model and saved effort, or that it is not set.
@@ -90,7 +90,7 @@ The watcher checks between updates and exits within a second or two of the last 
 Watcher lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
 The watcher prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.
-With the challenge setting `worker-only` or `both` a finished queue also gets one challenge line naming its status command.
+With the interrogation setting `worker-only` or `both` a finished queue also gets one interrogation line naming its status command.
 Queued runs print no steps, sleep gaps or ended lines unless you ask for updates from that run with `haring-agent updates`; their questions print at once.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
 On nonzero exit read the watcher's stdout for the error and usage.
@@ -117,7 +117,7 @@ Follow "A steering message names what is still unfinished" for `haring-say` and 
 When correcting one item after a report, say nothing remains in progress.
 Name the item and one command proving the fix and say nothing else reopens.
 A precise correction saves repeating the whole check and commit.
-The watcher shows a worker's or challenger's question on an `ask` line at once.
+The watcher shows a worker's or interrogator's question on an `ask` line at once.
 
 For slow runs, read `PROGRESS.md` if present, then the live `events.jsonl` stream the watcher reads.
 

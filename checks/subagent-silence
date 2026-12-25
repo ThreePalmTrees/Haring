@@ -3,7 +3,7 @@
 # a Copilot subagent silent for fifteen minutes reads as ended even while the
 # orchestrator keeps its log fresh, but gets no report until it really ends; a silent
 # subagent's line says it may be thinking or stuck; and a watcher prints its ending by
-# silence without a report or a challenge line.
+# silence without a report or an interrogation line.
 #
 #     checks/subagent-silence
 #
@@ -16,7 +16,7 @@
 #      haring-agent run it keeps "may still be thinking".
 #   3. unfinished: bin/haring-watch, against a project holding a Copilot subagent worker
 #      whose own last line turns fifteen minutes old a few seconds in, prints its ending by
-#      silence with no report and no challenge line; once the log gets the subagent's
+#      silence with no report and no interrogation line; once the log gets the subagent's
 #      completed line, it prints that the run finished after all and its report lands.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly. Nothing outside a
 # temporary folder is read or written.
@@ -165,8 +165,8 @@ wait_for() {
 if ! wait_for "$scratch/unfinished.out" "ended by silence" 30; then
   echo "FAIL unfinished: no ending by silence; the watcher printed: $(cat "$scratch/unfinished.out")"
   failed=1
-elif [ -e "$sub/report.json" ] || grep -q "challenge now" "$scratch/unfinished.out"; then
-  echo "FAIL unfinished: a report or a challenge line came with the ending by silence"
+elif [ -e "$sub/report.json" ] || grep -q "interrogation now" "$scratch/unfinished.out"; then
+  echo "FAIL unfinished: a report or an interrogation line came with the ending by silence"
   failed=1
 else
   printf '%s\n' '{"type": "subagent.completed", "agentId": "check-copilot"}' >> "$log"

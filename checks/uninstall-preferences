@@ -80,7 +80,7 @@ make_case() {  # make_case <name> — make an isolated copy and homes, setting b
 
 write_prefs() {
   printf 'opencode worker model-a high\nclaude qa model-b\n' > "$copy/models"
-  printf 'worker opencode\nqa claude\nchallenge both\nqa-pass on-demand\nmax-parallel 2\n' > "$copy/drivers"
+  printf 'worker opencode\nqa claude\ninterrogate both\nqa-pass on-demand\nmax-parallel 2\n' > "$copy/drivers"
   printf 'active Current\n[Suggested]\nworker opencode model-a high\n' > "$copy/profiles"
   printf 'active Current\n' > "$copy/profiles.old"
   printf 'lock\n' > "$copy/profiles.lock"

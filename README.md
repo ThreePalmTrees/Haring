@@ -17,7 +17,7 @@ My setup is the **Balanced** profile:
 |---|---|---|
 | Orchestrator | Opus 5.6 Low | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
 | Worker | DeepSeek V4.1 Flash High | <img src="logos/opencode.svg" width="14" alt="OpenCode">&nbsp;OpenCode |
-| Challenger | Sonnet 5.6 Medium | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
+| Interrogator | Sonnet 5.6 Medium | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
 | Chief | Astra 6.3 High | <img src="logos/openai.svg" width="14" alt="OpenAI">&nbsp;Codex |
 | QA | Opus 5.6 Low | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
 
@@ -35,7 +35,7 @@ Every job goes through planning, implementation and validation.
 | Role | What it does |
 |---|---|
 | Orchestrator | Plans, delegates and reviews |
-| Challenger | Questions the plan or the implementation |
+| Interrogator | Questions the plan or the implementation |
 | Chief | Gives a second opinion on big decisions |
 | Worker | Does the work |
 | QA | Finds regressions and missed requirements |
@@ -50,13 +50,13 @@ config:
 ---
 flowchart TD
     U([You]) <--> O["Orchestrator<br/>Plans, delegates and reviews"]:::orchestrator
-    O <-.->|optional| H["Challenger<br/>Questions the plan or the implementation"]:::challenger
+    O <-.->|optional| H["Interrogator<br/>Questions the plan or the implementation"]:::interrogator
     O <-.->|optional| C["Chief<br/>Gives a second opinion"]:::chief
     O <-.->|optional| Q["QA<br/>Finds regressions"]:::qa
     O <--> W["Workers<br/>Do the work"]:::worker
     H <-.->|optional| W
     classDef orchestrator fill:#e66a1618,stroke:#e66a16,color:#e66a16
-    classDef challenger fill:#a855f718,stroke:#a855f7,color:#a855f7
+    classDef interrogator fill:#a855f718,stroke:#a855f7,color:#a855f7
     classDef worker fill:#3b82f618,stroke:#3b82f6,color:#3b82f6
     classDef chief fill:#05966918,stroke:#059669,color:#059669
     classDef qa fill:#db277718,stroke:#db2777,color:#db2777
@@ -68,15 +68,15 @@ Dashed means optional.
 
 ### Choose when each role runs
 
-You can choose when the challenger, chief and QA run. The available options are `always`, `orchestrator-decides` and `on-demand`.
+You can choose when the interrogator, chief and QA run. The available options are `always`, `orchestrator-decides` and `on-demand`.
 
 The defaults are:
 
-- Challenger: `always`
+- Interrogator: `always`
 - Chief: `orchestrator-decides`
 - QA: `orchestrator-decides`
 
-You can also choose who the challenger questions: `orchestrator-only`, `worker-only` or `both`. The default is `orchestrator-only`.
+You can also choose who the interrogator questions: `orchestrator-only`, `worker-only` or `both`. The default is `orchestrator-only`.
 
 <br/>
 <p align="center">

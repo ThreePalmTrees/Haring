@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""checks/challenger-questions — prove a challenger's question reaches the orchestrator
+"""checks/interrogator-questions — prove an interrogator's question reaches the orchestrator
 and the orchestrator's answer comes back, through files alone.
 
-    checks/challenger-questions
+    checks/interrogator-questions
 
-In a temporary git project holding one live challenger run, it starts bin/haring-watch
+In a temporary git project holding one live interrogator run, it starts bin/haring-watch
 and plays both sides:
 
 - haring-ask --to orchestrator asks question 1 and waits; the watcher must print it once as an
@@ -17,15 +17,15 @@ and plays both sides:
   the conversation, and a question after it is refused.
 - haring-say to a conversation with nothing waiting exits 1; a run with no events.jsonl
   and a driver that cannot be questioned are both refused with exit 1.
-- the challenger run, which questions the orchestrator, is refused a second target.
-- a worker run that ends under the default orchestrator-only setting adds no challenge line.
+- the interrogator run, which questions the orchestrator, is refused a second target.
+- a worker run that ends under the default orchestrator-only setting adds no interrogation line.
 - under both, a copilot-cli worker run, which has no session of its own, is followed by
-  the line asking for one challenger for the run, because it is questioned from a
+  the line asking for one interrogator for the run, because it is questioned from a
   replay of its events.
-- the four challenge choices, both, orchestrator-only, worker-only and none, each request
+- the four interrogate choices, both, orchestrator-only, worker-only and none, each request
   the right targets; worker-only and both say an unavailable target was skipped instead
   of substituting the orchestrator; orchestrator-only adds no line after a run; none adds no line.
-- the old challenge values are refused with exit 2 and change no file, and a stored old
+- the old interrogate values are refused with exit 2 and change no file, and a stored old
   value is skipped like an unknown value to the next file or the default.
 - the setting is global, a project override leaves the global file and another eval copy
   alone, and haring-meta prints each of the four effective choices.
@@ -47,13 +47,13 @@ temporary folder is read or written.
 import json, os, shutil, subprocess, sys, tempfile, threading, time
 
 if len(sys.argv) != 1:
-    print("usage: checks/challenger-questions", file=sys.stderr)
+    print("usage: checks/interrogator-questions", file=sys.stderr)
     sys.exit(2)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 BIN = os.path.join(ROOT, "bin")
-scratch = tempfile.mkdtemp(prefix="haring-challenger-questions.")
-OLD_CHALLENGES = ("after-worker", "on-request")
+scratch = tempfile.mkdtemp(prefix="haring-interrogator-questions.")
+OLD_INTERROGATES = ("after-worker", "on-request")
 
 
 def run_folder(where, name):
@@ -69,9 +69,9 @@ def run_folder(where, name):
 project = os.path.join(scratch, "project")
 os.makedirs(project)
 subprocess.run(["git", "init", "-q", project], check=True)
-run = run_folder(project, time.strftime("%Y-%m-%d-%H%M%S") + "-challenger-check")
+run = run_folder(project, time.strftime("%Y-%m-%d-%H%M%S") + "-interrogator-check")
 with open(os.path.join(run, "meta"), "w") as f:
-    f.write(f"kind=challenger\nworker=opencode\npid=999999\nstarted={int(time.time())}\n")
+    f.write(f"kind=interrogator\nworker=opencode\npid=999999\nstarted={int(time.time())}\n")
 open(os.path.join(run, "events.jsonl"), "w").close()
 
 stop = threading.Event()
@@ -144,10 +144,10 @@ def new_project(name):
     return folder
 
 
-def final_challenger_run(where, name, agent_id=None):
+def final_interrogator_run(where, name, agent_id=None):
     run = run_folder(where, name)
     with open(os.path.join(run, "meta"), "w") as f:
-        f.write(f"kind=challenger\nworker=opencode\nworkdir='{where}'\n"
+        f.write(f"kind=interrogator\nworker=opencode\nworkdir='{where}'\n"
                 f"started={int(time.time())}\n")
         if agent_id:
             f.write(f"agent_id={agent_id}\n")
@@ -166,7 +166,7 @@ def final_conversation(where, name, asker, ended=True, answered=True, waiting=Fa
         if answered:
             f.write(json.dumps(entry) + "\n")
     with open(os.path.join(folder, "transcript.md"), "w") as f:
-        f.write(f"# Challenge {name}\n\n")
+        f.write(f"# Interrogation {name}\n\n")
         if answered:
             f.write("**Q1.** What is checked?\n\n**A1.** It is checked.\n\n")
     if ended:
@@ -185,7 +185,7 @@ def final_report(where, run, message):
                             "timestamp": int(time.time() * 1000),
                             "part": {"id": "p1", "messageID": "m1",
                                      "text": json.dumps(message)}}) + "\n")
-    schema = os.path.join(ROOT, "kinds", "challenger", "schema.json")
+    schema = os.path.join(ROOT, "kinds", "interrogator", "schema.json")
     return subprocess.run([sys.executable, os.path.join(ROOT, "lib", "haring_report.py"),
                            run, schema], cwd=where, env=env,
                           capture_output=True, text=True, timeout=30)
@@ -213,7 +213,7 @@ def one_shot(choice, tag, worker="opencode", report=None):
     haring_folder = os.path.join(folder, ".haring")
     os.makedirs(haring_folder)
     with open(os.path.join(haring_folder, "drivers"), "w") as f:
-        f.write(f"challenge {choice}\n")
+        f.write(f"interrogate {choice}\n")
     run = run_folder(folder, time.strftime("%Y-%m-%d-%H%M%S") + "-" + tag)
     with open(os.path.join(run, "meta"), "w") as f:
         f.write(f"kind=worker\nworker={worker}\npid=999990\nstarted={int(time.time())}\n")
@@ -301,7 +301,7 @@ try:
     check("a driver that cannot be questioned is refused",
           p.returncode == 1 and "subagent" in err, err)
 
-    # Case 5: one challenger run, one target.
+    # Case 5: one interrogator run, one target.
     forkable = run_folder(project, "2026-01-01-000001-worker-fork")
     with open(os.path.join(forkable, "meta"), "w") as f:
         f.write("kind=worker\nworker=opencode\n")
@@ -311,7 +311,7 @@ try:
     _, err = p.communicate(timeout=30)
     check("a second target is refused", p.returncode == 1 and "already questions" in err, err)
 
-    # Case 6: a worker run ends, and the default orchestrator-only adds no challenge line.
+    # Case 6: a worker run ends, and the default orchestrator-only adds no interrogation line.
     worker = run_folder(project, time.strftime("%Y-%m-%d-%H%M%S") + "-worker-check")
     # The heartbeat comes before the pid, or a look between the two reads the run as dead.
     beating.add(worker)
@@ -326,7 +326,7 @@ try:
     said = wait_for(lambda: any("worker-check" in l and "ended, reported" in l
                                 for l in watch_lines()))
     time.sleep(1)
-    quiet = not any("worker-check" in l and "challenge" in l for l in watch_lines())
+    quiet = not any("worker-check" in l and "interrogation" in l for l in watch_lines())
     check("the default orchestrator-only adds no line after an ended worker run", said and quiet,
           "\n".join(watch_lines()[-5:]))
 
@@ -334,7 +334,7 @@ try:
     # questioned from a replay of its events, and asks for the run only.
     out, tag, full = one_shot("both", "worker-copilot-check", worker="copilot-cli",
                               report={"subtype": "success"})
-    line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
+    line = next((l for l in out.splitlines() if tag in l and "interrogation now" in l), "")
     check("both asks a copilot-cli run from its replay, not the orchestrator",
           bool(line) and f"--to {full}" in line and "--to orchestrator" not in line
           and "side by side" not in line, out)
@@ -342,12 +342,12 @@ try:
     # Case 8: orchestrator-only adds no line after a landed worker run.
     out, tag, full = one_shot("orchestrator-only", "worker-orchestrator-only", worker="claude")
     check("orchestrator-only adds no line after a worker run",
-          full in out and "ended, reported" in out and "challenge" not in out, out)
+          full in out and "ended, reported" in out and "interrogation" not in out, out)
 
     # Case 9: worker-only asks the questionable run and not the orchestrator.
     out, tag, full = one_shot("worker-only", "worker-worker-only",
                               report={"subtype": "success", "session_id": "ses_worker_only"})
-    line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
+    line = next((l for l in out.splitlines() if tag in l and "interrogation now" in l), "")
     check("worker-only asks the run and not the orchestrator",
           bool(line) and f"--to {full}" in line and "--to orchestrator" not in line, out)
 
@@ -356,7 +356,7 @@ try:
         out, tag, full = one_shot("worker-only", f"worker-worker-only-{worker}",
                                   worker=worker, report={"subtype": "success"})
         line = next((l for l in out.splitlines() if tag in l
-                     and "challenge now" in l), "")
+                     and "interrogation now" in l), "")
         check(f"worker-only asks a {worker} run from its replay and not the orchestrator",
               bool(line) and f"--to {full}" in line and "--to orchestrator" not in line,
               out)
@@ -364,7 +364,7 @@ try:
     # Case 11: both asks only the run, not the orchestrator.
     out, tag, full = one_shot("both", "worker-both",
                               report={"subtype": "success", "session_id": "ses_both"})
-    line = next((l for l in out.splitlines() if tag in l and "challenge now" in l), "")
+    line = next((l for l in out.splitlines() if tag in l and "interrogation now" in l), "")
     check("both asks the run and not the orchestrator",
           bool(line) and f"--to {full}" in line and "--to orchestrator" not in line
           and "side by side" not in line, out)
@@ -374,7 +374,7 @@ try:
         out, tag, full = one_shot("both", f"worker-both-{worker}",
                                   worker=worker, report={"subtype": "success"})
         line = next((l for l in out.splitlines() if tag in l
-                     and "challenge now" in l), "")
+                     and "interrogation now" in l), "")
         check(f"both asks a {worker} run from its replay and not the orchestrator",
               bool(line) and f"--to {full}" in line and "--to orchestrator" not in line
               and "side by side" not in line, out)
@@ -383,12 +383,12 @@ try:
     out, tag, full = one_shot("none", "worker-none",
                               report={"subtype": "success", "session_id": "ses_none"})
     check("none issues no automatic prompt",
-          full in out and "ended, reported" in out and "challenge" not in out, out)
+          full in out and "ended, reported" in out and "interrogation" not in out, out)
     none_project = os.path.join(scratch, "mode-worker-none")
     manual = subprocess.run([os.path.join(BIN, "haring-ask"), "--to", "orchestrator",
                              "check-none: can a client still ask?", "--timeout", "1"],
                             cwd=none_project, env=env, capture_output=True, text=True)
-    check("none still allows an explicitly requested challenge",
+    check("none still allows an explicitly requested interrogation",
           manual.returncode == 3 and "No answer yet" in manual.stdout,
           f"exit {manual.returncode}, stdout {manual.stdout!r}, stderr {manual.stderr!r}")
 
@@ -410,44 +410,44 @@ try:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(source, target)
     driver_cmd = os.path.join(fake_haring, "bin", "haring-agent-driver")
-    global_write = subprocess.run([driver_cmd, "--challenge", "orchestrator-only"],
+    global_write = subprocess.run([driver_cmd, "--interrogate", "orchestrator-only"],
                                   cwd=eval_one, capture_output=True, text=True)
     accepted = []
     for choice in ("both", "orchestrator-only", "worker-only", "none"):
-        wrote = subprocess.run([driver_cmd, "--challenge", choice, "--project"],
+        wrote = subprocess.run([driver_cmd, "--interrogate", choice, "--project"],
                                cwd=eval_one, capture_output=True, text=True)
         printed = subprocess.run([driver_cmd], cwd=eval_one,
                                  capture_output=True, text=True)
         accepted.append(wrote.returncode == 0 and
-                        f"challenge {choice}\n" in
+                        f"interrogate {choice}\n" in
                         open(os.path.join(eval_one, ".haring", "drivers")).read() and
-                        f"challenge: {choice} " in printed.stdout)
+                        f"interrogate: {choice} " in printed.stdout)
     global_text = open(os.path.join(fake_haring, "drivers")).read()
     other_project = subprocess.run([driver_cmd], cwd=eval_two,
                                    capture_output=True, text=True)
     check("all four choices write a project override and print as the effective one",
           all(accepted), f"accepted {accepted}")
     check("a project override leaves the global file and another eval copy alone",
-          global_write.returncode == 0 and "challenge orchestrator-only\n" in global_text
+          global_write.returncode == 0 and "interrogate orchestrator-only\n" in global_text
           and not os.path.exists(os.path.join(eval_two, ".haring", "drivers"))
-          and "challenge: orchestrator-only " in other_project.stdout,
+          and "interrogate: orchestrator-only " in other_project.stdout,
           f"global {global_text!r}, other {other_project.stdout!r}")
     project_file = os.path.join(eval_one, ".haring", "drivers")
     global_file = os.path.join(fake_haring, "drivers")
     project_before = open(project_file).read()
     global_before = open(global_file).read()
     refused = []
-    for old in OLD_CHALLENGES:
-        r_project = subprocess.run([driver_cmd, "--challenge", old, "--project"],
+    for old in OLD_INTERROGATES:
+        r_project = subprocess.run([driver_cmd, "--interrogate", old, "--project"],
                                    cwd=eval_one, capture_output=True, text=True)
-        r_global = subprocess.run([driver_cmd, "--challenge", old],
+        r_global = subprocess.run([driver_cmd, "--interrogate", old],
                                   cwd=eval_one, capture_output=True, text=True)
         refused.append(r_project.returncode == 2 and r_global.returncode == 2
-                       and "challenge is both, orchestrator-only, worker-only or none"
+                       and "interrogate is both, orchestrator-only, worker-only or none"
                        in r_project.stderr
-                       and "challenge is both, orchestrator-only, worker-only or none"
+                       and "interrogate is both, orchestrator-only, worker-only or none"
                        in r_global.stderr)
-    check("the old challenge values are refused with exit 2 and change no file",
+    check("the old interrogate values are refused with exit 2 and change no file",
           all(refused)
           and open(project_file).read() == project_before
           and open(global_file).read() == global_before,
@@ -458,47 +458,47 @@ try:
     os.makedirs(eval_two_haring, exist_ok=True)
     global_source = os.path.realpath(global_file)
     skipped_next = []
-    for old in OLD_CHALLENGES:
+    for old in OLD_INTERROGATES:
         with open(eval_two_file, "w") as f:
-            f.write(f"challenge {old}\n")
+            f.write(f"interrogate {old}\n")
         r = subprocess.run([driver_cmd], cwd=eval_two, capture_output=True, text=True)
-        line = next((l for l in r.stdout.splitlines() if l.startswith("challenge:")), "")
+        line = next((l for l in r.stdout.splitlines() if l.startswith("interrogate:")), "")
         source = line[line.find("(") + 1:line.rfind(")")] if "(" in line and ")" in line else ""
         skipped_next.append(r.returncode == 0
-                            and line.startswith("challenge: orchestrator-only (")
+                            and line.startswith("interrogate: orchestrator-only (")
                             and os.path.realpath(source) == global_source
                             and eval_two_file not in line
                             and os.path.realpath(eval_two_file) not in line)
-    check("a stored old challenge line is skipped to the next file",
+    check("a stored old interrogate line is skipped to the next file",
           all(skipped_next), f"skipped {skipped_next}")
 
     os.remove(global_file)
     skipped_default = []
-    for old in OLD_CHALLENGES:
+    for old in OLD_INTERROGATES:
         with open(eval_two_file, "w") as f:
-            f.write(f"challenge {old}\n")
+            f.write(f"interrogate {old}\n")
         r = subprocess.run([driver_cmd], cwd=eval_two, capture_output=True, text=True)
-        line = next((l for l in r.stdout.splitlines() if l.startswith("challenge:")), "")
+        line = next((l for l in r.stdout.splitlines() if l.startswith("interrogate:")), "")
         skipped_default.append(r.returncode == 0
-                               and line == "challenge: orchestrator-only (default)")
-    check("a stored old challenge line with no other file settles as the default",
+                               and line == "interrogate: orchestrator-only (default)")
+    check("a stored old interrogate line with no other file settles as the default",
           all(skipped_default), f"skipped {skipped_default}")
     with open(global_file, "w") as f:
-        f.write("challenge orchestrator-only\n")
+        f.write("interrogate orchestrator-only\n")
 
     # Case 14: haring-meta names each of the four effective choices.
-    expected_meta = {"both": "Challenge: both ",
-                     "orchestrator-only": "Challenge: orchestrator-only ",
-                     "worker-only": "Challenge: worker-only ",
-                     "none": "Challenge: none "}
+    expected_meta = {"both": "Interrogate: both ",
+                     "orchestrator-only": "Interrogate: orchestrator-only ",
+                     "worker-only": "Interrogate: worker-only ",
+                     "none": "Interrogate: none "}
     meta_seen = {}
     for choice in expected_meta:
         with open(os.path.join(eval_one, ".haring", "drivers"), "w") as f:
-            f.write(f"challenge {choice}\n")
+            f.write(f"interrogate {choice}\n")
         meta = subprocess.run([os.path.join(BIN, "haring-meta"), "--no-guide", eval_one],
                               capture_output=True, text=True)
         meta_seen[choice] = next((l for l in meta.stdout.splitlines()
-                                  if l.startswith("Challenge:")), "")
+                                  if l.startswith("Interrogate:")), "")
     check("haring-meta prints each effective choice",
           all(meta_seen[choice].startswith(expected_meta[choice]) for choice in expected_meta),
           f"{meta_seen}")
@@ -623,11 +623,11 @@ try:
           f"answer {getattr(hb_answered, 'stderr', '')!r} "
           f"and haring-ask printed {hb_answer_text!r}")
 
-    # Case 17: the challenger's final message names its ended conversation, and
+    # Case 17: the interrogator's final message names its ended conversation, and
     # haring_report accepts it only when that conversation is a finished exchange
     # owned by the run, then records the transcript path in the accepted object.
     report_project = new_project("report-project")
-    valid_run = final_challenger_run(report_project, "final-valid")
+    valid_run = final_interrogator_run(report_project, "final-valid")
     valid_name = "final-valid-convo"
     valid_folder = final_conversation(report_project, valid_name, valid_run)
     valid_transcript = os.path.abspath(os.path.join(valid_folder, "transcript.md"))
@@ -648,44 +648,44 @@ try:
               and not os.path.exists(os.path.join(run, "report.json")),
               f"rc={result.returncode} out={result.stdout!r} err={result.stderr!r}")
 
-    unended_run = final_challenger_run(report_project, "final-unended")
+    unended_run = final_interrogator_run(report_project, "final-unended")
     unended_name = "final-unended-convo"
     final_conversation(report_project, unended_name, unended_run, ended=False)
     refused_final(unended_run, "final message refused for an unended conversation",
                   {"conversation": unended_name}, "has not ended",
                   f"haring-ask --end {unended_name}")
 
-    unanswered_run = final_challenger_run(report_project, "final-unanswered")
+    unanswered_run = final_interrogator_run(report_project, "final-unanswered")
     unanswered_name = "final-unanswered-convo"
     final_conversation(report_project, unanswered_name, unanswered_run, answered=False)
     refused_final(unanswered_run, "final message refused when no question was answered",
                   {"conversation": unanswered_name}, "has no answered question",
                   "haring-ask --to <target>")
 
-    waiting_run = final_challenger_run(report_project, "final-waiting")
+    waiting_run = final_interrogator_run(report_project, "final-waiting")
     waiting_name = "final-waiting-convo"
     final_conversation(report_project, waiting_name, waiting_run, waiting=True)
     refused_final(waiting_run, "final message refused for a waiting question",
                   {"conversation": waiting_name}, "is still waiting",
                   f"haring-ask --wait {waiting_name}")
 
-    foreign_run = final_challenger_run(report_project, "final-foreign")
-    other_run = final_challenger_run(report_project, "final-other-run")
+    foreign_run = final_interrogator_run(report_project, "final-foreign")
+    other_run = final_interrogator_run(report_project, "final-other-run")
     foreign_name = "final-foreign-convo"
     final_conversation(report_project, foreign_name, other_run)
     refused_final(foreign_run, "final message refused for another run's conversation",
                   {"conversation": foreign_name}, "belongs to asker", "not this run")
 
-    unknown_run = final_challenger_run(report_project, "final-unknown")
+    unknown_run = final_interrogator_run(report_project, "final-unknown")
     refused_final(unknown_run, "final message refused for an unknown conversation name",
                   {"conversation": "final-missing-convo"},
                   "no conversation named final-missing-convo exists")
 
-    slash_run = final_challenger_run(report_project, "final-slash")
+    slash_run = final_interrogator_run(report_project, "final-slash")
     refused_final(slash_run, "final message refused for a conversation name with a slash",
                   {"conversation": "final/name"}, "not a bare folder name")
 
-    native_run = final_challenger_run(report_project, "final-native",
+    native_run = final_interrogator_run(report_project, "final-native",
                                       agent_id="native-final")
     native_name = "final-native-convo"
     native_folder = final_conversation(report_project, native_name, "subagent")
@@ -699,7 +699,7 @@ try:
           f"rc={native_result.returncode} out={native_result.stdout!r} "
           f"err={native_result.stderr!r} output={native_output!r}")
 
-    headless_run = final_challenger_run(report_project, "final-headless")
+    headless_run = final_interrogator_run(report_project, "final-headless")
     headless_name = "final-headless-convo"
     final_conversation(report_project, headless_name, "subagent")
     refused_final(headless_run, "final message refused for a headless subagent asker",

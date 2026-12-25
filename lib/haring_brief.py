@@ -1,11 +1,11 @@
-"""What haring-meta --brief writes: everything a challenger should know, in one file.
+"""What haring-meta --brief writes: everything an interrogator should know, in one file.
 
     haring-meta --brief [--target <run-folder>]... [--diff <base>..<head>] [--include <file>]...
 
-The challenger is the orchestrator's partner, not something the orchestrator tests, so it is
+The interrogator is the orchestrator's partner, not something the orchestrator tests, so it is
 briefed with everything that could help it, the way an analyst briefs the person in the
 room. This writes one briefing file under <project>/.haring/briefs/ and prints its path;
-the orchestrator names that path in the challenger's task. The file lives inside the project
+the orchestrator names that path in the interrogator's task. The file lives inside the project
 because a Copilot subagent cannot read outside it.
 
 Always in the briefing, when the files exist:
@@ -17,19 +17,19 @@ Always in the briefing, when the files exist:
   Code, the memory files it keeps for this project, so what the orchestrator works under
   never depends on the orchestrator remembering to name it.
 
-For each --target, a finished worker run the challenger will question:
+For each --target, a finished worker run the interrogator will question:
 
 - the task as the worker was given it, without haring's project block;
 - the worker's final answer;
 - the rules that worker ran under, as bin/haring-prompt prints them for its kind.
 
-Never its thinking or its tool calls: the challenger sees the work the way a reader
+Never its thinking or its tool calls: the interrogator sees the work the way a reader
 of the work sees it.
 
 --diff adds `git diff --stat -p` of that range, read in the first target's work
 directory or the project. --include adds any other file whole: the conversation with the
 client, the ticket, the plan. A project document such as the README is named by path in the
-challenger's task instead, because the challenger can open it.
+interrogator's task instead, because the interrogator can open it.
 
 project is the git top level of the current directory. Exits 2 when called wrongly,
 including a --target that is not a run folder or an --include that does not exist.
@@ -70,7 +70,7 @@ def text_of(path):
     return text.strip()
 
 
-# Shapes a key or token takes. A briefing goes to the challenger's model, so one that
+# Shapes a key or token takes. A briefing goes to the interrogator's model, so one that
 # would carry a secret is refused rather than written: the rule every report keeps.
 SECRET = re.compile(
     r"(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|"
@@ -189,7 +189,7 @@ def target_part(run):
 def cli(argv):
     args = parse(argv)
     project = haring_runs.project_of(os.getcwd())
-    parts = ["# Briefing for a challenger",
+    parts = ["# Briefing for an interrogator",
              f"Project: {project}. Written {time.strftime('%Y-%m-%d %H:%M %Z')} by the orchestrator. "
              "Everything below is given to help you; nothing was held back."]
     workdirs = [project]
@@ -222,7 +222,7 @@ def cli(argv):
     found = secrets("\n\n".join(parts))
     if found:
         die("refused: the briefing would carry something shaped like a secret, and a "
-            "briefing goes to the challenger's model:\n" + "\n".join(found)
+            "briefing goes to the interrogator's model:\n" + "\n".join(found)
             + "\nRemove it from the file, or leave that file out.", 1)
     ignore_folder(project)
     folder = os.path.join(project, ".haring", "briefs")

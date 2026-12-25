@@ -109,7 +109,7 @@ The last worker's exit ends the watcher and returns the read immediately.
 This takes one Codex request per pass versus 3.3 with `wait_agent`, which also wakes on subagent messages.
 Measure the longest single shell read, and whether new output ends it early.
 Codex `exec_command` stopped at 30 seconds, but `write_stdin` held 275 seconds until completion with the code cell wait also set to 300 seconds.
-Codex `write_stdin` returns new output only when its wait ends, so use 30-second reads while a challenger questions the orchestrator, because `haring-ask` stops waiting after 300 seconds.
+Codex `write_stdin` returns new output only when its wait ends, so use 30-second reads while an interrogator questions the orchestrator, because `haring-ask` stops waiting after 300 seconds.
 
 **e. The orchestrator's session id, visible to its shell commands.**
 `lib/haring_driver.py` has `named_orchestrator()` check `CODEX_SESSION_ID`, then `COPILOT_AGENT_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`.

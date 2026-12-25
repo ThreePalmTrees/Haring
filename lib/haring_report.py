@@ -229,7 +229,7 @@ def write(run, schema_path="-", final=False, no_answer=False):
             trouble = ["the final message is not a JSON object"]
     else:
         trouble = problems(found, schema)
-        if not trouble and (meta.get("kind") or "").strip().strip("'") == "challenger":
+        if not trouble and (meta.get("kind") or "").strip().strip("'") == "interrogator":
             name = found.get("conversation")
             trouble = haring_question.conversation_problems(run, name)
             if not trouble:

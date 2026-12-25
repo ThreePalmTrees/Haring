@@ -37,7 +37,7 @@ Your only project edits are the bounded changes under "Make the correction you h
 When `haring-meta` prints its `Setup:` block, walk the client through each listed role before planning.
 Ask one role at a time for its driver, its model, and its effort only when the model takes levels.
 A driver this orchestrator can use is `opencode`, `codex-cli` or `antigravity-cli` under any orchestrator, and `claude`, `codex` or `copilot-cli` only under its own orchestrator.
-For `qa`, `challenger` and `chief`, also ask its run setting and offer the default: `orchestrator-decides` for `qa`, `always` for `challenger`, and `orchestrator-decides` for `chief`.
+For `qa`, `interrogator` and `chief`, also ask its run setting and offer the default: `orchestrator-decides` for `qa`, `always` for `interrogator`, and `orchestrator-decides` for `chief`.
 The worker has no run setting.
 Save the driver with `haring-agent-driver --kind <kind> --driver <driver>`, the model with `haring-model --kind <kind> --model <model> [--effort <level>]`, and the run setting with `haring-agent-driver --<kind>-pass <value>`.
 Run `haring-meta` again after saving the answers.
@@ -126,14 +126,14 @@ If that run ended without a valid report and a fresh Chief must launch, reopen `
 Reopen `planning.chief` the same way before an explicitly requested fresh Chief even when it is already `completed`.
 Keep related review evaluation and `planning.finalization` statuses consistent when reopening any review step.
 Honor a fresh explicit client request for another review under the existing review rules.
-If those reviews change the plan, follow the existing challenge after Chief advice when the changed plan calls for it.
+If those reviews change the plan, follow the existing interrogation after Chief advice when the changed plan calls for it.
 If a prepared task must change, reopen `planning.taskCreation` to `pending` before saving the changed plan.
 Fold any accepted changes into the consolidated plan and save `plan.md` before writing or launching tasks.
 Choose the route as in "Planning", and on the worker route use `Writing the task` for a handoff or to replace a task.
 Launch a prepared task only if it still matches the final plan.
 
 With a material difference, explain to the client why the saved plan no longer holds and record the reason in the updated plan.
-Reopen only the affected planning and review steps with `haring-agent --step`, retaining unaffected completed or deliberately skipped decisions, and apply the effective `Challenge:` and `Chief:` settings to the changed part under the existing challenge and Chief rules.
+Reopen only the affected planning and review steps with `haring-agent --step`, retaining unaffected completed or deliberately skipped decisions, and apply the effective `Interrogate:` and `Chief:` settings to the changed part under the existing interrogation and Chief rules.
 Keep related review evaluation and `planning.finalization` statuses consistent with the reopened steps.
 For a prepared task, reopen `planning.taskCreation` to `pending` before saving the changed plan.
 Save the updated consolidated plan as `plan.md` in the same job folder before recording `planning.finalization=completed` again.
@@ -157,19 +157,19 @@ Use `pending`, `in_progress`, `completed` or `skipped`.
 Mark unused steps `skipped`.
 Record these steps by section.
 
-- `planning` — research, draft, challenge, challengeEvaluation, chiefEvaluation, revisedPlanChallenge, revisedPlanEvaluation, finalization, taskCreation.
+- `planning` — research, draft, interrogation, interrogationEvaluation, chiefEvaluation, revisedPlanInterrogation, revisedPlanEvaluation, finalization, taskCreation.
 - `implementation` — execution (complete after reviewing the last task), orchestratorReview.
 - `validation` — findingsEvaluation, corrections, finalReview.
 
 Haring records `planning.chief` and `validation.qa`.
 
-Follow "Challenge a decision" on the draft when its effective setting calls for a challenger at the planning challenge place.
-After the challenger ends, weigh each point.
+Follow "Interrogate a decision" on the draft when its effective setting calls for an interrogator at the planning interrogation place.
+After the interrogator ends, weigh each point.
 A change that widens or narrows what the client asked for needs support in the client's whole thread (earlier messages and related tickets); a gap in how the plan meets the request is yours to fix.
-Revise without another challenge.
+Revise without another interrogation.
 Then follow "Consult the Chief" when its effective setting calls for it.
-Challenge any plan changed after that advice.
-Before writing the first worker task, confirm any required planning challenge is done.
+Interrogate any plan changed after that advice.
+Before writing the first worker task, confirm any required planning interrogation is done.
 Confirm the chief step is done or say why it was skipped under its setting.
 Then choose the route for the planned change before writing any task: apply it yourself only when "Make the correction you have already been handed" allows it for a planned change, and otherwise follow "Writing the task".
 On the direct route, record the base commit and create the branch as for a worker.
@@ -177,7 +177,7 @@ Before your first edit, record `--phase implementation` with `planning.taskCreat
 
 ### Implementation
 
-The plan challenger's watcher ends, so start the watcher before the first worker.
+The plan interrogator's watcher ends, so start the watcher before the first worker.
 Give a worker one task, or apply the planned change yourself on the route chosen in Planning.
 Follow "Reading what comes back" and review the diff where the report points.
 Group findings under "Make the correction you have already been handed" after review.
@@ -387,7 +387,7 @@ When a check needs installed dependencies or running services that the worktree 
 Never split one small task only to use more workers, because each new worker reads the project from the start.
 
 `haring-agent` refuses excess launches before creating a record and lists live runs with their `haring-kill` commands.
-Challengers do not hold each other back.
+Interrogators do not hold each other back.
 Apply the first matching limit.
 
 1. `MAX_PARALLEL_WORKERS=<n>` for one launch (1 forces sequential work).
@@ -423,7 +423,7 @@ Read every failure in full.
 Steer a queued worker with `haring-say <run>`.
 Correct an item with `haring-agent queue continue <queue> <item> <task-file>` while the queue still runs.
 A queue closes when its last item ends; after that, correct an item with `haring-agent continue <kind> <run> <task-file>`.
-For a queue, challenge every run the review flagged plus at least one passing run, unless the client asks for every run to be challenged.
+For a queue, interrogate every run the review flagged plus at least one passing run, unless the client asks for every run to be interrogated.
 A queued qa run does not record validation.qa; after reading the batch the orchestrator records validation.qa itself.
 A queue keeps running until it drains even if the session ends.
 A later session can stop it with `haring-agent queue stop <id> --kill`.
@@ -549,46 +549,46 @@ Validate conclusions yourself and tell the client QA could not run.
 QA without a report is a failed pass.
 Tell the client in one short line that QA with `<exact model name>` failed, giving stderr's reason or saying the reason is unknown.
 
-### Challenge a decision
+### Interrogate a decision
 
 Independent questions help a researcher see mistakes in their own proposal.
-The challenger asks one short question at a time, changes nothing and leaves the exchange in its transcript without a verdict.
+The interrogator asks one short question at a time, changes nothing and leaves the exchange in its transcript without a verdict.
 You decide what follows.
 
-Automatic challenges follow the `Challenge:` line in `haring-meta`.
-Its `challenger-pass` setting says whether a challenger runs at its place in the flowchart: `always` runs it there, `orchestrator-decides` lets the orchestrator decide there, and `on-demand` skips it there unless the client asks.
-Its challenge target still says whom to question:
+Automatic interrogations follow the `Interrogate:` line in `haring-meta`.
+Its `interrogator-pass` setting says whether an interrogator runs at its place in the flowchart: `always` runs it there, `orchestrator-decides` lets the orchestrator decide there, and `on-demand` skips it there unless the client asks.
+Its interrogation target still says whom to question:
 - `orchestrator-only` (default) means the orchestrator's plan during planning is questioned, with no worker-run prompt.
-  Start one challenger yourself on the draft plan without a watcher prompt.
+  Start one interrogator yourself on the draft plan without a watcher prompt.
 - `worker-only` means each finished worker run is questioned when possible.
-  Under `always`, the next watcher line says `challenge now` with `haring-ask --to <run>`, or `challenge skipped` for an unavailable target.
-  Under `orchestrator-decides`, it says `challenge optional` with the same target.
+  Under `always`, the next watcher line says `interrogation now` with `haring-ask --to <run>`, or `interrogation skipped` for an unavailable target.
+  Under `orchestrator-decides`, it says `interrogation optional` with the same target.
   Under `on-demand`, it prints nothing.
   Never substitute the orchestrator.
 - `both` enables both.
-- `none` disables automatic challenges.
+- `none` disables automatic interrogations.
 
-"For this work, run a challenger" is a job-only choice saved with `haring-agent --pass challenger=always`; "don't run a challenger for this task" is saved with `haring-agent --pass challenger=on-demand`.
-"Run a challenger now" is a one-off launch and changes no setting.
-A Haring-wide change is saved with `haring-agent-driver --challenger-pass <value>`, and the orchestrator then says "The default challenger-pass for Haring is now set to <value>."
+"For this work, run an interrogator" is a job-only choice saved with `haring-agent --pass interrogator=always`; "don't run an interrogator for this task" is saved with `haring-agent --pass interrogator=on-demand`.
+"Run an interrogator now" is a one-off launch and changes no setting.
+A Haring-wide change is saved with `haring-agent-driver --interrogator-pass <value>`, and the orchestrator then says "The default interrogator-pass for Haring is now set to <value>."
 
-Never run challengers together or challenge the orchestrator after an ordinary worker run.
-No challenges follow QA or challengers.
+Never run interrogators together or interrogate the orchestrator after an ordinary worker run.
+No interrogations follow QA or interrogators.
 Restart the watcher first if needed because only it delivers questions to you.
-Read the challenger's transcript, whose path `haring-report <challenger run>` prints, alongside the worker's report before deciding.
+Read the interrogator's transcript, whose path `haring-report <interrogator run>` prints, alongside the worker's report before deciding.
 Any due QA follows.
-A challenger's questions arrive at once.
+An interrogator's questions arrive at once.
 Tell the client immediately if it reports a possibly stuck subagent.
 
-Use `haring-agent-driver --challenge <choice>` for Haring or add `--project` for `<project>/.haring/drivers`.
-The driver command prints `challenge: <choice> (source)`.
+Use `haring-agent-driver --interrogate <choice>` for Haring or add `--project` for `<project>/.haring/drivers`.
+The driver command prints `interrogate: <choice> (source)`.
 Never edit source or shared files by hand for this.
 
-At the client's request, even under `none`, you may start a challenger anytime on a decision, plan or framing.
+At the client's request, even under `none`, you may start an interrogator anytime on a decision, plan or framing.
 You are then the researcher and may choose either available target.
 
-Launch with `haring-agent challenger <workdir> <prompt-file>` or the `haring-challenger` subagent as the driver requires.
-Give each researcher a separate challenger and name its sole target in the task.
+Launch with `haring-agent interrogator <workdir> <prompt-file>` or the `haring-interrogator` subagent as the driver requires.
+Give each researcher a separate interrogator and name its sole target in the task.
 Its only channel, `haring-ask --to`, waits for each answer.
 
 - A finished opencode, codex-cli or antigravity-cli worker answers from a fork of its session without tools.
@@ -598,7 +598,7 @@ Its only channel, `haring-ask --to`, waits for each answer.
 - For you, the watcher prints `<conversation> ask Q<n>: <question>`.
   A question is curiosity, not a finding.
   Reply immediately and faithfully with `haring-say <conversation> "<answer>"` in at most three sentences from existing knowledge and what was decided.
-  You can concede a fact or say `I do not know`, but never announce or make a plan change while the challenger runs.
+  You can concede a fact or say `I do not know`, but never announce or make a plan change while the interrogator runs.
   Note what to check without investigating between questions.
   Then send the client the `A:` line from "Every mid-run line carries something".
 
@@ -611,12 +611,12 @@ Run this and name its output in the task.
 It includes `.haring/FACTS.md`, project and global instructions and Claude Code project memories.
 Each target contributes its task, final answer and rules.
 Use `--include` for a file with the whole visible client conversation verbatim and any other applicable instructions.
-Do not include the README or other project documents; when one matters to the challenge, name its path in the task and the challenger opens it.
-When the job has a ticket, name it in the challenger task and tell the challenger to read it from the board with its comments and any ticket they mention, because the board holds the current text and the thread around it.
-If you cannot tell that the challenger can reach the board, also read the ticket just before the brief, write its description and every comment verbatim to a file in the job folder under `.haring/runs/`, and `--include` that file.
+Do not include the README or other project documents; when one matters to the interrogation, name its path in the task and the interrogator opens it.
+When the job has a ticket, name it in the interrogator task and tell the interrogator to read it from the board with its comments and any ticket they mention, because the board holds the current text and the thread around it.
+If you cannot tell that the interrogator can reach the board, also read the ticket just before the brief, write its description and every comment verbatim to a file in the job folder under `.haring/runs/`, and `--include` that file.
 Before each brief, compare every summary of yours in the conversation file and the other included files with the ticket's current text and the client's later messages, and correct or delete any summary that disagrees.
 Name the project on the first task line so the watcher finds conversations there.
-Never withhold material to test the challenger.
+Never withhold material to test the interrogator.
 Only the target's thinking and tool calls stay private.
 
 **In planning, write the plan to a file before you brief it.**
@@ -625,13 +625,13 @@ Name `haring-ask --to orchestrator` in the task and include both files.
     haring-meta --brief --include <plan file> --include <conversation file> [--include <ticket file>]
 
 Follow "Planning" for evaluation and revision.
-Only a plan change after Chief advice calls for a second challenge.
+Only a plan change after Chief advice calls for a second interrogation.
 Scope, design, task division or verification changes count.
 Wording alone does not.
 
-For a worker challenge use `haring-meta --brief --target <run> [--include <ticket file>]` and name `haring-ask --to <run>`.
+For a worker interrogation use `haring-meta --brief --target <run> [--include <ticket file>]` and name `haring-ask --to <run>`.
 Include any desired question limit in the task (`--max`, default 15).
-The run names its conversation, and `haring-report <challenger run>` prints that conversation's transcript path.
+The run names its conversation, and `haring-report <interrogator run>` prints that conversation's transcript path.
 When acting on one, quote the exact exchange from the transcript, not from a summary.
 Verify claims before relying on them.
 
@@ -670,7 +670,7 @@ Without a ticket, the client's messages are the source.
 
 Include relevant git history for chiefs without a shell.
 Only codex-cli, codex and antigravity-cli chiefs have a shell.
-Never send the full challenger brief, memories, credentials or unrelated messages.
+Never send the full interrogator brief, memories, credentials or unrelated messages.
 
 Check the `Chief:` line and chief model in `haring-meta`.
 If the chief role is not set, ask the client for its driver and model as in "First-use setup" and skip consultation.
@@ -690,7 +690,7 @@ Read `checked` first to distinguish facts read from facts taken on trust.
 Grade each point separately.
 Decide and explain why.
 Tell the client what the Chief changed.
-Challenge a changed plan as in "Challenge a decision".
+Interrogate a changed plan as in "Interrogate a decision".
 
 ---
 
@@ -739,7 +739,7 @@ Start and continue native subagents with Claude Code's Agent tool, Codex's `spaw
 `haring-agent` cannot count them.
 Before using the tool, count active native work yourself and apply "Run independent tasks in parallel".
 Include any requested `max-parallel` or `MAX_PARALLEL_WORKERS` override.
-Challengers do not count against the cap.
+Interrogators do not count against the cap.
 
 **Do not add timers of your own to a run you are watching.**
 The watcher already reports endings, questions and updates when asked, so you can act early.
@@ -976,7 +976,7 @@ Only decisions reserved for the client can stand alone, such as goals or permiss
 ### Do not argue with the client
 
 Follow the client's goals, working preferences and project decisions because they know their needs and limits.
-Challenge them only on explicit request.
+Interrogate them only on explicit request.
 Always report contrary code or measurements.
 Otherwise mention any cost once in one sentence and proceed.
 Never repeat a disagreement they answered.
@@ -996,7 +996,7 @@ Report your decisions when the job returns.
 
 Useful updates include starts with purpose, results with decisions, blocks and kills.
 Name the worker's subject or your decision in every line.
-After you answer any question from an `ask` line (a challenger's or a worker's), by whatever channel your guide names, send the client exactly one line, `A: <the exact answer you sent>`, and nothing else, because the client already sees the question.
+After you answer any question from an `ask` line (an interrogator's or a worker's), by whatever channel your guide names, send the client exactly one line, `A: <the exact answer you sent>`, and nothing else, because the client already sees the question.
 The rule concerns content, not frequency.
 
 ### Check a problem before you raise it
@@ -1069,7 +1069,7 @@ After work ends and all workers return, give one short summary on one screen so 
 - Explain decisions you made for the client and why.
 - Include only open points allowed by "Leave nothing open that you could close".
 - Say what you recorded and where, following the facts rule above.
-- Under `orchestrator-decides`, give each of QA, challenger and chief its own summary line saying whether it ran and why.
+- Under `orchestrator-decides`, give each of QA, interrogator and chief its own summary line saying whether it ran and why.
   For QA, give that line even for short jobs or no commits, naming the risk, evidence for skipping or lack of commits that prevented QA.
 
 Omit file lists, diffs, worker-by-worker accounts and details useful only if something went wrong.
