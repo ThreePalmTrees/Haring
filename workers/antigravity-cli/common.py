@@ -1,15 +1,16 @@
 """Shared helpers for the antigravity-cli worker.
 
 The data folder, the harness-side agent and settings files, the private read paths and
-the mailbox that steer and stop use all have one definition here.
+the folder of the mailbox that steer and stop use all have one definition here.
 """
-import json, os, re, shutil, sys, tempfile, time, uuid
+import json, os, re, sys, tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(os.path.dirname(HERE))
 LIB = os.path.join(HARING, "lib")
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
+import haring_mailbox
 import haring_tools
 KINDS = ("worker", "qa", "interrogator", "chief", "respondent")
 RECORDS = "haring-sessions"
@@ -143,116 +144,20 @@ def remove_files():
     return out
 
 
-def valid_session(session):
-    return bool(session) and re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", session) is not None
+valid_session = haring_mailbox.valid_session
+write_json_atomic = haring_mailbox.write_json_atomic
 
 
 def mailbox_parent():
     return os.path.join(data_dir(), "haring-mailbox")
 
 
-def mailbox_dir(session):
-    return os.path.join(mailbox_parent(), session)
-
-
 def create_mailbox(session):
-    parent = mailbox_parent()
-    os.makedirs(parent, mode=0o700, exist_ok=True)
-    try:
-        os.chmod(parent, 0o700)
-    except OSError:
-        pass
-    path = mailbox_dir(session)
-    if os.path.islink(path) or (os.path.exists(path) and not os.path.isdir(path)):
-        os.unlink(path)
-    if os.path.isdir(path):
-        for name in os.listdir(path):
-            entry = os.path.join(path, name)
-            try:
-                if os.path.isdir(entry) and not os.path.islink(entry):
-                    shutil.rmtree(entry)
-                else:
-                    os.unlink(entry)
-            except OSError:
-                pass
-    else:
-        os.makedirs(path, mode=0o700, exist_ok=True)
-    os.chmod(path, 0o700)
-    return path
+    return haring_mailbox.create(mailbox_parent(), session)
 
 
 def remove_mailbox(session):
-    parent = mailbox_parent()
-    path = os.path.join(parent, session)
-    if os.path.islink(path) or os.path.isfile(path):
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-    elif os.path.isdir(path):
-        shutil.rmtree(path, ignore_errors=True)
-    try:
-        os.rmdir(parent)
-    except OSError:
-        pass
-
-
-def write_json_atomic(path, value):
-    parent = os.path.dirname(path)
-    fd, tmp = tempfile.mkstemp(prefix=".haring-", dir=parent)
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(value, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
-def post_request(session, kind, payload):
-    """Write a steer or stop request into a live session's mailbox."""
-    folder = mailbox_dir(session)
-    if not os.path.isdir(folder):
-        return None, None
-    reqid = f"{os.getpid()}-{uuid.uuid4().hex}"
-    name = f"{kind}-{reqid}.json"
-    path = os.path.join(folder, name)
-    try:
-        write_json_atomic(path, payload)
-    except OSError:
-        return None, None
-    return reqid, path
-
-
-def wait_ack(session, reqid, timeout):
-    """Wait for start's answer to a mailbox request.
-
-    Returns (state, value): state is "ack" with the decoded answer, "gone" when the
-    mailbox disappeared, or "timeout". An answer file is removed after it is read.
-    """
-    folder = mailbox_dir(session)
-    ack = os.path.join(folder, f"ack-{reqid}.json")
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            with open(ack) as f:
-                value = json.load(f)
-            try:
-                os.remove(ack)
-            except OSError:
-                pass
-            return "ack", value
-        except (OSError, ValueError):
-            pass
-        if not os.path.isdir(folder):
-            return "gone", None
-        time.sleep(0.05)
-    return "timeout", None
+    haring_mailbox.remove(mailbox_parent(), session)
 
 
 def names_private_path(text):

@@ -1,6 +1,6 @@
 """The Codex CLI worker's event stream, as the haring core reads it.
 
-`codex exec --json` writes one JSON object per line: thread.started names the thread,
+start writes the shape `codex exec --json` has, one JSON object per line: thread.started names the thread,
 item.started and item.completed carry the turn's items, and turn.completed carries the
 usage. The stream has no timestamps of its own, so every entry's `ts` is None and the
 core places it with the time it read the line.
@@ -11,7 +11,7 @@ entries() and summary(). A worker whose stream reports the thread's running tota
 defines totals() so a continued run can subtract its parent's total.
 """
 
-# A kind's limits are the sandbox flag on the codex exec command, not an agent file, so
+# A kind's limits are the sandbox start gives the thread, not an agent file, so
 # this module only has to read the stream. haring's tool labels are used where Codex has
 # the same call: Read, Glob, Grep and Bash are the ones haring-report counts as evidence.
 TOOL_LABELS = {"read": "Read", "glob": "Glob", "grep": "Grep",
@@ -143,11 +143,11 @@ def summary(events, base=None):
     """What the stream says about the run: its thread, final message, error, steps and
     numbers.
 
-    codex exec reports no cost and no event times, so cost is 0.0 and first and last are
+    Codex reports no cost and no event times, so cost is 0.0 and first and last are
     None. A turn.completed is one finished step. Each turn adds the increase over the
     thread's previous totals, which start at base when given or zero; a field that went
     down counts its own value. The final message is the last completed agent_message,
-    which is the report when --output-schema held the turn to it.
+    which is the report when the output schema held the turn to it.
     """
     sid = None
     final = ""

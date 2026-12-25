@@ -1,8 +1,8 @@
 # The codex-cli driver
 
-Each `haring-agent` launch runs one foreground `codex exec` turn.
+Each `haring-agent` launch runs one foreground turn in its own `codex app-server`, which ends with it.
 It needs `codex` on `PATH` and `workers/codex-cli/agents/<kind>.md`.
-`workers/codex-cli/agents-config install` installs nothing because stdin carries the prompt, rules and schema.
+`workers/codex-cli/agents-config install` installs nothing because the turn carries the prompt, rules and schema.
 
 Never add `Quick: ` or the `haring-meta` block yourself.
 `haring-agent` adds `Quick: ` to every task and the block only on fresh runs.
@@ -20,22 +20,21 @@ A narrowed `worker` without `edit` uses the read-only sandbox on fresh and resum
 In a git repository a `worker` with `edit` runs under the `haring-worker` permission profile that `workers/codex-cli/start` passes, because Codex keeps `.git` read-only in plain `workspace-write`; the profile adds the repository's git folders on every turn, so the worker commits; hooks and git config stay read-only.
 Started in the main checkout, it can also edit and commit in the repository's linked worktrees that exist at launch, so create the worktree first, launch from the project and name the worktree's path in the task.
 Started inside a linked worktree, it can edit only that one, and its run folder lands there instead of under the job.
-`workers/codex-cli/start` stays outside the sandbox while `codex exec` runs inside it.
+`workers/codex-cli/start` and the app server stay outside the sandbox while the worker's commands run inside it.
+The approval policy is `never`, so no command leaves the sandbox, whatever the client's own Codex settings approve.
+A project the client has not trusted in Codex stays untrusted, so its own `.codex` settings are not loaded.
 The chief's shell is for reading only.
-Without the profile, fresh turns use `-s` and resumed or forked turns use `sandbox_mode` because `resume` lacks `-s`.
 The sandbox and `--tools` restrict tools.
 Private paths and other limits depend on instructions.
 Without a saved model or a one-launch `--model`, launch stops before creating a run folder and asks the client for its driver and model.
 The chief gets no `PROGRESS.md` or instruction to write one, and a worker narrowed without `edit` also gets none.
 
-`codex exec` reads stdin once and has no session server.
-`workers/codex-cli/steer` and `haring-say` therefore exit 1.
-The watcher shows `haring-ask` questions from `ask.jsonl`.
-Treat a question as the end of the run because replies cannot reach the worker.
-To correct work, use `haring-kill` and start fresh with the report's findings in the prompt.
-`workers/codex-cli/stop` has no session to interrupt, so the runner ends its process.
+`haring-say` reaches a running turn, and the worker reads the message at its next step.
+A message sent after the turn ended is refused; use `haring-agent continue`.
+The watcher shows `haring-ask` questions from `ask.jsonl`; answer them with `haring-say` while the run is working.
+`haring-kill` interrupts the turn through `workers/codex-cli/stop`, then the runner ends its process.
 
-`codex exec --json` streams one object per line into `events.jsonl`.
+`workers/codex-cli/start` writes one object per line into `events.jsonl`, in the shape of `codex exec --json`.
 `thread.started` names the thread, `item.started` and `item.completed` carry items and `turn.completed` carries usage.
 The core timestamps entries on receipt because Codex supplies neither timestamps nor cost.
 Each item appears once.
@@ -51,7 +50,8 @@ Only `worker` appends to `PROGRESS.md`, giving its method first so you can inter
 A `qa` run gets none because its sandbox is read-only.
 `session` holds the fresh thread id.
 Continue a claim check for directly related changes to retain unreported findings.
-`codex exec fork` gives the continuation its own run folder and preserves the original transcript.
+A continuation forks the thread into its own run folder and preserves the original transcript.
+Haring archives each thread when its turn ends, so runs stay out of the client's Codex history; `codex unarchive <id>` brings one back.
 Name the kind on every `haring-agent` continuation, because it sets the run's limits even if it changes; a narrowed run keeps its own tool list.
-No `said.jsonl` appears because delivery is impossible.
+`said.jsonl` holds what `haring-say` delivered.
 `haring-kill` leaves `stopped`.

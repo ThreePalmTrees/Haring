@@ -13,7 +13,7 @@ The core calls the worker folder by path.
 It does not import the harness and does not read the harness's own configuration.
 This file describes what a worker folder must provide and what the core does with it today.
 `workers/codex-cli/` and `workers/antigravity-cli/` are headless examples; `workers/opencode/` has its own programs too.
-`workers/codex-cli/` starts Codex in a sandbox; `workers/claude/` launches headlessly for every kind, and Claude Code may also start it with its Agent tool; `workers/copilot-cli/` launches headlessly for a queued item and for continuing such a run, and a direct launch uses its orchestrator's own tool; `workers/codex/` is native only.
+`workers/codex-cli/` runs each turn in its own `codex app-server`, sandboxed; `workers/claude/` launches headlessly for every kind, and Claude Code may also start it with its Agent tool; `workers/copilot-cli/` launches headlessly for a queued item and for continuing such a run, and a direct launch uses its orchestrator's own tool; `workers/codex/` is native only.
 
 ## The file boundary
 
@@ -60,6 +60,7 @@ The core uses these files.
   `workers/antigravity-cli/tools.py` implements `check <kind> <tools> <workdir>` for the antigravity-cli driver, refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start writes a narrowed agent file and records the kept set per session in the data folder.
   `workers/codex-cli/tools.py` implements `check <kind> <tools> <workdir>` for the codex-cli driver, requiring both `read` and `shell` because Codex cannot drop its shell and refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start uses the read-only sandbox on fresh and resumed turns when a worker's kept list lacks `edit`, keeps workspace-write for an interrogator so `haring-ask` can write questions, and keeps `qa` and `chief` read-only. In a git repository a worker with `edit` runs under a permission profile that also opens the repository's git folders, and the linked worktrees when it starts in the main checkout.
   `workers/claude/tools.py` and `workers/copilot-cli/tools.py` use the same shared checks and `lib/haring_tools.py` private path list.
+- `lib/haring_mailbox.py` is how `steer` and `stop` reach a live `start` that holds its harness on a private pipe; codex-cli and antigravity-cli use it.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
 - `adopt.py` is the module for a worker whose harness is also an orchestrator here.
