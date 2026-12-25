@@ -5,10 +5,10 @@
 #
 #   haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L]
 #                [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]
-#                [--quiet|--no-quiet]
+#                [--pulse-minutes <n>]
 #   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse]
-#                [--quiet|--no-quiet]
-#   haring-agent pulse <run-folder> quiet|normal
+#                [--pulse-minutes <n>]
+#   haring-agent pulse <run-folder> <n>|off
 #   haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
 #   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]
 #   haring-agent --pass <kind>=<always|orchestrator-decides|on-demand> [--pass ...] [--step ...] [--phase <phase>] [project]
@@ -62,14 +62,13 @@
 # refused.
 # --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
-# --quiet and --no-quiet, on a worker launch or continue only, choose whether haring-pulse
-# prints that worker's routine steps and short-silence lines. The choice is recorded in
-# the run's meta as pulse=quiet or pulse=normal; a continue keeps the previous run's choice
-# unless a flag changes it. Without a flag or inherited choice, a fresh run uses the active
-# profile's worker-pulse value, else the all-profiles value, else normal. A catalog that
-# cannot be read never stops a launch: it uses normal and says so in one line.
-# haring-agent pulse <run-folder> quiet|normal changes one live worker run's pulse choice
-# in its meta; the running haring-pulse sees it within a second or two.
+# --pulse-minutes <n>, on a launch or continue of any kind, turns on regular updates from
+# haring-pulse every n minutes; n is a whole number of 1 or more. The run's meta records
+# pulse_minutes=<n> and pulse_from=<epoch seconds, whole>, the launch time or the time of
+# the last change. A continue does not inherit them, and without the flag the run has no
+# update schedule. haring-agent pulse <run-folder> <n>|off changes one live run's schedule
+# of any kind in its meta; off removes both lines. The running haring-pulse sees it within
+# a second or two.
 # --data gives the run its own <run>/schema.json with the kind's schema plus a required top-level data object of type object; the first message and every report check use that file.
 # --data needs the opencode driver, and meta records data=1.
 # A continue keeps data=1 only when it names the same kind unless --data is given again.
@@ -244,16 +243,17 @@ if [ "${1-}" = "queue" ]; then
   exec python3 "$HARING/lib/haring_queue.py" "$@"
 fi
 
-# Change one live worker run's pulse choice in its meta, preserving every other line.
+# Change one live run's update schedule in its meta, preserving every other line.
 if [ "${1-}" = "pulse" ]; then
   shift
   python3 - "$HARING/lib" "$@" <<'PY'
-import os, sys, tempfile
+import os, sys, tempfile, time
 sys.path.insert(0, sys.argv[1])
 import haring_events, haring_runs
 
-if len(sys.argv) != 4 or sys.argv[3] not in ("quiet", "normal"):
-    print("usage: haring-agent pulse <run-folder> quiet|normal", file=sys.stderr)
+choice = sys.argv[3] if len(sys.argv) == 4 else ""
+if not (choice == "off" or (choice.isascii() and choice.isdigit() and int(choice) >= 1)):
+    print("usage: haring-agent pulse <run-folder> <n>|off", file=sys.stderr)
     sys.exit(2)
 try:
     run = haring_runs.resolve_run(sys.argv[2])
@@ -261,10 +261,6 @@ except haring_runs.RunError as exc:
     print(f"haring-agent: {exc}", file=sys.stderr)
     sys.exit(2)
 meta = haring_runs.read_meta(run)
-if meta.get("kind") != "worker":
-    print(f"haring-agent: pulse choice is for worker runs only, not {meta.get('kind') or 'unknown'}.",
-          file=sys.stderr)
-    sys.exit(2)
 live = haring_events.run_alive(run, meta)
 report = os.path.join(run, "report.json")
 if live:
@@ -285,17 +281,25 @@ except OSError as exc:
     print(f"haring-agent: cannot read {path}: {exc}", file=sys.stderr)
     sys.exit(1)
 out = []
-replaced = False
-for line in lines:
-    key, sep, value = line.rstrip("\n").partition("=")
-    if sep and key == "pulse":
-        if not replaced:
-            out.append(f"pulse={sys.argv[3]}\n")
-            replaced = True
-        continue
-    out.append(line if line.endswith("\n") else line + "\n")
-if not replaced:
-    out.append(f"pulse={sys.argv[3]}\n")
+if choice == "off":
+    for line in lines:
+        key, sep, _ = line.rstrip("\n").partition("=")
+        if sep and key in ("pulse_minutes", "pulse_from"):
+            continue
+        out.append(line if line.endswith("\n") else line + "\n")
+else:
+    new_lines = [f"pulse_minutes={choice}\n", f"pulse_from={int(time.time())}\n"]
+    replaced = False
+    for line in lines:
+        key, sep, _ = line.rstrip("\n").partition("=")
+        if sep and key in ("pulse_minutes", "pulse_from"):
+            if not replaced:
+                out.extend(new_lines)
+                replaced = True
+            continue
+        out.append(line if line.endswith("\n") else line + "\n")
+    if not replaced:
+        out.extend(new_lines)
 fd, tmp = tempfile.mkstemp(prefix=".meta.", suffix=".tmp", dir=run)
 try:
     with os.fdopen(fd, "w") as f:
@@ -363,9 +367,9 @@ if [ -n "${MAX_PARALLEL_WORKERS+x}" ]; then
 fi
 
 usage() {
-  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse] [--quiet|--no-quiet]" >&2
-  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse] [--quiet|--no-quiet]" >&2
-  echo "       haring-agent pulse <run-folder> quiet|normal" >&2
+  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse] [--pulse-minutes <n>]" >&2
+  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse] [--pulse-minutes <n>]" >&2
+  echo "       haring-agent pulse <run-folder> <n>|off" >&2
   echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
@@ -404,7 +408,6 @@ untrusted_instructions=""
 prev_kind=""
 prev_data=""
 prev_launch=""
-prev_pulse=""
 if [ "$1" = "continue" ]; then
   kind=$2; prev=$3; promptfile=$4
   [ -n "$kind" ] && [ -n "$prev" ] && [ -n "$promptfile" ] || usage
@@ -437,11 +440,10 @@ if [ "$1" = "continue" ]; then
     IFS= read -r prev_kind
     IFS= read -r prev_data
     IFS= read -r prev_launch
-    IFS= read -r prev_pulse
   } <<EOF
 $(python3 -c '
 import sys
-wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data", "launch", "pulse")
+wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data", "launch")
 values = {key: "" for key in wanted}
 with open(sys.argv[1]) as meta:
     for line in meta:
@@ -472,8 +474,12 @@ fi
 [ -f "$promptfile" ] || { echo "no such prompt file: $promptfile" >&2; exit 2; }
 
 no_pulse=""
-pulse=""
-pulse_flag=""
+pulse_minutes=""
+pulse_minutes_set=0
+bad_pulse_minutes() {
+  echo "haring-agent: --pulse-minutes needs a whole number of minutes, 1 or more" >&2
+  exit 2
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     --driver) [ $# -ge 2 ] && [ -n "$2" ] || usage; worker_override=$2; shift 2
@@ -493,8 +499,11 @@ while [ $# -gt 0 ]; do
     --data) data=1; shift ;;
     --untrusted-instructions) untrusted_instructions=1; shift ;;
     --no-pulse) no_pulse=1; shift ;;
-    --quiet) pulse_flag=quiet; shift ;;
-    --no-quiet) pulse_flag=normal; shift ;;
+    --pulse-minutes)
+      [ $# -ge 2 ] && [ -n "$2" ] || bad_pulse_minutes
+      case "$2" in ''|*[!0-9]*) bad_pulse_minutes ;; esac
+      case "$2" in *[1-9]*) ;; *) bad_pulse_minutes ;; esac
+      pulse_minutes=$2; pulse_minutes_set=1; shift 2 ;;
     *) echo "haring-agent: unknown argument: $1" >&2; usage ;;
   esac
 done
@@ -511,29 +520,6 @@ fi
 if [ -n "$tools_set" ] && [ -n "$resume_id" ]; then
   echo "haring-agent: --tools is only for a fresh run; a continue keeps the run it continues." >&2
   exit 2
-fi
-
-if [ -n "$pulse_flag" ] && [ "$kind" != "worker" ]; then
-  echo "haring-agent: --quiet and --no-quiet are only for worker launches." >&2
-  exit 2
-fi
-
-if [ "$kind" = worker ]; then
-  if [ -n "$pulse_flag" ]; then
-    pulse=$pulse_flag
-  elif [ -n "$resume_id" ] && { [ "$prev_pulse" = quiet ] || [ "$prev_pulse" = normal ]; }; then
-    pulse=$prev_pulse
-  else
-    pulse_default=$(python3 "$HARING/lib/haring_profiles.py" worker-pulse 2>/dev/null) || pulse_default=""
-    if [ "$pulse_default" = quiet ] || [ "$pulse_default" = normal ]; then
-      pulse=$pulse_default
-    else
-      if [ -z "$pulse_default" ]; then
-        echo "haring-agent: the profiles file cannot be read; the worker pulse default is normal." >&2
-      fi
-      pulse=normal
-    fi
-  fi
 fi
 
 # Checked here, before the worker and its model settle and before anything is created:
@@ -954,11 +940,11 @@ fi
 if [ -n "${HARING_QUEUE_SETTLE-}" ]; then
   python3 - "$kind" "$worker" "$model" "$effort" "$effort_policy" "$tools" \
     "$data" "$untrusted_instructions" "$MAX_PARALLEL_WORKERS" \
-    "$max_parallel_source" "$project" "$workdir" "$pulse" <<'PY'
+    "$max_parallel_source" "$project" "$workdir" <<'PY'
 import json, sys
 keys = ("kind", "driver", "model", "effort", "effort_policy", "tools",
         "data", "untrusted_instructions", "max_parallel",
-        "max_parallel_source", "project", "workdir", "pulse")
+        "max_parallel_source", "project", "workdir")
 json.dump(dict(zip(keys, sys.argv[1:])), sys.stdout)
 sys.stdout.write("\n")
 PY
@@ -1052,8 +1038,7 @@ queue_job=""
 if [ -n "${HARING_QUEUE_ITEM-}" ]; then
   if queued_info=$(python3 "$HARING/lib/haring_queue.py" queued-verify \
       "$HARING_QUEUE_ITEM" "$project" "$workdir" "$kind" "$worker" "$model" \
-      "$effort" "$effort_policy" "$tools" "$data" "$untrusted_instructions" \
-      "$pulse"); then
+      "$effort" "$effort_policy" "$tools" "$data" "$untrusted_instructions"); then
     :
   else
     queued_rc=$?
@@ -1153,6 +1138,8 @@ fi
 # is resumed under a new session id, and the id its fork picks is the stream's to name.
 # A start program that cannot fork resumes the same session instead. The meta records
 # effort_policy on every run, and effort only when there is a concrete level.
+pulse_from=""
+[ "$pulse_minutes_set" -eq 0 ] || pulse_from=$(date +%s)
 {
   echo "kind=$kind"
   echo "workdir='$workdir'"
@@ -1160,7 +1147,8 @@ fi
   echo "worker=$worker"
   echo "parent_run_id=$parent_id"
   echo "launch=headless"
-  [ "$kind" != worker ] || echo "pulse=$pulse"
+  [ "$pulse_minutes_set" -eq 0 ] || echo "pulse_minutes=$pulse_minutes"
+  [ "$pulse_minutes_set" -eq 0 ] || echo "pulse_from=$pulse_from"
   [ -z "$tools" ] || echo "tools=$tools"
   [ -z "$effort" ] || echo "effort=$effort"
   echo "effort_policy=$effort_policy"
@@ -1346,7 +1334,7 @@ export HARING_NESTED="$run"
 #
 # stdout is the event stream: --format json writes one event per finished part, and
 # events.jsonl is the record haring owns. --thinking puts the worker's reasoning in it
-# too, which is what haring-pulse shows while a worker is quiet. report.json is rebuilt
+# too, which is what haring-pulse shows while a worker has no new output. report.json is rebuilt
 # from it by lib/haring_report.py into the shape the readers already read. It is emptied
 # first: an empty report.json is what haring-pulse treats as "not landed yet", and what
 # a killed worker leaves behind.
