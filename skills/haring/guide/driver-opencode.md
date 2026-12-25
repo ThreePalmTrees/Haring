@@ -66,5 +66,5 @@ API retries appear as `api_retry` lines, and calls appear only on completion, so
   Supply the design next time.
 - When the process ends, read the report.
 
-The runner starts `/usr/bin/caffeinate -i` while a run is live to stop idle sleep; closing the lid on battery still sleeps, so keep the lid open or the charger in for long jobs.
+Haring does not keep the computer awake; a client who wants that on a Mac runs `caffeinate` themselves.
 A gap over 60 seconds between the watchdog's 15-second checks is recorded in `<run>/gaps` and not counted as silence; `haring-watch` prints a line saying the run was not observed from X to Y (the machine was probably asleep).

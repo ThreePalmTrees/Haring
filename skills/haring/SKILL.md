@@ -640,8 +640,14 @@ Verify claims before relying on them.
 Consult on hard decisions costly to reverse when independent reasoning is likely to help.
 Also consult when confident about a choice costly to reverse because confidence can hide mistakes.
 Weigh what could go wrong if no one checked the plan, and how much each failure would cost.
-A change that crosses many components, removes defaults or changes how every job runs needs the Chief even when the client settled what to build, because the client's decisions settle what Haring should do and how to build it stays the orchestrator's.
-A change of wording, style or one small behaviour does not.
+These changes need the Chief:
+- a change that crosses many components, removes defaults or changes how every job runs
+- new saved state, or a new file format that existing commands must keep up to date
+- a new command surface the client will learn
+- defaults seeded or shipped into the client's preferences
+
+The client having settled what to build or reviewed the commands is no reason to skip the Chief, because the client's decisions settle what is built and how to build it stays the orchestrator's.
+A change of wording, style or one small behaviour does not need the Chief.
 Never consult for routine approval or facts you can read.
 Consult at most once per job or once per significant problem.
 The read-only Chief has limited time for one brief and one answer.
