@@ -16,7 +16,6 @@ My setup is the **Balanced** profile:
 | Role | Model | Runs in |
 |---|---|---|
 | Orchestrator | Opus 5.6 Low | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
-| Supervisor | Sonnet 5.6 Medium | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
 | Worker | DeepSeek V4.1 Flash High | <img src="logos/opencode.svg" width="14" alt="OpenCode">&nbsp;OpenCode |
 | Challenger | Sonnet 5.6 Medium | <img src="logos/claude.svg" width="14" alt="Claude">&nbsp;Claude&nbsp;Code |
 | Chief | Astra 6.3 High | <img src="logos/openai.svg" width="14" alt="OpenAI">&nbsp;Codex |
@@ -39,7 +38,6 @@ Every job goes through planning, implementation and validation.
 | Challenger | Questions the plan or the implementation |
 | Chief | Gives a second opinion on big decisions |
 | Worker | Does the work |
-| Supervisor | Manages workers for the orchestrator |
 | QA | Finds regressions and missed requirements |
 
 ```mermaid
@@ -56,30 +54,26 @@ flowchart TD
     O <-.->|optional| C["Chief<br/>Gives a second opinion"]:::chief
     O <-.->|optional| Q["QA<br/>Finds regressions"]:::qa
     O <--> W["Workers<br/>Do the work"]:::worker
-    O <-.->|optional| S["Supervisor<br/>Manages workers"]:::supervisor
-    S <-.-> W
     H <-.->|optional| W
     classDef orchestrator fill:#e66a1618,stroke:#e66a16,color:#e66a16
     classDef challenger fill:#a855f718,stroke:#a855f7,color:#a855f7
     classDef worker fill:#3b82f618,stroke:#3b82f6,color:#3b82f6
-    classDef supervisor fill:#0891b218,stroke:#0891b2,color:#0891b2
     classDef chief fill:#05966918,stroke:#059669,color:#059669
     classDef qa fill:#db277718,stroke:#db2777,color:#db2777
     classDef optional stroke-dasharray:5 4
-    class H,C,Q,S optional
+    class H,C,Q optional
 ```
 
 Dashed means optional.
 
 ### Choose when each role runs
 
-You can choose when the challenger, chief, supervisor and QA run. The available options are `always`, `orchestrator-decides` and `on-demand`.
+You can choose when the challenger, chief and QA run. The available options are `always`, `orchestrator-decides` and `on-demand`.
 
 The defaults are:
 
 - Challenger: `always`
 - Chief: `orchestrator-decides`
-- Supervisor: `orchestrator-decides`
 - QA: `orchestrator-decides`
 
 You can also choose who the challenger questions: `orchestrator-only`, `worker-only` or `both`. The default is `orchestrator-only`.

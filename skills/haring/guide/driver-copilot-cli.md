@@ -22,7 +22,7 @@ Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.
 
 ### Headless runs
 
-`haring-agent` uses the headless path for a queued item, a supervised challenger, the `supervisor` kind and a continuation of such a run.
+`haring-agent` uses the headless path for a queued item and for continuing such a run.
 A direct launch stays native through the `task` tool.
 A headless Copilot run can reach only its workdir, the `.haring` folder named by its message path, and the temp folder, so its workdir must be the worktree it edits.
 Private paths are denied with `--deny-tool read` and `write` rules.

@@ -25,7 +25,7 @@ Continue a claim check for directly related changes to retain unreported finding
 
 ### Headless runs
 
-`haring-agent` uses the headless path for a queued item, a supervised challenger, the `supervisor` kind and a continuation of such a run.
+`haring-agent` uses the headless path for a queued item and for continuing such a run.
 A headless run reaches its workdir and other folders the session can see, except the private paths denied with `--disallowedTools` Read, Edit and Bash rules.
 The shell rules match command text and are not a wall.
 
