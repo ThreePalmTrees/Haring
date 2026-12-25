@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""checks/two-projects — prove one orchestrator session can run jobs in two projects.
+
+    checks/two-projects
+
+Builds two throwaway projects and one fake Claude Code session with a job in each, whose
+subagents all started in the first project's folder. One line per case, ok or FAIL and why:
+- own-watcher: with a watcher live in each project, a subagent is recorded only in the
+  project its prompt names first, and in its working folder's project when it names none;
+- late-watcher: a watcher started later in the second project takes over no subagent the
+  first project holds;
+- other-session: another session's live watcher in a project where this session also has a
+  job takes nothing, so the subagent is recorded where this session's watcher runs;
+- gone-watcher: a subagent left to another watcher is recorded here when that one goes
+  without recording it;
+- already-held: the named project's own watcher, started after that, takes neither over;
+- nested: a project inside another records the subagent whose prompt names it, alone;
+- prefix: of two projects whose paths start alike, only the one the prompt names records it;
+- lines: each watcher's lines open with its project's name and name the run by full path,
+  and that path works in haring-report from the other project;
+- question: the answer command an ask line prints works from the other project, and a bare
+  run name of another project is refused with a line asking for the full path;
+- meta: haring-meta names another session's live job in the checkout, not this session's
+  own, and says that the installed Haring's checkout is live.
+Nothing outside a temporary folder is written. Exits 0 when all pass and 1 otherwise.
+"""
+import datetime, glob, json, os, shutil, subprocess, sys, tempfile, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BIN = os.path.join(ROOT, "bin")
+SESSION = "check-two-projects"
+scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-two-projects."))
+env = {k: v for k, v in os.environ.items() if not k.startswith("HARING_")}
+for name in ("CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID",
+             "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID"):
+    env.pop(name, None)
+env.update(CLAUDE_CODE_SESSION_ID=SESSION,
+           HARING_CLAUDE_PROJECTS=os.path.join(scratch, "transcripts"))
+failed = False
+watchers = []
+
+
+def check(name, ok, why=""):
+    global failed
+    failed = failed or not ok
+    print(f"ok {name}" if ok else f"FAIL {name}: {why}", flush=True)
+
+
+def project_at(name, session=SESSION):
+    """A git project with one job this fake session selected."""
+    path = os.path.join(scratch, name)
+    os.makedirs(path)
+    subprocess.run(["git", "init", "-q", path], check=True)
+    job(path, "job-" + os.path.basename(name), session)
+    return path
+
+
+def job(project, name, session):
+    folder = os.path.join(project, ".haring", "runs", name)
+    os.makedirs(os.path.join(folder, "agents"))
+    os.makedirs(os.path.join(project, ".haring", "jobs"), exist_ok=True)
+    with open(os.path.join(folder, "orchestrator"), "w") as f:
+        f.write(f"id={name}\nlabel={name}\nharness=claude\nsession={session}\ncreated=0\n")
+    with open(os.path.join(project, ".haring", "jobs", f"claude-{session}"), "a") as f:
+        f.write(f"0 {name}\n")
+    return folder
+
+
+def subagent(agent, prompt, cwd):
+    base = os.path.join(scratch, "transcripts", "p", SESSION, "subagents", f"agent-{agent}")
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    with open(base + ".jsonl", "w") as f:
+        for line in (
+                {"type": "user", "timestamp": now, "uuid": "u1", "cwd": cwd,
+                 "message": {"role": "user", "content": prompt}},
+                {"type": "assistant", "timestamp": now, "uuid": "u2", "cwd": cwd,
+                 "message": {"model": "check-model",
+                             "content": [{"type": "text", "text": "done"}]}}):
+            f.write(json.dumps(line) + "\n")
+    with open(base + ".meta.json", "w") as f:
+        json.dump({"agentType": "general-purpose"}, f)
+    return base
+
+
+def finish(base):
+    with open(base + ".meta.json", "w") as f:
+        json.dump({"agentType": "general-purpose", "finished": True}, f)
+
+
+def watch(project):
+    out = open(os.path.join(scratch, f"{os.path.basename(project)}-{len(watchers)}.out"), "w")
+    proc = subprocess.Popen([os.path.join(BIN, "haring-watch"), project], env=env,
+                            stdout=out, stderr=subprocess.DEVNULL)
+    watchers.append(proc)
+    wait(lambda: os.path.exists(os.path.join(project, ".haring", "watcher")))
+    return proc, out.name
+
+
+def wait(test, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def held(project):
+    """The agent ids a project holds a run for."""
+    return sorted(path.rsplit("-", 1)[-1] for path in glob.glob(
+        os.path.join(project, ".haring", "runs", "*", "agents", "*")))
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def run(args, cwd):
+    return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+
+
+try:
+    shop, blog, other = project_at("shop"), project_at("blog"), project_at("other")
+    (shop_proc, shop_out), (blog_proc, blog_out) = watch(shop), watch(blog)
+    bases = [subagent("a1", f"Project: {shop}\nCompare it with {blog}.", shop),
+             subagent("b1", f"Project: {blog}/\nThe idea came from {shop}.", shop),
+             subagent("n1", "Say what this project does.", shop)]
+    wait(lambda: len(held(shop)) >= 2 and len(held(blog)) >= 1)
+    time.sleep(2.5)   # two more looks of each watcher, which would show a second record
+    check("own-watcher", held(shop) == ["a1", "n1"] and held(blog) == ["b1"],
+          f"shop {held(shop)}, blog {held(blog)}")
+
+    conv = os.path.join(blog, ".haring", "questions", "2026-01-01-000000-orchestrator-1")
+    os.makedirs(conv)
+    for name, text in (("meta", f"target=orchestrator\nproject={blog}\nasker=subagent\n"),
+                       ("transcript.jsonl", ""), ("pending", '{"n": 1, "question": "Why?"}')):
+        with open(os.path.join(conv, name), "w") as f:
+            f.write(text)
+    wait(lambda: "ask Q1: Why?" in read(blog_out))
+    said = run([os.path.join(BIN, "haring-say"), conv, "Because."], shop)
+    bare = run([os.path.join(BIN, "haring-say"), os.path.basename(conv), "Because."], shop)
+    check("question",
+          f"haring-say {conv} " in read(blog_out) and said.returncode == 0
+          and "Because." in read(os.path.join(conv, "answer"))
+          and bare.returncode == 2 and "another project by its full path" in bare.stderr,
+          f"watcher {read(blog_out)!r}; path exit {said.returncode} {said.stderr!r}; "
+          f"bare exit {bare.returncode} {bare.stderr!r}")
+
+    for base in bases:
+        finish(base)
+    for proc in (shop_proc, blog_proc):
+        proc.wait(timeout=20)
+    b_run = glob.glob(os.path.join(blog, ".haring", "runs", "*", "agents", "*-b1"))[0]
+    lines = read(blog_out).splitlines()
+    ended = [line for line in lines if "ended, reported" in line]
+    report = run([os.path.join(BIN, "haring-report"), b_run], shop)
+    check("lines",
+          len(ended) == 1 and ended[0].startswith("[blog] ")
+          and ended[0].endswith(f"haring-report {b_run}")
+          and all(line.startswith("[shop] ") for line in read(shop_out).splitlines())
+          and report.returncode == 0 and "done" in report.stdout,
+          f"ended {ended}; shop {read(shop_out)!r}; report exit {report.returncode} "
+          f"{report.stderr!r}")
+
+    shutil.rmtree(os.path.join(blog, ".haring", "runs"))
+    job(blog, "job-again", SESSION)
+    late, _ = watch(blog)
+    # The other project's watcher belongs to a session this one is not.
+    with open(os.path.join(other, ".haring", "watcher"), "w") as f:
+        f.write("1\n")
+    with open(os.path.join(other, ".haring", "watcher.session"), "w") as f:
+        f.write("claude someone\n")
+    subagent("o1", f"Read {other}/README.md first.", blog)
+    end = time.time() + 4
+    while time.time() < end:
+        os.utime(os.path.join(other, ".haring", "watcher"), None)
+        time.sleep(0.5)
+    check("late-watcher", not {"a1", "n1"} & set(held(blog)), f"blog {held(blog)}")
+    check("other-session", "o1" in held(blog) and not held(other),
+          f"blog {held(blog)}, other {held(other)}")
+    # Now that watcher is ours, has not recorded it yet, and then goes.
+    with open(os.path.join(other, ".haring", "watcher.session"), "w") as f:
+        f.write(f"claude {SESSION}\n")
+    os.utime(os.path.join(other, ".haring", "watcher"), None)
+    subagent("g1", f"Read {other}/README.md first.", blog)
+    time.sleep(2.5)
+    left = "g1" not in held(blog)
+    check("gone-watcher", left and wait(lambda: "g1" in held(blog)),
+          f"left alone at first {left}, blog {held(blog)}")
+    late.terminate()
+    late.wait(timeout=10)
+    again, _ = watch(other)
+    time.sleep(2.5)
+    check("already-held", not {"o1", "g1"} & set(held(other)), f"other {held(other)}")
+    again.terminate()
+    again.wait(timeout=10)
+
+    api = project_at("shop-api")
+    inner = project_at(os.path.join("shop", "packages", "inner"))
+    pair = [watch(shop)[0], watch(api)[0], watch(inner)[0]]
+    subagent("p1", f"Project: {api}\nDo it.", shop)
+    subagent("i1", f"Project: {inner}\nDo it.", shop)
+    wait(lambda: "p1" in held(api) and "i1" in held(inner))
+    time.sleep(2.5)
+    check("prefix", "p1" in held(api) and "p1" not in held(shop),
+          f"shop {held(shop)}, shop-api {held(api)}")
+    check("nested", "i1" in held(inner) and "i1" not in held(shop),
+          f"shop {held(shop)}, inner {held(inner)}")
+    for proc in pair:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+    quiet = run([os.path.join(BIN, "haring-meta"), shop], shop).stdout
+    for folder, name in ((job(shop, "job-theirs", "someone"), "theirs"),
+                         (os.path.join(shop, ".haring", "runs", "job-shop"), "mine")):
+        live = os.path.join(folder, "agents", f"2026-01-01-000000-worker-{name}")
+        os.makedirs(live)
+        with open(os.path.join(live, "meta"), "w") as f:
+            f.write("kind=worker\nworker=opencode\npid=999999\n")
+        open(os.path.join(live, "alive"), "w").close()
+    busy = run([os.path.join(BIN, "haring-meta"), shop], shop).stdout
+    prompt = run([os.path.join(BIN, "haring-meta"), "--no-guide", shop], shop).stdout
+    own = run([os.path.join(BIN, "haring-meta"), ROOT], shop).stdout
+    line = next((l for l in busy.splitlines() if l.startswith("Other live job here:")), "")
+    check("meta",
+          "Other live job here" not in quiet and "Live checkout:" not in quiet
+          and line.startswith("Other live job here: job-theirs, so ")
+          and "Other live job here" not in prompt and "Live checkout: " in own,
+          f"line {line!r}; live checkout {'Live checkout: ' in own}")
+finally:
+    for proc in watchers:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait()
+    shutil.rmtree(scratch, ignore_errors=True)
+sys.exit(1 if failed else 0)

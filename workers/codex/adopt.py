@@ -128,6 +128,8 @@ def adopt(project, known):
         model_name = model(transcript, agent_id)
         if model_name is None:
             continue
+        if haring_adopt.other_project(project, agent_id, known, cwd=cwd):
+            continue
         role = p.get("agent_role")
         kind = haring_adopt.agent_kind(role)
         run = haring_adopt.run_path(project, started, kind, agent_id)

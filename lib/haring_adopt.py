@@ -6,9 +6,10 @@ turning a transcript timestamp into epoch seconds, reading the text of a message
 naming an agent's haring kind, creating a run folder, and making an ended run's
 events.jsonl whole before its report is written.
 """
-import os, shutil, time
+import glob, os, re, shutil, time
 from datetime import datetime
 
+import haring_live
 import haring_runs
 import haring_workflow
 
@@ -59,6 +60,76 @@ def landed(run):
     """Whether a run has written a report: its report.json exists and holds something."""
     report = os.path.join(run, "report.json")
     return os.path.exists(report) and os.path.getsize(report) > 0
+
+
+def haring_project(path):
+    """The nearest folder at or above path that holds a .haring folder, or None."""
+    path = os.path.abspath(path)
+    while True:
+        if os.path.isdir(os.path.join(path, ".haring")):
+            return os.path.realpath(path)
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+
+
+WATCHER_SESSION = "watcher.session"  # beside <project>/.haring/watcher: whose watcher it is
+PATH_ENDS = r"\s'\"`<>()\[\]{},;:*"      # characters that end a path written in a prompt
+
+
+def claim_watch(project):
+    """Write whose watcher this project's is, for other_project to read in another project."""
+    with open(os.path.join(project, ".haring", WATCHER_SESSION), "w") as f:
+        f.write("%s %s\n" % haring_runs.harness_session())
+
+
+def watched_by_session(project):
+    """Whether a live watcher of this same orchestrator session watches a project."""
+    folder = os.path.join(project, ".haring")
+    if not haring_live.fresh(os.path.join(folder, "watcher")):
+        return False
+    try:
+        with open(os.path.join(folder, WATCHER_SESSION)) as f:
+            return f.read().strip() == "%s %s" % haring_runs.harness_session()
+    except OSError:
+        return False
+
+
+def other_project(project, agent_id, known, prompt="", cwd=None):
+    """The other project whose watcher records this subagent, or None when it is ours.
+
+    One orchestrator session may work in two projects, with a watcher in each, and both see
+    every subagent of the session. The subagent belongs to the first project its prompt
+    names by path, and to the project of its working folder when the prompt names none.
+    Another project counts only when it holds this subagent's run already, or a watcher of
+    this same session is live there, so a subagent nobody else records is always ours.
+    Only a run already held there settles it and joins known; until then the next look asks
+    again, so the subagent is ours after all if that watcher goes before recording it.
+    """
+    ours = os.path.realpath(project)
+    named = {}   # where the prompt names a project -> that project
+    for match in re.finditer(rf"/[^{PATH_ENDS}]+", prompt):
+        named[match.start()] = haring_project(match.group().rstrip(".!?"))
+    # Our own path is searched for whole too, since it may hold a space. A longer sibling
+    # name, /p/shop-api for /p/shop, is not our path.
+    for name in {ours, os.path.abspath(project)}:
+        for match in re.finditer(rf"(?<![\w.-]){re.escape(name)}"
+                                 rf"(?=$|[/{PATH_ENDS}]|[.!?](?:\s|$))", prompt):
+            named[match.start()] = named.get(match.start()) or ours
+    found = [named[at] for at in sorted(named)] + ([haring_project(cwd)] if cwd else [])
+    others = [other for other in found if other and other != ours]
+    for other in others:
+        if glob.glob(os.path.join(glob.escape(haring_runs.runs_root(other)), "*", "agents",
+                                  f"*-{glob.escape(agent_id)}")):
+            known.add(agent_id)
+            return other
+    for other in found:
+        if other == ours:
+            return None
+        if other and watched_by_session(other):
+            return other
+    return None
 
 
 def run_path(project, started, kind, agent_id):

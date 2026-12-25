@@ -135,8 +135,8 @@ PY
   wait "$pid" 2>/dev/null
   pids=
 
-  race_ended=$(grep -Ec "^worker-check-model(#[0-9]+)? \([^)]*-worker-race\) [^ ]+ ended," "$scratch/watcher.out")
-  silent_ended=$(grep -Ec "^worker-check-model(#[0-9]+)? \([^)]*-worker-silent\) [^ ]+ ended," "$scratch/watcher.out")
+  race_ended=$(grep -Ec "^\[project\] worker-check-model(#[0-9]+)? \([^)]*-worker-race\) [^ ]+ ended," "$scratch/watcher.out")
+  silent_ended=$(grep -Ec "^\[project\] worker-check-model(#[0-9]+)? \([^)]*-worker-silent\) [^ ]+ ended," "$scratch/watcher.out")
   if [ "$race_ended" -ne 1 ] ||
      ! grep -q "worker-race.*ended, reported: haring-report" "$scratch/watcher.out"; then
     echo "FAIL delayed: race ended line count $race_ended; the watcher printed: $(cat "$scratch/watcher.out")"

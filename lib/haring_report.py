@@ -22,6 +22,10 @@ one stopped before it said anything — which leaves report.json empty, the sign
 haring-kill and haring-watch already read as "no report". --no-answer writes that report
 instead, with is_error set and an empty result, so a caller that must not retry gets one.
 The no-schema mode writes the same no-answer report rather than exiting 2.
+
+A run whose last word is an error — a failed login, a rate limit, no network — is not a
+report that missed its schema. Its report.json carries that error as run_error, and the
+one problem named is the error.
 """
 import json, os, subprocess, sys
 import haring_adopt
@@ -34,6 +38,11 @@ TYPES = {
     "string": str, "boolean": bool, "object": dict, "array": list,
     "integer": int, "number": (int, float), "null": type(None),
 }
+
+
+# How the one problem of a run that ended on an error opens; bin/haring-agent's runner reads
+# it to ask for the rest of the work rather than for the report alone.
+ERROR_PROBLEM = "the run ended on an error before its report"
 
 
 def problems(value, schema, where="report"):
@@ -114,7 +123,24 @@ def read_events(path, strict=False):
     return rows
 
 
-def build_report(run, s, meta, found, trouble):
+def ended_on_error(worker, rows):
+    """The error a stream ended on, or "" when the worker spoke after its last error.
+
+    The worker's own summary() reads one event at a time from the end, so the first one
+    that carries text or an error is the stream's last word, whatever harness wrote it.
+    """
+    for row in reversed(rows):
+        if not isinstance(row, dict):
+            continue
+        last = worker.summary([row])
+        if last["final"]:
+            return ""
+        if last["error"]:
+            return str(last["error"])
+    return ""
+
+
+def build_report(run, s, meta, found, trouble, run_error=""):
     """The report.json body a run's stream and meta add up to.
 
     found and trouble are the schema's answer: a matching object, or the problems the
@@ -143,6 +169,8 @@ def build_report(run, s, meta, found, trouble):
     }
     if trouble:
         report["report_problems"] = trouble
+        if run_error:
+            report["run_error"] = run_error
     elif found is not None:
         report["structured_output"] = found
     return report
@@ -206,12 +234,16 @@ def write(run, schema_path="-", final=False, no_answer=False):
         write_report(run, build_report(run, empty, meta, None,
                                        ["the run ended with no answer"]))
         return 0, []
+    run_error = ended_on_error(worker, rows) or (
+        "" if s["final"] else str(s["error"] or ""))
+    error_trouble = [f"{ERROR_PROBLEM}: {run_error}"] if run_error else []
     # A run with no schema — a Claude Code subagent of an unknown kind — has no report
     # shape to match, so its raw final text is a success. A run that said nothing at all
     # gets one error report with an empty result, which ends the caller's retries.
     if raw:
-        trouble = [] if (s["final"] or s["error"]) else ["the run ended with no answer"]
-        write_report(run, build_report(run, s, meta, None, trouble))
+        trouble = error_trouble or (
+            [] if s["final"] else ["the run ended with no answer"])
+        write_report(run, build_report(run, s, meta, None, trouble, run_error))
         return 0, []
     if not s["final"] and not s["error"]:
         return 2, []
@@ -221,9 +253,7 @@ def write(run, schema_path="-", final=False, no_answer=False):
     else:
         found, parse_error = None, None
     if found is None:
-        if not s["final"]:
-            trouble = [f"the run ended on an error before any answer: {s['error']}"]
-        elif parse_error is not None:
+        if parse_error is not None:
             trouble = [f"the final message is not valid JSON: {parse_error}"]
         else:
             trouble = ["the final message is not a JSON object"]
@@ -236,10 +266,12 @@ def write(run, schema_path="-", final=False, no_answer=False):
                 project = haring_runs.project_of_run(os.path.abspath(run))
                 found["transcript"] = os.path.abspath(os.path.join(
                     haring_question.questions_dir(project), name, "transcript.md"))
+    if trouble and error_trouble:
+        trouble = error_trouble
     if trouble and not final:
         return 1, trouble
 
-    write_report(run, build_report(run, s, meta, found, trouble))
+    write_report(run, build_report(run, s, meta, found, trouble, run_error))
     return 0, []
 
 

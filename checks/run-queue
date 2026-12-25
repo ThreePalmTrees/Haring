@@ -15,7 +15,7 @@ files.
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
 """
-import contextlib, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, time
+import contextlib, fcntl, glob, json, os, re, shutil, subprocess, sys, tempfile, time
 
 if len(sys.argv) != 1:
     print("usage: checks/run-queue", file=sys.stderr)
@@ -466,6 +466,11 @@ def watch_env(extra=None):
     if extra:
         env.update(extra)
     return env
+
+
+def unmarked(text):
+    """The watcher's stdout lines without the "[project] " every line of its own opens with."""
+    return [re.sub(r"^\[[^\]]+\] ", "", line) for line in text.splitlines()]
 
 
 def run_watcher(project, args=(), timeout=20, env_extra=None):
@@ -1518,22 +1523,22 @@ try:
         items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"},
                {"id": "item-2", "state": "failed", "attempts": [], "task_content": "x\n"}])
     r_watcher1 = run_watcher(proj, ["--once"])
-    lines1 = r_watcher1.stdout.splitlines()
+    lines1 = unmarked(r_watcher1.stdout)
     check("watch-prints-queue-summaries-events-endings-and-interrogation-once",
           r_watcher1.returncode == 0
           and "queue counts-q: 1 done, 1 failed, 1 running, 1 waiting" in lines1
           and "queue alert-q: 1 failed, 1 killed, 1 launch_error" in lines1
-          and "queue alert-q: item item-1 attempt 1 failed: crashed; haring-report queue-fail-run" in lines1
-          and "queue alert-q: item item-2 attempt 2 killed: killed; haring-report queue-kill-run" in lines1
+          and "queue alert-q: item item-1 attempt 1 failed: crashed; haring-report /tmp/queue-fail-run" in lines1
+          and "queue alert-q: item item-2 attempt 2 killed: killed; haring-report /tmp/queue-kill-run" in lines1
           and "queue alert-q: item item-3 attempt 3 launch_error: no start program" in lines1
-          and "queue alert-q: paused after launch error: no start program; resume with haring-agent queue resume alert-q" in lines1
-          and "queue stale-q: dispatcher is not running while the queue is not ended; resume with haring-agent queue resume stale-q" in lines1
+          and f"queue alert-q: paused after launch error: no start program; resume with haring-agent queue resume {q_alert}" in lines1
+          and f"queue stale-q: dispatcher is not running while the queue is not ended; resume with haring-agent queue resume {q_stale}" in lines1
           and sum(1 for line in lines1 if "queue stale-q: dispatcher is not running" in line) == 1
           and "queue fresh-q: 1 waiting" in lines1
           and not any("queue fresh-q: dispatcher is not running" in line for line in lines1)
-          and "queue ended-q ended: 1 done, 1 failed — haring-agent queue status ended-q" in lines1
+          and f"queue ended-q ended: 1 done, 1 failed — haring-agent queue status {q_ended}" in lines1
           and any(line.startswith("queue ended-q interrogation now:")
-                  and "haring-agent queue status ended-q" in line for line in lines1)
+                  and f"haring-agent queue status {q_ended}" in line for line in lines1)
           and not any(line.startswith("queue ended-q:") for line in lines1)
           and int(open(os.path.join(q_alert, "events.pos")).read().strip()) == 4
           and int(open(os.path.join(q_ended, "events.pos")).read().strip()) == 1,
@@ -1551,7 +1556,7 @@ try:
     poll2_alive = proc_poll2.poll() is None
     stop_watcher(proc_poll2, out_h_p2, err_h_p2)
     poll2_text = open(out_poll2).read()
-    poll2_lines = poll2_text.splitlines()
+    poll2_lines = unmarked(poll2_text)
     old_alerts_repeated = [line for line in poll2_lines
                            if any(mark in line for mark in
                                   ("attempt 1 failed", "attempt 2 killed",
@@ -1562,7 +1567,7 @@ try:
     rec_counts["settings"]["update_from"] = int(time.time()) - 121
     write_record(q_counts, rec_counts)
     r_watcher3 = run_watcher(proj, ["--once"])
-    lines3 = r_watcher3.stdout.splitlines()
+    lines3 = unmarked(r_watcher3.stdout)
     check("watch-poll-waits-unchanged-and-prints-new-summary-on-change",
           poll2_alive and not old_alerts_repeated
           and not any(line.startswith("queue ") for line in poll2_lines)
@@ -1577,10 +1582,10 @@ try:
         state="failed", result="stalled", run="/tmp/queue-new-run"))
     write_record(q_alert, rec_alert)
     r_watcher4 = run_watcher(proj, ["--once"])
-    lines4 = r_watcher4.stdout.splitlines()
+    lines4 = unmarked(r_watcher4.stdout)
     check("watch-poll-cursor-survives-restart-and-reads-only-new-events",
           r_watcher4.returncode == 0
-          and "queue alert-q: item item-9 attempt 4 failed: stalled; haring-report queue-new-run" in lines4
+          and "queue alert-q: item item-9 attempt 4 failed: stalled; haring-report /tmp/queue-new-run" in lines4
           and not any("attempt 1 failed" in line for line in lines4)
           and "queue counts-q: 2 done, 1 failed, 1 running" not in lines4
           and int(open(os.path.join(q_alert, "events.pos")).read().strip()) == 5,
@@ -1604,7 +1609,7 @@ try:
     out_cont1 = os.path.join(scratch, "watch-cont1.out")
     err_cont1 = os.path.join(scratch, "watch-cont1.err")
     proc_cont1, out_h1, err_h1 = start_watcher(proj, out_cont1, err_cont1)
-    live_alert = "queue live-q: item item-1 attempt 1 failed: stalled; haring-report live-run"
+    live_alert = "queue live-q: item item-1 attempt 1 failed: stalled; haring-report /tmp/live-run"
     saw_cont1 = wait_until(
         lambda: os.path.exists(out_cont1)
         and live_alert in open(out_cont1).read()
@@ -1632,8 +1637,8 @@ try:
           saw_cont1 and alive_cont1 and saw_cont2 and alive_cont2
           and cont_text1.count(live_alert) == 1
           and cont_text1.count("queue stale-cont: dispatcher is not running") == 1
-          and "queue live-q: 1 waiting" in cont_text1.splitlines()
-          and "queue live-q: 1 done" in cont_text2.splitlines()
+          and "queue live-q: 1 waiting" in unmarked(cont_text1)
+          and "queue live-q: 1 done" in unmarked(cont_text2)
           and live_alert not in cont_text2
           and "queue stale-cont: dispatcher is not running" not in cont_text2
           and int(open(os.path.join(q_live, "events.pos")).read().strip()) >= 1,
@@ -1700,7 +1705,7 @@ try:
     queued_out = open(out_q).read()
     queued_err = open(err_q).read()
     no_counts = not any(line.startswith("queue queued-q:") and " item " not in line
-                        for line in queued_out.splitlines())
+                        for line in unmarked(queued_out))
     check("watch-queued-run-default-prints-question-only-no-ending-or-interrogation",
           saw_step_err and saw_question_out
           and "ended," not in queued_out
@@ -1992,7 +1997,7 @@ try:
     r_pause_watcher = run_watcher(proj, ["--once"])
     pause_lines = [line for line in r_pause_watcher.stdout.splitlines()
                    if "paused after launch error: no start program" in line
-                   and "haring-agent queue resume pause-event-q" in line]
+                   and f"haring-agent queue resume {q_pause_watcher}" in line]
     check("qa-watch-prints-launch-error-pause-from-paused-event-even-when-resumed",
           r_pause_watcher.returncode == 0 and len(pause_lines) == 1
           and queue_record(q_pause_watcher).get("state") == "running",

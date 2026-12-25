@@ -419,6 +419,9 @@ if so is None:
     # The raw result is what the caller came for when there is nothing structured
     # to give it; the banner explaining why is for a person, so it goes to stderr.
     print("NO STRUCTURED OUTPUT.", file=sys.stderr)
+    if d.get("run_error"):
+        print(f"The run ended on an error from its provider or driver: {d['run_error']}",
+              file=sys.stderr)
     print((d.get("result") or "")[:4000])
     warn_unread(calls)
     sys.exit(0)

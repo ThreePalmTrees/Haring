@@ -8,6 +8,8 @@ next. This module holds that choice — the row one step becomes, the tag a run 
 and the share of the notification each run gets. It reads no file and no clock: the caller
 passes the moment the rows are stamped with.
 """
+import os, shlex
+
 from haring_events import ts_value
 
 # 3,000 is where Claude Code cuts a notification; 2,800 leaves the margin under the cut.
@@ -150,7 +152,7 @@ def silence_text(no_step, unwritten, has_thought, thinking_tokens, subagent=Fals
 def drop_line(name, rows):
     """Where a run's rows left out of one notification can be read."""
     return (f"{sum(_size(row) for row in rows)} earlier characters dropped; "
-            f"haring-transcript {name} has them")
+            f"haring-transcript {shlex.quote(name)} has them")
 
 
 def _size(text):
@@ -160,7 +162,7 @@ def _size(text):
 
 def _header(tag, name):
     """The line that opens a run's block in the notification."""
-    return f"{tag} ({name}):"
+    return f"{tag} ({os.path.basename(name)}):"
 
 
 def fit(lines, runs, budget=NOTIFY_CHARS, header=""):

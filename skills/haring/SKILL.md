@@ -46,7 +46,9 @@ Under Claude Code, tell the client that newly installed native agents appear onl
 ## The watcher, and leaving nothing running
 
 Before the first worker, start the watcher with the command in your orchestrator guide.
-Use it as your only watcher.
+Use one watcher per project and no other.
+When you run jobs in two projects, start one in each: every line opens with its project's folder name, as in `[shop]`, and its commands name runs by full path so they work from any folder.
+A command that names no run acts on the folder it runs in, so give `haring-agent --job`, `haring-meta` and `haring-agent-driver --project` their own `cd <project> &&`.
 Never pipe it, run it continuously in an ordinary background shell or watch another task separately.
 It exits with the last run it watched, even mid-job.
 Restart it before the next launch.
@@ -616,7 +618,7 @@ Do not include the README or other project documents; when one matters to the in
 When the job has a ticket, name it in the interrogator task and tell the interrogator to read it from the board with its comments and any ticket they mention, because the board holds the current text and the thread around it.
 If you cannot tell that the interrogator can reach the board, also read the ticket just before the brief, write its description and every comment verbatim to a file in the job folder under `.haring/runs/`, and `--include` that file.
 Before each brief, compare every summary of yours in the conversation file and the other included files with the ticket's current text and the client's later messages, and correct or delete any summary that disagrees.
-Name the project on the first task line so the watcher finds conversations there.
+Name the project by full path on the first task line, for every native subagent too, so its own watcher records the run and finds conversations there.
 Never withhold material to test the interrogator.
 Only the target's thinking and tool calls stay private.
 
@@ -752,17 +754,31 @@ Interrogators do not count against the cap.
 The watcher already reports endings, questions and updates when asked, so you can act early.
 Extra timers create tasks the client sees.
 
-Each command for a run accepts its folder or bare name under the current project's runs.
+Each command for a run accepts its folder, or its bare name under the current project's runs.
+Name a run or conversation of another project by the full path in its watcher's lines.
 Misuse exits 2 with usage on stderr.
 Failure after correct use exits 1.
 `haring-stats` exits 3 while a live worker has yet to report.
+
+**Work in a worktree when others use the checkout.**
+When `haring-meta` prints `Live checkout` or `Other live job here`, or you know of other work in the same checkout, never switch its branch.
+Create a git worktree yourself, without asking the client:
+
+```
+git -C <project> worktree add <project>-wt-<name> -b haring/<name>
+```
+
+Launch from the project, not the worktree, so the run stays in your job, unless the driver's guide says otherwise.
+Name the worktree's full path in every task as the only place to edit, commit and test.
+After the merge, remove it with `git -C <project> worktree remove <project>-wt-<name>`.
+When another job is live in the checkout, merge only once its run has ended.
 
 ```
 git -C <project> rev-parse --abbrev-ref HEAD
 git -C <project> checkout -b haring/<name>
 ```
 
-A worker that changes code alone works on a branch in the project itself, not in a separate copy: it needs the installed dependencies, configuration and running services to build and test.
+Otherwise a worker that changes code alone works on a branch in the project itself, not in a separate copy: it needs the installed dependencies, configuration and running services to build and test.
 Parallel workers that change code each get a worktree, as in "Run independent tasks in parallel".
 `.haring/.gitignore` contains only `*` to exclude run records.
 Never touch the project's own `.gitignore`.

@@ -410,12 +410,12 @@ try:
         if want == "optional":
             return (out.returncode == 0 and len(interrogation) == 1
                     and "interrogation optional" in interrogation[0]
-                    and f"--to {tag}" in interrogation[0]), text
+                    and f"--to {os.path.realpath(run)})" in interrogation[0]), text
         if want == "none":
             return (out.returncode == 0 and tag in text and interrogation == []), text
         return (out.returncode == 0 and len(interrogation) == 1
                 and "interrogation now" in interrogation[0]
-                and f"--to {tag}" in interrogation[0]), text
+                and f"--to {os.path.realpath(run)})" in interrogation[0]), text
 
     optional_ok, optional_out = watch_case(
         "watch-optional", "always", "always", "orchestrator-decides", "optional")

@@ -136,6 +136,12 @@ check() {
     return 1
   fi
 
+  # Each case is a session of its own: a subagent another project already recorded is not
+  # recorded again, which checks/two-projects covers.
+  for kept in claude codex copilot; do
+    rm -rf "$scratch/$kept/project/.haring"
+  done
+
   sid_claude=
   sid_codex=
   sid_copilot=

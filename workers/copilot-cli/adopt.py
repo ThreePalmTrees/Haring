@@ -201,6 +201,8 @@ def adopt(project, known):
         prompt = haring_adopt.message_text(prompt_data.get("content"))
         if not prompt:
             continue
+        if haring_adopt.other_project(project, agent_id, known, prompt):
+            continue
         try:
             haring_adopt.make_run(run, [
                 ("kind", kind),

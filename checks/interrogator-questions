@@ -336,7 +336,7 @@ try:
                               report={"subtype": "success"})
     line = next((l for l in out.splitlines() if tag in l and "interrogation now" in l), "")
     check("both asks a copilot-cli run from its replay, not the orchestrator",
-          bool(line) and f"--to {full}" in line and "--to orchestrator" not in line
+          bool(line) and f"/agents/{full})" in line and "--to orchestrator" not in line
           and "side by side" not in line, out)
 
     # Case 8: orchestrator-only adds no line after a landed worker run.
@@ -349,7 +349,7 @@ try:
                               report={"subtype": "success", "session_id": "ses_worker_only"})
     line = next((l for l in out.splitlines() if tag in l and "interrogation now" in l), "")
     check("worker-only asks the run and not the orchestrator",
-          bool(line) and f"--to {full}" in line and "--to orchestrator" not in line, out)
+          bool(line) and f"/agents/{full})" in line and "--to orchestrator" not in line, out)
 
     # Case 10: worker-only asks a claude or codex run from its replay and not the orchestrator.
     for worker in ("claude", "codex"):
@@ -358,7 +358,7 @@ try:
         line = next((l for l in out.splitlines() if tag in l
                      and "interrogation now" in l), "")
         check(f"worker-only asks a {worker} run from its replay and not the orchestrator",
-              bool(line) and f"--to {full}" in line and "--to orchestrator" not in line,
+              bool(line) and f"/agents/{full})" in line and "--to orchestrator" not in line,
               out)
 
     # Case 11: both asks only the run, not the orchestrator.
@@ -366,7 +366,7 @@ try:
                               report={"subtype": "success", "session_id": "ses_both"})
     line = next((l for l in out.splitlines() if tag in l and "interrogation now" in l), "")
     check("both asks the run and not the orchestrator",
-          bool(line) and f"--to {full}" in line and "--to orchestrator" not in line
+          bool(line) and f"/agents/{full})" in line and "--to orchestrator" not in line
           and "side by side" not in line, out)
 
     # Case 11b: both asks a claude or codex run from its replay and not the orchestrator.
@@ -376,7 +376,7 @@ try:
         line = next((l for l in out.splitlines() if tag in l
                      and "interrogation now" in l), "")
         check(f"both asks a {worker} run from its replay and not the orchestrator",
-              bool(line) and f"--to {full}" in line and "--to orchestrator" not in line
+              bool(line) and f"/agents/{full})" in line and "--to orchestrator" not in line
               and "side by side" not in line, out)
 
     # Case 12: none adds no automatic line to a landed worker run.

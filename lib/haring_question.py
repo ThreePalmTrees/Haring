@@ -224,7 +224,7 @@ def find_run(name):
     except haring_runs.RunError as exc:
         if "ambiguous" in str(exc):
             die(str(exc), 1)
-        die(f"not a haring run folder, and not `orchestrator`: {name}", 1)
+        die(f"not `orchestrator`, and {exc}", 1)
 
 
 def run_report(run):

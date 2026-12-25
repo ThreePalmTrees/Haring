@@ -65,6 +65,7 @@ For Codex QA follow "Run a Codex subagent" with `agent_type: "haring-qa"`.
    `interrupt_agent` stops the current turn.
    For a wrong task, stop it and give the right task with `followup_task`.
    `haring-say` and `haring-kill` both exit 1 naming the thread id.
+   With jobs in two projects, a native subagent is recorded in the project whose folder it started in, whatever its task names, so use `haring-agent` for the other project.
 6. On completion the watcher writes `report.json` and the pending read returns immediately with the `ended` line.
    Read `haring-report <run>`.
 
@@ -98,6 +99,7 @@ Native subagents have no watchdog and may still be working after `ended by silen
 
 The watcher checks between updates and exits within a second or two of the last worker or after about two minutes if none starts.
 `ended, reported: haring-report <run>` names the report.
+`ended on an error from its provider or driver` is a failed login, limit or connection, not bad work: tell the client the error, and once its cause is gone do what the line says to continue the run.
 Watcher lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
 The watcher prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.

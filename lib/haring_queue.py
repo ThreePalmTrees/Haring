@@ -1208,6 +1208,8 @@ def reconcile_run_outcome(run):
                 return "failed", "bad report"
             if not isinstance(report, dict):
                 return "failed", "bad report"
+            if report.get("run_error"):
+                return "failed", f"provider or driver error: {report['run_error']}"[:300]
             if report.get("is_error") is True or report.get("structured_output") is None:
                 return "failed", "bad report"
             return "done", "done"
