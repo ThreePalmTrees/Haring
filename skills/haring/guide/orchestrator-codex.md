@@ -32,7 +32,7 @@ Use `spawn_agent`'s `model` for `codex` and `--model` on `haring-agent` otherwis
 `haring-model` reinstalls the generated Codex agents with their saved model and effort; the installer installs a role only when its model is saved, counting an explicit `auto`.
 With no saved model, `agents-config install` skips that role and prints the skip line.
 Save a model with `haring-model --kind <kind> --model <model>` or `haring-model --driver codex --kind <kind> --model <model>`.
-Codex accepts minimal, low, medium, high and xhigh for `model_reasoning_effort`.
+The effort levels are those Codex lists for the model, without `ultra` and `persistent`.
 
 A `worker` has a shell and edit tools on every driver.
 Record the starting branch before creating yours so you know where to return the work.
