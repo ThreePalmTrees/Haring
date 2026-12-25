@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""checks/setup-flow — prove the installer's terminal setup flow.
+
+    checks/setup-flow [--frames <folder>]
+
+It copies this checkout into temporary folders, each with its own empty homes and stand-in
+tools, runs the real install.sh in a pseudo-terminal and presses keys. Every key press
+waits for the screen it leads to. It proves:
+- the first screen, its keys, and that Next is refused with nothing or only OpenCode chosen;
+- each question's number, choices and saved value, and enter all the way through;
+- Interrogator No skipping its second question and its row, which come back with a yes;
+- editing from the last screen, and cancelling with Esc, q and Ctrl-C;
+- the terminal's own mode and screen put back, also after a stop signal;
+- no flow with --flavor, without a terminal and inside an agent's session;
+- the Copilot row, the OpenCode messages, a small window, NO_COLOR and both arrow forms.
+
+--frames also writes the raw bytes of each screen seen in the main run into that folder.
+It prints ok, or FAIL and why, per case; exits 0 only when all pass, 1 otherwise, and 2
+when called wrongly.
+"""
+import concurrent.futures, fcntl, os, pty, re, select, shutil, signal, struct, subprocess
+import sys, tempfile, termios, time, traceback
+
+frames_dir = None
+if len(sys.argv) == 3 and sys.argv[1] == "--frames":
+    frames_dir = sys.argv[2]
+elif len(sys.argv) != 1:
+    print("usage: checks/setup-flow [--frames <folder>]", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-setup-flow."))
+results = []
+UP, DOWN, ENTER = b"\x1b[A", b"\x1b[B", b"\r"
+SESSIONS = ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
+            "OPENCODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID")
+
+
+def check(name, ok, why=""):
+    results.append(bool(ok))
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"), flush=True)
+
+
+class Place:
+    """One copy of Haring with its own homes, tools and environment."""
+
+    def __init__(self, name, drivers=None, copilot=False, env=None):
+        self.base = os.path.join(scratch, name)
+        self.haring = os.path.join(self.base, "haring")
+        shutil.copytree(ROOT, self.haring, symlinks=True, ignore=shutil.ignore_patterns(
+            ".git", ".haring", "__pycache__", "models", "drivers", "profiles", "profiles.*",
+            "installed-*"))
+        self.home = os.path.join(self.base, "home")
+        tools = os.path.join(self.base, "tools")
+        os.makedirs(self.home)
+        os.makedirs(tools)
+        for tool in ["opencode", "claude", "codex"] + (["copilot"] if copilot else []):
+            path = os.path.join(tools, tool)
+            with open(path, "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(path, 0o755)
+        if drivers is not None:
+            with open(os.path.join(self.haring, "drivers"), "w") as f:
+                f.write(drivers)
+        self.env = {key: value for key, value in os.environ.items()
+                    if key not in SESSIONS and key != "NO_COLOR"
+                    and not key.startswith("HARING_")}
+        self.env.update(HOME=self.home, TERM="xterm-256color",
+                        CODEX_HOME=os.path.join(self.base, "codex"),
+                        COPILOT_HOME=os.path.join(self.base, "copilot"),
+                        HARING_ANTIGRAVITY_HOME=os.path.join(self.base, "antigravity"),
+                        PATH=tools + ":/usr/bin:/bin:/usr/sbin:/sbin")
+        self.env.update(env or {})
+
+    def drivers(self):
+        """The saved settings as a dict, or None when nothing was ever saved."""
+        try:
+            with open(os.path.join(self.haring, "drivers")) as f:
+                return dict(line.split() for line in f if line.strip())
+        except FileNotFoundError:
+            return None
+
+    def flavors(self):
+        try:
+            with open(os.path.join(self.haring, "installed-flavor")) as f:
+                return f.read().split()
+        except FileNotFoundError:
+            return None
+
+    def untouched(self):
+        """Nothing installed or saved; macOS itself may add a Library folder to a home."""
+        return (self.flavors() is None and self.drivers() is None
+                and not set(os.listdir(self.home)) - {"Library"})
+
+    def has_opencode(self):
+        return os.path.lexists(
+            os.path.join(self.home, ".config/opencode/agents/haring-worker.md"))
+
+
+class Session:
+    """install.sh in a pseudo-terminal."""
+
+    def __init__(self, place, args=(), size=(24, 80)):
+        self.master, self.slave = pty.openpty()
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
+        self.modes = tempfile.mkdtemp(dir=place.base)
+        self.raw = b""
+
+        def own_terminal():
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+        # The shell around it notes the terminal's mode before and after: macOS closes the
+        # terminal itself once the session's first program has ended.
+        self.proc = subprocess.Popen(
+            ["/bin/sh", "-c", 'm=$1; shift; stty -g > "$m/before"; "$@"; rc=$?; '
+             'stty -g > "$m/after"; exit $rc', "sh", self.modes,
+             os.path.join(place.haring, "install.sh"), *args], cwd=place.base, env=place.env,
+            stdin=self.slave, stdout=self.slave, stderr=self.slave, preexec_fn=own_terminal)
+
+    def read(self, seconds):
+        if select.select([self.master], [], [], seconds)[0]:
+            try:
+                self.raw += os.read(self.master, 65536)
+            except OSError:
+                pass
+
+    def frame(self):
+        """The last whole frame as drawn, or empty before the first one."""
+        parts = self.raw.split(b"\x1b[H")
+        whole = [p for p in parts[1:] if b"\x1b[J" in p]
+        return whole[-1].split(b"\x1b[J")[0] if whole else b""
+
+    def screen(self):
+        text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", self.frame().decode())
+        return text.replace("\r", "")
+
+    def wait(self, *texts, gone=()):
+        end = time.time() + 20
+        while time.time() < end:
+            screen = self.screen()
+            if all(t in screen for t in texts) and not any(t in screen for t in gone):
+                return screen
+            self.read(0.2)
+        raise AssertionError(f"never saw {texts} without {gone}; last screen:\n{self.screen()}")
+
+    def press(self, key, *texts, gone=()):
+        os.write(self.master, key)
+        return self.wait(*texts, gone=gone)
+
+    def end(self):
+        """The exit code and everything printed, once install.sh has ended."""
+        end = time.time() + 40
+        while self.proc.poll() is None and time.time() < end:
+            self.read(0.1)
+        if self.proc.poll() is None:
+            self.proc.kill()
+            raise AssertionError("install.sh did not end")
+        while select.select([self.master], [], [], 0.1)[0]:
+            before = len(self.raw)
+            self.read(0)
+            if len(self.raw) == before:
+                break
+        return self.proc.returncode, self.raw.decode(errors="replace")
+
+    def restored(self):
+        text = self.raw.decode(errors="replace")
+        # macOS sets PENDIN itself after key-by-key input, until the next read.
+        before, after = (re.sub(r"lflag=(\w+)", lambda m: "lflag=%x" % (
+            int(m[1], 16) & ~termios.PENDIN), open(os.path.join(self.modes, name)).read())
+            for name in ("before", "after"))
+        return (before and before == after
+                and text.count("\x1b[?1049h") == text.count("\x1b[?1049l") == 1
+                and text.rfind("\x1b[?25h") > text.rfind("\x1b[?25l"))
+
+
+def to_next(s, rows=4):
+    for _ in range(rows):
+        os.write(s.master, DOWN)
+    return s.wait("❯   Next")
+
+
+def through(place, **kwargs):
+    """Enter all the way: targets, four questions, Finish."""
+    s = Session(place, **kwargs)
+    s.wait("❯ [*] Claude Code")
+    to_next(s)
+    for number in "1234":
+        s.press(ENTER, f"({number}/4)")
+    s.press(ENTER, "Any last-minute edits?", "❯   Finish")
+    os.write(s.master, ENTER)
+    code, text = s.end()
+    return s, code, text
+
+
+def main_run():
+    place = Place("main")
+    s = Session(place)
+    shots = []
+    first = s.wait("What should Haring be installed for?")
+    shots.append(("1-targets", s.frame()))
+    rows = re.findall(r"\[(.)\] (.+)", first)
+    check("first-screen-has-the-four-targets-all-selected",
+          rows == [("*", "Claude Code"), ("*", "Codex CLI"), ("*", "Antigravity CLI"),
+                   ("*", "OpenCode")] and "HARING SETUP" in first
+          and "↑/↓ move   space/enter select or deselect" in first, first)
+    check("nothing-is-installed-before-finish",
+          place.untouched(), os.listdir(place.home))
+    s.press(b" ", "❯ [ ] Claude Code")
+    s.press(DOWN, "❯ [*] Codex CLI")
+    s.press(ENTER, "❯ [ ] Codex CLI")
+    s.press(b"\x1bOB", "❯ [*] Antigravity CLI")
+    s.press(b"\x1bOA", "❯ [ ] Codex CLI")
+    s.press(DOWN, "❯ [*] Antigravity CLI")
+    only = s.press(b" ", "❯ [ ] Antigravity CLI", "OpenCode only runs agents.")
+    s.press(DOWN, "❯ [*] OpenCode")
+    none = s.press(b" ", "❯ [ ] OpenCode", "Select at least one to continue.")
+    s.press(DOWN, "❯   Next")
+    shots.append(("2-nothing-selected", s.frame()))
+    dim = b"\x1b[2m  Next" in s.frame()
+    os.write(s.master, ENTER)
+    # The refused enter changes nothing, so the key after it shows it was read and ignored.
+    stayed = s.press(UP, "❯ [ ] OpenCode")
+    check("next-is-dimmed-and-refused-with-nothing-selected",
+          dim and "What should Haring" in stayed and "Select at least one" in none, stayed)
+    check("opencode-alone-is-not-enough", "Select a tool to run Haring in too." in only, only)
+    s.press(UP, "❯ [ ] Antigravity CLI")
+    s.press(UP, "❯ [ ] Codex CLI")
+    s.press(UP, "❯ [ ] Claude Code")
+    s.press(UP, "❯ [ ] Claude Code")
+    s.press(b" ", "❯ [*] Claude Code")
+    to_next(s)
+    chief = s.press(ENTER, "(1/4) Should a Chief be consulted?")
+    shots.append(("3-chief", s.frame()))
+    check("a-question-shows-one-default-value-and-its-keys",
+          re.findall(r"\[(.)\] (.+)", chief) == [(" ", "No"), (" ", "Always"),
+                                                 ("*", "Orchestrator decides")]
+          and "❯ [*] Orchestrator decides" in chief and "↑/↓ move   enter choose" in chief, chief)
+    s.press(UP, "❯ [ ] Always")
+    s.press(UP, "❯ [ ] No")
+    s.press(ENTER, "(2/4) Should an Interrogator be used?", "❯ [*] Always")
+    third = s.press(ENTER, "(3/4) Who should the Interrogator question?",
+                    "❯ [*] Orchestrator only")
+    check("the-target-question-has-its-three-choices",
+          "[ ] Workers only" in third and "[ ] Both" in third, third)
+    s.press(DOWN, "❯ [ ] Workers only")
+    s.press(ENTER, "(4/4) Should QA run?", "❯ [*] Orchestrator decides")
+    s.press(UP, "❯ [ ] Always")
+    edits = s.press(ENTER, "Any last-minute edits?")
+    shots.append(("4-edits", s.frame()))
+    lines = [line.strip() for line in edits.splitlines() if line.strip()]
+    check("the-last-screen-lists-every-option",
+          lines[2:8] == ["Chief: No", "Interrogator: Always",
+                         "Interrogator questions: Workers only", "QA: Always",
+                         "You can change these after setup too. Ask your agent.",
+                         "❯   Finish"], lines)
+    s.press(UP, "❯ QA: Always")
+    s.press(UP, "❯ Interrogator questions")
+    s.press(UP, "❯ Interrogator: Always")
+    s.press(ENTER, "(2/4)", "❯ [*] Always")
+    s.press(UP, "❯ [ ] No")
+    hidden = s.press(ENTER, "❯ Interrogator: No")
+    s.press(ENTER, "(2/4)", "❯ [*] No")
+    s.press(DOWN, "❯ [ ] Always")
+    back = s.press(ENTER, "❯ Interrogator: Always")
+    check("an-edit-returns-to-the-last-screen-and-no-hides-the-target-row",
+          "Interrogator questions" not in hidden
+          and "Interrogator questions: Workers only" in back, hidden + back)
+    s.press(DOWN, "❯ Interrogator questions: Workers only")
+    s.press(ENTER, "(3/4)", "❯ [*] Workers only")
+    s.press(DOWN, "❯ [ ] Both")
+    s.press(ENTER, "❯ Interrogator questions: Both")
+    s.press(DOWN, "❯ QA: Always")
+    s.press(DOWN, "❯   Finish")
+    waiting = place.flavors() is None and place.drivers() is None
+    os.write(s.master, ENTER)
+    code, text = s.end()
+    check("finish-installs-the-selected-targets-with-the-saved-options",
+          waiting and code == 0 and place.flavors() == ["claude"] and not place.has_opencode()
+          and place.drivers() == {"chief-pass": "on-demand", "interrogator-pass": "always",
+                                  "interrogate": "both", "qa-pass": "always"},
+          f"rc={code} {place.flavors()} {place.drivers()}\n{text[-1500:]}")
+    check("the-terminal-is-put-back-after-finish", s.restored(), repr(text[-300:]))
+    if frames_dir:
+        os.makedirs(frames_dir, exist_ok=True)
+        for name, raw in shots:
+            with open(os.path.join(frames_dir, name), "wb") as f:
+                f.write(raw)
+
+
+def defaults():
+    place = Place("defaults", copilot=True)
+    s = Session(place)
+    first = s.wait("❯ [*] Claude Code")
+    check("copilot-has-a-row-when-it-is-installed", "[*] GitHub Copilot CLI" in first, first)
+    os.write(s.master, b"\x03")
+    s.end()
+    place = Place("defaults-2")
+    s, code, text = through(place)
+    check("enter-all-the-way-saves-the-defaults-and-installs-everything",
+          code == 0 and place.flavors() == ["claude", "codex", "antigravity"]
+          and place.has_opencode()
+          and place.drivers() == {"chief-pass": "orchestrator-decides",
+                                  "interrogator-pass": "always",
+                                  "interrogate": "orchestrator-only",
+                                  "qa-pass": "orchestrator-decides"},
+          f"rc={code} {place.flavors()} {place.drivers()}\n{text[-1500:]}")
+    s = Session(place)
+    s.wait("❯ [*] Claude Code")
+    for _ in range(3):
+        os.write(s.master, DOWN)
+    s.press(b" ", "❯ [ ] OpenCode")
+    s.press(DOWN, "❯   Next")
+    for number in "1234":
+        s.press(ENTER, f"({number}/4)")
+    s.press(ENTER, "❯   Finish")
+    os.write(s.master, ENTER)
+    code, text = s.end()
+    check("a-deselected-tool-from-an-earlier-run-stays-and-is-named",
+          code == 0 and place.has_opencode() and "./uninstall.sh --driver opencode" in text,
+          f"rc={code}\n{text[-1500:]}")
+
+
+def saved():
+    drivers = {"worker": "opencode", "interrogate": "worker-only", "chief-pass": "always",
+               "qa-pass": "on-demand", "max-parallel": "2"}
+    place = Place("saved", "".join(f"{k} {v}\n" for k, v in drivers.items()))
+    s, code, text = through(place)
+    check("a-rerun-starts-from-the-saved-values-and-keeps-them",
+          code == 0 and place.drivers() == dict(drivers, **{"interrogator-pass": "always"}),
+          f"rc={code} {place.drivers()}")
+    place = Place("saved-none", "worker opencode\ninterrogate none\n")
+    s = Session(place)
+    s.wait("❯ [*] Claude Code")
+    for _ in range(3):
+        os.write(s.master, DOWN)
+    s.press(b" ", "❯ [ ] OpenCode")
+    s.press(DOWN, "❯   Next")
+    s.press(ENTER, "(1/4)")
+    s.press(ENTER, "(2/4)", "❯ [*] No")
+    skipped = s.press(ENTER, "/4)", gone=("(2/4)",))
+    edits = s.press(ENTER, "❯   Finish")
+    os.write(s.master, ENTER)
+    code, text = s.end()
+    check("interrogator-no-skips-the-target-question-and-keeps-its-saved-line",
+          "(4/4)" in skipped and "Interrogator questions" not in edits and code == 0
+          and place.drivers().get("interrogate") == "none"
+          and place.drivers().get("interrogator-pass") == "on-demand",
+          f"rc={code} {place.drivers()}\n{skipped}")
+    check("roles-that-run-on-a-deselected-opencode-are-named",
+          "these roles run on it: worker. Run ./install.sh again" in text, text[-1500:])
+
+
+def cancels():
+    place = Place("cancel")
+    for name, keys in (("esc", b"\x1b"), ("q", b"q"), ("ctrl-c", b"\x03")):
+        s = Session(place)
+        s.wait("❯ [*] Claude Code")
+        to_next(s)
+        s.press(ENTER, "(1/4)")
+        os.write(s.master, keys)
+        code, text = s.end()
+        check(f"{name}-cancels-and-changes-nothing",
+              code == 130 and "Nothing was installed." in text and s.restored()
+              and place.untouched(), f"rc={code}\n{text[-500:]}")
+    s = Session(place)
+    s.wait("❯ [*] Claude Code")
+    found = subprocess.run(["pgrep", "-f", place.haring + "/lib/haring_setup.py"],
+                           capture_output=True, text=True).stdout.split()
+    for pid in found:
+        os.kill(int(pid), signal.SIGTERM)
+    code, text = s.end()
+    check("a-stop-signal-puts-the-terminal-back",
+          found and code == 143 and s.restored() and place.flavors() is None,
+          f"pids={found} rc={code}\n{text[-500:]}")
+
+
+def looks():
+    place = Place("looks", env={"NO_COLOR": "1"})
+    s = Session(place, size=(9, 34))
+    small = s.wait("❯ [*] Claude Code")
+    lines = small.split("\n")
+    check("a-small-window-keeps-the-current-row-and-cuts-long-lines",
+          len(lines) <= 9 and all(len(line) <= 34 for line in lines), small)
+    codes = set(re.findall(rb"\x1b\[([0-9;]*)m", s.raw))
+    check("no-color-keeps-only-text-styles", codes <= {b"0", b"1", b"2", b"3"} and b"1" in codes,
+          codes)
+    fcntl.ioctl(s.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    os.killpg(s.proc.pid, signal.SIGWINCH)
+    s.wait("space/enter select or deselect", "HARING SETUP")
+    check("a-resized-window-is-drawn-again", True)
+    os.write(s.master, b"\x1b[5~")
+    s.press(DOWN, "❯ [*] Codex CLI")
+    os.write(s.master, b"q")
+    s.end()
+
+
+def without():
+    place = Place("without", "worker opencode\n")
+    piped = subprocess.run([os.path.join(place.haring, "install.sh")], cwd=place.base,
+                           env=place.env, stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True)
+    check("without-a-terminal-everything-installs-and-no-setting-changes",
+          piped.returncode == 0 and place.has_opencode()
+          and place.flavors() == ["claude", "codex", "copilot", "antigravity"]
+          and place.drivers() == {"worker": "opencode"} and "\x1b" not in piped.stdout,
+          piped.stdout[-800:] + piped.stderr[-800:])
+    for name, args, env in (("flavor", ("--flavor", "claude"), {}),
+                            ("agent-session", (), {"CODEX_SESSION_ID": "x"}),
+                            ("dumb-terminal", (), {"TERM": "dumb"})):
+        place.env.update(env)
+        s = Session(place, args)
+        code, text = s.end()
+        for key in env:
+            place.env.pop(key)
+        place.env["TERM"] = "xterm-256color"
+        check(f"no-flow-with-{name}",
+              code == 0 and "HARING SETUP" not in text and "settings:" not in text
+              and place.drivers() == {"worker": "opencode"}, f"rc={code}\n{text[-500:]}")
+
+
+def guarded(part):
+    try:
+        part()
+    except Exception:
+        check(part.__name__, False, traceback.format_exc())
+
+
+try:
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        list(pool.map(guarded, (main_run, defaults, saved, cancels, looks, without)))
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+sys.exit(0 if results and all(results) else 1)

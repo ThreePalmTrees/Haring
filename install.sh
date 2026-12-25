@@ -17,10 +17,33 @@ HARING=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # (lib/haring_homes.py) and workers/copilot-cli, and antigravity owns
 # ~/.gemini/config/skills (lib/haring_homes.py). The other workers and the bin/ scripts
 # are shared by every orchestrator.
+#
+# With no argument in a person's terminal, lib/haring_setup.py first asks what to install
+# for and which roles run. With --flavor, without a terminal or inside an agent's session
+# nothing is asked and no setting changes.
 flavors=""
+opencode=yes
+settings=""
+person_at_terminal() {
+  [ -t 0 ] && [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] &&
+    [ -z "${CLAUDE_CODE_SESSION_ID-}${CODEX_SESSION_ID-}${COPILOT_AGENT_SESSION_ID-}${ANTIGRAVITY_CONVERSATION_ID-}${OPENCODE_SESSION_ID-}" ]
+}
 usage() { echo "usage: install.sh [--flavor claude,codex,copilot,antigravity]" >&2; exit 2; }
 case $# in
-  0) flavors="claude codex copilot antigravity" ;;
+  0)
+    flavors="claude codex copilot antigravity"
+    if person_at_terminal; then
+      answers=$(python3 "$HARING/lib/haring_setup.py") || exit $?
+      for answer in $answers; do
+        value=${answer#*=}
+        case $answer in
+          flavors=*) flavors=$(printf '%s' "$value" | tr ',' ' ') ;;
+          opencode=*) opencode=$value ;;
+          *) settings="$settings --${answer%%=*} $value" ;;
+        esac
+      done
+    fi
+    ;;
   2)
     [ "$1" = "--flavor" ] || usage
     case $2 in
@@ -73,6 +96,7 @@ flavor_worker() {  # flavor_worker <worker-name>
     claude) chosen claude ;;
     codex) chosen codex ;;
     copilot-cli) chosen copilot ;;
+    opencode) [ "$opencode" = yes ] ;;
     *) return 0 ;;
   esac
 }
@@ -119,6 +143,12 @@ flavor_failed() {  # flavor_failed <flavor>
 }
 echo "haring: $HARING"
 echo
+if [ -n "$settings" ]; then
+  echo "settings:"
+  # shellcheck disable=SC2086
+  saved=$("$HARING/bin/haring-agent-driver" $settings)
+  printf '%s\n' "$saved" | sed 's/^/  /'
+fi
 echo "skill:"
 for flavor in claude codex copilot antigravity; do
   chosen "$flavor" || continue
@@ -198,6 +228,18 @@ for flavor in claude codex copilot antigravity; do
   fi
 done
 printf '%s\n' "$flavors_recorded" > "$HARING/installed-flavor"
+
+if [ "$opencode" = no ]; then
+  if [ -e "$HOME/.config/opencode/agents/haring-worker.md" ]; then
+    printf '  still   opencode is still installed from an earlier run. To drop it, run ./uninstall.sh --driver opencode.\n'
+  else
+    on_opencode=$(awk '/^[[:space:]]*#/ { next } { driver[$1] = $2 }
+      END { n = split("worker qa interrogator chief", kinds, " ")
+            for (i = 1; i <= n; i++) if (driver[kinds[i]] == "opencode") {
+              printf "%s%s", found, kinds[i]; found = ", " } }' "$HARING/drivers" 2>/dev/null) || on_opencode=""
+    [ -z "$on_opencode" ] || printf 'warning: OpenCode was not selected, but these roles run on it: %s. Run ./install.sh again and select OpenCode, or ask your agent to change their tool.\n' "$on_opencode" >&2
+  fi
+fi
 
 if [ "$failed" != 0 ]; then
   if [ "$shared_failed" = 1 ]; then

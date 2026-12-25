@@ -601,6 +601,7 @@ A fresh role with no saved model and no one-run `--model` stops with exit 2 as n
 When a project's `.haring/drivers` settles the kind to a different driver, the write prints a note naming it and that file.
 
 `install.sh` takes `--flavor claude,codex,copilot,antigravity`, or all four with no argument.
+In a person's terminal with no argument it first opens the setup flow of `lib/haring_setup.py`, which also saves the run settings and can leave `workers/opencode` out.
 It links the skills into each chosen flavor's folder and runs `agents-config install` for the workers those flavors own: `workers/claude` for `claude`, `workers/codex` for `codex`, and `workers/copilot-cli` for `copilot`; `antigravity` owns no worker.
 The workers with no flavor of their own, `workers/opencode`, `workers/codex-cli` and `workers/antigravity-cli`, are installed for every flavor.
 It marks the install as failed if an `install` returns non-zero, and a worker folder without `agents-config` is skipped.
