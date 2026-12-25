@@ -6,15 +6,16 @@
 It copies bin, lib, workers and kinds into a temporary haring root, creates a fake
 start-program worker and writes fixture drivers and models there, so the real haring root
 and real home folders are never read or written. It covers queue records, the detached
-dispatcher, retry and launch-error handling, reconciliation, questions, progress and
-heartbeat limits, stop and continue controls, ownership, status, wait, lookup and the
-fixture launch checks. It also proves an ordinary queue keeps its question event, record
-and commands unchanged, with no numbered questions, questions.md or wait progress.
+dispatcher, driver and continuation options, tool and data settings, retry and launch-error
+handling, reconciliation, questions, progress and heartbeat limits, stop and continue
+controls, status, lookup and the fixture launch checks. It also proves an ordinary queue
+keeps its question event and record unchanged, with no numbered questions or question
+files.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
 """
-import contextlib, fcntl, glob, json, os, re, shutil, subprocess, sys, tempfile, time
+import contextlib, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, time
 
 if len(sys.argv) != 1:
     print("usage: checks/run-queue", file=sys.stderr)
@@ -370,7 +371,7 @@ def clean_hanging_queue(q, project, timeout=8.0):
         pass
 
 
-def fixture_queue(project, queue_id, state="running", owner="orchestrator", items=None,
+def fixture_queue(project, queue_id, state="running", items=None,
                   job_name="fixture-job", settings=None, parallel=1, project_cap=None,
                   events=None, tasks=None):
     job = os.path.join(project, ".haring", "runs", job_name)
@@ -411,7 +412,7 @@ def fixture_queue(project, queue_id, state="running", owner="orchestrator", item
             with open(target, "w") as f:
                 f.write(content)
     record = {
-        "id": queue_id, "revision": 1, "owner": owner, "state": state,
+        "id": queue_id, "revision": 1, "state": state,
         "kind": "worker", "workdir": project, "project": project, "job": job,
         "settings": settings, "parallel": parallel,
         "project_cap": project_cap if project_cap is not None else parallel,
@@ -556,11 +557,12 @@ try:
           r.returncode == 0 and q_basic
           and os.path.basename(q_basic) == rec.get("id")
           and os.path.basename(os.path.dirname(q_basic)) == "queues"
-          and rec.get("owner") == "orchestrator" and rec.get("kind") == "worker"
+          and "owner" not in rec and rec.get("kind") == "worker"
           and rec.get("settings", {}).get("driver") == "fake"
           and rec.get("settings", {}).get("model") == "fake-model"
           and rec.get("settings", {}).get("effort") == "high"
           and rec.get("settings", {}).get("effort_policy") == "high"
+          and rec.get("settings", {}).get("pulse") == "normal"
           and rec.get("parallel") == 2 and rec.get("project_cap") == 2
           and closed and rec.get("state") == "closed"
           and att.get("state") == "done" and att.get("run")
@@ -658,6 +660,51 @@ try:
           f"{r_source_b.stderr!r} override={source_a_refused}:{r_source_a.stderr!r} "
           f"legacy={legacy_source_refused}:{r_legacy_source.stderr!r}")
     fixture_models(DEFAULT_MODELS)
+
+    # 1b2. A continuation map on start continues the named run with its pinned tools.
+    project_cont = make_project("queue-continuation-start", cap=2)
+    r_cjob = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); import haring_runs; "
+         "print(haring_runs.parent_for(sys.argv[2]))",
+         os.path.join(tree, "lib"), project_cont],
+        cwd=project_cont, env=env_for(), capture_output=True, text=True, timeout=10)
+    cont_job = r_cjob.stdout.strip()
+    cont_job_name = os.path.basename(cont_job)
+    cont_source = make_run_folder(project_cont, cont_job_name, "source-cont", report=True)
+    with open(os.path.join(cont_source, "meta"), "a") as f:
+        f.write("tools=read,glob\n")
+    cont_task = make_task("cont-start.md", "report", "continued from source\n")
+    cont_map = task_file("cont-start.json", json.dumps({cont_task: cont_source}))
+    r_cont_start, q_cont_start = start_queue(
+        project_cont, [cont_task], extra=("--continuations", cont_map))
+    cont_start_closed = bool(q_cont_start) and wait_until(
+        lambda: queue_record(q_cont_start).get("state") == "closed", timeout=10)
+    rec_cont_start = queue_record(q_cont_start) if q_cont_start else {}
+    cont_start_attempts = (rec_cont_start.get("items", [{}])[0].get("attempts", [])
+                           if rec_cont_start.get("items") else [])
+    cont_attempt = cont_start_attempts[0] if cont_start_attempts else {}
+    cont_run = cont_attempt.get("run")
+    cont_meta = {}
+    if cont_run and os.path.isfile(os.path.join(cont_run, "meta")):
+        for line in open(os.path.join(cont_run, "meta")):
+            key, sep, value = line.rstrip("\n").partition("=")
+            if sep:
+                cont_meta[key] = value.strip("'")
+    check("start-continuations-continue-source-with-its-tools",
+          r_cjob.returncode == 0 and bool(cont_job)
+          and r_cont_start.returncode == 0 and cont_start_closed
+          and len(cont_start_attempts) == 1
+          and cont_attempt.get("state") == "done"
+          and cont_attempt.get("continue_from") == cont_source
+          and cont_attempt.get("tools") == "read,glob"
+          and cont_run and cont_run != cont_source
+          and cont_meta.get("resumed_from") == cont_source
+          and cont_meta.get("tools") == "read,glob"
+          and cont_meta.get("started_by") == "queue:" + str(rec_cont_start.get("id")),
+          f"job={r_cjob.returncode}:{cont_job!r} start={r_cont_start.returncode}:"
+          f"{r_cont_start.stderr!r} closed={cont_start_closed} attempts={cont_start_attempts!r} "
+          f"meta={cont_meta!r}")
 
     # 1c. Reconcile report outcomes: report done, failed report and crashed run.
     project = make_project("outcomes", cap=3)
@@ -932,41 +979,25 @@ try:
           f"start={rr.returncode}:{rr.stderr!r} closed={meta_closed} rec={rec_meta!r} "
           f"meta={meta_fields!r} env={env_lines!r}")
 
-    # 7. Question events and wait polling with a cursor.
+    # 7. A queued run's question reaches the record as a question event.
     proj = make_project("question", cap=1)
     rr, q_ask = start_queue(proj, [make_task("ask.md", "ask")])
-    cursor = 0
-    question_text = ""
-    wait_headers_ok = True
-    deadline = time.time() + 10
-    while q_ask and time.time() < deadline and "question" not in question_text:
-        r_wait = run_agent(["wait", q_ask, "--after", str(cursor), "--timeout", "1"], proj)
-        if r_wait.returncode == 0:
-            match = re.search(r"^cursor: (\d+)$", r_wait.stdout, re.M)
-            if match:
-                cursor = int(match.group(1))
-            if ("dispatcher heartbeat age:" not in r_wait.stdout
-                    or "progress age:" not in r_wait.stdout
-                    or "state:" not in r_wait.stdout
-                    or "cursor:" not in r_wait.stdout
-                    or "item-1:" not in r_wait.stdout):
-                wait_headers_ok = False
-            if "question" in r_wait.stdout and "what now?" in r_wait.stdout:
-                question_text = r_wait.stdout
-                break
-        elif r_wait.returncode not in (4,):
-            break
-        time.sleep(0.05)
+    saw_question = bool(q_ask) and wait_until(
+        lambda: any(event.get("type") == "question"
+                    and event.get("question") == "what now?"
+                    for event in queue_record(q_ask).get("events", [])), timeout=10)
     rec_ask = queue_record(q_ask) if q_ask else {}
     question_events = [event for event in rec_ask.get("events", [])
                        if event.get("type") == "question" and event.get("question") == "what now?"]
     clean_hanging_queue(q_ask, proj)
-    check("dispatcher-appends-question-event-and-wait-returns-on-it",
-          rr.returncode == 0 and question_text and wait_headers_ok and question_events
+    check("dispatcher-appends-question-event-to-record",
+          rr.returncode == 0 and saw_question and question_events
           and question_events[0].get("item") == "item-1"
           and question_events[0].get("attempt") in (1, "1")
-          and question_events[0].get("run"),
-          f"start={rr.returncode}:{rr.stderr!r} output={question_text!r} headers={wait_headers_ok} "
+          and question_events[0].get("run")
+          and "id" not in question_events[0]
+          and "state" not in question_events[0],
+          f"start={rr.returncode}:{rr.stderr!r} saw={saw_question} "
           f"events={rec_ask.get('events')!r}")
 
     # 8. Progress is touched per pass, heartbeat touches alive, and stale progress ends the dispatcher.
@@ -1071,28 +1102,30 @@ try:
           f"stop-kill={getattr(r_stop_kill, 'returncode', None)}:{getattr(r_stop_kill, 'stderr', '')!r} "
           f"file2={item2_stopped_file} rec={rec_after_stop!r} killed2={item2_killed} exit={stop_exit}")
 
-    # 11. Queue continue on a run-owned drained queue keeps the item id, inherits tools and continues the run.
+    # 11. Queue continue on a drained queue keeps the item id, inherits tools and continues the run.
     proj = make_project("continue", cap=2)
-    job = os.path.join(proj, ".haring", "runs", "owner-job")
-    owner_run = make_run_folder(proj, "owner-job", "owner-run", alive=True)
+    job_name = "continue-job"
+    job = os.path.join(proj, ".haring", "runs", job_name)
+    os.makedirs(os.path.join(job, "agents"), exist_ok=True)
     with open(os.path.join(job, "orchestrator"), "w") as f:
-        f.write("id=owner-job\nlabel=owner-job\nharness=claude\nsession=\ncreated=0\n")
-    fresh_pulse(proj)
-    first_task = make_task("continue-first.md", "report", "first\n")
-    rr, q_cont = start_queue(proj, [first_task], extra=("--tools", "read,glob"),
-                             nested=owner_run, module=True,
-                             env_extra={"HARING_ALLOW_NESTING": "1"}, fresh=False)
-    drained = bool(q_cont) and wait_until(lambda: queue_record(q_cont).get("state") == "drained", timeout=10)
-    rec_cont = queue_record(q_cont) if q_cont else {}
-    first_attempt = rec_cont.get("items", [{}])[0].get("attempts", [{}])[0] if rec_cont.get("items") else {}
-    first_run = first_attempt.get("run")
+        f.write(f"id={job_name}\nlabel={job_name}\nharness=claude\nsession=\ncreated=0\n")
+    first_run = make_run_folder(proj, job_name, "first-run", report=True)
+    with open(os.path.join(first_run, "meta"), "a") as f:
+        f.write("tools=read,glob\n")
+    q_cont = fixture_queue(
+        proj, "continue-q", state="drained", job_name=job_name,
+        items=[{"id": "item-1", "state": "done", "task_content": "first\n",
+                "attempts": [make_attempt(1, "done", run=first_run, result="done",
+                                          tools="read,glob")]}],
+        parallel=2, project_cap=2)
+    rec_cont = queue_record(q_cont)
+    first_attempt = rec_cont.get("items", [{}])[0].get("attempts", [{}])[0]
     second_task = make_task("continue-second.md", "report", "continued task\n")
-    r_cont_mgr = run_module(["continue", q_cont, "item-1", second_task], proj) if q_cont else None
     fresh_pulse(proj)
-    r_cont = run_module(["continue", q_cont, "item-1", second_task], proj, nested=owner_run) if q_cont else None
-    cont_done = bool(q_cont) and wait_until(lambda: queue_record(q_cont).get("state") == "drained", timeout=10)
-    rec_cont2 = queue_record(q_cont) if q_cont else {}
-    cont_attempts = rec_cont2.get("items", [{}])[0].get("attempts", []) if rec_cont2.get("items") else []
+    r_cont = run_module(["continue", q_cont, "item-1", second_task], proj)
+    cont_done = wait_until(lambda: queue_record(q_cont).get("state") == "closed", timeout=10)
+    rec_cont2 = queue_record(q_cont)
+    cont_attempts = rec_cont2.get("items", [{}])[0].get("attempts", [])
     second_attempt = cont_attempts[1] if len(cont_attempts) > 1 else {}
     second_run = second_attempt.get("run")
     second_meta = {}
@@ -1103,12 +1136,10 @@ try:
                 second_meta[key] = value.strip("'")
     second_prompt = open(os.path.join(second_run, "prompt.md")).read() if second_run and os.path.isfile(os.path.join(second_run, "prompt.md")) else ""
     second_env = open(os.path.join(second_run, "start-env.txt")).read() if second_run and os.path.isfile(os.path.join(second_run, "start-env.txt")) else ""
-    r_close = run_module(["close", q_cont], proj, nested=owner_run) if q_cont else None
     check("continue-keeps-item-id-inherits-tools-and-continues-run",
-          rr.returncode == 0 and drained and rec_cont.get("owner") == owner_run
+          "owner" not in rec_cont and rec_cont.get("state") == "drained"
           and first_attempt.get("state") == "done" and first_attempt.get("tools") == "read,glob"
-          and r_cont_mgr is not None and r_cont_mgr.returncode == 2 and "owner" in r_cont_mgr.stderr
-          and r_cont is not None and r_cont.returncode == 0 and cont_done
+          and r_cont.returncode == 0 and cont_done
           and len(cont_attempts) == 2 and second_attempt.get("state") == "done"
           and second_attempt.get("correction") is True
           and second_attempt.get("continue_from") == first_run
@@ -1122,48 +1153,45 @@ try:
           and "continued task" in second_prompt
           and "HARING_QUEUE_ITEM=<unset>" in second_env
           and "HARING_ALLOW_NESTING=<unset>" in second_env
-          and r_close is not None and r_close.returncode == 0
-          and queue_record(q_cont).get("state") == "closed",
-          f"start={rr.returncode}:{rr.stderr!r} drained={drained} rec={rec_cont!r}; "
-          f"mgr={getattr(r_cont_mgr, 'returncode', None)}:{getattr(r_cont_mgr, 'stderr', '')!r}; "
-          f"cont={getattr(r_cont, 'returncode', None)}:{getattr(r_cont, 'stderr', '')!r} done={cont_done} "
+          and rec_cont2.get("state") == "closed",
+          f"rec={rec_cont!r}; cont={r_cont.returncode}:{r_cont.stderr!r} done={cont_done} "
           f"attempts={cont_attempts!r} meta={second_meta!r} prompt_ok={'continued task' in second_prompt} "
-          f"env={second_env!r} close={getattr(r_close, 'returncode', None)}")
+          f"env={second_env!r} final={rec_cont2.get('state')!r}")
 
     # 11b. Continue on a paused queue adds a waiting attempt and leaves the queue paused.
     proj = make_project("continue-paused", cap=2)
-    job = os.path.join(proj, ".haring", "runs", "paused-owner-job")
-    paused_owner = make_run_folder(proj, "paused-owner-job", "paused-owner", alive=True)
+    job = os.path.join(proj, ".haring", "runs", "paused-job")
+    os.makedirs(job, exist_ok=True)
     with open(os.path.join(job, "orchestrator"), "w") as f:
-        f.write("id=paused-owner-job\nlabel=paused-owner-job\nharness=claude\nsession=\ncreated=0\n")
-    prev_run = make_run_folder(proj, "paused-owner-job", "prev-run", report=True)
+        f.write("id=paused-job\nlabel=paused-job\nharness=claude\nsession=\ncreated=0\n")
+    prev_run = make_run_folder(proj, "paused-job", "prev-run", report=True)
     q_cont_paused = fixture_queue(
-        proj, "continue-paused", state="paused", owner=paused_owner,
+        proj, "continue-paused", state="paused",
         items=[{"id": "item-1", "state": "done",
                 "attempts": [make_attempt(1, "done", run=prev_run, result="done")],
                 "task_content": "old task\n"}],
-        job_name="paused-owner-job", parallel=2, project_cap=2)
+        job_name="paused-job", parallel=2, project_cap=2)
     new_paused_task = make_task("continue-paused-new.md", "report", "paused correction\n")
     pulse_path = os.path.join(proj, ".haring", "pulse")
     if os.path.exists(pulse_path):
         os.unlink(pulse_path)
-    r_cont_paused = run_module(["continue", q_cont_paused, "item-1", new_paused_task],
-                               proj, nested=paused_owner)
+    paused_runs_before = len(glob.glob(os.path.join(job, "agents", "*/meta")))
+    r_cont_paused = run_module(["continue", q_cont_paused, "item-1", new_paused_task], proj)
     rec_paused_cont = queue_record(q_cont_paused)
     paused_attempts = rec_paused_cont.get("items", [{}])[0].get("attempts", [])
     paused_waiting = (r_cont_paused.returncode == 0
                       and rec_paused_cont.get("state") == "paused"
-                      and rec_paused_cont.get("owner") == paused_owner
+                      and "owner" not in rec_paused_cont
                       and rec_paused_cont["items"][0].get("state") == "waiting"
                       and len(paused_attempts) == 2
                       and paused_attempts[1].get("state") == "waiting"
                       and paused_attempts[1].get("correction") is True
                       and paused_attempts[1].get("continue_from") == prev_run
-                      and not glob.glob(os.path.join(job, "agents", "*/meta"))[2:])
-    r_resume_no_pulse = run_module(["resume", q_cont_paused], proj, nested=paused_owner)
+                      and len(glob.glob(os.path.join(job, "agents", "*/meta"))) == paused_runs_before)
+    r_resume_no_pulse = run_module(["resume", q_cont_paused], proj)
     fresh_pulse(proj)
-    r_resume_cont = run_module(["resume", q_cont_paused], proj, nested=paused_owner)
-    paused_done = wait_until(lambda: queue_record(q_cont_paused).get("state") == "drained", timeout=10)
+    r_resume_cont = run_module(["resume", q_cont_paused], proj)
+    paused_done = wait_until(lambda: queue_record(q_cont_paused).get("state") == "closed", timeout=10)
     rec_paused_done = queue_record(q_cont_paused)
     paused_done_attempts = rec_paused_done.get("items", [{}])[0].get("attempts", [])
     check("continue-on-paused-queue-stays-paused-and-resume-checks-pulse",
@@ -1173,7 +1201,7 @@ try:
           and len(paused_done_attempts) == 2
           and paused_done_attempts[1].get("state") == "done"
           and paused_done_attempts[1].get("continue_from") == prev_run
-          and rec_paused_done.get("state") == "drained",
+          and rec_paused_done.get("state") == "closed",
           f"continue={r_cont_paused.returncode}:{r_cont_paused.stderr!r} rec={rec_paused_cont!r} "
           f"resume-no-pulse={r_resume_no_pulse.returncode}:{r_resume_no_pulse.stderr!r} "
           f"resume={r_resume_cont.returncode}:{r_resume_cont.stderr!r} done={paused_done} "
@@ -1259,203 +1287,7 @@ try:
             except subprocess.TimeoutExpired:
                 partial_proc.kill()
 
-    # 11d. Owner loss by a dead owner freezes dispatch and appends one event.
-    proj = make_project("owner-dead", cap=1)
-    dead_owner = make_run_folder(proj, "owner-dead-job", "dead-owner", alive=False, report=False)
-    q_dead = fixture_queue(
-        proj, "dead-q", state="running", owner=dead_owner,
-        items=[{"id": "item-1", "state": "waiting", "attempts": [],
-                "task_content": "QUEUE_TEST=report\n"}],
-        job_name="owner-dead-job", parallel=1, project_cap=1)
-    proc_dead = spawn_dispatcher(q_dead, proj)
-    dead_lost = wait_until(lambda: queue_record(q_dead).get("owner_lost_at") is not None, timeout=4)
-    time.sleep(0.4)
-    rec_dead = queue_record(q_dead)
-    dead_events = [event for event in rec_dead.get("events", []) if event.get("type") == "owner_lost"]
-    dead_frozen = (len(rec_dead["items"][0].get("attempts", [])) == 0
-                   and rec_dead["items"][0].get("state") == "waiting"
-                   and proc_dead.poll() is None)
-    end_dispatcher(proc_dead, q_dead, proj)
-    check("owner-loss-dead-owner-freezes-and-records-one-event",
-          dead_lost and rec_dead.get("owner") is None
-          and rec_dead.get("owner_lost_from") == dead_owner
-          and len(dead_events) == 1 and dead_events[0].get("owner") == dead_owner
-          and dead_frozen,
-          f"lost={dead_lost} rec={rec_dead!r} events={dead_events!r} frozen={dead_frozen}")
-
-    # 11e. A landed owner report without a live continuation is owner loss.
-    proj = make_project("owner-report", cap=1)
-    reported_owner = make_run_folder(proj, "owner-report-job", "reported-owner",
-                                     alive=True, report=True)
-    q_reported = fixture_queue(
-        proj, "reported-q", state="running", owner=reported_owner,
-        items=[{"id": "item-1", "state": "waiting", "attempts": [],
-                "task_content": "QUEUE_TEST=report\n"}],
-        job_name="owner-report-job", parallel=1, project_cap=1)
-    proc_reported = spawn_dispatcher(q_reported, proj)
-    reported_lost = wait_until(lambda: queue_record(q_reported).get("owner_lost_at") is not None, timeout=4)
-    rec_reported = queue_record(q_reported)
-    reported_events = [event for event in rec_reported.get("events", [])
-                       if event.get("type") == "owner_lost"]
-    reported_frozen = (len(rec_reported["items"][0].get("attempts", [])) == 0
-                       and rec_reported.get("owner") is None)
-    end_dispatcher(proc_reported, q_reported, proj)
-    check("owner-loss-landed-report-without-continuation-freezes",
-          reported_lost and len(reported_events) == 1
-          and reported_events[0].get("owner") == reported_owner
-          and reported_frozen,
-          f"lost={reported_lost} rec={rec_reported!r} events={reported_events!r}")
-
-    # 11f. A live run whose resumed_from names the owner keeps the queue owned.
-    proj = make_project("owner-continuation", cap=2)
-    original_owner = make_run_folder(proj, "owner-cont-job", "original", alive=False, report=False)
-    continuation = make_run_folder(proj, "owner-cont-job", "continuation",
-                                   alive=True, resumed_from=original_owner)
-    q_owner_cont = fixture_queue(
-        proj, "cont-q", state="running", owner=original_owner,
-        items=[{"id": "item-1", "state": "waiting", "attempts": [],
-                "task_content": "QUEUE_TEST=report\n"}],
-        job_name="owner-cont-job", parallel=2, project_cap=2)
-    proc_owner_cont = spawn_dispatcher(q_owner_cont, proj)
-    cont_drained = wait_until(lambda: queue_record(q_owner_cont).get("state") == "drained", timeout=10)
-    cont_exited = wait_until(lambda: proc_owner_cont.poll() is not None, timeout=5)
-    if proc_owner_cont.poll() is not None:
-        proc_owner_cont.communicate(timeout=2)
-    rec_owner_cont = queue_record(q_owner_cont)
-    owner_cont_events = [event for event in rec_owner_cont.get("events", [])
-                         if event.get("type") == "owner_lost"]
-    check("owner-loss-no-loss-while-live-continuation-exists",
-          cont_drained and cont_exited and rec_owner_cont.get("owner") == original_owner
-          and not owner_cont_events
-          and rec_owner_cont["items"][0]["attempts"][0].get("state") == "done",
-          f"drained={cont_drained} exited={cont_exited} rec={rec_owner_cont!r} "
-          f"events={owner_cont_events!r}")
-
-    # 11g. Grace cleanup requests stops, records requested and confirmed separately, and
-    # claim after cleanup works.
-    proj = make_project("owner-cleanup", cap=2)
-    cleanup_owner = make_run_folder(proj, "owner-cleanup-job", "dead-owner", alive=False, report=False)
-    child_run = make_run_folder(proj, "owner-cleanup-job", "child-run", alive=True, report=False)
-    q_cleanup = fixture_queue(
-        proj, "cleanup-q", state="running", owner=cleanup_owner,
-        items=[{"id": "item-1", "state": "running",
-                "attempts": [make_attempt(1, "running", run=child_run)],
-                "task_content": "QUEUE_TEST=hang\n"},
-               {"id": "item-2", "state": "waiting", "attempts": [],
-                "task_content": "QUEUE_TEST=report\n"}],
-        job_name="owner-cleanup-job", parallel=2, project_cap=2)
-    proc_cleanup = spawn_dispatcher(q_cleanup, proj,
-                                    env_extra={"HARING_QUEUE_OWNER_GRACE_SECONDS": "1.0"})
-    cleanup_lost = wait_until(lambda: queue_record(q_cleanup).get("owner_lost_at") is not None, timeout=4)
-    time.sleep(0.3)
-    before_cleanup = queue_record(q_cleanup)
-    cleanup_deferred = (before_cleanup.get("owner_cleanup_at") is None
-                        and not os.path.exists(os.path.join(child_run, "stopped")))
-    cleanup_ran = wait_until(lambda: queue_record(q_cleanup).get("owner_cleanup_at") is not None, timeout=4)
-    rec_cleanup = queue_record(q_cleanup)
-    cleanup_events = [event for event in rec_cleanup.get("events", [])
-                      if event.get("type") == "owner_cleanup"]
-    stopped_in_cleanup = os.path.exists(os.path.join(child_run, "stopped"))
-    cleanup_killed = wait_until(
-        lambda: queue_record(q_cleanup)["items"][0]["attempts"][0].get("state") == "killed",
-        timeout=4)
-    rec_cleanup_after = queue_record(q_cleanup)
-    attempt_cleanup = rec_cleanup_after["items"][0]["attempts"][0]
-    stop_recorded_separately = (attempt_cleanup.get("stop_requested") is not None
-                                 and attempt_cleanup.get("stop_confirmed") is not None
-                                 and attempt_cleanup.get("state") == "killed")
-    item2_still_waiting = (rec_cleanup_after["items"][1].get("state") == "waiting"
-                           and not rec_cleanup_after["items"][1].get("attempts"))
-    fresh_pulse(proj)
-    r_claim_after = run_module(["claim", q_cleanup], proj)
-    cleanup_closed = wait_until(lambda: queue_record(q_cleanup).get("state") == "closed", timeout=10)
-    cleanup_exit = wait_until(lambda: proc_cleanup.poll() is not None, timeout=5)
-    if proc_cleanup.poll() is not None:
-        proc_cleanup.communicate(timeout=2)
-    rec_cleanup_final = queue_record(q_cleanup)
-    item2_done = (len(rec_cleanup_final.get("items", [])) == 2
-                  and rec_cleanup_final["items"][1].get("attempts")
-                  and rec_cleanup_final["items"][1]["attempts"][0].get("state") == "done")
-    claimed_event = any(event.get("type") == "claimed"
-                        for event in rec_cleanup_final.get("events", []))
-    q_claim_paused = fixture_queue(proj, "claim-paused", state="paused", owner=None,
-                                   items=[], job_name="claim-paused-job")
-    rec_claim_paused = queue_record(q_claim_paused)
-    rec_claim_paused.update({"owner_lost_from": "/tmp/gone",
-                             "owner_lost_at": time.time() - 100,
-                             "owner_cleanup_at": time.time() - 50})
-    write_record(q_claim_paused, rec_claim_paused)
-    r_claim_paused = run_module(["claim", q_claim_paused], proj)
-    rec_claim_paused_after = queue_record(q_claim_paused)
-    check("owner-loss-grace-cleanup-separates-stop-records-and-claim-after-cleanup",
-          cleanup_lost and cleanup_deferred and cleanup_ran
-          and len(cleanup_events) == 1 and cleanup_events[0].get("count") == 1
-          and stopped_in_cleanup and cleanup_killed and stop_recorded_separately
-          and item2_still_waiting
-          and r_claim_after.returncode == 0 and cleanup_closed and cleanup_exit
-          and rec_cleanup_final.get("owner") == "orchestrator"
-          and claimed_event and item2_done
-          and r_claim_paused.returncode == 0
-          and rec_claim_paused_after.get("state") == "paused"
-          and rec_claim_paused_after.get("owner") == "orchestrator"
-          and "owner_lost_at" not in rec_claim_paused_after
-          and "owner_cleanup_at" not in rec_claim_paused_after,
-          f"lost={cleanup_lost} deferred={cleanup_deferred} ran={cleanup_ran} "
-          f"events={cleanup_events!r} stopped={stopped_in_cleanup} killed={cleanup_killed} "
-          f"attempt={attempt_cleanup!r} waiting2={item2_still_waiting} claim={r_claim_after.returncode}:"
-          f"{r_claim_after.stderr!r} closed={cleanup_closed} exit={cleanup_exit} "
-          f"final={rec_cleanup_final!r} paused-claim={r_claim_paused.returncode}:"
-          f"{r_claim_paused.stderr!r} {rec_claim_paused_after!r}")
-
-    # 11h. Claim during grace ends the freeze and prevents cleanup.
-    proj = make_project("owner-claim-grace", cap=2)
-    grace_owner = make_run_folder(proj, "owner-grace-job", "dead-owner", alive=False, report=False)
-    grace_child = make_run_folder(proj, "owner-grace-job", "child-run", alive=True, report=False)
-    q_grace = fixture_queue(
-        proj, "grace-q", state="running", owner=grace_owner,
-        items=[{"id": "item-1", "state": "running",
-                "attempts": [make_attempt(1, "running", run=grace_child)],
-                "task_content": "QUEUE_TEST=hang\n"},
-               {"id": "item-2", "state": "waiting", "attempts": [],
-                "task_content": "QUEUE_TEST=report\n"}],
-        job_name="owner-grace-job", parallel=2, project_cap=2)
-    proc_grace = spawn_dispatcher(q_grace, proj,
-                                  env_extra={"HARING_QUEUE_OWNER_GRACE_SECONDS": "1.5"})
-    grace_lost = wait_until(lambda: queue_record(q_grace).get("owner_lost_at") is not None, timeout=4)
-    fresh_pulse(proj)
-    r_claim_grace = run_module(["claim", q_grace], proj)
-    rec_claim_grace = queue_record(q_grace)
-    claim_cleared = (rec_claim_grace.get("owner") == "orchestrator"
-                     and "owner_lost_at" not in rec_claim_grace
-                     and "owner_lost_from" not in rec_claim_grace
-                     and any(event.get("type") == "claimed"
-                             for event in rec_claim_grace.get("events", [])))
-    time.sleep(1.8)
-    rec_grace_after = queue_record(q_grace)
-    grace_cleanup_absent = (rec_grace_after.get("owner_cleanup_at") is None
-                            and not os.path.exists(os.path.join(grace_child, "stopped"))
-                            and not any(event.get("type") == "owner_cleanup"
-                                        for event in rec_grace_after.get("events", [])))
-    grace_item2_done = wait_until(
-        lambda: bool(queue_record(q_grace)["items"][1].get("attempts"))
-        and queue_record(q_grace)["items"][1]["attempts"][0].get("state") == "done",
-        timeout=6)
-    rec_grace_before_stop = queue_record(q_grace)
-    item1_still_running = rec_grace_before_stop["items"][0]["attempts"][0].get("state") == "running"
-    r_grace_stop = run_agent(["stop", q_grace, "--kill"], proj)
-    grace_exit = wait_until(lambda: proc_grace.poll() is not None, timeout=5)
-    if proc_grace.poll() is not None:
-        proc_grace.communicate(timeout=2)
-    check("claim-during-grace-ends-freeze-and-prevents-cleanup",
-          grace_lost and r_claim_grace.returncode == 0 and claim_cleared
-          and grace_cleanup_absent and grace_item2_done and item1_still_running
-          and r_grace_stop.returncode == 0 and grace_exit,
-          f"lost={grace_lost} claim={r_claim_grace.returncode}:{r_claim_grace.stderr!r} "
-          f"rec={rec_claim_grace!r} cleanup_absent={grace_cleanup_absent} "
-          f"item2={grace_item2_done} item1={item1_still_running} "
-          f"stop={r_grace_stop.returncode}:{r_grace_stop.stderr!r} exit={grace_exit}")
-
-    # 12. Controls, ownership, status, wait exits and lookup use deterministic fixtures.
+    # 12. Controls, status and lookup use deterministic fixtures.
     proj = make_project("controls", cap=2)
     fresh_pulse(proj)
     q_ctrl = fixture_queue(proj, "ctrl", state="paused", items=[
@@ -1510,113 +1342,6 @@ try:
           f"remove={r_remove.returncode}:{r_remove.stderr!r} again={r_remove_again.returncode} "
           f"move-removed={r_move_removed.returncode} status={r_status_json.returncode}:{r_status_json.stderr!r} "
           f"data={status_data!r} text={r_status.stdout!r}")
-
-    q_owner = fixture_queue(proj, "owned", state="paused", owner="/tmp/owner-run",
-                            items=[{"id": "item-1", "state": "waiting", "attempts": [],
-                                    "task_content": "one\n"}], job_name="owner-job")
-    fresh_pulse(proj)
-    r_other = run_module(["pause", q_owner], proj, nested="/tmp/other-run")
-    with hold_dispatcher_lock(q_owner):
-        fresh_pulse(proj)
-        r_owner_resume = run_module(["resume", q_owner], proj, nested="/tmp/owner-run")
-        owner_resumed_state = queue_record(q_owner).get("state")
-        r_mgr_pause = run_module(["pause", q_owner], proj)
-        fresh_pulse(proj)
-        r_mgr_resume = run_module(["resume", q_owner], proj)
-        r_mgr_stop = run_module(["stop", q_owner], proj)
-        owner_final_state = queue_record(q_owner).get("state")
-    owner_stop_run = os.path.join(proj, "fake-owned-stop-run")
-    os.makedirs(owner_stop_run)
-    q_owner_stop = fixture_queue(proj, "owned-stop", state="running", owner="/tmp/owner-run",
-                                 items=[{"id": "item-1", "state": "running",
-                                         "attempts": [make_attempt(1, "running", run=owner_stop_run)]}],
-                                 job_name="owner-stop-job")
-    r_mgr_stop_item = run_module(["stop-item", q_owner_stop, "item-1"], proj)
-    owner_stop_file = os.path.exists(os.path.join(owner_stop_run, "stopped"))
-    owner_kill_run = os.path.join(proj, "fake-owned-kill-run")
-    os.makedirs(owner_kill_run)
-    q_owner_kill = fixture_queue(proj, "owned-kill", state="running", owner="/tmp/owner-run",
-                                 items=[{"id": "item-1", "state": "running",
-                                         "attempts": [make_attempt(1, "running", run=owner_kill_run)]}],
-                                 job_name="owner-kill-job")
-    r_mgr_stop_kill = run_module(["stop", q_owner_kill, "--kill"], proj)
-    owner_kill_file = os.path.exists(os.path.join(owner_kill_run, "stopped"))
-    q_owner_claim = fixture_queue(proj, "owned-claim", state="paused", owner=None,
-                                  items=[], job_name="owner-claim-job")
-    r_claim = run_module(["claim", q_owner_claim], proj)
-    r_claim_again = run_module(["claim", q_owner_claim], proj)
-    q_close = fixture_queue(proj, "close-queue", state="drained", owner="/tmp/owner-run",
-                            items=[], job_name="owner-close-job")
-    r_close_orchestrator = run_module(["close", q_close], proj)
-    r_close_owner = run_module(["close", q_close], proj, nested="/tmp/owner-run")
-    q_mgr_close = fixture_queue(proj, "mgr-close", state="drained", owner="orchestrator",
-                                items=[], job_name="mgr-close-job")
-    r_close_mgr = run_module(["close", q_mgr_close], proj)
-    check("owner-rules-claim-close-and-orchestrator-overrides",
-          r_other.returncode == 2 and "owner" in r_other.stderr
-          and r_owner_resume.returncode == 0 and owner_resumed_state == "running"
-          and r_mgr_pause.returncode == 0 and r_mgr_resume.returncode == 0
-          and r_mgr_stop.returncode == 0 and owner_final_state == "stopping"
-          and queue_record(q_owner_stop).get("state") == "running"
-          and r_mgr_stop_item.returncode == 0 and owner_stop_file
-          and r_mgr_stop_kill.returncode == 0 and owner_kill_file
-          and queue_record(q_owner_kill).get("state") == "stopping"
-          and r_claim.returncode == 0 and queue_record(q_owner_claim).get("owner") == "orchestrator"
-          and r_claim_again.returncode == 2 and "no owner" in r_claim_again.stderr
-          and r_close_orchestrator.returncode == 2 and r_close_owner.returncode == 0
-          and queue_record(q_close).get("state") == "closed"
-          and r_close_mgr.returncode == 2,
-          f"other={r_other.returncode}:{r_other.stderr!r} owner-resume={r_owner_resume.returncode}:"
-          f"{r_owner_resume.stderr!r} mgr={r_mgr_pause.returncode}/{r_mgr_resume.returncode}/"
-          f"{r_mgr_stop.returncode} stop-item={r_mgr_stop_item.returncode}:{r_mgr_stop_item.stderr!r} "
-          f"file={owner_stop_file} stop-kill={r_mgr_stop_kill.returncode}:{r_mgr_stop_kill.stderr!r} "
-          f"kill-file={owner_kill_file} claim={r_claim.returncode}/{r_claim_again.returncode} "
-          f"close={r_close_orchestrator.returncode}/{r_close_owner.returncode}/{r_close_mgr.returncode}")
-
-    # Wait exit codes, progress age from <queue>/progress and full return headers.
-    proj_wait = make_project("wait-project", cap=1)
-    q_wait = fixture_queue(proj_wait, "waiting", state="running", events=[
-        {"seq": 1, "at": time.time(), "type": "created", "message": "created"}],
-        items=[{"id": "item-1", "state": "waiting", "attempts": [],
-                "task_content": "QUEUE_TEST=hang\n"}], job_name="wait-job")
-    r_wait_nodispatch = run_agent(["wait", q_wait, "--timeout", "0.3"], proj_wait)
-    touch(os.path.join(q_wait, "alive"))
-    open(os.path.join(q_wait, "progress"), "w").close()
-    os.utime(os.path.join(q_wait, "progress"), (time.time() - 10, time.time() - 10))
-    r_wait_event = run_agent(["wait", q_wait, "--after", "0", "--timeout", "1"], proj_wait)
-    os.utime(os.path.join(q_wait, "alive"), None)
-    r_wait_timeout = run_agent(["wait", q_wait, "--timeout", "0.3"], proj_wait)
-    q_ended = fixture_queue(proj_wait, "ended", state="drained", events=[
-        {"seq": 1, "at": time.time(), "type": "drained", "message": "ended"}],
-        items=[], job_name="wait-ended-job")
-    r_wait_ended = run_agent(["wait", q_ended, "--timeout", "0.3"], proj_wait)
-    r_wait_misuse = run_agent(["wait"], proj_wait)
-    corrupt_dir = os.path.join(proj_wait, ".haring", "runs", "wait-job", "queues", "corrupt")
-    os.makedirs(corrupt_dir, exist_ok=True)
-    with open(os.path.join(corrupt_dir, "queue.json"), "w") as f:
-        f.write("not json\n")
-    r_wait_failure = run_agent(["wait", corrupt_dir, "--timeout", "0.1"], proj_wait)
-    check("wait-exit-codes-progress-file-age-and-full-header",
-          r_wait_nodispatch.returncode == 6
-          and "dispatcher heartbeat age:" in r_wait_nodispatch.stdout
-          and "not running" in r_wait_nodispatch.stdout
-          and "progress age:" in r_wait_nodispatch.stdout
-          and "state: running" in r_wait_nodispatch.stdout
-          and "cursor: 1" in r_wait_nodispatch.stdout
-          and "item-1: waiting" in r_wait_nodispatch.stdout
-          and "haring-agent queue resume" in r_wait_nodispatch.stdout
-          and r_wait_event.returncode == 0 and "cursor: 1" in r_wait_event.stdout
-          and "created" in r_wait_event.stdout
-          and re.search(r"progress age: 1[0-2]\.", r_wait_event.stdout)
-          and r_wait_timeout.returncode == 4 and "state: running" in r_wait_timeout.stdout
-          and "cursor: 1" in r_wait_timeout.stdout
-          and r_wait_ended.returncode == 5 and "state: drained" in r_wait_ended.stdout
-          and r_wait_misuse.returncode == 2 and r_wait_failure.returncode == 1,
-          f"nodispatch {r_wait_nodispatch.returncode}:{r_wait_nodispatch.stdout!r}"
-          f" err={r_wait_nodispatch.stderr!r}; event {r_wait_event.returncode}:{r_wait_event.stdout!r}; "
-          f"timeout {r_wait_timeout.returncode}:{r_wait_timeout.stdout!r}; "
-          f"ended {r_wait_ended.returncode}:{r_wait_ended.stdout!r}; misuse {r_wait_misuse.returncode}; "
-          f"failure {r_wait_failure.returncode}:{r_wait_failure.stderr!r}")
 
     # Lookup searches current job first, then project jobs; run readers skip queue folders.
     lookup = make_project("lookup-project", cap=1)
@@ -1767,16 +1492,6 @@ try:
                {"id": "item-2", "state": "killed", "attempts": [], "task_content": "x\n"},
                {"id": "item-3", "state": "launch_error", "attempts": [], "task_content": "x\n"}])
     keep_alive(os.path.join(q_alert, "alive"))
-    q_owner = fixture_queue(
-        proj, "owner-q", state="running", job_name="pulse-job",
-        events=[queue_event(1, "owner_lost", "owner lost: /tmp/old-owner",
-                            owner="/tmp/old-owner"),
-                queue_event(2, "owner_cleanup",
-                            "owner loss cleanup requested stops for 1 running child(s)",
-                            owner="/tmp/old-owner", count=1,
-                            children=["/tmp/child-run"])],
-        items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
-    keep_alive(os.path.join(q_owner, "alive"))
     q_stale = fixture_queue(
         proj, "stale-q", state="running", job_name="pulse-job",
         items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
@@ -1800,8 +1515,6 @@ try:
           and "queue alert-q: item item-2 attempt 2 killed: killed; haring-report queue-kill-run" in lines1
           and "queue alert-q: item item-3 attempt 3 launch_error: no start program" in lines1
           and "queue alert-q: paused after launch error: no start program; resume with haring-agent queue resume alert-q" in lines1
-          and "queue owner-q: owner lost: /tmp/old-owner; dispatch frozen" in lines1
-          and "queue owner-q: owner loss cleanup requested stops for 1 running child(s)" in lines1
           and "queue stale-q: dispatcher is not running while the queue is not ended; resume with haring-agent queue resume stale-q" in lines1
           and sum(1 for line in lines1 if "queue stale-q: dispatcher is not running" in line) == 1
           and "queue fresh-q: 1 waiting" in lines1
@@ -1811,7 +1524,6 @@ try:
                   and "haring-agent queue status ended-q" in line for line in lines1)
           and not any(line.startswith("queue ended-q:") for line in lines1)
           and int(open(os.path.join(q_alert, "events.pos")).read().strip()) == 4
-          and int(open(os.path.join(q_owner, "events.pos")).read().strip()) == 2
           and int(open(os.path.join(q_ended, "events.pos")).read().strip()) == 1,
           f"rc={r_pulse1.returncode} out={r_pulse1.stdout!r} err={r_pulse1.stderr!r}")
     check("pulse-fresh-queue-record-does-not-print-stale",
@@ -1832,7 +1544,6 @@ try:
                            if any(mark in line for mark in
                                   ("attempt 1 failed", "attempt 2 killed",
                                    "attempt 3 launch_error", "paused after launch error",
-                                   "owner lost:", "owner loss cleanup",
                                    "dispatcher is not running", "ended:", "challenge"))]
     rec_counts = queue_record(q_counts)
     rec_counts["items"][3]["state"] = "done"
@@ -1844,32 +1555,31 @@ try:
           and not any(line.startswith("queue ") for line in poll2_lines)
           and r_pulse3.returncode == 0
           and "queue counts-q: 2 done, 1 failed, 1 running" in lines3
-          and not any("owner lost:" in line for line in lines3)
           and int(open(os.path.join(q_counts, "events.pos")).read().strip()) == 0,
           f"unchanged alive={poll2_alive} out={poll2_text!r} repeated={old_alerts_repeated!r}; "
           f"changed rc={r_pulse3.returncode} out={r_pulse3.stdout!r} err={r_pulse3.stderr!r}")
-    rec_owner = queue_record(q_owner)
-    rec_owner["events"].append(queue_event(
-        3, "attempt_state", "item-9 failed", item="item-9", attempt=4,
+    rec_alert = queue_record(q_alert)
+    rec_alert["events"].append(queue_event(
+        5, "attempt_state", "item-9 failed", item="item-9", attempt=4,
         state="failed", result="stalled", run="/tmp/queue-new-run"))
-    write_record(q_owner, rec_owner)
+    write_record(q_alert, rec_alert)
     r_pulse4 = run_pulse(proj, ["--once"])
     lines4 = r_pulse4.stdout.splitlines()
     check("pulse-poll-cursor-survives-restart-and-reads-only-new-events",
           r_pulse4.returncode == 0
-          and "queue owner-q: item item-9 attempt 4 failed: stalled; haring-report queue-new-run" in lines4
-          and not any("owner lost:" in line for line in lines4)
+          and "queue alert-q: item item-9 attempt 4 failed: stalled; haring-report queue-new-run" in lines4
           and not any("attempt 1 failed" in line for line in lines4)
           and "queue counts-q: 2 done, 1 failed, 1 running" not in lines4
-          and int(open(os.path.join(q_owner, "events.pos")).read().strip()) == 3,
+          and int(open(os.path.join(q_alert, "events.pos")).read().strip()) == 5,
           f"poll4 rc={r_pulse4.returncode} out={r_pulse4.stdout!r} err={r_pulse4.stderr!r}")
 
     # 14. Continuous cursor restart, live dispatcher keeping the pulse alive and one stale line.
     proj = make_project("pulse-continuous", cap=1)
     q_live = fixture_queue(
         proj, "live-q", state="running", job_name="pulse-cont-job",
-        events=[queue_event(1, "owner_lost", "owner lost: /tmp/cont-owner",
-                            owner="/tmp/cont-owner")],
+        events=[queue_event(1, "attempt_state", "item-1 failed", item="item-1",
+                            attempt=1, state="failed", result="stalled",
+                            run="/tmp/live-run")],
         items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
     keep_alive(os.path.join(q_live, "alive"))
     q_stale2 = fixture_queue(
@@ -1880,9 +1590,10 @@ try:
     out_cont1 = os.path.join(scratch, "pulse-cont1.out")
     err_cont1 = os.path.join(scratch, "pulse-cont1.err")
     proc_cont1, out_h1, err_h1 = start_pulse(proj, out_cont1, err_cont1)
+    live_alert = "queue live-q: item item-1 attempt 1 failed: stalled; haring-report live-run"
     saw_cont1 = wait_until(
         lambda: os.path.exists(out_cont1)
-        and "queue live-q: owner lost: /tmp/cont-owner; dispatch frozen" in open(out_cont1).read()
+        and live_alert in open(out_cont1).read()
         and "queue stale-cont: dispatcher is not running" in open(out_cont1).read(),
         timeout=6)
     time.sleep(2.0)
@@ -1904,11 +1615,11 @@ try:
     cont_text2 = open(out_cont2).read()
     check("pulse-continuous-cursor-restart-and-live-dispatcher-keeps-alive",
           saw_cont1 and alive_cont1 and saw_cont2 and alive_cont2
-          and cont_text1.count("owner lost: /tmp/cont-owner") == 1
+          and cont_text1.count(live_alert) == 1
           and cont_text1.count("queue stale-cont: dispatcher is not running") == 1
           and "queue live-q: 1 waiting" in cont_text1.splitlines()
           and "queue live-q: 1 done" in cont_text2.splitlines()
-          and "owner lost: /tmp/cont-owner" not in cont_text2
+          and live_alert not in cont_text2
           and "queue stale-cont: dispatcher is not running" not in cont_text2
           and int(open(os.path.join(q_live, "events.pos")).read().strip()) >= 1,
           f"saw1={saw_cont1} alive1={alive_cont1} saw2={saw_cont2} alive2={alive_cont2} "
@@ -1968,7 +1679,7 @@ try:
           f"step_err={saw_step_err} question_out={saw_question_out} "
           f"out={queued_out!r} err={queued_err!r}")
 
-    # 16. QA fixes: stale progress, pulse reopen, owner-loss verify, fresh pulse, retry
+    # 16. QA fixes: stale progress, pulse reopen, fresh pulse, retry
     # continuation, add states, double continue, stop during starting and pause event.
     proj = make_project("qa-stale-progress", cap=1)
     q_sp = fixture_queue(
@@ -1996,7 +1707,7 @@ try:
 
     proj = make_project("qa-pulse-reopen", cap=1)
     q_reopen = fixture_queue(
-        proj, "reopen-q", state="drained", owner="/tmp/reopen-owner",
+        proj, "reopen-q", state="drained",
         job_name="reopen-job", events=[queue_event(1, "drained", "queue drained")],
         items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"}])
     r_reopen1 = run_pulse(proj, ["--once"])
@@ -2033,27 +1744,6 @@ try:
           f"live={reopen_live} exited={reopen_exited} second={r_reopen2.returncode}:"
           f"{r_reopen2.stdout!r}:{r_reopen2.stderr!r}")
 
-    proj = make_project("qa-owner-verify", cap=2)
-    q_ov = fixture_queue(
-        proj, "owner-verify", state="running", owner=None, job_name="qa-owner-job",
-        items=[{"id": "item-1", "state": "starting",
-                "attempts": [make_attempt(1, "starting")],
-                "task_content": "QUEUE_TEST=report\n"}], parallel=2, project_cap=2)
-    rec_ov = queue_record(q_ov)
-    rec_ov["owner_lost_from"] = "/tmp/dead-owner"
-    rec_ov["owner_lost_at"] = time.time()
-    write_record(q_ov, rec_ov)
-    r_ov = run_queued_agent(q_ov, "item-1", "1", proj, rec_ov["items"][0]["task"])
-    rec_ov_after = queue_record(q_ov)
-    ov_metas = glob.glob(os.path.join(proj, ".haring", "runs", "qa-owner-job",
-                                      "agents", "*", "meta"))
-    check("qa-queued-verify-owner-loss-exits-75-without-run",
-          r_ov.returncode == 75 and not ov_metas
-          and rec_ov_after["items"][0]["attempts"][0].get("state") == "starting"
-          and rec_ov_after.get("state") == "running",
-          f"rc={r_ov.returncode} out={r_ov.stdout!r} err={r_ov.stderr!r} "
-          f"rec={rec_ov_after!r} metas={ov_metas!r}")
-
     proj = make_project("qa-fresh-pulse", cap=1)
     pulse_file = os.path.join(proj, ".haring", "pulse")
     r_fp_start = run_agent(["start", "worker", proj,
@@ -2069,9 +1759,6 @@ try:
                 "task_content": "QUEUE_TEST=report\n"}])
     r_fp_continue = run_module(["continue", q_fp_continue, "item-1",
                                 str(make_task("qa-fp-continue.md", "report"))], proj)
-    q_fp_claim = fixture_queue(proj, "fp-claim", state="running", owner=None,
-                               items=[], job_name="qa-fp-job")
-    r_fp_claim = run_module(["claim", q_fp_claim], proj)
     q_fp_add = fixture_queue(proj, "fp-add", state="drained", items=[
         {"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"}],
         job_name="qa-fp-job")
@@ -2083,15 +1770,12 @@ try:
           and queue_record(q_fp_resume).get("state") == "paused"
           and r_fp_continue.returncode == 2 and "pulse" in r_fp_continue.stderr.lower()
           and len(queue_record(q_fp_continue)["items"][0]["attempts"]) == 1
-          and r_fp_claim.returncode == 2 and "pulse" in r_fp_claim.stderr.lower()
-          and queue_record(q_fp_claim).get("owner") is None
           and r_fp_add.returncode == 2 and "pulse" in r_fp_add.stderr.lower()
           and queue_record(q_fp_add).get("state") == "drained"
           and len(queue_record(q_fp_add)["items"]) == 1,
           f"start={r_fp_start.returncode}:{r_fp_start.stderr!r} "
           f"resume={r_fp_resume.returncode}:{r_fp_resume.stderr!r} "
           f"continue={r_fp_continue.returncode}:{r_fp_continue.stderr!r} "
-          f"claim={r_fp_claim.returncode}:{r_fp_claim.stderr!r} "
           f"add={r_fp_add.returncode}:{r_fp_add.stderr!r}")
 
     proj = make_project("qa-resume-correction", cap=1)
@@ -2131,7 +1815,7 @@ try:
                                  job_name="qa-add-job")
     r_add_closed = run_module(["add", q_add_closed, t_add], proj)
     q_add_drain = fixture_queue(
-        proj, "add-drained", state="drained", owner="orchestrator", job_name="qa-add-job",
+        proj, "add-drained", state="drained", job_name="qa-add-job",
         items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"}])
     fresh_pulse(proj)
     r_add_drain = run_module(["add", q_add_drain, t_add], proj)
@@ -2347,519 +2031,104 @@ try:
           f"model={r_model.returncode}:{r_model.stderr!r} headless={r_headless.returncode}:{r_headless.stderr!r} "
           f"count={count_queues(proj_check)}/{before + 1} qa-missing={r_qa_missing.returncode}:"
           f"{r_qa_missing.stderr!r} qa={r_qa.returncode}:{r_qa.stderr!r} rec={qa_rec!r} closed={qa_closed}")
-    # Supervisor-bound queue lifecycle: order, own children vs project cap, results,
-    # per-item failed corrections and hand-over.
-    SUP_SETTINGS = {"driver": "fake", "model": "fake-model", "effort": "high",
-                    "effort_policy": "high", "tools": "read,glob", "data": False,
-                    "untrusted_instructions": False}
-
-    def supervisor_run(proj, job_name, name, resumed_from=None):
-        run = os.path.join(proj, ".haring", "runs", job_name, "agents", name)
-        os.makedirs(run, exist_ok=True)
-        lines = ["kind=supervisor", f"workdir='{proj}'", "model=fake-model",
-                 "worker=fake", "effort=high", "effort_policy=high",
-                 f"parent_run_id={job_name}", "pid=999981",
-                 "worker_tools=read,glob,grep"]
-        if resumed_from:
-            lines.append(f"resumed_from='{resumed_from}'")
-        with open(os.path.join(run, "meta"), "w") as f:
-            f.write("\n".join(lines) + "\n")
-        keep_alive(os.path.join(run, "alive"))
-        return run
-
-    def supervisor_queue(proj, job_name, queue_id, sup_run, items, state="paused",
-                         parallel=1, cap=4, in_order=True, owner=None):
-        q = fixture_queue(proj, queue_id, state=state, owner=owner or sup_run,
-                          items=items, job_name=job_name, settings=dict(SUP_SETTINGS),
-                          parallel=parallel, project_cap=cap)
-        rec = queue_record(q)
-        rec["supervisor_binding"] = {
-            "project": os.path.realpath(proj),
-            "job": os.path.realpath(os.path.join(proj, ".haring", "runs", job_name)),
-            "supervisor_run": os.path.realpath(sup_run),
-            "supervisor_root": os.path.realpath(sup_run)}
-        rec["in_order"] = in_order
-        write_record(q, rec)
-        return q
-
-    project = make_project("rq-order", cap=4)
-    job_name = "rq-order-job"
-    sup_order = supervisor_run(project, job_name, "2026-01-01-000000-supervisor-rq-order")
-    r_od, q_od = start_queue(project, [make_task("rq-order-a.md", "report")],
-                             extra=("--tools", "read,glob"), nested=sup_order)
-    rec_od = queue_record(q_od) if q_od else {}
-    status_od = run_agent(["status", q_od], project, nested=sup_order) if q_od else None
-    r_op, q_op = start_queue(project, [make_task("rq-order-b.md", "report")],
-                             extra=("--tools", "read,glob", "--parallel", "2"),
-                             nested=sup_order)
-    rec_op = queue_record(q_op) if q_op else {}
-    status_op = run_agent(["status", q_op], project, nested=sup_order) if q_op else None
-    q_gate = supervisor_queue(project, job_name, "q-rq-gate", sup_order, [
-        {"id": "item-1", "state": "done",
-         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
-                       "correction": False, "tools": "read,glob"}]},
-        {"id": "item-2", "state": "waiting", "attempts": [],
-         "task_content": "QUEUE_TEST=report\nsecond\n"},
-    ], state="paused", parallel=1, cap=4, in_order=True)
+    # Option checks: tools on start and add pin the list, refuse unknown names, and
+    # refuse a driver without tools; data and untrusted-instructions are pinned.
+    project = make_project("queue-options", cap=2)
     fresh_pulse(project)
-    r_gres = run_module(["resume", q_gate], project, nested=sup_order)
-    time.sleep(0.6)
-    rec_gblocked = queue_record(q_gate)
-    r_gresult = run_agent(["result", q_gate, "item-1", "done",
-                           "--detail", "earlier accepted"], project, nested=sup_order)
-    gproceed = wait_until(lambda: (queue_record(q_gate)["items"][1].get("state") == "done"
-                                   and queue_record(q_gate).get("state") == "drained"),
-                          timeout=8)
-    q_pgate = supervisor_queue(project, job_name, "q-rq-pgate", sup_order, [
-        {"id": "item-1", "state": "done",
-         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
-                       "correction": False, "tools": "read,glob"}]},
-        {"id": "item-2", "state": "waiting", "attempts": [],
-         "task_content": "QUEUE_TEST=report\nsecond\n"},
-    ], state="paused", parallel=2, cap=4, in_order=False)
+    before_opts = count_queues(project)
+    task_opts = make_task("options.md", "report", "optioned\n")
+    r_opts = run_agent(["start", "worker", project, str(task_opts),
+                        "--tools", "read,glob"], project)
+    q_opts = r_opts.stdout.strip().splitlines()[0] if r_opts.returncode == 0 and r_opts.stdout.strip() else ""
+    opts_closed = bool(q_opts) and wait_until(lambda: queue_record(q_opts).get("state") == "closed", timeout=10)
+    rec_opts = queue_record(q_opts) if q_opts else {}
+    opts_attempt = (rec_opts.get("items", [{}])[0].get("attempts", [{}])[0]
+                    if rec_opts.get("items") else {})
+    opts_run = opts_attempt.get("run")
+    opts_meta = {}
+    if opts_run and os.path.isfile(os.path.join(opts_run, "meta")):
+        for line in open(os.path.join(opts_run, "meta")):
+            key, sep, value = line.rstrip("\n").partition("=")
+            if sep:
+                opts_meta[key] = value.strip("'")
+    saved_models_opts = open(os.path.join(tree, "models")).read()
+    fixture_models(saved_models_opts + "opencode worker fake-model high\n")
     fresh_pulse(project)
-    r_pgres = run_module(["resume", q_pgate], project, nested=sup_order)
-    pgproceed = wait_until(lambda: queue_record(q_pgate)["items"][1].get("state") == "done",
-                           timeout=8)
-    rec_pg = queue_record(q_pgate)
-    q_verify = supervisor_queue(project, job_name, "q-rq-verify", sup_order, [
-        {"id": "item-1", "state": "done",
-         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
-                       "correction": False, "tools": "read,glob"}]},
-        {"id": "item-2", "state": "starting",
-         "attempts": [{"id": 2, "state": "starting", "run": None,
-                       "tools": "read,glob"}],
-         "task_content": "QUEUE_TEST=report\nsecond\n"},
-    ], state="running", parallel=1, cap=4, in_order=True)
-    verify_task = queue_record(q_verify)["items"][1]["task"]
-    r_ver_block = run_queued_agent(q_verify, "item-2", "2", project, verify_task,
-                                   tools="read,glob")
+    task_data = make_task("options-data.md", "report", "data optioned\n")
+    r_data = run_agent(["start", "worker", project, str(task_data),
+                        "--driver", "opencode", "--data",
+                        "--untrusted-instructions"], project)
+    q_data = r_data.stdout.strip().splitlines()[0] if r_data.returncode == 0 and r_data.stdout.strip() else ""
+    rec_data = queue_record(q_data) if q_data else {}
+    if q_data:
+        run_module(["stop", q_data, "--kill"], project)
+        wait_until(lambda: dispatcher_lock_free(q_data), timeout=6)
+    fixture_models(saved_models_opts)
     fresh_pulse(project)
-    r_ver_result = run_agent(["result", q_verify, "item-1", "done",
-                              "--detail", "earlier accepted"], project, nested=sup_order)
-    r_ver_pass = run_queued_agent(q_verify, "item-2", "2", project, verify_task,
-                                  tools="read,glob")
-    rec_ver_pass = queue_record(q_verify)
-    check("rq-supervisor-in-order-default-gate-and-verify",
-          r_od.returncode == 0 and rec_od.get("in_order") is True
-          and rec_od.get("parallel") == 1
-          and status_od and status_od.returncode == 0
-          and "order: in order" in status_od.stdout
-          and r_op.returncode == 0 and rec_op.get("in_order") is False
-          and rec_op.get("parallel") == 2
-          and status_op and status_op.returncode == 0
-          and "order: parallel" in status_op.stdout
-          and r_gres.returncode == 0
-          and rec_gblocked["items"][1].get("state") == "waiting"
-          and rec_gblocked["items"][1].get("attempts") == []
-          and r_gresult.returncode == 0 and gproceed
-          and r_pgres.returncode == 0 and pgproceed
-          and rec_pg["items"][0].get("validation_result") is None
-          and r_ver_block.returncode == 75
-          and "in-order gate" in r_ver_block.stderr
-          and r_ver_result.returncode == 0 and r_ver_pass.returncode == 0
-          and rec_ver_pass["items"][1].get("attempts")[0].get("state") == "running",
-          f"od=({r_od.returncode},{r_od.stderr!r}) rec={rec_od!r} "
-          f"status={getattr(status_od, 'stdout', '')!r} op=({r_op.returncode},"
-          f"{r_op.stderr!r}) rec={rec_op!r} status={getattr(status_op, 'stdout', '')!r} "
-          f"gate=({r_gres.returncode},{r_gresult.returncode},{r_gresult.stderr!r}) "
-          f"blocked={rec_gblocked.get('items')!r} proceed={gproceed} "
-          f"pg=({r_pgres.returncode},proceed={pgproceed}) rec={rec_pg.get('items')!r} "
-          f"verify=({r_ver_block.returncode},{r_ver_block.stderr!r},"
-          f"{r_ver_result.returncode},{r_ver_pass.returncode},{r_ver_pass.stderr!r}) "
-          f"rec={rec_ver_pass.get('items')!r}")
+    r_opts_bad = run_agent(["start", "worker", project, str(make_task("options-bad.md", "report")),
+                            "--tools", "read,write"], project)
+    opts_bad_ok = (r_opts_bad.returncode == 2 and "unknown tool" in r_opts_bad.stderr
+                   and count_queues(project) == before_opts + 2)
+    q_add_tools = fixture_queue(project, "add-tools", state="paused", job_name="options-job",
+                                items=[{"id": "item-1", "state": "done", "attempts": [],
+                                        "task_content": "old\n"}])
+    add_task = make_task("options-add.md", "report", "added tooled\n")
+    r_add_tools = run_module(["add", q_add_tools, str(add_task), "--tools", "read,glob"], project)
+    rec_add_tools = queue_record(q_add_tools)
+    r_add_bad = run_module(["add", q_add_tools, str(add_task), "--tools", "read,write"], project)
+    rec_add_bad = queue_record(q_add_tools)
+    q_add_nodriver = fixture_queue(
+        project, "add-nodriver", state="paused", job_name="options-job",
+        settings={"driver": "codex", "model": "codex-model", "effort": "high",
+                  "effort_policy": "high", "tools": "", "data": False,
+                  "untrusted_instructions": False},
+        items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "old\n"}])
+    r_add_nodriver = run_module(["add", q_add_nodriver, str(add_task), "--tools", "read"], project)
+    check("tools-data-and-untrusted-options-pin-or-refuse",
+          r_opts.returncode == 0 and opts_closed
+          and rec_opts.get("settings", {}).get("tools") == "read,glob"
+          and opts_attempt.get("tools") == "read,glob"
+          and opts_meta.get("tools") == "read,glob"
+          and r_data.returncode == 0
+          and rec_data.get("settings", {}).get("data") is True
+          and rec_data.get("settings", {}).get("untrusted_instructions") is True
+          and opts_bad_ok
+          and r_add_tools.returncode == 0
+          and len(rec_add_tools.get("items", [])) == 2
+          and rec_add_tools["items"][1].get("tools") == "read,glob"
+          and r_add_bad.returncode == 2 and "unknown tool" in r_add_bad.stderr
+          and len(rec_add_bad.get("items", [])) == 2
+          and r_add_nodriver.returncode == 2
+          and "does not support --tools" in r_add_nodriver.stderr
+          and len(queue_record(q_add_nodriver).get("items", [])) == 1,
+          f"start=({r_opts.returncode},{r_opts.stderr!r}) closed={opts_closed} "
+          f"settings={rec_opts.get('settings')!r} attempt={opts_attempt!r} meta={opts_meta!r} "
+          f"data=({r_data.returncode},{r_data.stderr!r},{rec_data.get('settings')!r}) "
+          f"bad=({r_opts_bad.returncode},{r_opts_bad.stderr!r}) count={count_queues(project)}/{before_opts + 2} "
+          f"add=({r_add_tools.returncode},{r_add_tools.stderr!r}) items={rec_add_tools.get('items')!r} "
+          f"addbad=({r_add_bad.returncode},{r_add_bad.stderr!r}) "
+          f"nodriver=({r_add_nodriver.returncode},{r_add_nodriver.stderr!r})")
 
-    project = make_project("rq-cap-start", cap=1)
-    job_name = "rq-cap-start-job"
-    sup_cap1 = supervisor_run(project, job_name, "2026-01-01-000000-supervisor-rq-cap1")
+    # Removed commands are unknown, with the same usage and exit 2 as any unknown name.
+    project = make_project("unknown-commands", cap=1)
     fresh_pulse(project)
-    r_cap1, q_cap1 = start_queue(project, [make_task("rq-cap1-task.md", "report")],
-                                 extra=("--tools", "read,glob"), nested=sup_cap1)
-    project = make_project("rq-cap-allow", cap=2)
-    job_name = "rq-cap-allow-job"
-    sup_cap2 = supervisor_run(project, job_name, "2026-01-01-000000-supervisor-rq-cap2")
-    fresh_pulse(project)
-    r_cap2, q_cap2 = start_queue(project, [make_task("rq-cap2-task.md", "report")],
-                                 extra=("--tools", "read,glob", "--parallel", "5"),
-                                 nested=sup_cap2)
-    rec_cap2 = queue_record(q_cap2) if q_cap2 else {}
+    r_unknown = run_module(["not-a-command"], project)
+    removed_commands = ["result", "challenge", "challenge-admit", "challenge-verify",
+                        "say", "pass-on", "claim", "close", "wait"]
+    removed_ok = (r_unknown.returncode == 2 and r_unknown.stdout == ""
+                  and "usage: haring-agent queue" in r_unknown.stderr)
+    removed_why = [f"unknown=({r_unknown.returncode},{r_unknown.stderr!r})"]
+    for name in removed_commands:
+        r_removed = run_module([name], project)
+        expected = r_unknown.stderr.replace("not-a-command", name)
+        if not (r_removed.returncode == 2 and r_removed.stdout == ""
+                and r_removed.stderr == expected):
+            removed_ok = False
+            removed_why.append(f"{name}=({r_removed.returncode},{r_removed.stderr!r})")
+    check("removed-commands-are-unknown-with-usage-exit-2", removed_ok, "; ".join(removed_why))
 
-    def hang_parallel_rq(name, cap, parallel, expected):
-        proj = make_project(name, cap=cap)
-        jb = name + "-job"
-        sup = supervisor_run(proj, jb, "2026-01-01-000000-supervisor-" + name)
-        items = [{"id": f"item-{n}", "state": "waiting", "attempts": [],
-                  "task_content": "QUEUE_TEST=hang\n"} for n in range(1, 4)]
-        qd = supervisor_queue(proj, jb, "q-" + name, sup, items, state="paused",
-                              parallel=parallel, cap=cap, in_order=False)
-        fresh_pulse(proj)
-        rr = run_module(["resume", qd], proj, nested=sup)
-        reached = wait_until(lambda: sum(
-            1 for item in queue_record(qd).get("items", [])
-            if item.get("state") in ("starting", "running")
-            or any(a.get("state") in ("starting", "running")
-                   for a in item.get("attempts", []))) == expected, timeout=4)
-        rec = queue_record(qd)
-        active = sum(1 for item in rec.get("items", [])
-                     if item.get("state") in ("starting", "running")
-                     or any(a.get("state") in ("starting", "running")
-                            for a in item.get("attempts", [])))
-        clean_hanging_queue(qd, proj)
-        return rr, reached, active, rec
-
-    r_own, own_ok, own_active, _ = hang_parallel_rq("rq-par-own", 4, 2, 2)
-    r_cap3, cap3_ok, cap3_active, _ = hang_parallel_rq("rq-par-cap3", 3, 2, 2)
-    r_cap2, cap2_ok, cap2_active, rec_cap2_hang = hang_parallel_rq("rq-par-cap2", 2, 2, 1)
-    check("rq-supervisor-parallel-own-children-project-cap-and-start",
-          r_cap1.returncode == 2
-          and "leaves no child slot" in r_cap1.stderr
-          and "live headless supervisor" in r_cap1.stderr
-          and not q_cap1
-          and r_cap2.returncode == 0 and rec_cap2.get("parallel") == 5
-          and rec_cap2.get("in_order") is False
-          and r_own.returncode == 0 and own_ok and own_active == 2
-          and r_cap3.returncode == 0 and cap3_ok and cap3_active == 2
-          and r_cap2.returncode == 0 and cap2_ok and cap2_active == 1
-          and all(i.get("state") == "waiting"
-                  for i in rec_cap2_hang.get("items", [])[1:]),
-          f"cap1=({r_cap1.returncode},{r_cap1.stderr!r}) cap2=({r_cap2.returncode},"
-          f"{r_cap2.stderr!r}) rec={rec_cap2!r} own=({r_own.returncode},{own_ok},{own_active}) "
-          f"cap3=({r_cap3.returncode},{cap3_ok},{cap3_active}) "
-          f"cap2h=({r_cap2.returncode},{cap2_ok},{cap2_active}) rec={rec_cap2_hang.get('items')!r}")
-
-    project = make_project("rq-results", cap=4)
-    job_name = "rq-results-job"
-    sup_res = supervisor_run(project, job_name, "2026-01-01-000000-supervisor-rq-res")
-    q_stale = supervisor_queue(project, job_name, "q-rq-stale", sup_res, [
-        {"id": "item-1", "state": "waiting",
-         "attempts": [{"id": 1, "state": "waiting", "run": None}]}],
-        state="running", parallel=1, cap=4, in_order=True)
-    r_stale = run_agent(["result", q_stale, "item-1", "done",
-                         "--detail", "stale"], project, nested=sup_res)
-    rec_stale = queue_record(q_stale)
-    q_latest = supervisor_queue(project, job_name, "q-rq-latest", sup_res, [
-        {"id": "item-1", "state": "done",
-         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
-                       "correction": False, "tools": "read,glob"},
-                      {"id": 2, "state": "waiting", "run": None}]}],
-        state="running", parallel=1, cap=4, in_order=True)
-    r_latest = run_agent(["result", q_latest, "item-1", "done",
-                          "--detail", "latest waiting"], project, nested=sup_res)
-    rec_latest = queue_record(q_latest)
-    q_once = supervisor_queue(project, job_name, "q-rq-once", sup_res, [
-        {"id": "item-1", "state": "done",
-         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
-                       "correction": False, "tools": "read,glob"}]}],
-        state="drained", parallel=1, cap=4, in_order=True)
-    r_once = run_agent(["result", q_once, "item-1", "done",
-                        "--detail", "accepted"], project, nested=sup_res)
-    r_repeat = run_agent(["result", q_once, "item-1", "done",
-                          "--detail", "repeated"], project, nested=sup_res)
-    rec_once = queue_record(q_once)
-    prev_cont = make_run_folder(project, job_name, "rq-prev-cont", report=True)
-    with open(os.path.join(prev_cont, "meta"), "a") as f:
-        f.write("tools=read,glob\n")
-    q_cont = supervisor_queue(project, job_name, "q-rq-cont", sup_res, [
-        {"id": "item-1", "state": "done", "validation_result": "done",
-         "attempts": [{"id": 1, "state": "done", "run": prev_cont, "result": "done",
-                       "correction": False, "tools": "read,glob",
-                       "validation_result": "done"}],
-         "task_content": "QUEUE_TEST=report\nfirst\n"}],
-        state="drained", parallel=1, cap=4, in_order=True)
-    fresh_pulse(project)
-    r_cont = run_module(["continue", q_cont, "item-1",
-                         str(make_task("rq-cont-next.md", "report"))],
-                        project, nested=sup_res)
-    rec_cont_now = queue_record(q_cont)
-    cont_cleared = ("validation_result" not in rec_cont_now["items"][0]
-                    and "validation_detail" not in rec_cont_now["items"][0])
-    cont_done = wait_until(lambda: (queue_record(q_cont).get("state") == "drained"
-                                    and len(queue_record(q_cont)["items"][0]
-                                             .get("attempts", [])) == 2
-                                    and queue_record(q_cont)["items"][0]
-                                    ["attempts"][1].get("state") == "done"), timeout=8)
-    rec_cont_final = queue_record(q_cont)
-    q_close = supervisor_queue(project, job_name, "q-rq-close", sup_res, [
-        {"id": "item-1", "state": "done",
-         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
-                       "correction": False, "tools": "read,glob"}]}],
-        state="drained", parallel=1, cap=4, in_order=True)
-    r_close_no = run_agent(["close", q_close], project, nested=sup_res)
-    r_close_res = run_agent(["result", q_close, "item-1", "done",
-                             "--detail", "accepted"], project, nested=sup_res)
-    r_close_ok = run_agent(["close", q_close], project, nested=sup_res)
-    rec_close = queue_record(q_close)
-    check("rq-supervisor-result-latest-finished-once-continue-clears-close-result",
-          r_stale.returncode == 2 and "not finished" in r_stale.stderr
-          and rec_stale["items"][0]["attempts"][0].get("validation_result") is None
-          and r_latest.returncode == 2 and "not finished" in r_latest.stderr
-          and rec_latest["items"][0]["attempts"][0].get("validation_result") is None
-          and r_once.returncode == 0 and r_repeat.returncode == 2
-          and "already has a recorded result" in r_repeat.stderr
-          and r_cont.returncode == 0 and cont_cleared and cont_done
-          and rec_cont_final["items"][0]["attempts"][0].get("validation_result") == "done"
-          and rec_cont_final["items"][0]["attempts"][1].get("correction") is True
-          and rec_cont_final["items"][0]["attempts"][1].get("continue_from") == prev_cont
-          and rec_cont_final["items"][0].get("validation_result") is None
-          and r_close_no.returncode == 2
-          and "finished item has no result" in r_close_no.stderr
-          and r_close_res.returncode == 0 and r_close_ok.returncode == 0
-          and rec_close.get("state") == "closed",
-          f"stale=({r_stale.returncode},{r_stale.stderr!r}) latest=({r_latest.returncode},"
-          f"{r_latest.stderr!r}) once=({r_once.returncode},{r_repeat.returncode},"
-          f"{r_repeat.stderr!r}) cont=({r_cont.returncode},{r_cont.stderr!r}) "
-          f"cleared={cont_cleared} done={cont_done} final={rec_cont_final.get('items')!r} "
-          f"close_no=({r_close_no.returncode},{r_close_no.stderr!r}) res=({r_close_res.returncode},"
-          f"{r_close_res.stderr!r}) ok=({r_close_ok.returncode},{r_close_ok.stderr!r}) "
-          f"state={rec_close.get('state')!r}")
-
-    project = make_project("rq-count", cap=4)
-    job_name = "rq-count-job"
-    sup_count = supervisor_run(project, job_name, "2026-01-01-000000-supervisor-rq-count")
-    q_count = supervisor_queue(project, job_name, "q-rq-count", sup_count, [
-        {"id": "item-1", "state": "done", "attempts": [
-            {"id": 1, "state": "done", "correction": True, "run": None,
-             "validation_result": "failed_check"},
-            {"id": 2, "state": "done", "correction": True, "run": None}]},
-        {"id": "item-2", "state": "done",
-         "attempts": [{"id": 3, "state": "done", "correction": True, "run": None}]},
-        {"id": "item-3", "state": "done",
-         "attempts": [{"id": 4, "state": "done", "correction": False, "run": None}]},
-    ], state="running", parallel=2, cap=4, in_order=False)
-    r_c1 = run_agent(["result", q_count, "item-2", "failed_check",
-                      "--detail", "one failure"], project, nested=sup_count)
-    rec_c1 = queue_record(q_count)
-    r_c2 = run_agent(["result", q_count, "item-2", "failed_check",
-                      "--detail", "same attempt again"], project, nested=sup_count)
-    r_c3 = run_agent(["result", q_count, "item-3", "done",
-                      "--detail", "another item done"], project, nested=sup_count)
-    rec_c3 = queue_record(q_count)
-    r_c4 = run_agent(["result", q_count, "item-1", "failed_check",
-                      "--detail", "second failed correction"], project, nested=sup_count)
-    rec_c4 = queue_record(q_count)
-    early_c = [event for event in rec_c4.get("events", [])
-               if event.get("type") == "early_return"
-               and event.get("reason") == "two_failed_checks"]
-    schema_text_rq = open(os.path.join(tree, "kinds", "supervisor", "schema.json")).read()
-    rules_text_rq = open(os.path.join(tree, "kinds", "supervisor", "rules.md")).read()
-    report_text_rq = open(os.path.join(tree, "bin", "haring-report")).read()
-    check("rq-supervisor-failed-corrections-per-item-and-field-removed",
-          r_c1.returncode == 0 and rec_c1.get("state") == "running"
-          and not rec_c1.get("stopped_early")
-          and r_c2.returncode == 2 and "already has a recorded result" in r_c2.stderr
-          and r_c3.returncode == 0 and rec_c3.get("state") == "running"
-          and not rec_c3.get("stopped_early")
-          and r_c4.returncode == 0 and rec_c4.get("state") == "paused"
-          and rec_c4.get("stopped_early") == "two_failed_checks"
-          and bool(early_c) and early_c[-1].get("item") == "item-1"
-          and all("correction_used" not in item for item in rec_c4.get("items", []))
-          and "correction_used" not in schema_text_rq
-          and "correction_used" not in rules_text_rq
-          and "correction_used" not in report_text_rq
-          and "one-correction" not in rules_text_rq
-          and "wrong correction count" not in report_text_rq,
-          f"c1=({r_c1.returncode},{r_c1.stderr!r})/{rec_c1.get('state')!r} "
-          f"c2=({r_c2.returncode},{r_c2.stderr!r}) c3=({r_c3.returncode},"
-          f"{r_c3.stderr!r})/{rec_c3.get('state')!r} c4=({r_c4.returncode},"
-          f"{r_c4.stderr!r})/{rec_c4.get('state')!r}/{rec_c4.get('stopped_early')!r} "
-          f"early={early_c!r} errs={[r_c4.stderr]!r}")
-
-    project = make_project("rq-handover", cap=4)
-    job_name = "rq-handover-job"
-    sup_h = supervisor_run(project, job_name, "2026-01-01-000000-supervisor-rq-h")
-    cont_h = supervisor_run(project, job_name, "2026-01-01-000001-supervisor-rq-h-cont",
-                            resumed_from=sup_h)
-    other_h = supervisor_run(project, job_name, "2026-01-01-000002-supervisor-rq-h-other")
-    q_hp = supervisor_queue(project, job_name, "q-rq-hand-paused", sup_h, [
-        {"id": "item-1", "state": "waiting", "attempts": [],
-         "task_content": "QUEUE_TEST=report\nold\n"}],
-        state="paused", parallel=1, cap=4, in_order=True)
-    fresh_pulse(project)
-    r_h_before = run_agent(["claim", q_hp], project, nested=cont_h)
-    r_h_other = run_agent(["claim", q_hp], project, nested=other_h)
-    with open(os.path.join(sup_h, "report.json"), "w") as f:
-        json.dump({"type": "result", "subtype": "success", "is_error": False,
-                   "structured_output": {"ok": True}}, f)
-    fresh_pulse(project)
-    r_h_claim = run_agent(["claim", q_hp], project, nested=cont_h)
-    rec_h_claim = queue_record(q_hp)
-    r_h_drop = run_agent(["remove", q_hp, "item-1"], project, nested=cont_h)
-    new_h_task = make_task("rq-handover-new.md", "report")
-    r_h_add = run_agent(["add", q_hp, str(new_h_task), "--tools", "read,glob"],
-                        project, nested=cont_h)
-    rec_h_add = queue_record(q_hp)
-    fresh_pulse(project)
-    r_h_resume = run_agent(["resume", q_hp], project, nested=cont_h)
-    hp_done = wait_until(lambda: (queue_record(q_hp).get("state") == "drained"
-                                  and queue_record(q_hp)["items"][1].get("state") == "done"),
-                         timeout=8)
-    rec_hp_done = queue_record(q_hp)
-    q_hd = supervisor_queue(project, job_name, "q-rq-hand-drained", sup_h, [
-        {"id": "item-1", "state": "done", "validation_result": "done",
-         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
-                       "correction": False, "tools": "read,glob",
-                       "validation_result": "done"}],
-         "task_content": "QUEUE_TEST=report\nold done\n"}],
-        state="drained", parallel=1, cap=4, in_order=True)
-    fresh_pulse(project)
-    r_hd_claim = run_agent(["claim", q_hd], project, nested=cont_h)
-    rec_hd_claim = queue_record(q_hd)
-    drained_h_task = make_task("rq-handover-drained.md", "report")
-    fresh_pulse(project)
-    r_hd_add = run_agent(["add", q_hd, str(drained_h_task), "--tools", "read,glob"],
-                         project, nested=cont_h)
-    hd_done = wait_until(lambda: (queue_record(q_hd).get("state") == "drained"
-                                  and queue_record(q_hd)["items"][1].get("state") == "done"),
-                         timeout=8)
-    rec_hd_done = queue_record(q_hd)
-    check("rq-supervisor-handover-paused-drained-drop-add-resume",
-          r_h_before.returncode == 2
-          and "already has an owner" in r_h_before.stderr
-          and r_h_other.returncode == 2
-          and "bound root or an authorized continuation" in r_h_other.stderr
-          and r_h_claim.returncode == 0
-          and rec_h_claim.get("owner") == cont_h
-          and rec_h_claim.get("state") == "paused"
-          and rec_h_claim.get("events", [{}])[-1].get("type") == "claimed"
-          and rec_h_claim.get("events", [{}])[-1].get("previous_owner") == sup_h
-          and r_h_drop.returncode == 0
-          and queue_record(q_hp)["items"][0].get("state") == "removed"
-          and r_h_add.returncode == 0 and rec_h_add.get("state") == "paused"
-          and rec_h_add["items"][1].get("state") == "waiting"
-          and r_h_resume.returncode == 0 and hp_done
-          and rec_hp_done["items"][0].get("state") == "removed"
-          and rec_hp_done["items"][1].get("state") == "done"
-          and r_hd_claim.returncode == 0
-          and rec_hd_claim.get("owner") == cont_h
-          and rec_hd_claim.get("state") == "drained"
-          and r_hd_add.returncode == 0 and hd_done
-          and rec_hd_done["items"][0].get("state") == "done"
-          and rec_hd_done["items"][1].get("state") == "done",
-          f"before=({r_h_before.returncode},{r_h_before.stderr!r}) "
-          f"other=({r_h_other.returncode},{r_h_other.stderr!r}) "
-          f"claim=({r_h_claim.returncode},{r_h_claim.stderr!r}) rec={rec_h_claim!r} "
-          f"drop=({r_h_drop.returncode},{r_h_drop.stderr!r}) "
-          f"add=({r_h_add.returncode},{r_h_add.stderr!r}) rec={rec_h_add.get('items')!r} "
-          f"resume=({r_h_resume.returncode},{r_h_resume.stderr!r}) done={hp_done} "
-          f"final={rec_hp_done.get('items')!r} dclaim=({r_hd_claim.returncode},"
-          f"{r_hd_claim.stderr!r}) drec={rec_hd_claim.get('state')!r}/"
-          f"{rec_hd_claim.get('owner')!r} dadd=({r_hd_add.returncode},"
-          f"{r_hd_add.stderr!r}) ddone={hd_done} dfinal={rec_hd_done.get('items')!r}")
-
-    # A stopped supervisor queue keeps its reason when add or continue leaves it paused,
-    # and clears it through the shared helper when add or continue restarts it, recording
-    # the previous reason on the resumed event.
-    project = make_project("rq-stopped-reason", cap=4)
-    job_name = "rq-stopped-reason-job"
-    sup_sr = supervisor_run(project, job_name, "2026-01-01-000000-supervisor-reason")
-    stop_reason = "the task assumes the API returns a list, but it returns a map"
-
-    def stopped_queue(queue_id, state, items):
-        queue_dir = supervisor_queue(project, job_name, queue_id, sup_sr, items,
-                                     state=state, parallel=1, cap=4, in_order=True)
-        record = queue_record(queue_dir)
-        record["stopped_early"] = "contradicts_plan"
-        record["stop_detail"] = stop_reason
-        write_record(queue_dir, record)
-        return queue_dir
-
-    prev_reason_run = make_run_folder(project, job_name, "2026-01-01-000001-worker-reason",
-                                      report=True)
-    with open(os.path.join(prev_reason_run, "meta"), "a") as f:
-        f.write("tools=read,glob\n")
-    q_reason_padd = stopped_queue("q-reason-paused-add", "paused", [
-        {"id": "item-1", "state": "done", "validation_result": "done",
-         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
-                       "correction": False, "tools": "read,glob",
-                       "validation_result": "done"}],
-         "task_content": "QUEUE_TEST=report\nold\n"}])
-    reason_task = make_task("rq-reason-new.md", "report")
-    r_reason_padd = run_agent(["add", q_reason_padd, str(reason_task),
-                               "--tools", "read,glob"], project, nested=sup_sr)
-    rec_reason_padd = queue_record(q_reason_padd)
-    q_reason_pcon = stopped_queue("q-reason-paused-continue", "paused", [
-        {"id": "item-1", "state": "done", "validation_result": "done",
-         "attempts": [{"id": 1, "state": "done", "run": prev_reason_run,
-                       "result": "done", "correction": False, "tools": "read,glob",
-                       "validation_result": "done"}],
-         "task_content": "QUEUE_TEST=report\nold\n"}])
-    r_reason_pcon = run_agent(["continue", q_reason_pcon, "item-1", str(reason_task)],
-                              project, nested=sup_sr)
-    rec_reason_pcon = queue_record(q_reason_pcon)
-
-    q_reason_radd = stopped_queue("q-reason-resumed-add", "drained", [
-        {"id": "item-1", "state": "done", "validation_result": "done",
-         "attempts": [{"id": 1, "state": "done", "run": None, "result": "done",
-                       "correction": False, "tools": "read,glob",
-                       "validation_result": "done"}],
-         "task_content": "QUEUE_TEST=report\nold\n"}])
-    fresh_pulse(project)
-    r_reason_radd = run_agent(["add", q_reason_radd, str(reason_task),
-                               "--tools", "read,glob"], project, nested=sup_sr)
-    radd_done = wait_until(
-        lambda: (queue_record(q_reason_radd).get("state") == "drained"
-                 and len(queue_record(q_reason_radd).get("items", [])) == 2
-                 and queue_record(q_reason_radd)["items"][1].get("state") == "done"),
-        timeout=8)
-    rec_reason_radd = queue_record(q_reason_radd)
-    radd_resumed = [event for event in rec_reason_radd.get("events", [])
-                    if event.get("type") == "resumed"]
-
-    q_reason_rcon = stopped_queue("q-reason-resumed-continue", "drained", [
-        {"id": "item-1", "state": "done", "validation_result": "done",
-         "attempts": [{"id": 1, "state": "done", "run": prev_reason_run,
-                       "result": "done", "correction": False, "tools": "read,glob",
-                       "validation_result": "done"}],
-         "task_content": "QUEUE_TEST=report\nold\n"}])
-    fresh_pulse(project)
-    r_reason_rcon = run_agent(["continue", q_reason_rcon, "item-1", str(reason_task)],
-                              project, nested=sup_sr)
-    rcon_done = wait_until(
-        lambda: (queue_record(q_reason_rcon).get("state") == "drained"
-                 and len(queue_record(q_reason_rcon)["items"][0].get("attempts", [])) == 2
-                 and queue_record(q_reason_rcon)["items"][0]["attempts"][1].get("state") == "done"),
-        timeout=8)
-    rec_reason_rcon = queue_record(q_reason_rcon)
-    rcon_resumed = [event for event in rec_reason_rcon.get("events", [])
-                    if event.get("type") == "resumed"]
-    check("stopped-reason-kept-while-paused-and-cleared-on-add-or-continue-restart",
-          r_reason_padd.returncode == 0 and rec_reason_padd.get("state") == "paused"
-          and rec_reason_padd.get("stopped_early") == "contradicts_plan"
-          and rec_reason_padd.get("stop_detail") == stop_reason
-          and not any(event.get("type") == "resumed"
-                      for event in rec_reason_padd.get("events", []))
-          and r_reason_pcon.returncode == 0 and rec_reason_pcon.get("state") == "paused"
-          and rec_reason_pcon.get("stopped_early") == "contradicts_plan"
-          and rec_reason_pcon.get("stop_detail") == stop_reason
-          and len(rec_reason_pcon["items"][0].get("attempts", [])) == 2
-          and rec_reason_pcon["items"][0]["attempts"][1].get("state") == "waiting"
-          and not any(event.get("type") == "resumed"
-                      for event in rec_reason_pcon.get("events", []))
-          and r_reason_radd.returncode == 0 and radd_done
-          and "stopped_early" not in rec_reason_radd
-          and "stop_detail" not in rec_reason_radd
-          and any(event.get("message") == "queue resumed by add"
-                  and event.get("previous_stopped_early") == "contradicts_plan"
-                  and event.get("previous_stop_detail") == stop_reason
-                  for event in radd_resumed)
-          and r_reason_rcon.returncode == 0 and rcon_done
-          and "stopped_early" not in rec_reason_rcon
-          and "stop_detail" not in rec_reason_rcon
-          and any(event.get("message") == "queue resumed by continue"
-                  and event.get("previous_stopped_early") == "contradicts_plan"
-                  and event.get("previous_stop_detail") == stop_reason
-                  for event in rcon_resumed),
-          f"padd=({r_reason_padd.returncode},{r_reason_padd.stderr!r},{rec_reason_padd!r}) "
-          f"pcon=({r_reason_pcon.returncode},{r_reason_pcon.stderr!r},{rec_reason_pcon!r}) "
-          f"radd=({r_reason_radd.returncode},{r_reason_radd.stderr!r},done={radd_done},"
-          f"events={radd_resumed!r},rec={rec_reason_radd!r}) "
-          f"rcon=({r_reason_rcon.returncode},{r_reason_rcon.stderr!r},done={rcon_done},"
-          f"events={rcon_resumed!r},rec={rec_reason_rcon!r})")
-
-
-    # An ordinary queue keeps its old question event and record, writes no questions.md,
-    # lists no queue questions in status/wait, adds no wait progress, and refuses the new
-    # supervisor-bound say/pass-on commands.
+    # An ordinary queue keeps its question event and record unchanged, with no numbered
+    # queue questions or question files.
     proj = make_project("ordinary-questions", cap=2)
     job_name = "ordinary-questions-job"
     job = os.path.join(proj, ".haring", "runs", job_name)
@@ -2876,17 +2145,13 @@ try:
                             "part": {"id": "ord-p1", "tool": "shell",
                                      "state": {"status": "completed",
                                                "input": {"command": "echo ORDINARY_STEP"}}}}) + "\n")
-    q_ord = fixture_queue(proj, "q-ord", state="running", owner="orchestrator", items=[
+    q_ord = fixture_queue(proj, "q-ord", state="running", items=[
         {"id": "item-1", "state": "running", "task_content": "QUEUE_TEST=hang\n",
          "attempts": [{"id": 1, "state": "running", "run": ord_run, "tools": "read,glob",
                        "correction": False}]}], job_name=job_name, parallel=1,
         project_cap=2)
     keep_alive(os.path.join(q_ord, "alive"))
     r_ord_status = run_agent(["status", q_ord], proj)
-    r_ord_wait = run_agent(["wait", q_ord, "--timeout", "0.2"], proj)
-    r_ord_compact = run_agent(["wait", q_ord, "--compact", "--timeout", "0.2"], proj)
-    r_ord_say = run_agent(["say", q_ord, "item-1", "hello"], proj)
-    r_ord_pass = run_agent(["pass-on", q_ord, "Q1", "question"], proj)
     rec_ord_before = queue_record(q_ord)
     disc_env = env_for()
     ord_disc = subprocess.Popen(
@@ -2905,17 +2170,10 @@ try:
     first_ord_event = ord_events[0] if ord_events else {}
     ord_md = os.path.join(q_ord, "questions.md")
     ord_wait_steps = os.path.join(q_ord, "wait-steps.json")
-    check("ordinary-queue-keeps-question-event-record-commands-and-no-questions-md",
+    check("ordinary-queue-keeps-question-event-record",
           r_ord_status.returncode == 0
           and "questions:" not in r_ord_status.stdout
-          and r_ord_wait.returncode == 4
-          and "questions:" not in r_ord_wait.stdout
-          and "unchanged for" not in r_ord_wait.stdout
-          and " step: " not in r_ord_wait.stdout
-          and r_ord_compact.returncode == 4
-          and "questions:" not in r_ord_compact.stdout
-          and r_ord_say.returncode == 2 and "supervisor" in r_ord_say.stderr
-          and r_ord_pass.returncode == 2 and "supervisor" in r_ord_pass.stderr
+          and "owner:" not in r_ord_status.stdout
           and "questions" not in rec_ord_before
           and "steerings" not in rec_ord_before
           and not os.path.exists(ord_md)
@@ -2933,10 +2191,6 @@ try:
           and "steerings" not in rec_ord
           and rec_ord.get("state") == "running",
           f"status={r_ord_status.returncode}:{r_ord_status.stdout!r} "
-          f"wait={r_ord_wait.returncode}:{r_ord_wait.stdout!r} "
-          f"compact={r_ord_compact.returncode}:{r_ord_compact.stdout!r} "
-          f"say=({r_ord_say.returncode},{r_ord_say.stderr!r}) "
-          f"pass=({r_ord_pass.returncode},{r_ord_pass.stderr!r}) "
           f"saw={saw_ord_question} events={ord_events!r} rec={rec_ord!r} "
           f"md={os.path.exists(ord_md)} steps={os.path.exists(ord_wait_steps)}")
 
@@ -2947,7 +2201,7 @@ try:
     del_job = "dispatcher-deleted-job"
     del_run = make_run_folder(del_proj, del_job, "2026-01-01-000001-worker-del",
                               alive=True)
-    q_del = fixture_queue(del_proj, "q-deleted", state="paused", owner="orchestrator",
+    q_del = fixture_queue(del_proj, "q-deleted", state="paused",
                           items=[{"id": "item-1", "state": "running",
                                   "task_content": "QUEUE_TEST=hang\n",
                                   "attempts": [{"id": 1, "state": "running",
