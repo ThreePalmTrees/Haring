@@ -1468,8 +1468,16 @@ try:
     proj = make_project("pulse-events", cap=1)
     with open(os.path.join(proj, ".haring", "drivers"), "w") as f:
         f.write("challenge both\n")
+
+    def pulse_queue_settings():
+        return {"driver": "fake", "model": "fake-model", "effort": "high",
+                "effort_policy": "high", "tools": "", "data": False,
+                "untrusted_instructions": False, "pulse_minutes": 2,
+                "pulse_from": int(time.time()) - 121}
+
     q_counts = fixture_queue(
         proj, "counts-q", state="running", job_name="pulse-job",
+        settings=pulse_queue_settings(),
         items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"},
                {"id": "item-2", "state": "failed", "attempts": [], "task_content": "x\n"},
                {"id": "item-3", "state": "running", "attempts": [], "task_content": "x\n"},
@@ -1477,6 +1485,7 @@ try:
     keep_alive(os.path.join(q_counts, "alive"))
     q_alert = fixture_queue(
         proj, "alert-q", state="running", job_name="pulse-job",
+        settings=pulse_queue_settings(),
         events=[queue_event(1, "attempt_state", "item-1 failed", item="item-1",
                             attempt=1, state="failed", result="crashed",
                             run="/tmp/queue-fail-run"),
@@ -1499,6 +1508,7 @@ try:
     os.utime(os.path.join(q_stale, "queue.json"), (old_stamp, old_stamp))
     q_fresh = fixture_queue(
         proj, "fresh-q", state="running", job_name="pulse-job",
+        settings=pulse_queue_settings(),
         items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
     q_ended = fixture_queue(
         proj, "ended-q", state="drained", job_name="pulse-job",
@@ -1547,6 +1557,7 @@ try:
                                    "dispatcher is not running", "ended:", "challenge"))]
     rec_counts = queue_record(q_counts)
     rec_counts["items"][3]["state"] = "done"
+    rec_counts["settings"]["pulse_from"] = int(time.time()) - 121
     write_record(q_counts, rec_counts)
     r_pulse3 = run_pulse(proj, ["--once"])
     lines3 = r_pulse3.stdout.splitlines()
@@ -1577,6 +1588,7 @@ try:
     proj = make_project("pulse-continuous", cap=1)
     q_live = fixture_queue(
         proj, "live-q", state="running", job_name="pulse-cont-job",
+        settings=pulse_queue_settings(),
         events=[queue_event(1, "attempt_state", "item-1 failed", item="item-1",
                             attempt=1, state="failed", result="stalled",
                             run="/tmp/live-run")],
@@ -1602,6 +1614,7 @@ try:
     cont_text1 = open(out_cont1).read()
     rec_live = queue_record(q_live)
     rec_live["items"][0]["state"] = "done"
+    rec_live["settings"]["pulse_from"] = int(time.time()) - 121
     write_record(q_live, rec_live)
     out_cont2 = os.path.join(scratch, "pulse-cont2.out")
     err_cont2 = os.path.join(scratch, "pulse-cont2.err")
@@ -1625,7 +1638,8 @@ try:
           f"saw1={saw_cont1} alive1={alive_cont1} saw2={saw_cont2} alive2={alive_cont2} "
           f"out1={cont_text1!r} out2={cont_text2!r}")
 
-    # 15. Queued run steps reach stderr live view but no stdout steps, endings or challenges.
+    # 15. Queued run default: steps stay on stderr, question and ending print, no challenge
+    #     and no queue counts without settings.pulse_minutes; own pulse_minutes prints steps.
     proj = make_project("pulse-queued-run", cap=1)
     job = os.path.join(proj, ".haring", "runs", "queued-pulse-job")
     os.makedirs(os.path.join(job, "agents"), exist_ok=True)
@@ -1664,20 +1678,70 @@ try:
     with open(os.path.join(qrun, "report.json"), "w") as f:
         json.dump({"is_error": False, "structured_output": {"ok": True},
                    "result": "done", "session_id": "ses_queue"}, f)
-    time.sleep(2.0)
+    saw_queued_end = wait_until(
+        lambda: os.path.exists(out_q) and "worker-qrun)" in open(out_q).read()
+        and "ended, reported" in open(out_q).read(), timeout=6)
     stop_pulse(proc_q, out_hq, err_hq)
     queued_out = open(out_q).read()
     queued_err = open(err_q).read()
-    check("pulse-queued-run-steps-stderr-not-stdout-and-no-end-or-challenge",
-          saw_step_err and saw_question_out
+    no_counts = not any(line.startswith("queue queued-q:") and " item " not in line
+                        for line in queued_out.splitlines())
+    check("pulse-queued-run-default-silent-steps-question-ending-no-challenge",
+          saw_step_err and saw_question_out and saw_queued_end
           and "queued-step-marker" in queued_err
           and "queued-step-marker" not in queued_out
-          and "ended," not in queued_out
           and "challenge" not in queued_out
           and "queued question marker" in queued_out
-          and "queue queued-q:" in queued_out,
+          and no_counts,
           f"step_err={saw_step_err} question_out={saw_question_out} "
+          f"queued_end={saw_queued_end} no_counts={no_counts} "
           f"out={queued_out!r} err={queued_err!r}")
+
+    proj2 = make_project("pulse-queued-run-own-schedule", cap=1)
+    job2 = os.path.join(proj2, ".haring", "runs", "queued-pulse-job2")
+    os.makedirs(os.path.join(job2, "agents"), exist_ok=True)
+    with open(os.path.join(job2, "orchestrator"), "w") as f:
+        f.write("id=queued-pulse-job2\nlabel=queued-pulse-job2\nharness=claude\nsession=\ncreated=0\n")
+    qrun2 = os.path.join(job2, "agents", "2026-01-01-000000-worker-qrun2")
+    os.makedirs(qrun2)
+    with open(os.path.join(qrun2, "meta"), "w") as f:
+        f.write("kind=worker\nworker=opencode\nmodel=test-model\neffort=high\n"
+                f"pid=999112\nqueue=queued-q2\nstarted={int(time.time())}\n"
+                f"pulse_minutes=2\npulse_from={int(time.time()) - 121}\n")
+    event_line2 = {"type": "tool_use", "sessionID": "ses_queue",
+                   "timestamp": int(time.time() * 1000),
+                   "part": {"id": "part-step-2", "tool": "shell",
+                            "state": {"status": "completed",
+                                      "input": {"command": "echo queued-scheduled-marker"}}}}
+    with open(os.path.join(qrun2, "events.jsonl"), "w") as f:
+        f.write(json.dumps(event_line2) + "\n")
+    keep_alive(os.path.join(qrun2, "alive"))
+    q_pulse2 = fixture_queue(
+        proj2, "queued-q2", state="running", job_name="queued-pulse-job2",
+        items=[{"id": "item-1", "state": "running",
+                "attempts": [make_attempt(1, "running", run=qrun2)],
+                "task_content": "QUEUE_TEST=hang\n"}])
+    keep_alive(os.path.join(q_pulse2, "alive"))
+    out_q2 = os.path.join(scratch, "pulse-queued2.out")
+    err_q2 = os.path.join(scratch, "pulse-queued2.err")
+    proc_q2, out_hq2, err_hq2 = start_pulse(proj2, out_q2, err_q2)
+    saw_scheduled_step = wait_until(
+        lambda: os.path.exists(out_q2) and "queued-scheduled-marker" in open(out_q2).read(),
+        timeout=6)
+    with open(os.path.join(qrun2, "report.json"), "w") as f:
+        json.dump({"is_error": False, "structured_output": {"ok": True},
+                   "result": "done", "session_id": "ses_queue"}, f)
+    saw_scheduled_end = wait_until(
+        lambda: os.path.exists(out_q2) and "worker-qrun2)" in open(out_q2).read()
+        and "ended, reported" in open(out_q2).read(), timeout=6)
+    stop_pulse(proc_q2, out_hq2, err_hq2)
+    queued_out2 = open(out_q2).read()
+    check("pulse-queued-run-own-schedule-prints-steps",
+          saw_scheduled_step and saw_scheduled_end
+          and "queued-scheduled-marker" in queued_out2
+          and "challenge" not in queued_out2,
+          f"step={saw_scheduled_step} end={saw_scheduled_end} "
+          f"out={queued_out2!r} err={open(err_q2).read()!r}")
 
     # 16. QA fixes: stale progress, pulse reopen, fresh pulse, retry
     # continuation, add states, double continue, stop during starting and pause event.

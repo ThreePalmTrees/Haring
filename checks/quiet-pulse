@@ -1,28 +1,27 @@
 #!/usr/bin/env python3
-"""checks/quiet-pulse — prove a quiet worker keeps routine steps off a pulse's stdout.
+"""checks/quiet-pulse — prove haring-pulse sends regular updates only when asked.
 
     checks/quiet-pulse
 
-It copies this checkout into a temporary folder, shortens the pulse's quiet and cadence
-minimums there, adds a stub driver and uses a temporary home, so the real haring root and
-home folders are never read or written. It covers:
-- a quiet worker beside a normal one: only the normal one prints steps, quiet lines and
-  final steps, both endings print, and the quiet worker's live view is unchanged;
-- a quiet worker's question and a native Codex worker's Message step print at once, before
-  the next pass;
-- haring-agent pulse switches a live worker to quiet and back, and steps taken while quiet
-  never print afterwards;
-- a quiet queue prints no counts line but prints a failure, a question and its ending, and
-  every attempt's run records the queue's quiet choice;
-- a continue keeps the choice and --no-quiet changes it;
-- kinds other than worker refuse --quiet and --no-quiet with exit 2;
-- a quiet worker gets one stuck line per silence spell, including retries-only spells,
-  across a pulse restart, after new activity and not for recorded sleep gaps, alone and in
-  a queue;
-- a question brings the last steps of other quiet workers of its job once,
-  short, never those of normal, ended or other-job workers;
-- a poll that ends while only a queue runs names the next poll;
-- a native continued turn of a quiet worker prints its ending and no steps.
+It copies this checkout into a temporary folder, shortens the pulse's schedule minute
+and stuck threshold there, and uses a temporary home, so the real haring root and home
+folders are never read or written. It covers:
+- every kind is silent by default: only endings, questions, observation gaps, stuck lines,
+  native Codex Message lines and continued-turn lines reach stdout;
+- a scheduled run updates after its first n minutes and not before, then every n minutes,
+  with new steps or the silence line, and its last steps before its ending;
+- one update after a missed gap, a restarted pulse that does not repeat it, and restarted
+  --once and --monitor calls that keep the schedule;
+- a live change of pulse_minutes and pulse_from is followed, and turning it off stops
+  regular updates while the ending still prints;
+- a queue without settings.pulse_minutes prints no counts line, while one with it prints
+  counts on its schedule only when the counts changed; a queued run prints its own steps
+  only when its own meta has pulse_minutes;
+- quiet default runs still surface a question, a native Codex Message and the last steps
+  of other default runs after a worker's question, once and short;
+- one stuck line per silence spell, including retries, restarts and scheduled runs;
+- a poll ending with only a live queue names the next poll;
+- a native continued turn of a default run prints its idle ending and no steps.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly.
@@ -40,66 +39,16 @@ for name in ("bin", "lib", "workers", "kinds"):
     shutil.copytree(os.path.join(ROOT, name), os.path.join(tree, name),
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 PULSE = os.path.join(tree, "bin", "haring-pulse")
-AGENT = os.path.join(tree, "bin", "haring-agent")
-pulse_source = open(PULSE).read().replace("QUIET_AFTER = 60", "QUIET_AFTER = 1", 1)
-pulse_source = pulse_source.replace("FLOOR = 60", "FLOOR = 1", 1)
-pulse_source = pulse_source.replace("STUCK_AFTER = 600", "STUCK_AFTER = 3", 1)
+pulse_source = open(PULSE).read()
+pulse_source = pulse_source.replace("SECONDS_PER_MINUTE = 60", "SECONDS_PER_MINUTE = 1", 1)
+pulse_source = pulse_source.replace("WAITING_AFTER = 60", "WAITING_AFTER = 1", 1)
+pulse_source = pulse_source.replace("STUCK_AFTER = 600", "STUCK_AFTER = 4", 1)
+pulse_source = pulse_source.replace("MONITOR_LIMIT = 29 * 60", "MONITOR_LIMIT = 4", 1)
 with open(PULSE, "w") as f:
     f.write(pulse_source)
 
 home = os.path.join(scratch, "home")
-fake_bin = os.path.join(scratch, "fake-bin")
-os.makedirs(os.path.join(home, ".config", "opencode", "agents"))
-os.makedirs(fake_bin)
-for kind in ("worker", "qa"):
-    open(os.path.join(home, ".config", "opencode", "agents", f"haring-{kind}.md"), "w").close()
-with open(os.path.join(fake_bin, "opencode"), "w") as f:
-    f.write("#!/bin/sh\nexit 0\n")
-os.chmod(os.path.join(fake_bin, "opencode"), 0o755)
-
-fake_worker = os.path.join(tree, "workers", "fake")
-os.makedirs(fake_worker)
-with open(os.path.join(fake_worker, "start"), "w") as f:
-    f.write("""#!/usr/bin/env python3
-import json, os, sys
-message = sys.argv[-1]
-run = os.path.dirname(os.path.abspath(message))
-def write_report(report):
-    tmp = os.path.join(run, "report.json.fake")
-    with open(tmp, "w") as rf:
-        json.dump(report, rf)
-    os.replace(tmp, os.path.join(run, "report.json"))
-write_report({"type": "result", "subtype": "success", "is_error": False,
-              "structured_output": {"ok": True}, "result": "done",
-              "session_id": "ses_fake"})
-""")
-os.chmod(os.path.join(fake_worker, "start"), 0o755)
-for name, body in (("stop", "#!/bin/sh\nexit 0\n"),
-                   ("agents-config", "#!/bin/sh\nexit 0\n")):
-    path = os.path.join(fake_worker, name)
-    with open(path, "w") as f:
-        f.write(body)
-    os.chmod(path, 0o755)
-with open(os.path.join(fake_worker, "efforts"), "w") as f:
-    f.write("low high max\n")
-with open(os.path.join(fake_worker, "tools"), "w") as f:
-    f.write("read glob grep shell edit\n")
-with open(os.path.join(fake_worker, "events.py"), "w") as f:
-    f.write("""import time
-def entries(event, seen):
-    return []
-def session(event):
-    return event.get("session") or ""
-def summary(rows, base=None):
-    return {"tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
-                       "reasoning": 0, "cost": 0.0},
-            "session": "", "final": "", "error": None, "steps": len(rows),
-            "last": time.time(), "reason": "end"}
-""")
-with open(os.path.join(tree, "drivers"), "w") as f:
-    f.write("worker fake\nqa fake\n")
-with open(os.path.join(tree, "models"), "w") as f:
-    f.write("fake worker fake-model high\nfake qa fake-model high\n")
+os.makedirs(home)
 
 failed = []
 pulses = []
@@ -149,7 +98,6 @@ def base_env(session="check-quiet-pulse"):
                         "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
     env.update({
         "HOME": home,
-        "PATH": fake_bin + os.pathsep + env.get("PATH", ""),
         "HARING_CLAUDE_PROJECTS": os.path.join(scratch, "claude-projects"),
         "HARING_CODEX_SESSIONS": os.path.join(scratch, "codex-sessions"),
         "HARING_COPILOT_STATE": os.path.join(scratch, "copilot-state"),
@@ -173,22 +121,55 @@ def make_project(name):
     return project, orchestrator
 
 
-def live_run(orchestrator, name, model="test-model", worker="opencode", pulse=None,
-             extra_lines=(), kind="worker"):
+def live_run(orchestrator, name, model="test-model", worker="opencode", kind="worker",
+             extra_lines=(), started=None, alive=True):
     run = os.path.join(orchestrator, "agents", name)
     os.makedirs(run)
     lines = [f"kind={kind}", f"model={model}", f"worker={worker}",
-             "pid=999999", f"started={time.time()}"]
-    if pulse is not None:
-        lines.append(f"pulse={pulse}")
+             "pid=999999", f"started={time.time() if started is None else started}"]
     lines.extend(extra_lines)
     with open(os.path.join(run, "meta"), "w") as f:
         f.write("\n".join(lines) + "\n")
     open(os.path.join(run, "events.jsonl"), "w").close()
-    alive = os.path.join(run, "alive")
-    open(alive, "w").close()
-    alive_paths.append(alive)
+    if alive:
+        path = os.path.join(run, "alive")
+        open(path, "w").close()
+        alive_paths.append(path)
     return run
+
+
+def rewrite_meta(run, set_fields=None, remove=()):
+    path = os.path.join(run, "meta")
+    with open(path) as f:
+        lines = f.readlines()
+    set_fields = dict(set_fields or {})
+    out = []
+    seen = set()
+    for line in lines:
+        key, sep, _ = line.rstrip("\n").partition("=")
+        if sep and key in remove:
+            continue
+        if sep and key in set_fields:
+            if key not in seen:
+                out.append(f"{key}={set_fields[key]}\n")
+                seen.add(key)
+            continue
+        out.append(line if line.endswith("\n") else line + "\n")
+    for key, value in set_fields.items():
+        if key not in seen:
+            out.append(f"{key}={value}\n")
+    tmp = path + f".{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        f.writelines(out)
+    os.replace(tmp, path)
+
+
+def set_schedule(run, minutes, origin):
+    rewrite_meta(run, {"pulse_minutes": minutes, "pulse_from": origin})
+
+
+def clear_schedule(run):
+    rewrite_meta(run, remove=("pulse_minutes", "pulse_from"))
 
 
 def append_step(run, part_id, text, timestamp=None):
@@ -206,18 +187,9 @@ def append_retry(run):
         f.write(json.dumps(line) + "\n")
 
 
-def iso_local(when):
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when))
-
-
-def write_gap(run, start, end):
-    with open(os.path.join(run, "gaps"), "a") as f:
-        f.write(f"from={iso_local(start)} to={iso_local(end)}\n")
-
-
-def lines_with(path, *needles):
-    return [line for line in read(path).splitlines()
-            if all(needle in line for needle in needles)]
+def append_ask(run, text):
+    with open(os.path.join(run, "ask.jsonl"), "a") as f:
+        f.write(json.dumps({"content": text}) + "\n")
 
 
 def append_codex_message(run, agent):
@@ -228,11 +200,6 @@ def append_codex_message(run, agent):
                                  "kind": "interacted", "agent_path": agent}}}
     with open(os.path.join(run, "events.jsonl"), "a") as f:
         f.write(json.dumps(line) + "\n")
-
-
-def append_ask(run, text):
-    with open(os.path.join(run, "ask.jsonl"), "a") as f:
-        f.write(json.dumps({"content": text}) + "\n")
 
 
 def write_report(run):
@@ -248,24 +215,16 @@ def read(path):
         return ""
 
 
-def meta_fields(run):
-    fields = {}
-    try:
-        for line in open(os.path.join(run, "meta")):
-            key, sep, value = line.rstrip("\n").partition("=")
-            if sep:
-                fields[key] = value.strip().strip("'")
-    except OSError:
-        pass
-    return fields
+def lines_with(path, *needles):
+    return [line for line in read(path).splitlines()
+            if all(needle in line for needle in needles)]
 
 
 def start_pulse(project, name, *extra_args, session="check-quiet-pulse"):
     out = os.path.join(scratch, name + ".out")
     err = os.path.join(scratch, name + ".err")
-    args = ["--first", "1", "--every", "1"] if not extra_args else list(extra_args)
     with open(out, "w") as stdout, open(err, "w") as stderr:
-        proc = subprocess.Popen([sys.executable, PULSE, project, *args],
+        proc = subprocess.Popen([sys.executable, PULSE, project, *extra_args],
                                 cwd=project, env=base_env(session),
                                 stdout=stdout, stderr=stderr)
     pulses.append(proc)
@@ -279,24 +238,13 @@ def stop_pulse(proc):
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
 
 
-def run_agent(args, cwd):
-    return subprocess.run([AGENT, *args], cwd=cwd, env=base_env(),
-                          capture_output=True, text=True, timeout=30)
-
-
-def wait_report(run):
-    return wait_until(lambda: os.path.exists(os.path.join(run, "report.json"))
-                      and os.path.getsize(os.path.join(run, "report.json")) > 0,
-                      timeout=10)
-
-
-def fresh_pulse(project):
-    path = os.path.join(project, ".haring", "pulse")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "a").close()
-    os.utime(path, None)
+def run_pulse(project, *args, session="check-quiet-pulse", timeout=10):
+    return subprocess.run([sys.executable, PULSE, project, *args],
+                          cwd=project, env=base_env(session),
+                          capture_output=True, text=True, timeout=timeout)
 
 
 def write_json_atomic(path, value):
@@ -307,452 +255,337 @@ def write_json_atomic(path, value):
     os.replace(tmp, path)
 
 
+def queue_settings(**extra):
+    settings = {"driver": "fake", "model": "fake-model", "effort": "high",
+                "effort_policy": "high", "tools": "", "data": False,
+                "untrusted_instructions": False}
+    settings.update(extra)
+    return settings
+
+
+def make_queue(orchestrator, name, settings, items, events=(), state="running",
+               alive=True):
+    queue_dir = os.path.join(orchestrator, "queues", name)
+    os.makedirs(queue_dir)
+    now = time.time()
+    record = {
+        "id": name, "revision": 1, "owner": "orchestrator", "state": state,
+        "kind": "worker", "workdir": scratch, "project": "",
+        "job": orchestrator, "settings": settings,
+        "parallel": 1, "in_order": False, "project_cap": 4,
+        "created_at": now, "updated_at": now,
+        "items": items, "events": list(events),
+    }
+    write_json_atomic(os.path.join(queue_dir, "queue.json"), record)
+    if alive:
+        path = os.path.join(queue_dir, "alive")
+        open(path, "w").close()
+        alive_paths.append(path)
+    return queue_dir, record
+
+
+def queue_counts_lines(text, queue_id):
+    prefix = f"queue {queue_id}: "
+    return [line for line in text.splitlines()
+            if line.startswith(prefix) and " item " not in line]
+
+
 try:
-    # 1. A quiet worker beside a normal one: only the normal one prints steps, quiet lines
-    #    and final steps; both endings print; the live view still shows the quiet steps.
-    project, orchestrator = make_project("beside")
-    normal = live_run(orchestrator, "2026-01-01-000000-worker-normal",
-                      model="normal-model", pulse="normal")
-    quiet = live_run(orchestrator, "2026-01-01-000000-worker-quiet",
-                     model="quiet-model", pulse="quiet")
-    append_step(normal, "n1", "NORMAL-STEP")
-    append_step(quiet, "q1", "QUIET-STEP")
-    proc, out, err = start_pulse(project, "beside")
-    seen_normal = wait_until(lambda: "NORMAL-STEP" in read(out), timeout=8)
-    normal_quiet = wait_until(
-        lambda: any("worker-normal-model (" in line and
-                    ("no action for" in line or "silent for" in line or "no step for" in line)
-                    for line in read(out).splitlines()), timeout=6)
+    # 1. Every kind is silent by default, queued included; endings print for all.
+    project, orchestrator = make_project("silent-all")
+    kinds = (("worker", "opencode"), ("qa", "opencode"), ("challenger", "opencode"),
+             ("chief", "opencode"))
+    runs = {}
+    for kind, worker in kinds:
+        run = live_run(orchestrator, f"2026-01-01-000000-{kind}-default",
+                       model=f"{kind}-model", worker=worker, kind=kind)
+        append_step(run, f"step-{kind}", f"DEFAULT-{kind.upper()}-STEP")
+        runs[kind] = run
+    queued = live_run(orchestrator, "2026-01-01-000001-worker-queued",
+                      model="queued-model", extra_lines=["queue=silent-queue",
+                                                         "queue_item=item-1", "queue_attempt=1"])
+    append_step(queued, "step-queued", "DEFAULT-QUEUED-STEP")
+    proc, out, err = start_pulse(project, "silent-all")
+    time.sleep(1.5)
     text = read(out)
     err_text = read(err)
-    quiet_words = [line for line in text.splitlines()
-                   if "worker-quiet-model (" in line and
-                   ("no action for" in line or "silent for" in line or "no step for" in line)]
-    check("quiet-beside-normal-steps-and-quiet-lines",
-          seen_normal and "QUIET-STEP" not in text and normal_quiet
-          and not quiet_words and "QUIET-STEP" in err_text,
-          f"normal={seen_normal} normal_quiet={normal_quiet} quiet_words={quiet_words!r} "
-          f"stdout={text!r} stderr={err_text!r}")
-    append_step(normal, "n2", "NORMAL-FINAL")
-    append_step(quiet, "q2", "QUIET-FINAL")
-    write_report(normal)
-    write_report(quiet)
-    ended_both = wait_until(
-        lambda: "worker-normal)" in read(out) and "worker-quiet)" in read(out)
-        and read(out).count("ended, reported") >= 2, timeout=10)
+    silent_ok = (all(f"DEFAULT-{kind.upper()}-STEP" not in text for kind, _ in kinds)
+                 and "DEFAULT-QUEUED-STEP" not in text
+                 and "DEFAULT-WORKER-STEP" in err_text
+                 and not any("no action for" in line or "silent for" in line
+                             or " stuck: " in line
+                             for line in text.splitlines()
+                             if "worker-default" in line))
+    for run in list(runs.values()) + [queued]:
+        write_report(run)
+    ended = wait_until(
+        lambda: all(os.path.basename(run) + ")" in read(out)
+                   for run in list(runs.values()) + [queued]), timeout=8)
     text = read(out)
-    check("quiet-beside-normal-both-endings-and-final-steps",
-          ended_both and "NORMAL-FINAL" in text and "QUIET-FINAL" not in text
-          and "worker-normal)" in text and "worker-quiet)" in text,
-          f"ended={ended_both} stdout={text!r}")
+    check("every-kind-and-queued-run-silent-by-default",
+          silent_ok and ended,
+          f"silent={silent_ok} ended={ended} stdout={text!r} stderr={err_text!r}")
     stop_pulse(proc)
 
-    # 2. A quiet worker's question and a native Codex Message print at once, well before
-    #    the next pass 60 seconds away.
-    project, orchestrator = make_project("at-once")
-    asker = live_run(orchestrator, "2026-01-01-000001-worker-asker",
-                     model="ask-model", pulse="quiet")
-    codex = live_run(orchestrator, "2026-01-01-000002-worker-codex",
-                     model="codex-model", worker="codex", pulse="quiet")
-    proc, out, err = start_pulse(project, "at-once", "--first", "60", "--every", "60")
+    # 2. Scheduled run: first update after n and not before, next after n, silence line,
+    #    new steps only, and final steps before ending.
+    project, orchestrator = make_project("first-next")
+    run = live_run(orchestrator, "2026-01-01-000000-worker-sched", model="sched-model")
+    now = int(time.time())
+    set_schedule(run, 3, now)
+    append_step(run, "a", "SCHED-A")
+    proc, out, err = start_pulse(project, "first-next")
+    time.sleep(1.0)
+    early = "SCHED-A" in read(out)
+    first_seen = wait_until(lambda: "SCHED-A" in read(out), timeout=6)
+    first_at = time.time()
+    time.sleep(0.2)
+    first_count = read(out).count("SCHED-A")
+    second_seen = wait_until(
+        lambda: any("sched-model" in line and ("no action for" in line or "silent for" in line)
+                    for line in read(out).splitlines()), timeout=6)
+    second_at = time.time()
+    append_step(run, "b", "SCHED-B")
+    b_seen = wait_until(lambda: "SCHED-B" in read(out), timeout=6)
+    time.sleep(0.2)
+    text = read(out)
+    a_count = text.count("SCHED-A")
+    b_count = text.count("SCHED-B")
+    append_step(run, "c", "SCHED-FINAL")
+    write_report(run)
+    ended = wait_until(lambda: "ended, reported" in read(out), timeout=6)
+    text = read(out)
+    final_pos = text.find("SCHED-FINAL")
+    ended_pos = text.find("ended, reported")
+    check("scheduled-first-next-silence-and-final-steps",
+          not early and first_seen and first_count == 1
+          and second_seen and second_at - first_at >= 2.0
+          and b_seen and a_count == 1 and b_count == 1
+          and ended and final_pos >= 0 and ended_pos > final_pos,
+          f"early={early} first={first_seen} first_count={first_count} "
+          f"second={second_seen} delta={second_at - first_at:.2f} b={b_seen} "
+          f"a_count={a_count} b_count={b_count} ended={ended} "
+          f"final={final_pos} ended_pos={ended_pos} stdout={text!r}")
+    stop_pulse(proc)
+
+    # 3. One update after a missed gap, with the next slot kept on the schedule grid.
+    project, orchestrator = make_project("missed-gap")
+    run = live_run(orchestrator, "2026-01-01-000000-worker-gap", model="gap-model")
+    set_schedule(run, 2, int(time.time()) - 20)
+    append_step(run, "gap", "GAP-STEP")
+    proc, out, err = start_pulse(project, "missed-gap")
+    seen = wait_until(lambda: "GAP-STEP" in read(out), timeout=4)
+    time.sleep(0.2)
+    stop_pulse(proc)
+    marker = {}
+    try:
+        for line in read(os.path.join(run, "pulse.update")).splitlines():
+            key, _, value = line.partition("=")
+            marker[key] = value
+    except OSError:
+        pass
+    text = read(out)
+    check("one-update-after-missed-gap",
+          seen and text.count("GAP-STEP") == 1
+          and marker.get("at", "").isdigit()
+          and abs(time.time() - int(marker["at"])) <= 3,
+          f"seen={seen} count={text.count('GAP-STEP')} marker={marker!r} stdout={text!r}")
+    stop_pulse(proc)
+
+    # 4. Restart and --once/--monitor calls do not repeat an update.
+    project, orchestrator = make_project("restart-sched")
+    run = live_run(orchestrator, "2026-01-01-000000-worker-restart", model="restart-model")
+    set_schedule(run, 4, int(time.time()) - 16)
+    append_step(run, "r", "RESTART-STEP")
+    first_once = run_pulse(project, "--once", timeout=8)
+    seen_once = "RESTART-STEP" in first_once.stdout
+    proc, out, err = start_pulse(project, "restart-once", "--once")
+    time.sleep(0.5)
+    during_once = read(out)
+    stop_pulse(proc)
+    proc, out2, err2 = start_pulse(project, "restart-monitor", "--monitor")
+    time.sleep(0.5)
+    during_monitor = read(out2)
+    try:
+        rc_monitor = proc.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        stop_pulse(proc)
+        rc_monitor = None
+    monitor_text = read(out2)
+    check("restart-and-poll-schedule-do-not-repeat",
+          first_once.returncode == 0 and seen_once
+          and "RESTART-STEP" not in during_once
+          and "RESTART-STEP" not in during_monitor
+          and "RESTART-STEP" not in monitor_text
+          and "pulse stopping before Monitor's 30-minute limit" in monitor_text
+          and rc_monitor == 0,
+          f"once_rc={first_once.returncode} once={seen_once} "
+          f"during_once={during_once!r} monitor={monitor_text!r} "
+          f"during_monitor={during_monitor!r} monitor_rc={rc_monitor}")
+
+    # 5. Change pulse_minutes while live, then turn it off; ending still prints.
+    project, orchestrator = make_project("change-off")
+    run = live_run(orchestrator, "2026-01-01-000000-worker-change", model="change-model")
+    set_schedule(run, 2, int(time.time()) - 10)
+    append_step(run, "before", "BEFORE-STEP")
+    proc, out, err = start_pulse(project, "change-off")
+    first = wait_until(lambda: "BEFORE-STEP" in read(out), timeout=4)
+    set_schedule(run, 1, int(time.time()) - 5)
+    append_step(run, "changed", "CHANGED-STEP")
+    changed_at = time.time()
+    changed = wait_until(lambda: "CHANGED-STEP" in read(out), timeout=4)
+    changed_delay = time.time() - changed_at
+    before_off = read(out)
+    schedule_before = [line for line in before_off.splitlines() if "change-model" in line]
+    clear_schedule(run)
+    append_step(run, "off", "OFF-STEP")
     time.sleep(1.5)
-    append_ask(asker, "QUIET-ASK?")
+    after_off = read(out)
+    schedule_after = [line for line in after_off.splitlines() if "change-model" in line]
+    write_report(run)
+    ended = wait_until(lambda: "ended, reported" in read(out), timeout=6)
+    final_text = read(out)
+    check("change-live-and-off-while-live",
+          first and changed and changed_delay < 3.5
+          and "OFF-STEP" not in after_off
+          and len(schedule_after) == len(schedule_before)
+          and ended and "OFF-STEP" not in final_text,
+          f"first={first} changed={changed} delay={changed_delay:.2f} "
+          f"before_off={before_off!r} after_off={after_off!r} ended={ended} "
+          f"final={final_text!r}")
+    stop_pulse(proc)
+
+    # 6. Queues: no counts line without settings.pulse_minutes; scheduled counts only when
+    #    changed; a queued run's own steps need its own meta pulse_minutes.
+    project, orchestrator = make_project("queue-counts")
+    now = time.time()
+    q_none, rec_none = make_queue(
+        orchestrator, "no-num", queue_settings(),
+        [{"id": "item-1", "state": "waiting", "task": "t", "task_content": "x\n",
+          "created_at": now, "updated_at": now, "attempts": []}],
+        events=[{"seq": 1, "type": "attempt_state", "message": "item-1 failed",
+                 "item": "item-1", "attempt": 1, "state": "failed", "result": "crashed"}])
+    queued_child = live_run(orchestrator, "2026-01-01-000001-worker-queued-child",
+                            model="queued-child-model",
+                            extra_lines=["queue=no-num", "queue_item=item-1",
+                                         "queue_attempt=1"])
+    append_step(queued_child, "qc", "QUEUED-CHILD-STEP")
+    q_num, rec_num = make_queue(
+        orchestrator, "with-num", queue_settings(pulse_minutes=1,
+                                                 pulse_from=int(now) - 5),
+        [{"id": "item-1", "state": "done", "task": "t", "task_content": "x\n",
+          "created_at": now, "updated_at": now, "attempts": []},
+         {"id": "item-2", "state": "waiting", "task": "t", "task_content": "x\n",
+          "created_at": now, "updated_at": now, "attempts": []}])
+    own_child = live_run(orchestrator, "2026-01-01-000002-worker-own-child",
+                         model="own-child-model",
+                         extra_lines=["queue=with-num", "queue_item=item-1",
+                                      "queue_attempt=1"])
+    append_step(own_child, "oc", "OWN-CHILD-OLD")
+    proc, out, err = start_pulse(project, "queue-counts")
+    failure = wait_until(
+        lambda: "item item-1 attempt 1 failed: crashed" in read(out), timeout=5)
+    counts_seen = wait_until(
+        lambda: "queue with-num: 1 done, 1 waiting" in read(out), timeout=4)
+    time.sleep(0.4)
+    qtext = read(out)
+    counts_initial = len(queue_counts_lines(qtext, "with-num"))
+    no_counts = not queue_counts_lines(qtext, "no-num")
+    queued_step_hidden = "QUEUED-CHILD-STEP" not in qtext
+    own_old_hidden = "OWN-CHILD-OLD" not in qtext
+    append_ask(queued_child, "QUEUED-CHILD-ASK?")
+    queued_ask = wait_until(lambda: "QUEUED-CHILD-ASK?" in read(out), timeout=4)
+    write_report(queued_child)
+    queued_end = wait_until(
+        lambda: "worker-queued-child)" in read(out)
+        and "ended, reported" in read(out), timeout=5)
+    set_schedule(own_child, 1, int(time.time()) - 5)
+    append_step(own_child, "own", "OWN-CHILD-NEW")
+    own_step = wait_until(lambda: "OWN-CHILD-NEW" in read(out), timeout=4)
+    time.sleep(0.3)
+    own_text = read(out)
+    # Change counts and wait for the next one-second tick.
+    rec_num["items"][1]["state"] = "done"
+    rec_num["updated_at"] = time.time()
+    write_json_atomic(os.path.join(q_num, "queue.json"), rec_num)
+    changed = wait_until(
+        lambda: "queue with-num: 2 done" in read(out), timeout=4)
+    time.sleep(1.3)
+    qcount_after = queue_counts_lines(read(out), "with-num")
+    # End the unnumbered queue; its ending and failure still print, with no counts.
+    rec_none["state"] = "drained"
+    rec_none["events"].append({"seq": 2, "type": "drained", "message": "queue drained"})
+    write_json_atomic(os.path.join(q_none, "queue.json"), rec_none)
+    ended = wait_until(lambda: "queue no-num ended:" in read(out), timeout=4)
+    qtext = read(out)
+    check("queue-counts-with-and-without-number",
+          failure and counts_seen and no_counts and queued_step_hidden and queued_ask
+          and queued_end and own_step and own_old_hidden and changed
+          and counts_initial == 1 and len(qcount_after) == 2 and ended
+          and not queue_counts_lines(qtext, "no-num")
+          and "queue no-num ended: 1 waiting — haring-agent queue status no-num" in qtext,
+          f"failure={failure} counts={counts_seen} no_counts={no_counts} "
+          f"queued_step_hidden={queued_step_hidden} ask={queued_ask} "
+          f"queued_end={queued_end} own_step={own_step} own_old_hidden={own_old_hidden} "
+          f"changed={changed} initial={counts_initial} after={qcount_after!r} "
+          f"ended={ended} stdout={qtext!r}")
+    stop_pulse(proc)
+
+    # 7. Question and native Codex Message print at once for default runs.
+    project, orchestrator = make_project("at-once")
+    asker = live_run(orchestrator, "2026-01-01-000001-worker-asker", model="ask-model")
+    codex = live_run(orchestrator, "2026-01-01-000002-worker-codex",
+                     model="codex-model", worker="codex")
+    proc, out, err = start_pulse(project, "at-once")
+    time.sleep(0.8)
+    append_ask(asker, "DEFAULT-ASK?")
     append_codex_message(codex, "orchestrator")
     def message_lines(path):
         return [line for line in read(path).splitlines()
                 if " message " in line and "to=orchestrator" in line]
     got_both = wait_until(
-        lambda: "QUIET-ASK?" in read(out) and bool(message_lines(out)), timeout=5)
-    time.sleep(1.0)
+        lambda: "DEFAULT-ASK?" in read(out) and bool(message_lines(out)), timeout=5)
+    time.sleep(0.6)
     text = read(out)
-    ask_lines = [line for line in text.splitlines() if "QUIET-ASK?" in line]
+    ask_lines = [line for line in text.splitlines() if "DEFAULT-ASK?" in line]
     msg_lines = message_lines(out)
-    check("quiet-question-and-codex-message-at-once",
+    check("default-question-and-codex-message-at-once",
           got_both and len(ask_lines) == 1 and len(msg_lines) == 1
           and "Message to=orchestrator" not in text,
           f"got={got_both} ask={ask_lines!r} msg={msg_lines!r} stdout={text!r}")
     stop_pulse(proc)
 
-    # 3. Switching a live worker to quiet and back changes its next steps, and steps taken
-    #    while quiet never print later.
-    project, orchestrator = make_project("switch")
-    run = live_run(orchestrator, "2026-01-01-000000-worker-switch",
-                   model="switch-model", pulse="normal")
-    proc, out, err = start_pulse(project, "switch")
-    append_step(run, "s0", "BEFORE-STEP")
-    before = wait_until(lambda: "BEFORE-STEP" in read(out), timeout=8)
-    to_quiet = run_agent(["pulse", run, "quiet"], project)
-    quiet_meta = meta_fields(run).get("pulse")
-    append_step(run, "s1", "QUIET-STEP")
-    time.sleep(2.5)
-    while_quiet = read(out)
-    to_normal = run_agent(["pulse", run, "normal"], project)
-    normal_meta = meta_fields(run).get("pulse")
-    append_step(run, "s2", "AFTER-STEP")
-    after = wait_until(lambda: "AFTER-STEP" in read(out), timeout=8)
-    time.sleep(2.0)
-    text = read(out)
-    check("quiet-switch-to-quiet-and-back",
-          before and to_quiet.returncode == 0 and quiet_meta == "quiet"
-          and "QUIET-STEP" not in while_quiet
-          and to_normal.returncode == 0 and normal_meta == "normal"
-          and after and "BEFORE-STEP" in text and "AFTER-STEP" in text
-          and "QUIET-STEP" not in text,
-          f"before={before} to_quiet={to_quiet.returncode}:{to_quiet.stderr!r} "
-          f"quiet_meta={quiet_meta!r} while_quiet={while_quiet!r} "
-          f"to_normal={to_normal.returncode}:{to_normal.stderr!r} normal_meta={normal_meta!r} "
-          f"after={after} stdout={text!r}")
-    stop_pulse(proc)
-
-    # 4a. A quiet queue prints no counts line but prints a failure, a child's question and
-    #     its ending.
-    project, orchestrator = make_project("quiet-queue")
-    child = live_run(orchestrator, "2026-01-01-000000-worker-child",
-                     model="child-model", pulse="quiet",
-                     extra_lines=["queue=q-quiet", "queue_item=item-1", "queue_attempt=1"])
-    append_ask(child, "QUEUE-QUESTION?")
-    queue_dir = os.path.join(orchestrator, "queues", "q-quiet")
-    os.makedirs(queue_dir)
-    now = time.time()
-    queue = {
-        "id": "q-quiet", "revision": 1, "owner": "orchestrator", "state": "running",
-        "kind": "worker", "workdir": project, "project": project, "job": orchestrator,
-        "settings": {"driver": "fake", "model": "fake-model", "effort": "high",
-                     "effort_policy": "high", "tools": "", "data": False,
-                     "untrusted_instructions": False, "pulse": "quiet"},
-        "parallel": 1, "in_order": False, "project_cap": 4, "created_at": now,
-        "updated_at": now,
-        "items": [
-            {"id": "item-1", "state": "running", "task": "item-1.md",
-             "created_at": now, "updated_at": now,
-             "attempts": [{"id": 1, "state": "running", "run": child,
-                           "created_at": now, "updated_at": now}]},
-            {"id": "item-2", "state": "failed", "task": "item-2.md",
-             "created_at": now, "updated_at": now,
-             "attempts": [{"id": 1, "state": "failed", "result": "crashed",
-                           "created_at": now, "updated_at": now}]},
-        ],
-        "events": [
-            {"seq": 1, "type": "attempt_state", "message": "item-2 attempt 1 failed",
-             "item": "item-2", "attempt": 1, "state": "failed", "result": "crashed"},
-        ],
-    }
-    write_json_atomic(os.path.join(queue_dir, "queue.json"), queue)
-    queue_alive = os.path.join(queue_dir, "alive")
-    open(queue_alive, "w").close()
-    alive_paths.append(queue_alive)
-    proc, out, err = start_pulse(project, "quiet-queue")
-    seen_failure = wait_until(
-        lambda: "item item-2 attempt 1 failed: crashed" in read(out), timeout=8)
-    seen_question = wait_until(lambda: "QUEUE-QUESTION?" in read(out), timeout=8)
-    time.sleep(1.5)
-    middle = read(out)
-    queue["state"] = "drained"
-    queue["items"][0]["state"] = "done"
-    queue["updated_at"] = time.time()
-    queue["events"].append({"seq": 2, "type": "drained", "message": "queue drained"})
-    write_json_atomic(os.path.join(queue_dir, "queue.json"), queue)
-    seen_ending = wait_until(lambda: "queue q-quiet ended:" in read(out), timeout=8)
-    text = read(out)
-    check("quiet-queue-heads-failure-question-ending-no-counts",
-          seen_failure and seen_question and seen_ending
-          and "queue q-quiet: 1 failed, 1 running" not in text
-          and "queue q-quiet: 1 done, 1 failed" not in text,
-          f"failure={seen_failure} question={seen_question} ending={seen_ending} "
-          f"middle={middle!r} stdout={text!r}")
-    stop_pulse(proc)
-
-    # 4b. A real quiet queue records its choice once and every attempt's run carries it.
-    project, _ = make_project("queue-attempts")
-    fresh_pulse(project)
-    task_a = os.path.join(scratch, "queue-task-a.md")
-    task_b = os.path.join(scratch, "queue-task-b.md")
-    for task in (task_a, task_b):
-        with open(task, "w") as f:
-            f.write("Task for the quiet queue.\n")
-    started = run_agent(["queue", "start", "worker", project, task_a, task_b, "--quiet"],
-                        project)
-    qdir = started.stdout.strip().splitlines()[0] if started.returncode == 0 and started.stdout.strip() else ""
-    qdone = bool(qdir) and wait_until(
-        lambda: json.load(open(os.path.join(qdir, "queue.json"))).get("state")
-        in ("drained", "closed"), timeout=15)
-    record = json.load(open(os.path.join(qdir, "queue.json"))) if qdir else {}
-    attempts = [attempt for item in record.get("items", [])
-                for attempt in item.get("attempts", [])]
-    run_pulses = [meta_fields(attempt.get("run")).get("pulse")
-                  for attempt in attempts if attempt.get("run")]
-    check("quiet-queue-settings-and-every-attempt-meta",
-          started.returncode == 0 and qdone
-          and (record.get("settings") or {}).get("pulse") == "quiet"
-          and len(attempts) == 2 and len(run_pulses) == 2
-          and all(value == "quiet" for value in run_pulses),
-          f"rc={started.returncode} err={started.stderr!r} qdir={qdir!r} done={qdone} "
-          f"settings={record.get('settings')!r} attempts={len(attempts)} "
-          f"pulses={run_pulses!r}")
-
-    # 5. A continue keeps the choice and --no-quiet changes it; flags are refused on other
-    #    kinds with exit 2 and create no run.
-    project, _ = make_project("continue-pulse")
-    task = os.path.join(scratch, "continue-task.md")
-    with open(task, "w") as f:
-        f.write("Task for continue pulse.\n")
-    fresh = run_agent(["worker", project, task, "--quiet", "--no-pulse"], project)
-    fresh_run = fresh.stdout.strip().splitlines()[-1] if fresh.returncode == 0 and fresh.stdout.strip() else ""
-    fresh_ok = bool(fresh_run) and wait_report(fresh_run)
-    inherited = run_agent(["continue", "worker", fresh_run, task, "--no-pulse"], project) \
-        if fresh_run else None
-    inherited_run = inherited.stdout.strip().splitlines()[-1] \
-        if inherited is not None and inherited.returncode == 0 and inherited.stdout.strip() else ""
-    inherited_ok = bool(inherited_run) and wait_report(inherited_run)
-    changed = run_agent(["continue", "worker", fresh_run, task, "--no-quiet", "--no-pulse"],
-                        project) if fresh_run else None
-    changed_run = changed.stdout.strip().splitlines()[-1] \
-        if changed is not None and changed.returncode == 0 and changed.stdout.strip() else ""
-    changed_ok = bool(changed_run) and wait_report(changed_run)
-    plain = run_agent(["worker", project, task, "--no-pulse"], project)
-    plain_run = plain.stdout.strip().splitlines()[-1] if plain.returncode == 0 and plain.stdout.strip() else ""
-    plain_ok = bool(plain_run) and wait_report(plain_run)
-    check("continue-keeps-pulse-choice-and-no-quiet-changes-it",
-          fresh.returncode == 0 and fresh_ok
-          and meta_fields(fresh_run).get("pulse") == "quiet"
-          and inherited is not None and inherited.returncode == 0 and inherited_ok
-          and meta_fields(inherited_run).get("pulse") == "quiet"
-          and changed is not None and changed.returncode == 0 and changed_ok
-          and meta_fields(changed_run).get("pulse") == "normal"
-          and plain.returncode == 0 and plain_ok
-          and meta_fields(plain_run).get("pulse") == "normal",
-          f"fresh=({fresh.returncode},{fresh.stderr!r},{meta_fields(fresh_run).get('pulse') if fresh_run else None}) "
-          f"inherited=({getattr(inherited, 'returncode', None)},{getattr(inherited, 'stderr', '')!r},"
-          f"{meta_fields(inherited_run).get('pulse') if inherited_run else None}) "
-          f"changed=({getattr(changed, 'returncode', None)},{getattr(changed, 'stderr', '')!r},"
-          f"{meta_fields(changed_run).get('pulse') if changed_run else None}) "
-          f"plain=({plain.returncode},{plain.stderr!r},{meta_fields(plain_run).get('pulse') if plain_run else None})")
-
-    before_runs = len([1 for root, _, files in os.walk(os.path.join(project, ".haring", "runs"))
-                       if "meta" in files])
-    qa_quiet = run_agent(["qa", project, task, "--quiet", "--no-pulse"], project)
-    qa_no_quiet = run_agent(["qa", project, task, "--no-quiet", "--no-pulse"], project)
-    after_runs = len([1 for root, _, files in os.walk(os.path.join(project, ".haring", "runs"))
-                      if "meta" in files])
-    fresh_pulse(project)
-    queue_qa = run_agent(["queue", "start", "qa", project, task, "--quiet"], project)
-    check("non-worker-kinds-refuse-pulse-flags-exit-2",
-          qa_quiet.returncode == 2 and qa_quiet.stdout == ""
-          and qa_no_quiet.returncode == 2 and qa_no_quiet.stdout == ""
-          and queue_qa.returncode == 2 and queue_qa.stdout == ""
-          and before_runs == after_runs
-          and "worker" in qa_quiet.stderr and "worker" in qa_no_quiet.stderr
-          and "worker" in queue_qa.stderr,
-          f"qa_quiet=({qa_quiet.returncode},{qa_quiet.stderr!r}) "
-          f"qa_no_quiet=({qa_no_quiet.returncode},{qa_no_quiet.stderr!r}) "
-          f"queue_qa=({queue_qa.returncode},{queue_qa.stderr!r}) runs={before_runs}->{after_runs}")
-
-    # 6. Stuck lines: one after counted silence, one for retries only, none repeated in
-    #    one spell or after a restart, a new one after new activity, none for sleep gaps.
-    project, orchestrator = make_project("stuck-standalone")
-    silent = live_run(orchestrator, "2026-01-01-000000-worker-silent",
-                      model="silent-model", pulse="quiet")
-    append_step(silent, "start", "START-STEP")
-    proc, out, err = start_pulse(project, "stuck-silence")
-    got_stuck = wait_until(
-        lambda: len(lines_with(out, os.path.basename(silent), " stuck: ")) == 1, timeout=8)
-    time.sleep(1.5)
-    first_stuck = lines_with(out, os.path.basename(silent), " stuck: ")
-    check("stuck-silence-once",
-          got_stuck and len(first_stuck) == 1
-          and "nothing was written" in first_stuck[0]
-          and "failed" not in first_stuck[0].lower(),
-          f"got={got_stuck} lines={first_stuck!r} stdout={read(out)!r}")
-    stop_pulse(proc)
-    proc2, out2, err2 = start_pulse(project, "stuck-restart")
-    time.sleep(2.0)
-    after_restart = lines_with(out2, os.path.basename(silent), " stuck: ")
-    check("stuck-not-repeated-after-restart", not after_restart,
-          f"lines={after_restart!r} stdout={read(out2)!r}")
-    append_step(silent, "new", "NEW-ACTIVITY")
-    time.sleep(1.0)
-    cleared = lines_with(out2, os.path.basename(silent), " stuck: ")
-    got_new = wait_until(
-        lambda: len(lines_with(out2, os.path.basename(silent), " stuck: ")) >= 1, timeout=8)
-    new_stuck = lines_with(out2, os.path.basename(silent), " stuck: ")
-    check("stuck-new-after-activity-and-silence",
-          not cleared and got_new and len(new_stuck) == 1,
-          f"cleared={cleared!r} got_new={got_new} lines={new_stuck!r} stdout={read(out2)!r}")
-    stop_pulse(proc2)
-
-    # A worker that just wrote is not stuck when the pulse starts long after the run did,
-    # whatever its driver calls an event's time: timestamp, ts, or nothing at all.
-    project, orchestrator = make_project("stuck-late-start")
-    now = time.time()
-    late = {
-        "opencode": {"type": "text", "timestamp": int(now * 1000),
-                     "part": {"id": "p", "text": "X", "messageID": "m"}},
-        "antigravity-cli": {"type": "error", "ts": int(now * 1000), "message": "X"},
-        "codex-cli": {"type": "item.completed",
-                      "item": {"id": "i", "type": "agent_message", "text": "X"}},
-    }
-    late_runs = {}
-    for driver, event in late.items():
-        run = live_run(orchestrator, f"2026-01-01-000000-worker-{driver}",
-                       model=f"{driver}-model", worker=driver, pulse="quiet")
-        meta_path = os.path.join(run, "meta")
-        with open(meta_path) as f:
-            meta_text = f.read()
-        with open(meta_path, "w") as f:
-            f.write("".join(f"started={now - 1200}\n" if line.startswith("started=") else line
-                            for line in meta_text.splitlines(True)))
-        with open(os.path.join(run, "events.jsonl"), "w") as f:
-            f.write(json.dumps(event) + "\n")
-        late_runs[driver] = run
-    proc, out, err = start_pulse(project, "stuck-late-start")
-    time.sleep(1.5)
-    early = [line for line in read(out).splitlines() if " stuck: " in line]
-    late_stuck = wait_until(
-        lambda: all(lines_with(out, os.path.basename(run), " stuck: ")
-                    for run in late_runs.values()), timeout=8)
-    check("stuck-counts-from-the-last-write-on-every-driver", not early and late_stuck,
-          f"early={early!r} later={late_stuck} stdout={read(out)!r}")
-    stop_pulse(proc)
-
-    project, orchestrator = make_project("stuck-retries")
-    retry_run = live_run(orchestrator, "2026-01-01-000000-worker-retry",
-                         model="retry-model", pulse="quiet")
-    append_step(retry_run, "start", "START-STEP")
-    proc, out, err = start_pulse(project, "stuck-retries")
-    deadline = time.time() + 9
-    while time.time() < deadline and not lines_with(
-            out, os.path.basename(retry_run), " stuck: "):
-        append_retry(retry_run)
-        time.sleep(0.5)
-    append_retry(retry_run)
-    time.sleep(1.0)
-    retry_stuck = lines_with(out, os.path.basename(retry_run), " stuck: ")
-    check("stuck-only-retries",
-          len(retry_stuck) == 1
-          and "only endpoint retries were written" in retry_stuck[0]
-          and "failed" not in retry_stuck[0].lower(),
-          f"lines={retry_stuck!r} stdout={read(out)!r}")
-    stop_pulse(proc)
-
-    project, orchestrator = make_project("stuck-asleep")
-    asleep_run = live_run(orchestrator, "2026-01-01-000000-worker-asleep",
-                          model="asleep-model", pulse="quiet")
-    old = time.time() - 60
-    append_step(asleep_run, "old", "OLD-STEP", timestamp=old)
-    write_gap(asleep_run, old, time.time() + 5)
-    proc, out, err = start_pulse(project, "stuck-asleep")
-    time.sleep(2.0)
-    asleep_stuck = lines_with(out, os.path.basename(asleep_run), " stuck: ")
-    check("stuck-not-for-time-asleep", not asleep_stuck,
-          f"lines={asleep_stuck!r} stdout={read(out)!r}")
-    stop_pulse(proc)
-
-    # 7. The same stuck lines for quiet workers in a queue.
-    project, orchestrator = make_project("stuck-queue")
-    q_child1 = live_run(orchestrator, "2026-01-01-000000-worker-qchild1",
-                        model="qchild1-model", pulse="quiet",
-                        extra_lines=["queue=q-stuck-queue", "queue_item=item-1",
-                                     "queue_attempt=1"])
-    q_child2 = live_run(orchestrator, "2026-01-01-000000-worker-qchild2",
-                        model="qchild2-model", pulse="quiet",
-                        extra_lines=["queue=q-stuck-queue", "queue_item=item-2",
-                                     "queue_attempt=1"])
-    append_step(q_child1, "start1", "START-ONE")
-    append_step(q_child2, "start2", "START-TWO")
-    q_stuck_dir = os.path.join(orchestrator, "queues", "q-stuck-queue")
-    os.makedirs(q_stuck_dir)
-    now = time.time()
-    q_stuck_record = {
-        "id": "q-stuck-queue", "revision": 1, "owner": "orchestrator",
-        "state": "running", "kind": "worker", "workdir": project, "project": project,
-        "job": orchestrator,
-        "settings": {"driver": "fake", "model": "fake-model", "effort": "high",
-                     "effort_policy": "high", "tools": "", "data": False,
-                     "untrusted_instructions": False, "pulse": "quiet"},
-        "parallel": 1, "in_order": False, "project_cap": 4, "created_at": now,
-        "updated_at": now,
-        "items": [
-            {"id": "item-1", "state": "running", "task": "item-1.md",
-             "created_at": now, "updated_at": now,
-             "attempts": [{"id": 1, "state": "running", "run": q_child1,
-                           "created_at": now, "updated_at": now}]},
-            {"id": "item-2", "state": "running", "task": "item-2.md",
-             "created_at": now, "updated_at": now,
-             "attempts": [{"id": 1, "state": "running", "run": q_child2,
-                           "created_at": now, "updated_at": now}]},
-        ],
-        "events": [{"seq": 1, "type": "created"}],
-    }
-    write_json_atomic(os.path.join(q_stuck_dir, "queue.json"), q_stuck_record)
-    q_alive = os.path.join(q_stuck_dir, "alive")
-    open(q_alive, "w").close()
-    alive_paths.append(q_alive)
-    proc, out, err = start_pulse(project, "stuck-queue")
-    deadline = time.time() + 10
-    while time.time() < deadline:
-        append_retry(q_child2)
-        if lines_with(out, os.path.basename(q_child1), " stuck: ") \
-                and lines_with(out, os.path.basename(q_child2), " stuck: "):
-            break
-        time.sleep(0.5)
-    queued1 = lines_with(out, os.path.basename(q_child1), " stuck: ")
-    queued2 = lines_with(out, os.path.basename(q_child2), " stuck: ")
-    check("stuck-queued-quiet-workers",
-          len(queued1) == 1 and "nothing was written" in queued1[0]
-          and len(queued2) == 1
-          and "only endpoint retries were written" in queued2[0],
-          f"child1={queued1!r} child2={queued2!r} stdout={read(out)!r}")
-    stop_pulse(proc)
-    proc2, out2, err2 = start_pulse(project, "stuck-queue-restart")
-    time.sleep(2.0)
-    queue_restarted = (lines_with(out2, os.path.basename(q_child1), " stuck: ")
-                       + lines_with(out2, os.path.basename(q_child2), " stuck: "))
-    check("stuck-queue-no-repeat-after-restart", not queue_restarted,
-          f"lines={queue_restarted!r} stdout={read(out2)!r}")
-    append_step(q_child1, "new1", "NEW-ACTIVITY")
-    got_q_new = wait_until(
-        lambda: len(lines_with(out2, os.path.basename(q_child1), " stuck: ")) == 1,
-        timeout=8)
-    queue_new = lines_with(out2, os.path.basename(q_child1), " stuck: ")
-    check("stuck-queue-new-after-activity", got_q_new and len(queue_new) == 1,
-          f"got={got_q_new} lines={queue_new!r} stdout={read(out2)!r}")
-    stop_pulse(proc2)
-
-    # 8. A question brings the last few steps of other quiet workers of its job once,
-    #    short, and not those of normal, ended or other-job workers.
+    # 8. Waiting steps after a worker's question, once and short.
     project, orchestrator = make_project("waiting-steps")
     other_job = os.path.join(project, ".haring", "runs", "other-job")
     os.makedirs(os.path.join(other_job, "agents"))
     with open(os.path.join(other_job, "orchestrator"), "w") as f:
         f.write("id=other-job\nlabel=other\nharness=claude\nsession=\ncreated=0\n")
-    asker = live_run(orchestrator, "2026-01-01-000000-worker-asker",
-                     model="ask-model", pulse="quiet")
-    helper = live_run(orchestrator, "2026-01-01-000000-worker-helper",
-                      model="helper-model", pulse="quiet")
-    normal = live_run(orchestrator, "2026-01-01-000000-worker-normal3",
-                      model="normal3-model", pulse="normal")
-    ended = live_run(orchestrator, "2026-01-01-000000-worker-ended",
-                     model="ended-model", pulse="quiet")
-    other = live_run(other_job, "2026-01-01-000000-worker-other",
-                     model="other-model", pulse="quiet")
+    asker = live_run(orchestrator, "2026-01-01-000000-worker-asker2", model="asker-model")
+    helper = live_run(orchestrator, "2026-01-01-000000-worker-helper", model="helper-model")
+    scheduled = live_run(orchestrator, "2026-01-01-000000-worker-scheduled",
+                         model="scheduled-model")
+    set_schedule(scheduled, 4, int(time.time()) - 20)
+    ended_run = live_run(orchestrator, "2026-01-01-000000-worker-ended",
+                         model="ended-model")
+    other = live_run(other_job, "2026-01-01-000000-worker-other", model="other-model")
     challenger = live_run(orchestrator, "2026-01-01-000000-challenger-check",
-                          model="chall-model", pulse=None, kind="challenger")
+                          model="chall-model", kind="challenger")
     for idx in range(1, 6):
         append_step(helper, f"helper-{idx}", f"B-STEP-{idx}")
-    append_step(normal, "normal-1", "N-STEP")
-    append_step(ended, "ended-1", "D-STEP")
+    append_step(scheduled, "scheduled-1", "S-STEP")
+    append_step(ended_run, "ended-1", "D-STEP")
     append_step(other, "other-1", "OTHER-STEP")
     proc, out, err = start_pulse(project, "waiting-steps")
-    time.sleep(1.5)
-    write_report(ended)
-    ended_seen = wait_until(lambda: os.path.basename(ended) in read(out), timeout=6)
-    time.sleep(0.5)
+    time.sleep(1.0)
+    write_report(ended_run)
+    ended_seen = wait_until(lambda: "worker-ended)" in read(out), timeout=5)
     append_ask(asker, "WAITING-QUESTION?")
-    asked = wait_until(lambda: "WAITING-QUESTION?" in read(out), timeout=6)
+    asked = wait_until(lambda: "WAITING-QUESTION?" in read(out), timeout=5)
     waiting_seen = wait_until(
         lambda: any(os.path.basename(helper) in line and "waiting steps:" in line
                     for line in read(out).splitlines()), timeout=4)
-    time.sleep(1.5)
+    time.sleep(0.6)
     text = read(out)
     out_lines = text.splitlines()
     waiting_lines = [line for line in out_lines
@@ -767,71 +600,113 @@ try:
           and question_at >= 0 and waiting_at > question_at
           and len(snippet) <= 500 and len(waiting_lines[0]) <= 500
           and "B-STEP-5" in snippet and "B-STEP-1" not in snippet
-          and "N-STEP" not in waiting_lines[0]
+          and "S-STEP" not in waiting_lines[0]
           and "D-STEP" not in waiting_lines[0]
           and "OTHER-STEP" not in waiting_lines[0],
-          f"asked={asked} ended={ended_seen} waiting_seen={waiting_seen} "
-          f"lines={waiting_lines!r} question_at={question_at} waiting_at={waiting_at} "
-          f"snippet_len={len(snippet)} stdout={text!r}")
+          f"asked={asked} ended={ended_seen} waiting={waiting_seen} "
+          f"lines={waiting_lines!r} snippet_len={len(snippet)} stdout={text!r}")
     append_ask(asker, "SECOND-QUESTION?")
-    second_asked = wait_until(lambda: "SECOND-QUESTION?" in read(out), timeout=6)
-    time.sleep(1.0)
+    second_asked = wait_until(lambda: "SECOND-QUESTION?" in read(out), timeout=5)
+    time.sleep(0.5)
     repeated = [line for line in read(out).splitlines()
                 if os.path.basename(helper) in line and "waiting steps:" in line]
-    check("waiting-steps-not-repeated-by-a-second-question",
-          second_asked and len(repeated) == 1, f"asked={second_asked} lines={repeated!r}")
+    check("waiting-steps-not-repeated",
+          second_asked and len(repeated) == 1,
+          f"asked={second_asked} lines={repeated!r}")
     append_ask(challenger, "CHALLENGER-QUESTION?")
-    challenger_seen = wait_until(lambda: "CHALLENGER-QUESTION?" in read(out), timeout=5)
-    time.sleep(1.0)
+    challenger_seen = wait_until(lambda: "CHALLENGER-QUESTION?" in read(out), timeout=4)
+    time.sleep(0.5)
     waiting_after = [line for line in read(out).splitlines()
                      if os.path.basename(helper) in line and "waiting steps:" in line]
     check("waiting-steps-not-for-challenger",
           challenger_seen and len(waiting_after) == 1,
-          f"challenger_seen={challenger_seen} waiting={waiting_after!r} "
-          f"stdout={read(out)!r}")
+          f"seen={challenger_seen} waiting={waiting_after!r} stdout={read(out)!r}")
     stop_pulse(proc)
 
-    # 9. A poll that ends while only a queue is still running names the next poll.
+    # 9. Stuck lines for default and scheduled runs, once per spell across a restart,
+    #    and again after new activity.
+    project, orchestrator = make_project("stuck")
+    default_run = live_run(orchestrator, "2026-01-01-000000-worker-silent",
+                           model="silent-model")
+    scheduled_run = live_run(orchestrator, "2026-01-01-000000-worker-late-sched",
+                             model="silent-sched-model")
+    set_schedule(scheduled_run, 4, int(time.time()))
+    append_step(default_run, "start", "START-STEP")
+    append_step(scheduled_run, "start2", "START-STEP-2")
+    proc, out, err = start_pulse(project, "stuck")
+    got_stuck = wait_until(
+        lambda: len(lines_with(out, os.path.basename(default_run), " stuck: ")) == 1
+        and len(lines_with(out, os.path.basename(scheduled_run), " stuck: ")) == 1,
+        timeout=10)
+    time.sleep(0.3)
+    first_default = lines_with(out, os.path.basename(default_run), " stuck: ")
+    first_sched = lines_with(out, os.path.basename(scheduled_run), " stuck: ")
+    check("stuck-default-and-scheduled-once",
+          got_stuck and len(first_default) == 1 and len(first_sched) == 1
+          and "nothing was written" in first_default[0],
+          f"got={got_stuck} default={first_default!r} sched={first_sched!r} "
+          f"stdout={read(out)!r}")
+    stop_pulse(proc)
+    proc2, out2, err2 = start_pulse(project, "stuck-restart")
+    time.sleep(1.5)
+    restarted = (lines_with(out2, os.path.basename(default_run), " stuck: ")
+                 + lines_with(out2, os.path.basename(scheduled_run), " stuck: "))
+    check("stuck-not-repeated-after-restart", not restarted,
+          f"lines={restarted!r} stdout={read(out2)!r}")
+    append_step(default_run, "new", "NEW-ACTIVITY")
+    got_new = wait_until(
+        lambda: len(lines_with(out2, os.path.basename(default_run), " stuck: ")) == 1,
+        timeout=9)
+    new_stuck = lines_with(out2, os.path.basename(default_run), " stuck: ")
+    check("stuck-new-after-activity", got_new and len(new_stuck) == 1,
+          f"got={got_new} lines={new_stuck!r} stdout={read(out2)!r}")
+    stop_pulse(proc2)
+
+    # 10. Retries alone still count as silence for a stuck line.
+    project, orchestrator = make_project("stuck-retries")
+    retry_run = live_run(orchestrator, "2026-01-01-000000-worker-retry",
+                         model="retry-model")
+    append_step(retry_run, "start", "START-STEP")
+    proc, out, err = start_pulse(project, "stuck-retries")
+    deadline = time.time() + 8
+    while time.time() < deadline and not lines_with(
+            out, os.path.basename(retry_run), " stuck: "):
+        append_retry(retry_run)
+        time.sleep(0.5)
+    time.sleep(0.6)
+    retry_stuck = lines_with(out, os.path.basename(retry_run), " stuck: ")
+    check("stuck-only-retries",
+          len(retry_stuck) == 1
+          and "only endpoint retries were written" in retry_stuck[0],
+          f"lines={retry_stuck!r} stdout={read(out)!r}")
+    stop_pulse(proc)
+
+    # 11. A poll with only a live queue and a printed event names the next poll.
     project, orchestrator = make_project("poll-queue")
-    poll_queue_dir = os.path.join(orchestrator, "queues", "q-poll")
-    os.makedirs(poll_queue_dir)
     now = time.time()
-    poll_record = {
-        "id": "q-poll", "revision": 1, "owner": "orchestrator", "state": "running",
-        "kind": "worker", "workdir": project, "project": project, "job": orchestrator,
-        "settings": {"driver": "fake", "model": "fake-model", "effort": "high",
-                     "effort_policy": "high", "tools": "", "data": False,
-                     "untrusted_instructions": False, "pulse": "quiet"},
-        "parallel": 1, "in_order": False, "project_cap": 4, "created_at": now,
-        "updated_at": now,
-        "items": [{"id": "item-1", "state": "failed", "task": "t",
-                   "created_at": now, "updated_at": now,
-                   "attempts": [{"id": 1, "state": "failed", "result": "crashed",
-                                 "created_at": now, "updated_at": now}]}],
-        "events": [{"seq": 1, "type": "attempt_state",
-                    "message": "item-1 attempt 1 failed", "item": "item-1",
-                    "attempt": 1, "state": "failed", "result": "crashed"}],
-    }
-    write_json_atomic(os.path.join(poll_queue_dir, "queue.json"), poll_record)
-    poll_alive = os.path.join(poll_queue_dir, "alive")
-    open(poll_alive, "w").close()
-    alive_paths.append(poll_alive)
-    poll = subprocess.run([sys.executable, PULSE, project, "--once",
-                           "--first", "1", "--every", "1"],
-                          cwd=project, env=base_env(),
-                          capture_output=True, text=True, timeout=20)
+    make_queue(
+        orchestrator, "poll-q", queue_settings(),
+        [{"id": "item-1", "state": "failed", "task": "t", "task_content": "x\n",
+          "created_at": now, "updated_at": now,
+          "attempts": [{"id": 1, "state": "failed", "result": "crashed",
+                        "created_at": now, "updated_at": now}]}],
+        events=[{"seq": 1, "type": "attempt_state", "message": "item-1 failed",
+                 "item": "item-1", "attempt": 1, "state": "failed", "result": "crashed"}])
+    poll = run_pulse(project, "--once", timeout=10)
     poll_lines = poll.stdout.splitlines()
     last_poll = poll_lines[-1] if poll_lines else ""
     check("poll-ends-names-next-poll-for-live-queue",
-          poll.returncode == 0 and "poll ends with 1 queue dispatcher(s) live (q-poll):" in last_poll
+          poll.returncode == 0
+          and "poll ends with 1 queue dispatcher(s) live (poll-q):" in last_poll
           and f"haring-pulse --once {project} again now" in last_poll,
-          f"rc={poll.returncode} last={last_poll!r} out={poll.stdout!r} err={poll.stderr!r}")
+          f"rc={poll.returncode} last={last_poll!r} out={poll.stdout!r} "
+          f"err={poll.stderr!r}")
 
-    # 10. A native continued turn of a quiet worker prints no steps but still its ending.
+    # 12. A native continued turn of a default worker prints no steps and still its ending.
     project, orchestrator = make_project("native-continued")
     claude_agents = os.path.join(scratch, "claude-projects", "p", "cl-session", "subagents")
     os.makedirs(claude_agents)
-    base = os.path.join(claude_agents, "agent-follow-quiet")
+    base = os.path.join(claude_agents, "agent-follow-default")
     now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     def claude_line(role, text, uid):
@@ -843,7 +718,7 @@ try:
                                "content": [{"type": "text", "text": text}]}
         return line
     first_lines = [claude_line("user", "Task for follow.", "u-first-1"),
-                   claude_line("assistant", "FIRST-QUIET-STEP", "u-first-2")]
+                   claude_line("assistant", "FIRST-DEFAULT-STEP", "u-first-2")]
     with open(base + ".jsonl", "w") as f:
         for line in first_lines:
             f.write(json.dumps(line) + "\n")
@@ -853,19 +728,19 @@ try:
     os.makedirs(follow)
     with open(os.path.join(follow, "meta"), "w") as f:
         f.write(f"kind=worker\nworkdir='{project}'\nmodel=check-model\nworker=claude\n"
-                f"agent_id=follow-quiet\ntranscript={base}.jsonl\n"
-                f"started={time.time()}\npulse=quiet\n")
+                f"agent_id=follow-default\ntranscript={base}.jsonl\n"
+                f"started={time.time()}\n")
     with open(os.path.join(follow, "events.jsonl"), "w") as f:
         for line in first_lines:
             f.write(json.dumps(line) + "\n")
     with open(os.path.join(follow, "report.json"), "w") as f:
-        json.dump({"structured_output": {"summary": "FIRST-QUIET-STEP"}}, f)
+        json.dump({"structured_output": {"summary": "FIRST-DEFAULT-STEP"}}, f)
     proc, out, err = start_pulse(project, "native-continued", session="cl-session")
-    time.sleep(1.5)
+    time.sleep(1.0)
     with open(base + ".meta.json", "w") as f:
         json.dump({"agentType": "haring-worker"}, f)
     with open(base + ".jsonl", "a") as f:
-        second = claude_line("assistant", "SECOND-QUIET-STEP", "u-second-3")
+        second = claude_line("assistant", "SECOND-DEFAULT-STEP", "u-second-3")
         second["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         f.write(json.dumps(second) + "\n")
     reopened = wait_until(lambda: os.path.exists(os.path.join(follow, "continued")),
@@ -874,13 +749,12 @@ try:
     with open(base + ".meta.json", "w") as f:
         json.dump({"agentType": "haring-worker", "finished": True}, f)
     ended_follow = wait_until(
-        lambda: "idle again after its continued turn" in read(out), timeout=10)
-    time.sleep(0.5)
+        lambda: "idle again after its continued turn" in read(out), timeout=8)
+    time.sleep(0.4)
     text = read(out)
-    check("native-continued-quiet-turn-no-steps-with-ending",
+    check("native-continued-default-no-steps-with-ending",
           reopened and ended_follow
-          and "SECOND-QUIET-STEP" not in text
-          and "FIRST-QUIET-STEP" not in text
+          and "SECOND-DEFAULT-STEP" not in text and "FIRST-DEFAULT-STEP" not in text
           and "continued: following" not in text
           and "worker-follow)" in text
           and "idle again after its continued turn" in text,

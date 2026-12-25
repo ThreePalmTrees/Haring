@@ -22,8 +22,8 @@ LIVE_BLOCK_LINES = 3
 # rather than thinking — a worker generating a thought writes to the file as it goes —
 # though a worker running a long command also generates nothing while it waits, and one
 # verification command alone ran 120 seconds. The run's own stall guard in bin/haring-agent
-# stops it after 900 seconds of silence, so this line exists to give the orchestrator about
-# twelve minutes of warning before the run stops itself.
+# stops it after 900 seconds of silence, so this line gives the orchestrator about twelve
+# minutes of warning before the run stops itself.
 SILENT_AFTER = 180
 
 
@@ -120,8 +120,8 @@ def live_rows(start, entries, now):
     return rows
 
 
-def quiet_text(no_step, unwritten, has_thought, thinking_tokens, subagent=False):
-    """What a quiet run is doing, after the head: the one wording both views print.
+def silence_text(no_step, unwritten, has_thought, thinking_tokens, subagent=False):
+    """What a silent run is doing, after the head: the one wording both views print.
 
     A stream unwritten for SILENT_AFTER seconds says it has been silent; a run that has
     thought says how many thinking tokens its thoughts have cost; anything else says
@@ -166,8 +166,8 @@ def _header(tag, name):
 def fit(lines, runs, budget=NOTIFY_CHARS, header=""):
     """The lines to print in one moment, in the order to print them.
 
-    lines are printed whole and first: an end line, a question, a cadence change or a
-    quiet line is what the orchestrator acts on, and it must be read even when the steps
+    lines are printed whole and first: an end line, a question, a stuck line or a scheduled
+    silence line is what the orchestrator acts on, and it must be read even when the steps
     overflow. When header is given and there are step rows, it comes after lines and
     before them, counted inside budget. What is left is shared among the runs, a run
     needing less than its share leaving the rest to the others. Each run's block opens

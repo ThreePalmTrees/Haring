@@ -97,7 +97,7 @@ elif what == "sidecar":
 PY
 fx() { python3 "$scratch/fx.py" "$@"; }
 
-quiet_env() {
+pulse_env() {
   env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
       HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
       HARING_COPILOT_STATE="$scratch/copilot-state" \
@@ -159,12 +159,12 @@ for step in "subagent.started" "user.message task" "assistant.message FIRST" \
   # shellcheck disable=SC2086
   fx copilot "$cp_log" check-copilot $step
 done
-reported_run "$cp_run" "kind=worker\nworker=copilot-cli\nagent_id=check-copilot\ntranscript=$cp_log\nstarted=$(date +%s)\n" "$cp_log" || exit 2
+reported_run "$cp_run" "kind=worker\nworker=copilot-cli\nagent_id=check-copilot\ntranscript=$cp_log\nstarted=$(date +%s)\npulse_minutes=1\npulse_from=$(( $(date +%s) - 120 ))\n" "$cp_log" || exit 2
 cp "$cp_run/report.json" "$scratch/cp-report.before"
 
 poll() {  # poll OUT — one --once poll in the Copilot session, waited for up to 60 s
-  quiet_env env COPILOT_AGENT_SESSION_ID=cp-session "$pulse" "$cp_project" --once \
-    --first 60 --every 60 > "$1" 2>/dev/null &
+  pulse_env env COPILOT_AGENT_SESSION_ID=cp-session "$pulse" "$cp_project" --once \
+    > "$1" 2>/dev/null &
   poll_pid=$!
   pids="$pids $poll_pid"
 }
@@ -215,7 +215,7 @@ for a in follow old; do
   fx claude "$agents/agent-$a.jsonl" assistant FIRST
   fx sidecar "$agents/agent-$a.meta.json" finished
   reported_run "$cl_orchestrator/agents/2026-01-01-00000$([ $a = follow ] && echo 0 || echo 1)-worker-$a" \
-    "kind=worker\nworker=claude\nagent_id=$a\ntranscript=$agents/agent-$a.jsonl\nstarted=$(date +%s)\n" \
+    "kind=worker\nworker=claude\nagent_id=$a\ntranscript=$agents/agent-$a.jsonl\nstarted=$(date +%s)\npulse_minutes=1\npulse_from=$(( $(date +%s) - 120 ))\n" \
     "$agents/agent-$a.jsonl" || exit 2
 done
 follow=$cl_orchestrator/agents/2026-01-01-000000-worker-follow
@@ -226,7 +226,7 @@ cp "$old/report.json" "$scratch/old-report.before"
 fx claude "$agents/agent-old.jsonl" user "go on"
 fx claude "$agents/agent-old.jsonl" assistant OLDTURN
 
-quiet_env env CLAUDE_CODE_SESSION_ID=cl-session "$pulse" "$cl_project" \
+pulse_env env CLAUDE_CODE_SESSION_ID=cl-session "$pulse" "$cl_project" \
   > "$scratch/claude.out" 2>/dev/null &
 cl_pid=$!
 pids="$pids $cl_pid"
