@@ -10,24 +10,32 @@ name the exact Monitor command and timeout_ms 1800000. The hook must allow the s
 command under a complete Monitor call or in the foreground, and must leave unrelated
 Bash and Monitor commands alone. Its SessionStart compact hook must print the Monitor
 recipe and cleanup rule. The check also reads the skill's frontmatter to prove those two
-hooks are registered. It prints one line per case, exits 0 only when every case passes,
-1 otherwise, and 2 when called wrongly. Nothing outside this checkout is read or written.
+hooks are registered, and runs every hook command of both skills as the shell would: a
+session keeps its hook commands for its whole life, so one whose file is gone must exit 0
+without a word, because Claude Code reads the 2 that python gives as a refusal of the
+call, while one whose file is there must keep the hook's own answer and exit code. It
+prints one line per case, exits 0 only when every case passes, 1 otherwise, and 2 when
+called wrongly. Nothing outside this checkout is read, and only a temporary folder is
+written.
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL = os.path.join(ROOT, "skills", "haring", "SKILL.md")
+REFINE_SKILL = os.path.join(ROOT, "skills", "haring-refine", "SKILL.md")
 GUARD = os.path.join(ROOT, "skills", "haring", "hooks", "watch-guard.py")
 REMINDER = os.path.join(ROOT, "skills", "haring", "hooks", "compact-reminder.py")
 OMIT = object()
 SUPPORTED = "cd <project> && haring-watch --monitor"
 
 
-def frontmatter_hooks():
+def frontmatter_hooks(skill):
     code = (
         'require "yaml"; require "json"; '
         'text = File.read(ARGV[0]); '
@@ -35,7 +43,7 @@ def frontmatter_hooks():
         'puts JSON.generate(doc["hooks"] || {})'
     )
     result = subprocess.run(
-        ["ruby", "-e", code, SKILL], text=True, capture_output=True
+        ["ruby", "-e", code, skill], text=True, capture_output=True
     )
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or "ruby could not read the frontmatter")
@@ -50,6 +58,38 @@ def handler_command(groups, matcher, script):
             if script in handler.get("command", ""):
                 return True
     return False
+
+
+def command_cases(skill, hooks):
+    """Run each hook command against a Haring folder that has, then lacks, its hook."""
+    passed = True
+    commands = [handler["command"] for groups in hooks.values() for group in groups
+                for handler in group["hooks"]]
+    with tempfile.TemporaryDirectory() as scratch:
+        folder = os.path.join(scratch, "a haring", "skills", "haring", "hooks")
+        os.makedirs(folder)
+        finder = os.path.join(scratch, "haring-root")
+        with open(finder, "w") as f:
+            f.write("#!/bin/sh\necho '%s'\n" % os.path.join(scratch, "a haring"))
+        os.chmod(finder, 0o755)
+        env = dict(os.environ, PATH=scratch + os.pathsep + os.environ["PATH"])
+        for command in commands:
+            name = re.search(r"hooks/([a-z-]+\.py)", command).group(1)
+            script = os.path.join(folder, name)
+            with open(script, "w") as f:
+                f.write("import sys\nprint(sys.stdin.read())\nsys.exit(2)\n")
+            there = subprocess.run(["/bin/sh", "-c", command], input="event", text=True,
+                                   capture_output=True, env=env)
+            os.remove(script)
+            gone = subprocess.run(["/bin/sh", "-c", command], input="event", text=True,
+                                  capture_output=True, env=env)
+            ok = (there.returncode == 2 and there.stdout.strip() == "event"
+                  and gone.returncode == 0 and not gone.stdout and not gone.stderr)
+            print("%s %s %s: runs its hook, and passes when the file is gone%s"
+                  % ("ok" if ok else "FAIL", skill, name,
+                     "" if ok else " (there=%r gone=%r)" % (there, gone)))
+            passed = passed and ok
+    return passed
 
 
 def run_hook(script, event):
@@ -146,7 +186,8 @@ def main():
         print("usage: checks/claude-watch-guard", file=sys.stderr)
         return 2
     try:
-        hooks = frontmatter_hooks()
+        hooks = frontmatter_hooks(SKILL)
+        refine_hooks = frontmatter_hooks(REFINE_SKILL)
     except (RuntimeError, ValueError) as error:
         print("FAIL frontmatter: %s" % error)
         return 1
@@ -200,6 +241,8 @@ def main():
     passed = reminder_case(
         "startup reminder", {"hook_event_name": "SessionStart", "source": "startup"}, False
     ) and passed
+    passed = command_cases("haring", hooks) and passed
+    passed = command_cases("haring-refine", refine_hooks) and passed
     return 0 if passed else 1
 
 

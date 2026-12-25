@@ -6,12 +6,12 @@ hooks:
     - matcher: "Bash|Monitor"
       hooks:
         - type: command
-          command: 'python3 "$(haring-root)/skills/haring/hooks/watch-guard.py"'
+          command: 'f="$(haring-root)/skills/haring/hooks/watch-guard.py"; [ ! -f "$f" ] || python3 "$f"'
   SessionStart:
     - matcher: "compact"
       hooks:
         - type: command
-          command: 'python3 "$(haring-root)/skills/haring/hooks/compact-reminder.py"'
+          command: 'f="$(haring-root)/skills/haring/hooks/compact-reminder.py"; [ ! -f "$f" ] || python3 "$f"'
 ---
 
 # Haring refine
