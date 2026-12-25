@@ -195,7 +195,7 @@ out_path = os.path.join(scratch, "live.out")
 err_path = os.path.join(scratch, "live.err")
 live_env = dict(base_env, CLAUDE_CODE_SESSION_ID="check-live-session")
 with open(out_path, "w") as out_file, open(err_path, "w") as err_file:
-    pulse = subprocess.Popen([PULSE, live_project, "--first", "300", "--every", "300"],
+    pulse = subprocess.Popen([PULSE, live_project],
                              env=live_env, stdout=out_file, stderr=err_file)
 
 

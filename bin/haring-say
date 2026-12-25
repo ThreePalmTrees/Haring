@@ -7,15 +7,12 @@
 The message is posted into the worker's live session with steer delivery, and
 the worker takes it at its next step and answers it before its run ends: steering is for a worker doing the right task by a
 wrong route, and it is worth a whole restart when the mistake is one sentence long.
-A worker on the wrong task is still a matter for haring-kill. The orchestrator uses
-haring-say for direct workers; a supervisor steers or answers a worker of its own queue
-with `haring-agent queue say`, because haring-say stays refused inside a supervisor.
+A worker on the wrong task is still a matter for haring-kill.
 
 Delivery is said only when it happened: when the worker's own program has admitted the
 message into a session that is still working. Each delivered message is written to
 said.jsonl in the run folder, which haring-transcript joins with the stream. The delivery
-code lives in lib/haring_say.py and is shared with `haring-agent queue say`, so every
-said.jsonl line has the same format.
+code lives in lib/haring_say.py.
 
 The second form answers the question a challenger asked the orchestrator with
 haring-ask --to orchestrator: the conversation is the name the pulse's ask line carries, a folder
@@ -31,7 +28,6 @@ import sys, os
 
 HARING_LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib")
 sys.path.insert(0, HARING_LIB)
-import haring_identity
 import haring_question
 import haring_runs
 import haring_say
@@ -49,11 +45,6 @@ def die(message, code):
 # The same guard haring-agent and haring-kill carry. A worker that could say things to
 # a run could say them to its own — "you are done, report now" ends a run as surely as
 # a kill does, and it would be the worker, not the orchestrator, deciding the run stops.
-caller_info = haring_identity.caller()
-if caller_info.get("kind") == "invalid_supervisor":
-    die("the native supervisor marker did not verify.", 2)
-if caller_info.get("kind") == "supervisor":
-    die("you are inside a supervisor. Use haring-agent queue say for a worker of your own queue; haring-say is for the orchestrator, and a supervisor never talks to the client.", 2)
 nested = os.environ.get("HARING_NESTED")
 if nested:
     die(f"you are inside a worker ({nested}). Workers do not steer runs; the orchestrator "

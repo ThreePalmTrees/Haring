@@ -13,7 +13,7 @@ records its arguments and environment first on PATH, and proves:
   antigravity-cli list, and the cleaned child environment keeping HARING_NESTED;
 - a refused model's error stream and report, and the report and token totals from an
   assistant/result stream through lib/haring_report.py;
-- haring-agent's direct-launch refusal text, the headless meta marker, supervisor and
+- haring-agent's direct-launch refusal text, the headless meta marker, and
   continued-headless launches through start, and the refusal to continue an adopted run;
 - a headless report and challenge replay through lib/haring_question.py, and a headless
   challenge replay not retrying on another model;
@@ -234,15 +234,12 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     r_qa_edit = tools_check("qa", "read,edit")
     r_chief_edit = tools_check("chief", "read,glob,grep,shell,edit")
     r_chal_edit = tools_check("challenger", "edit")
-    r_sup_edit = tools_check("supervisor", "read,edit")
-    check("tools-check-refuses-edit-for-read-only-kinds-and-allows-supervisor",
+    check("tools-check-refuses-edit-for-read-only-kinds",
           all(r.returncode == 2 and "lacks kept tool" in r.stderr
-              for r in (r_qa_edit, r_chief_edit, r_chal_edit))
-          and r_sup_edit.returncode == 0,
+              for r in (r_qa_edit, r_chief_edit, r_chal_edit)),
           f"qa={r_qa_edit.returncode}/{r_qa_edit.stderr!r} "
           f"chief={r_chief_edit.returncode}/{r_chief_edit.stderr!r} "
-          f"challenger={r_chal_edit.returncode}/{r_chal_edit.stderr!r} "
-          f"supervisor={r_sup_edit.returncode}/{r_sup_edit.stderr!r}")
+          f"challenger={r_chal_edit.returncode}/{r_chal_edit.stderr!r}")
     r_bad = tools_check("worker", "read,write")
     r_usage = subprocess.run([sys.executable, TOOLS_PY, "check"], env=base_env,
                              capture_output=True, text=True, timeout=10)
@@ -427,13 +424,11 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     for kind, expected_tools in (
             ("qa", "Read,Glob,Grep,Bash"),
             ("challenger", "Read,Glob,Grep,Bash"),
-            ("chief", "Read,Glob,Grep,Bash"),
-            ("supervisor", "Read,Glob,Grep,Bash,Edit,Write")):
+            ("chief", "Read,Glob,Grep,Bash")):
         r_k, log_k = start("kind-" + kind, ["--kind", kind, "--model", "test-model"])
         argv_k = log_k[0]["argv"] if log_k else []
-        no_edit = kind == "supervisor" or (
-            "Edit" not in (arg(argv_k, "--tools") or "")
-            and "Write" not in (arg(argv_k, "--tools") or ""))
+        no_edit = ("Edit" not in (arg(argv_k, "--tools") or "")
+                   and "Write" not in (arg(argv_k, "--tools") or ""))
         kind_checks[kind] = (r_k.returncode == 0 and len(log_k) == 1
                              and arg(argv_k, "--tools") == expected_tools
                              and arg(argv_k, "--allowedTools") == expected_tools
@@ -569,11 +564,10 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     os.makedirs(project)
     subprocess.run(["git", "init", "-q", project], check=True)
     with open(os.path.join(haring, "drivers"), "w") as f:
-        f.write("worker claude\nqa claude\nchallenger claude\nchief claude\nsupervisor claude\n")
+        f.write("worker claude\nqa claude\nchallenger claude\nchief claude\n")
     with open(os.path.join(haring, "models"), "w") as f:
         f.write("claude worker test-model\nclaude qa test-model\n"
-                "claude challenger test-model\nclaude chief test-model\n"
-                "claude supervisor test-model\n")
+                "claude challenger test-model\nclaude chief test-model\n")
     task = os.path.join(scratch, "task.md")
     with open(task, "w") as f:
         f.write("Run the fake task.\n")
@@ -671,32 +665,6 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           and "the claude worker has no start program" in adopted_cont.stderr
           and not adopted_log,
           f"exit={adopted_cont.returncode} stderr={adopted_cont.stderr!r} log={adopted_log!r}")
-
-    # Supervisor kind runs headless through start with its read-only tool list.
-    sup, sup_log = launch_agent("supervisor", ["supervisor", project, task])
-    sup_run = sup.stdout.strip() if sup.returncode == 0 else ""
-    sup_meta = open(os.path.join(sup_run, "meta")).read() if sup_run else ""
-    sup_argv = sup_log[0]["argv"] if sup_log else []
-    check("supervisor-kind-uses-headless-start-with-no-edit",
-          sup.returncode == 0 and sup_run and sup_log
-          and "launch=headless" in sup_meta and "worker=claude" in sup_meta
-          and arg(sup_argv, "--tools") == "Read,Glob,Grep,Bash"
-          and arg(sup_argv, "--allowedTools") == "Read,Glob,Grep,Bash",
-          f"exit={sup.returncode} stderr={sup.stderr!r} run={sup_run!r} "
-          f"meta={sup_meta!r} argv={sup_argv!r}")
-    sup_edit, sup_edit_log = launch_agent(
-        "supervisor-edit", ["supervisor", project, task,
-                            "--worker-tools", "read,glob,shell,edit"])
-    sup_edit_run = sup_edit.stdout.strip() if sup_edit.returncode == 0 else ""
-    sup_edit_meta = open(os.path.join(sup_edit_run, "meta")).read() if sup_edit_run else ""
-    sup_edit_argv = sup_edit_log[0]["argv"] if sup_edit_log else []
-    check("supervisor-kind-gets-edit-with-worker-tools-edit",
-          sup_edit.returncode == 0 and sup_edit_run and sup_edit_log
-          and "tools=read,glob,grep,shell,edit" in sup_edit_meta
-          and arg(sup_edit_argv, "--tools") == "Read,Glob,Grep,Bash,Edit,Write"
-          and arg(sup_edit_argv, "--allowedTools") == "Read,Glob,Grep,Bash,Edit,Write",
-          f"exit={sup_edit.returncode} stderr={sup_edit.stderr!r} run={sup_edit_run!r} "
-          f"meta={sup_edit_meta!r} argv={sup_edit_argv!r}")
 
     # Question acceptance and challenge replay: headless replay no model fallback.
     def load_module(name, path):

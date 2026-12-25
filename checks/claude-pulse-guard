@@ -162,9 +162,9 @@ def main():
 
     cases = [
         ("background pulse", "Bash", "haring-pulse", True, "deny"),
-        ("background pulse with args", "Bash", "haring-pulse --every 60", True, "deny"),
+        ("background pulse with args", "Bash", "haring-pulse --once", True, "deny"),
         ("background pulse by path", "Bash", "/opt/haring/bin/haring-pulse", True, "deny"),
-        ("background pulse after cd", "Bash", "cd /tmp/project && haring-pulse --every 60", True, "deny"),
+        ("background pulse after cd", "Bash", "cd /tmp/project && haring-pulse --once", True, "deny"),
         ("background pulse after quoted cd", "Bash", 'cd "/tmp/my project" && haring-pulse', True, "deny"),
         ("background pulse after escaped cd", "Bash", "cd /tmp/my\\ project && haring-pulse --monitor", True, "deny"),
         ("background pulse escaped command path", "Bash", "/tmp/my\\ project/haring-pulse --monitor", True, "deny"),

@@ -18,8 +18,8 @@ import contextlib, fcntl, os, subprocess, sys, unicodedata
 
 import haring_driver
 
-KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
-LIST_KINDS = ("supervisor", "worker", "challenger", "chief", "qa")
+KINDS = ("worker", "qa", "challenger", "chief")
+LIST_KINDS = ("worker", "challenger", "chief", "qa")
 MAX_NAME = 60
 ACTIVE_NAME = "Current"
 FORMAT_LINE = "format 2"
@@ -162,9 +162,6 @@ def _parse_catalog_text(text, path):
     switching = None
     copies = []
     copy_seen = {}
-    pulse_default = None
-    pulses = []
-    pulse_seen = set()
     fmt = 1
     fmt_seen = False
     body = []
@@ -177,24 +174,6 @@ def _parse_catalog_text(text, path):
                 _bad(path, number, "duplicate format line")
             fmt = 2
             fmt_seen = True
-            continue
-        if line.startswith("worker-pulse\t"):
-            fields = line.split("\t")
-            if len(fields) != 3:
-                _bad(path, number, "expected `worker-pulse<TAB><name|*><TAB>quiet|normal`")
-            value = fields[2]
-            if value not in ("quiet", "normal"):
-                _bad(path, number, "a worker-pulse value must be quiet or normal")
-            if fields[1] == "*":
-                if pulse_default is not None:
-                    _bad(path, number, "duplicate worker-pulse line for all profiles")
-                pulse_default = value
-            else:
-                name = _parse_tab_name(path, number, fields[1], "worker-pulse profile")
-                if name.casefold() in pulse_seen:
-                    _bad(path, number, f"duplicate worker-pulse line for profile: {name}")
-                pulse_seen.add(name.casefold())
-                pulses.append((name, value))
             continue
         if line.startswith("switching\t"):
             if switching is not None:
@@ -250,7 +229,7 @@ def _parse_catalog_text(text, path):
         if current is None:
             _bad(path, number, "a kind line before any [<name>] header")
         _parse_kind_line(path, number, line, current, current_name, allow_driver_only=True)
-    return active, profiles, switching, copies, fmt, pulse_default, pulses
+    return active, profiles, switching, copies, fmt
 
 
 def _parse_suggested_text(text, path):
@@ -344,34 +323,6 @@ def _copy_source(catalog, name):
     return entry[1] if entry else None
 
 
-def _pulse_for(catalog, name):
-    for pname, value in catalog.pulses:
-        if same_name(pname, name):
-            return value
-    return None
-
-
-def _set_pulse(catalog, name, value):
-    for index, (pname, _) in enumerate(catalog.pulses):
-        if same_name(pname, name):
-            catalog.pulses[index] = (name, value)
-            return
-    catalog.pulses.append((name, value))
-
-
-def _drop_pulse(catalog, name):
-    catalog.pulses = [entry for entry in catalog.pulses if not same_name(entry[0], name)]
-
-
-def _rename_pulse(catalog, old, new):
-    updated = []
-    for pname, value in catalog.pulses:
-        if same_name(pname, old):
-            pname = new
-        updated.append((pname, value))
-    catalog.pulses = updated
-
-
 def _custom_name(base, number):
     tail = " (custom)" if number == 1 else f" (custom {number})"
     head = base
@@ -391,7 +342,7 @@ def _free_custom_name(base, used):
 
 class Catalog:
     def __init__(self, active, profiles, exists, switching=None, copies=None,
-                 old_format=False, dropped=None, pulse_default=None, pulses=None):
+                 old_format=False, dropped=None):
         self.active = active
         self.profiles = profiles
         self.exists = exists
@@ -399,8 +350,6 @@ class Catalog:
         self.copies = list(copies or [])
         self.old_format = old_format
         self.dropped = list(dropped or [])
-        self.pulse_default = pulse_default
-        self.pulses = list(pulses or [])
 
     def all_names(self, suggested=()):
         names = []
@@ -462,7 +411,7 @@ def load_catalog(haring):
         return Catalog(ACTIVE_NAME, [], False)
     except (OSError, UnicodeDecodeError) as exc:
         raise CatalogError(f"cannot read {path}: {exc}")
-    active, raw_profiles, switching, copies, fmt, pulse_default, pulses = _parse_catalog_text(text, path)
+    active, raw_profiles, switching, copies, fmt = _parse_catalog_text(text, path)
     suggested = read_suggested(haring)
     if fmt == 1:
         suggested_map = {name.casefold(): (name, rows) for name, rows in suggested}
@@ -476,7 +425,7 @@ def load_catalog(haring):
             else:
                 profiles.append((name, rows))
         return Catalog(active, profiles, True, switching, copies, old_format=True,
-                       dropped=dropped, pulse_default=pulse_default, pulses=pulses)
+                       dropped=dropped)
     suggested_names = {name.casefold(): name for name, _ in suggested}
     used = {active.casefold()}
     used.update(name.casefold() for name, _ in raw_profiles)
@@ -503,14 +452,7 @@ def load_catalog(haring):
                 source = renames[source.casefold()]
             updated.append((cname, source, base))
         copies = updated
-        updated_pulses = []
-        for pname, value in pulses:
-            if pname.casefold() in renames:
-                pname = renames[pname.casefold()]
-            updated_pulses.append((pname, value))
-        pulses = updated_pulses
-    return Catalog(active, profiles, True, switching, copies, old_format=False,
-                   pulse_default=pulse_default, pulses=pulses)
+    return Catalog(active, profiles, True, switching, copies, old_format=False)
 
 
 def format_catalog(catalog):
@@ -519,10 +461,6 @@ def format_catalog(catalog):
         lines.append("\t".join(["switching", catalog.switching[0], catalog.switching[1]]))
     for name, source, base in sorted(catalog.copies, key=lambda item: (item[0].casefold(), item[0])):
         lines.append("\t".join(["copy", name, source or "-", base or "-"]))
-    for name, value in sorted(catalog.pulses, key=lambda item: (item[0].casefold(), item[0])):
-        lines.append("\t".join(["worker-pulse", name, value]))
-    if catalog.pulse_default is not None:
-        lines.append("\t".join(["worker-pulse", "*", catalog.pulse_default]))
     for name, rows in catalog.profiles:
         lines.append(f"[{name}]")
         for kind, (driver, model, effort) in rows.items():
@@ -600,7 +538,7 @@ def active_if_exists(haring):
         return ""
     except (OSError, UnicodeDecodeError) as exc:
         raise CatalogError(f"cannot read {path}: {exc}")
-    active, _, _, _, _, _, _ = _parse_catalog_text(text, path)
+    active, _, _, _, _ = _parse_catalog_text(text, path)
     return active
 
 
@@ -613,63 +551,6 @@ def _profile_differences_from(haring, catalog):
         return []
     live = live_profile(haring)
     return [kind for kind in LIST_KINDS if live.get(kind) != shipped_rows.get(kind)]
-
-
-def _all_profile_pulse(catalog):
-    return catalog.pulse_default or "normal"
-
-
-def worker_pulse_in_force(haring):
-    """The worker pulse choice now in force from the active profile and all profiles."""
-    catalog = load_catalog(haring)
-    return _pulse_for(catalog, catalog.active) or _all_profile_pulse(catalog)
-
-
-def default_worker_pulse(haring):
-    """The default worker pulse for a launch or adoption, normal when the catalog is unreadable."""
-    try:
-        return worker_pulse_in_force(haring)
-    except CatalogError:
-        return "normal"
-
-
-def set_worker_pulse(haring, raw_value, raw_profile=None):
-    if raw_value not in ("quiet", "normal", "default"):
-        raise ProfileError("--worker-pulse needs quiet, normal or default")
-    with locked(haring):
-        catalog = load_catalog(haring)
-        suggested = read_suggested(haring)
-        if raw_profile is None:
-            cleared = sorted((name for name, _ in catalog.pulses),
-                             key=lambda name: (name.casefold(), name))
-            if raw_value == "default":
-                value = "normal"
-                changed = catalog.pulse_default is not None or bool(catalog.pulses)
-                catalog.pulse_default = None
-                catalog.pulses = []
-            else:
-                value = raw_value
-                changed = True
-                catalog.pulse_default = value
-                catalog.pulses = []
-            if changed:
-                write_catalog(haring, catalog)
-            line = f"worker pulse: {value} for all profiles"
-            if cleared:
-                line += f"; cleared single-profile values for: {', '.join(cleared)}"
-            else:
-                line += "; no single-profile values to clear"
-            return [line + (f" -> {profiles_path(haring)}" if changed else "")]
-        _, name, _ = resolve_named(haring, catalog, raw_profile, suggested)
-        if raw_value == "default":
-            if _pulse_for(catalog, name) is None:
-                return [f"worker pulse for {name}: default (all profiles: {_all_profile_pulse(catalog)})"]
-            _drop_pulse(catalog, name)
-            write_catalog(haring, catalog)
-            return [f"worker pulse for {name}: default (all profiles: {_all_profile_pulse(catalog)}) -> {profiles_path(haring)}"]
-        _set_pulse(catalog, name, raw_value)
-        write_catalog(haring, catalog)
-        return [f"worker pulse for {name}: {raw_value} -> {profiles_path(haring)}"]
 
 
 def profile_differences(haring, active_name=None):
@@ -843,9 +724,6 @@ def create_profile(haring, raw_name, raw_from=None):
                 base = _base_for(catalog, catalog.active)
         catalog.profiles.append((name, rows))
         _set_copy(catalog, name, source_name, base)
-        source_pulse = _pulse_for(catalog, source_name)
-        if source_pulse is not None:
-            _set_pulse(catalog, name, source_pulse)
         write_catalog(haring, catalog)
     return [f"profile {name}: created from {source_name} -> {profiles_path(haring)}"]
 
@@ -880,7 +758,6 @@ def remove_profile(haring, raw_name):
         catalog.profiles = [(pname, rows) for pname, rows in catalog.profiles if not same_name(pname, name)]
         _drop_copy(catalog, name)
         _clear_copy_sources(catalog, name)
-        _drop_pulse(catalog, name)
         write_catalog(haring, catalog)
     return [f"profile {name}: removed -> {profiles_path(haring)}"]
 
@@ -941,7 +818,6 @@ def rename_profile(haring, raw_old, raw_new):
             catalog.profiles = [(new_name if pname == old_name else pname, rows)
                                 for pname, rows in catalog.profiles]
         _rename_copies(catalog, old_name, new_name)
-        _rename_pulse(catalog, old_name, new_name)
         write_catalog(haring, catalog)
     return [f"profile {old_name}: renamed to {new_name} -> {profiles_path(haring)}"]
 
@@ -1019,9 +895,6 @@ def edit_profile(haring, raw_source, records, raw_as=None):
             base = source_name if source_kind == "shipped" else _base_for(catalog, source_name)
             catalog.profiles.append((dest_name, rows))
             _set_copy(catalog, dest_name, source_name, base)
-            source_pulse = _pulse_for(catalog, source_name)
-            if source_pulse is not None:
-                _set_pulse(catalog, dest_name, source_pulse)
         else:
             rows = None
             for profile_name, profile_rows in catalog.profiles:
@@ -1068,11 +941,9 @@ def _join_lines(lines):
 
 
 def _require_complete(rows, profile_name):
-    for kind in ("worker", "qa", "challenger", "chief"):
+    for kind in KINDS:
         if kind not in rows or not rows[kind][1]:
             raise ProfileError(f"profile {profile_name} is missing a driver or model for {kind}")
-    if "supervisor" in rows and not rows["supervisor"][1]:
-        raise ProfileError(f"profile {profile_name} is missing a driver or model for supervisor")
 
 
 def _row_summary(row):
@@ -1271,7 +1142,7 @@ def use_profile(haring, raw_to, project=None):
         catalog.active = to_name
         catalog.switching = None
         write_catalog(haring, catalog)
-    return old_name, to_name, workers, "supervisor" not in dest_rows, messages
+    return old_name, to_name, workers, messages
 
 
 def recover_switch(haring):
@@ -1307,7 +1178,7 @@ def recover_switch(haring):
         catalog.active = dest_name
         catalog.switching = None
         write_catalog(haring, catalog)
-    return from_name, dest_name, workers, "supervisor" not in dest_rows
+    return from_name, dest_name, workers
 
 
 def _normalize_restore_kind(kind):
@@ -1417,12 +1288,10 @@ def restore_active(haring, raw_profile, kind=None):
             raise ProfileError(f"profile {base_name} has no {kind} role to restore")
         if kind is not None:
             workers = _write_role_live(haring, kind, base_rows[kind])
-            unset = False
         else:
             _require_complete(base_rows, base_name)
             workers = _write_switch_live(haring, base_rows)
-            unset = "supervisor" not in base_rows
-    return name, workers, unset
+    return name, workers
 
 
 USAGE = ("usage: haring_profiles.py list | show-rows <profile> | active-if-exists | "
@@ -1431,8 +1300,7 @@ USAGE = ("usage: haring_profiles.py list | show-rows <profile> | active-if-exist
          "remove <profile> | rename <old> <new> | edit-plan <profile> [<destination>] | "
          "edit-profile <profile> [<destination>] | use <profile> [<project>] | "
          "recover | restore-rows <profile> [<kind>] | restore-inactive <profile> [<kind>] | "
-         "restore-active <profile> [<kind>] | worker-pulse | "
-         "set-worker-pulse <quiet|normal|default> [<profile>] | run-locked <haring> <command...>")
+         "restore-active <profile> [<kind>] | run-locked <haring> <command...>")
 
 
 def _run_command(haring, argv):
@@ -1513,17 +1381,17 @@ def _run_command(haring, argv):
         print("\t".join(["edited", dest_kind, dest_name, mode, source_name]))
         return 0
     if command == "use" and len(argv) in (3, 4):
-        old_name, to_name, workers, unset, messages = use_profile(
+        old_name, to_name, workers, messages = use_profile(
             haring, argv[2], argv[3] if len(argv) == 4 else None)
-        print("\t".join(["switched", old_name, to_name, " ".join(workers), "1" if unset else "0"]))
+        print("\t".join(["switched", old_name, to_name, " ".join(workers)]))
         for message in messages:
             print(message)
         return 0
     if command == "recover" and len(argv) == 2:
         meta = recover_switch(haring)
         if meta:
-            old_name, to_name, workers, unset = meta
-            print("\t".join(["recovered", old_name, to_name, " ".join(workers), "1" if unset else "0"]))
+            old_name, to_name, workers = meta
+            print("\t".join(["recovered", old_name, to_name, " ".join(workers)]))
         else:
             drain_notices()
         return 0
@@ -1536,16 +1404,9 @@ def _run_command(haring, argv):
             print(line)
         return 0
     if command == "restore-active" and len(argv) in (3, 4):
-        profile_name, workers, unset = restore_active(
+        profile_name, workers = restore_active(
             haring, argv[2], argv[3] if len(argv) == 4 else None)
-        print("\t".join(["restored", profile_name, " ".join(workers), "1" if unset else "0"]))
-        return 0
-    if command == "worker-pulse" and len(argv) == 2:
-        print(worker_pulse_in_force(haring))
-        return 0
-    if command == "set-worker-pulse" and len(argv) in (3, 4):
-        for line in set_worker_pulse(haring, argv[2], argv[3] if len(argv) == 4 else None):
-            print(line)
+        print("\t".join(["restored", profile_name, " ".join(workers)]))
         return 0
     print(USAGE, file=sys.stderr)
     return 2
@@ -1553,9 +1414,9 @@ def _run_command(haring, argv):
 
 def main(argv):
     haring = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-    quiet_notices = len(argv) > 1 and argv[1] in (
+    suppressed_notices = len(argv) > 1 and argv[1] in (
         "status", "rows", "driver", "active-if-exists", "restore-rows",
-        "active-shipped", "lifetime-note", "edit-plan", "worker-pulse")
+        "active-shipped", "lifetime-note", "edit-plan")
     try:
         code = _run_command(haring, argv)
     except ProfileError as exc:
@@ -1565,7 +1426,7 @@ def main(argv):
         print(f"haring-model: {exc}", file=sys.stderr)
         code = 1
     notices = drain_notices()
-    if not quiet_notices:
+    if not suppressed_notices:
         for notice in notices:
             print(f"haring-model: {notice}", file=sys.stderr)
     return code

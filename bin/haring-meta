@@ -8,10 +8,9 @@ project-dir defaults to the current directory, resolved to its git top level the
 same way haring-agent resolves a workdir. The block hands a worker what it would
 otherwise spend turns finding out: the project's own name, the date and time with
 timezone, the operating system, whether the project is in git, each kind's driver,
-model and saved effort, when challenges, QA passes, the chief and the supervisor run, and a listing of the
+model and saved effort, when challenges, QA passes and the chief run, and a listing of the
 files and directories under the limits the block itself names — four levels deep, fifty
 entries per directory, names cut at fifty characters.
-The block also names the worker pulse choice in force as `Worker pulse: <quiet|normal>`.
 Two kinds of directory are named and never walked, each with the reason beside its
 name: anything `git check-ignore` calls ignored, and anything on a fixed list of
 dependency and tooling directories. Nothing else is special-cased.
@@ -143,8 +142,7 @@ def ignored(root, path, git):
 
 
 # The kinds in the order the drivers and models line names them.
-KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
-OPTIONAL_KINDS = ("supervisor",)
+KINDS = ("worker", "qa", "challenger", "chief")
 
 
 def settle_driver(root, haring, kind):
@@ -247,25 +245,21 @@ def build(root, with_job=False):
     overrides = job_passes(root)
     entries, setup = [], []
     for kind in KINDS:
-        optional = kind in OPTIONAL_KINDS
         driver, _ = settle_driver(root, haring, kind)
         if not driver or driver == haring_driver.NOT_SET:
-            entries.append(f"{kind} not set" + (" (optional)" if optional else ""))
-            if not optional:
-                setup.append(f"  {kind}: driver not set, model not set")
+            entries.append(f"{kind} not set")
+            setup.append(f"  {kind}: driver not set, model not set")
             continue
         unusable = haring_driver.driver_unusable_reason(driver)
         model, effort, _ = haring_driver.settle_model(haring, driver, kind)
         model_set = bool(model) and model != haring_driver.NOT_SET
         if unusable:
-            entries.append(f"{kind} {driver} {unusable}" + (" (optional)" if optional else ""))
-            if not optional:
-                setup.append(f"  {kind}: driver {driver} is {unusable}")
+            entries.append(f"{kind} {driver} {unusable}")
+            setup.append(f"  {kind}: driver {driver} is {unusable}")
             continue
         if not model_set:
-            entries.append(f"{kind} not set" + (" (optional)" if optional else ""))
-            if not optional:
-                setup.append(f"  {kind}: model not set (driver {driver})")
+            entries.append(f"{kind} not set")
+            setup.append(f"  {kind}: model not set (driver {driver})")
             continue
         if effort:
             entries.append(f"{kind} {driver} {model} effort {effort}")
@@ -283,7 +277,6 @@ def build(root, with_job=False):
                     if differs else "")
     profile_suffix = f" (profile {active_profile}{profile_diff})" if active_profile else ""
     L.append("Drivers and models: " + ", ".join(entries) + profile_suffix)
-    L.append(f"Worker pulse: {haring_profiles.default_worker_pulse(haring)}")
     parallel_count, _ = haring_driver.settle_max_parallel(root, haring)
     L.append(f"Parallel workers: {parallel_count} (at most {parallel_count} haring-agent runs at once in a project)")
     when, _ = haring_driver.settle_challenge(root, haring)
@@ -296,7 +289,6 @@ def build(root, with_job=False):
     challenger_pass = pass_description(root, haring, "challenger", overrides)
     L.append(f"Challenge: {when} ({automatic}); challenger-pass: {challenger_pass}")
     L.append(f"Chief: {pass_description(root, haring, 'chief', overrides)}")
-    L.append(f"Supervisor: {pass_description(root, haring, 'supervisor', overrides)}")
     L.append(f"QA: {pass_description(root, haring, 'qa', overrides)}")
     if with_job:
         L.extend(job_lines(root))

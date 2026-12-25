@@ -63,6 +63,33 @@ def project_of_run(run):
     return None
 
 
+def read_meta(run):
+    """A run's meta as a string map; quoted values lose one surrounding quote pair."""
+    fields = {}
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            for line in f:
+                key, sep, value = line.rstrip("\n").partition("=")
+                if not sep:
+                    continue
+                value = value.strip()
+                if len(value) > 1 and value[0] == value[-1] == "'":
+                    value = value[1:-1]
+                fields[key] = value
+    except OSError:
+        pass
+    return fields
+
+
+def job_of_run(run):
+    """The orchestrator-run folder holding an agent run."""
+    path = os.path.abspath(run)
+    agents, name = os.path.split(path)
+    if os.path.basename(agents) != "agents":
+        return None
+    return os.path.dirname(agents)
+
+
 def agent_runs(project):
     """Every agent run folder under the project's orchestrator runs, sorted.
 

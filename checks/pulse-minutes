@@ -1,0 +1,617 @@
+#!/usr/bin/env python3
+"""checks/pulse-minutes — prove --pulse-minutes, haring-agent pulse and removed quiet settings.
+
+    checks/pulse-minutes
+
+It copies this checkout into a temporary folder, adds a stub worker driver and uses a
+temporary home and session roots. It covers:
+- --pulse-minutes <n> on a launch and continue of every kind writes pulse_minutes=<n> and
+  pulse_from=<epoch seconds, whole>; without the flag neither line is written;
+- a continue does not inherit a schedule from its previous run;
+- a bad or missing value exits 2 before any folder is made with the required message;
+- haring-agent pulse <run-folder> <n>|off changes a live run of every kind, queued and
+  native ones included, preserves other meta lines, and is refused on an ended run;
+- queue start records settings.pulse_minutes and settings.pulse_from and passes neither
+  to its runs;
+- --quiet, --no-quiet, haring-model --worker-pulse and Worker pulse display lines are gone;
+- an adopted native subagent gets no pulse lines.
+
+It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
+1 otherwise, and 2 when called wrongly.
+"""
+import datetime, glob, json, os, shutil, subprocess, sys, tempfile, time
+
+if len(sys.argv) != 1:
+    print("usage: checks/pulse-minutes", file=sys.stderr)
+    sys.exit(2)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-pulse-minutes."))
+haring = os.path.join(scratch, "haring")
+for name in ("bin", "lib", "workers", "kinds", "skills"):
+    shutil.copytree(os.path.join(ROOT, name), os.path.join(haring, name),
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+shutil.copy2(os.path.join(ROOT, "suggested-profiles"),
+             os.path.join(haring, "suggested-profiles"))
+MODEL = os.path.join(haring, "bin", "haring-model")
+META = os.path.join(haring, "bin", "haring-meta")
+AGENT = os.path.join(haring, "bin", "haring-agent")
+PULSE = os.path.join(haring, "bin", "haring-pulse")
+KINDS = ("worker", "qa", "challenger", "chief")
+PULSE_MESSAGE = "haring-agent: --pulse-minutes needs a whole number of minutes, 1 or more"
+
+home = os.path.join(scratch, "home")
+fake_bin = os.path.join(scratch, "fake-bin")
+os.makedirs(os.path.join(home, ".config", "opencode", "agents"))
+os.makedirs(fake_bin)
+for kind in KINDS:
+    open(os.path.join(home, ".config", "opencode", "agents", f"haring-{kind}.md"), "w").close()
+with open(os.path.join(fake_bin, "opencode"), "w") as f:
+    f.write("#!/bin/sh\nexit 0\n")
+os.chmod(os.path.join(fake_bin, "opencode"), 0o755)
+
+fake_worker = os.path.join(haring, "workers", "fake")
+os.makedirs(fake_worker)
+with open(os.path.join(fake_worker, "start"), "w") as f:
+    f.write("""#!/usr/bin/env python3
+import json, os, sys
+message = sys.argv[-1]
+run = os.path.dirname(os.path.abspath(message))
+def write_report(report):
+    tmp = os.path.join(run, "report.json.fake")
+    with open(tmp, "w") as rf:
+        json.dump(report, rf)
+    os.replace(tmp, os.path.join(run, "report.json"))
+write_report({"type": "result", "subtype": "success", "is_error": False,
+              "structured_output": {"ok": True}, "result": "done",
+              "session_id": "ses_fake"})
+""")
+os.chmod(os.path.join(fake_worker, "start"), 0o755)
+for name, body in (("stop", "#!/bin/sh\nexit 0\n"),
+                   ("agents-config", "#!/bin/sh\nexit 0\n")):
+    path = os.path.join(fake_worker, name)
+    with open(path, "w") as f:
+        f.write(body)
+    os.chmod(path, 0o755)
+with open(os.path.join(fake_worker, "efforts"), "w") as f:
+    f.write("low high max\n")
+with open(os.path.join(fake_worker, "tools"), "w") as f:
+    f.write("read glob grep shell edit\n")
+with open(os.path.join(fake_worker, "events.py"), "w") as f:
+    f.write("""import time
+def entries(event, seen):
+    return []
+def session(event):
+    return event.get("session") or ""
+def summary(rows, base=None):
+    return {"tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0,
+                       "reasoning": 0, "cost": 0.0},
+            "session": "", "final": "", "error": None, "steps": len(rows),
+            "last": time.time(), "reason": "end"}
+""")
+with open(os.path.join(haring, "drivers"), "w") as f:
+    f.write("worker fake\nqa fake\nchallenger fake\nchief fake\n")
+with open(os.path.join(haring, "models"), "w") as f:
+    f.write("fake worker fake-model high\nfake qa fake-model high\n"
+            "fake challenger fake-model high\nfake chief fake-model high\n")
+
+failed = []
+
+
+def check(name, ok, why=""):
+    print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
+    if not ok:
+        failed.append(name)
+
+
+def base_env(claude_session=""):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("HARING_NESTED", "HARING_ALLOW_NESTING", "MAX_PARALLEL_WORKERS",
+                        "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER",
+                        "HARING_QUEUE_EFFORT_POLICY", "HARING_QUEUE_PROGRESS_SECONDS",
+                        "HARING_CHALLENGE_LAUNCH", "HARING_CHALLENGE_EFFORT_POLICY",
+                        "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
+                        "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID",
+                        "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+                        "CODEX_HOME", "COPILOT_HOME")}
+    env.update({
+        "HOME": home,
+        "PATH": fake_bin + os.pathsep + env.get("PATH", ""),
+        "CODEX_HOME": os.path.join(scratch, "codex-home"),
+        "COPILOT_HOME": os.path.join(scratch, "copilot-home"),
+        "HARING_CLAUDE_PROJECTS": os.path.join(scratch, "claude-projects"),
+        "HARING_CODEX_SESSIONS": os.path.join(scratch, "codex-sessions"),
+        "HARING_COPILOT_STATE": os.path.join(scratch, "copilot-state"),
+        "CLAUDE_CODE_SESSION_ID": claude_session,
+        "CODEX_SESSION_ID": "",
+        "COPILOT_AGENT_SESSION_ID": "",
+        "OPENCODE_SESSION_ID": "",
+        "ANTIGRAVITY_CONVERSATION_ID": "",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID": "",
+    })
+    return env
+
+
+def make_project(name):
+    project = os.path.join(scratch, name)
+    orchestrator = os.path.join(project, ".haring", "runs", "check-orchestrator")
+    os.makedirs(os.path.join(orchestrator, "agents"))
+    subprocess.run(["git", "init", "-q", project], check=True)
+    with open(os.path.join(orchestrator, "orchestrator"), "w") as f:
+        f.write("id=check-orchestrator\nlabel=check\nharness=claude\nsession=\ncreated=0\n")
+    return project
+
+
+def fresh_pulse(project):
+    path = os.path.join(project, ".haring", "pulse")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "a").close()
+    os.utime(path, None)
+
+
+def meta_lines(run):
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            return f.readlines()
+    except OSError:
+        return []
+
+
+def meta_fields(run):
+    fields = {}
+    for line in meta_lines(run):
+        key, sep, value = line.rstrip("\n").partition("=")
+        if sep:
+            fields[key] = value.strip().strip("'")
+    return fields
+
+
+def count_key(run, key):
+    return sum(1 for line in meta_lines(run) if line.startswith(key + "="))
+
+
+def wait_report(run):
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if os.path.exists(os.path.join(run, "report.json")):
+                return True
+        except OSError:
+            pass
+        time.sleep(0.05)
+    return False
+
+
+def wait_until(predicate, timeout=15.0, interval=0.1):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if predicate():
+                return True
+        except Exception:
+            pass
+        time.sleep(interval)
+    return False
+
+
+def write_task(name):
+    path = os.path.join(scratch, name)
+    with open(path, "w") as f:
+        f.write("Task for the pulse minutes check.\n")
+    return path
+
+
+def launch(project, kind, task, *extra, env=None):
+    result = subprocess.run([AGENT, kind, project, task, "--no-pulse", *extra],
+                            cwd=project, env=env or base_env(),
+                            capture_output=True, text=True, timeout=30)
+    run = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
+    if run:
+        wait_report(run)
+    return result, run
+
+
+def continue_run(project, kind, previous, task, *extra, env=None):
+    result = subprocess.run([AGENT, "continue", kind, previous, task, "--no-pulse", *extra],
+                            cwd=project, env=env or base_env(),
+                            capture_output=True, text=True, timeout=30)
+    run = result.stdout.strip().splitlines()[-1] if result.returncode == 0 and result.stdout.strip() else ""
+    if run:
+        wait_report(run)
+    return result, run
+
+
+def agent_folders(project):
+    return sorted(glob.glob(os.path.join(project, ".haring", "runs", "*", "agents", "*")))
+
+
+def queue_folders(project):
+    return sorted(glob.glob(os.path.join(project, ".haring", "runs", "*", "queues", "*")))
+
+
+def fresh_epoch(fields):
+    value = fields.get("pulse_from", "")
+    return (value.isdigit() and abs(int(value) - int(time.time())) <= 30)
+
+
+def no_pulse_keys(fields):
+    return all(key not in fields for key in ("pulse_minutes", "pulse_from", "pulse"))
+
+
+def write_claude_agent(base, session_id, agent_id, kind):
+    stamp = datetime.datetime.now().astimezone().replace(microsecond=0).isoformat()
+    folder = os.path.join(base, "claude-projects", "haring-check", session_id, "subagents")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"agent-{agent_id}.meta.json"), "w") as f:
+        json.dump({"agentType": f"haring-{kind}", "finished": True}, f)
+    lines = [
+        {"type": "user", "timestamp": stamp, "cwd": base,
+         "message": {"role": "user", "content": "Check pulse minutes adoption."}},
+        {"type": "assistant", "timestamp": stamp, "cwd": base,
+         "message": {"role": "assistant", "model": "claude-sonnet-5",
+                     "content": [{"type": "text", "text": "done"}]}},
+    ]
+    with open(os.path.join(folder, f"agent-{agent_id}.jsonl"), "w") as f:
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+
+
+def make_live_run(project, job_name, name, meta_extra):
+    run = os.path.join(project, ".haring", "runs", job_name, "agents", name)
+    os.makedirs(run)
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write(f"kind={meta_extra.pop('kind')}\n")
+        for key, value in meta_extra.items():
+            f.write(f"{key}={value}\n")
+    open(os.path.join(run, "alive"), "a").close()
+    os.utime(os.path.join(run, "alive"), None)
+    open(os.path.join(run, "report.json"), "w").close()
+    return run
+
+
+try:
+    launch_project = make_project("launch")
+    task = write_task("launch-task.md")
+
+    # 1. A launch with --pulse-minutes writes both lines for every kind.
+    launch_errors = []
+    launch_runs = {}
+    for kind in KINDS:
+        before = time.time()
+        result, run = launch(launch_project, kind, task, "--pulse-minutes", "7")
+        fields = meta_fields(run) if run else {}
+        if not (result.returncode == 0 and run
+                and fields.get("kind") == kind
+                and fields.get("pulse_minutes") == "7"
+                and fresh_epoch(fields)
+                and count_key(run, "pulse_minutes") == 1
+                and count_key(run, "pulse_from") == 1
+                and "pulse" not in fields):
+            launch_errors.append(f"{kind}: rc={result.returncode} stderr={result.stderr!r} "
+                                 f"run={run!r} fields={fields!r}")
+        launch_runs[kind] = run
+    check("launch-pulse-minutes-every-kind", not launch_errors, "; ".join(launch_errors))
+
+    # 2. A launch without the flag has no schedule.
+    plain_errors = []
+    plain_runs = {}
+    for kind in KINDS:
+        result, run = launch(launch_project, kind, task)
+        fields = meta_fields(run) if run else {"missing": True}
+        if not (result.returncode == 0 and run and no_pulse_keys(fields)):
+            plain_errors.append(f"{kind}: rc={result.returncode} stderr={result.stderr!r} "
+                                f"fields={fields!r}")
+        plain_runs[kind] = run
+    check("launch-without-flag-has-no-schedule", not plain_errors, "; ".join(plain_errors))
+
+    # 3. A continue takes --pulse-minutes for every kind and never inherits it.
+    continue_errors = []
+    for kind in KINDS:
+        previous = launch_runs.get(kind)
+        r_none, run_none = continue_run(launch_project, kind, previous, task)
+        none_fields = meta_fields(run_none) if run_none else {"missing": True}
+        r_with, run_with = continue_run(launch_project, kind, previous, task,
+                                        "--pulse-minutes", "12")
+        with_fields = meta_fields(run_with) if run_with else {}
+        previous_fields = meta_fields(previous) if previous else {}
+        if not (r_none.returncode == 0 and run_none and no_pulse_keys(none_fields)
+                and r_with.returncode == 0 and with_fields.get("pulse_minutes") == "12"
+                and fresh_epoch(with_fields)
+                and with_fields.get("kind") == kind
+                and count_key(run_with, "pulse_minutes") == 1
+                and count_key(run_with, "pulse_from") == 1
+                and previous_fields.get("pulse_minutes") == "7"):
+            continue_errors.append(
+                f"{kind}: none={r_none.returncode}:{r_none.stderr!r}:{none_fields!r} "
+                f"with={r_with.returncode}:{r_with.stderr!r}:{with_fields!r} "
+                f"prev={previous_fields.get('pulse_minutes')!r}")
+    check("continue-takes-pulse-minutes-every-kind-and-does-not-inherit",
+          not continue_errors, "; ".join(continue_errors))
+
+    # 4. Bad or missing values exit 2 with the exact message and make no folder.
+    invalid_errors = []
+    bad_values = ["0", "-1", "1.5", "abc", "", "--no-pulse"]
+    for value in bad_values:
+        before = agent_folders(launch_project)
+        result = subprocess.run(
+            [AGENT, "worker", launch_project, task, "--no-pulse", "--pulse-minutes", value],
+            cwd=launch_project, env=base_env(), capture_output=True, text=True, timeout=30)
+        if not (result.returncode == 2 and result.stderr.strip() == PULSE_MESSAGE
+                and agent_folders(launch_project) == before):
+            invalid_errors.append(f"value={value!r}: rc={result.returncode} "
+                                  f"stderr={result.stderr!r} made={agent_folders(launch_project)}")
+    before = agent_folders(launch_project)
+    result = subprocess.run(
+        [AGENT, "worker", launch_project, task, "--no-pulse", "--pulse-minutes"],
+        cwd=launch_project, env=base_env(), capture_output=True, text=True, timeout=30)
+    if not (result.returncode == 2 and result.stderr.strip() == PULSE_MESSAGE
+            and agent_folders(launch_project) == before):
+        invalid_errors.append(f"missing: rc={result.returncode} stderr={result.stderr!r}")
+    previous = launch_runs.get("worker")
+    before = agent_folders(launch_project)
+    result = subprocess.run(
+        [AGENT, "continue", "worker", previous, task, "--no-pulse", "--pulse-minutes", "0"],
+        cwd=launch_project, env=base_env(), capture_output=True, text=True, timeout=30)
+    if not (result.returncode == 2 and result.stderr.strip() == PULSE_MESSAGE
+            and agent_folders(launch_project) == before):
+        invalid_errors.append(f"continue: rc={result.returncode} stderr={result.stderr!r}")
+    check("invalid-pulse-minutes-exits-2-before-a-folder-with-exact-message",
+          not invalid_errors, "; ".join(invalid_errors))
+
+    # 5. haring-agent pulse changes every live kind, queued and native runs included.
+    pulse_project = make_project("pulse")
+    job_name = "pulse-job"
+    pulse_errors = []
+    live_runs = {}
+    for kind in KINDS:
+        run = make_live_run(pulse_project, job_name, f"live-{kind}",
+                            {"kind": kind, "worker": "opencode", "pid": "999999",
+                             "model": "test-model", "keep": "kept"})
+        live_runs[kind] = run
+        result = subprocess.run([AGENT, "pulse", run, "15"], cwd=pulse_project,
+                                env=base_env(), capture_output=True, text=True, timeout=15)
+        fields = meta_fields(run)
+        if not (result.returncode == 0 and fields.get("pulse_minutes") == "15"
+                and fresh_epoch(fields) and fields.get("keep") == "kept"
+                and fields.get("kind") == kind
+                and count_key(run, "pulse_minutes") == 1
+                and count_key(run, "pulse_from") == 1
+                and not glob.glob(os.path.join(run, ".meta.*.tmp"))):
+            pulse_errors.append(f"{kind}: rc={result.returncode} stderr={result.stderr!r} "
+                                f"fields={fields!r}")
+    queued_run = make_live_run(pulse_project, job_name, "live-queued-qa",
+                               {"kind": "qa", "worker": "opencode", "pid": "999998",
+                                "queue": "queue-1", "queue_item": "item-1",
+                                "queue_attempt": "1", "keep": "queued"})
+    result = subprocess.run([AGENT, "pulse", queued_run, "9"], cwd=pulse_project,
+                            env=base_env(), capture_output=True, text=True, timeout=15)
+    fields = meta_fields(queued_run)
+    if not (result.returncode == 0 and fields.get("pulse_minutes") == "9"
+            and fresh_epoch(fields) and fields.get("queue") == "queue-1"
+            and fields.get("keep") == "queued"):
+        pulse_errors.append(f"queued: rc={result.returncode} stderr={result.stderr!r} "
+                            f"fields={fields!r}")
+
+    native_transcript = os.path.join(scratch, "native-live.jsonl")
+    with open(native_transcript, "w") as f:
+        f.write(json.dumps({"type": "user", "message": {"content": "work"}}) + "\n")
+    with open(os.path.splitext(native_transcript)[0] + ".meta.json", "w") as f:
+        json.dump({"agentType": "haring-qa", "finished": False}, f)
+    native_run = make_live_run(pulse_project, job_name, "live-native-qa",
+                               {"kind": "qa", "worker": "claude",
+                                "transcript": native_transcript, "keep": "native"})
+    result = subprocess.run([AGENT, "pulse", native_run, "6"], cwd=pulse_project,
+                            env=base_env(), capture_output=True, text=True, timeout=15)
+    fields = meta_fields(native_run)
+    if not (result.returncode == 0 and fields.get("pulse_minutes") == "6"
+            and fresh_epoch(fields) and fields.get("transcript") == native_transcript
+            and fields.get("keep") == "native"):
+        pulse_errors.append(f"native: rc={result.returncode} stderr={result.stderr!r} "
+                            f"fields={fields!r}")
+    check("pulse-command-live-every-kind-queued-and-native",
+          not pulse_errors, "; ".join(pulse_errors))
+
+    # 6. off removes both lines, a write changes both lines, and ended runs are refused.
+    off_errors = []
+    worker_live = live_runs.get("worker")
+    result = subprocess.run([AGENT, "pulse", worker_live, "off"], cwd=pulse_project,
+                            env=base_env(), capture_output=True, text=True, timeout=15)
+    fields = meta_fields(worker_live)
+    if not (result.returncode == 0 and no_pulse_keys(fields)
+            and fields.get("keep") == "kept" and count_key(worker_live, "pulse_minutes") == 0
+            and count_key(worker_live, "pulse_from") == 0):
+        off_errors.append(f"off: rc={result.returncode} stderr={result.stderr!r} fields={fields!r}")
+    result = subprocess.run([AGENT, "pulse", worker_live, "3"], cwd=pulse_project,
+                            env=base_env(), capture_output=True, text=True, timeout=15)
+    first_from = meta_fields(worker_live).get("pulse_from")
+    time.sleep(0.2)
+    result2 = subprocess.run([AGENT, "pulse", worker_live, "4"], cwd=pulse_project,
+                             env=base_env(), capture_output=True, text=True, timeout=15)
+    fields = meta_fields(worker_live)
+    if not (result.returncode == 0 and result2.returncode == 0
+            and fields.get("pulse_minutes") == "4" and fresh_epoch(fields)
+            and count_key(worker_live, "pulse_minutes") == 1
+            and count_key(worker_live, "pulse_from") == 1
+            and int(fields.get("pulse_from", "0")) >= int(first_from or "0")):
+        off_errors.append(f"rewrite: rc={result.returncode}/{result2.returncode} "
+                          f"fields={fields!r} first_from={first_from!r}")
+    result = subprocess.run([AGENT, "pulse", worker_live, "0"], cwd=pulse_project,
+                            env=base_env(), capture_output=True, text=True, timeout=15)
+    if result.returncode != 2 or "usage:" not in result.stderr:
+        off_errors.append(f"bad-value: rc={result.returncode} stderr={result.stderr!r}")
+    ended = make_live_run(pulse_project, job_name, "ended-worker",
+                          {"kind": "worker", "worker": "opencode", "pid": "999997"})
+    with open(os.path.join(ended, "report.json"), "w") as f:
+        f.write('{"ok": true}\n')
+    result = subprocess.run([AGENT, "pulse", ended, "5"], cwd=pulse_project,
+                            env=base_env(), capture_output=True, text=True, timeout=15)
+    if not (result.returncode == 1 and "no live" in result.stderr
+            and no_pulse_keys(meta_fields(ended))):
+        off_errors.append(f"ended: rc={result.returncode} stderr={result.stderr!r} "
+                          f"fields={meta_fields(ended)!r}")
+    ended_native_transcript = os.path.join(scratch, "native-ended.jsonl")
+    with open(ended_native_transcript, "w") as f:
+        f.write("{}\n")
+    with open(os.path.splitext(ended_native_transcript)[0] + ".meta.json", "w") as f:
+        json.dump({"agentType": "haring-qa", "finished": True}, f)
+    ended_native = make_live_run(pulse_project, job_name, "ended-native-qa",
+                                 {"kind": "qa", "worker": "claude",
+                                  "transcript": ended_native_transcript})
+    result = subprocess.run([AGENT, "pulse", ended_native, "5"], cwd=pulse_project,
+                            env=base_env(), capture_output=True, text=True, timeout=15)
+    if not (result.returncode == 1 and "no live" in result.stderr
+            and no_pulse_keys(meta_fields(ended_native))):
+        off_errors.append(f"ended-native: rc={result.returncode} stderr={result.stderr!r}")
+    check("pulse-command-off-removes-both-lines-and-ended-runs-refused",
+          not off_errors, "; ".join(off_errors))
+
+    # 7. queue start records settings.pulse_minutes and settings.pulse_from and passes neither to runs.
+    queue_project = make_project("queue")
+    queue_task = write_task("queue-task.md")
+    queue_invalid_errors = []
+    for value in ("0", "-1", "1.5", "abc", ""):
+        before = queue_folders(queue_project)
+        result = subprocess.run(
+            [AGENT, "queue", "start", "worker", queue_project, queue_task,
+             "--pulse-minutes", value],
+            cwd=queue_project, env=base_env(), capture_output=True, text=True, timeout=30)
+        if not (result.returncode == 2 and result.stderr.strip() == PULSE_MESSAGE
+                and queue_folders(queue_project) == before):
+            queue_invalid_errors.append(f"value={value!r}: rc={result.returncode} "
+                                        f"stderr={result.stderr!r}")
+    before = queue_folders(queue_project)
+    result = subprocess.run(
+        [AGENT, "queue", "start", "worker", queue_project, queue_task, "--pulse-minutes"],
+        cwd=queue_project, env=base_env(), capture_output=True, text=True, timeout=30)
+    if not (result.returncode == 2 and result.stderr.strip() == PULSE_MESSAGE
+            and queue_folders(queue_project) == before):
+        queue_invalid_errors.append(f"missing: rc={result.returncode} stderr={result.stderr!r}")
+
+    fresh_pulse(queue_project)
+    q_timed = subprocess.run(
+        [AGENT, "queue", "start", "worker", queue_project, queue_task, "--pulse-minutes", "9"],
+        cwd=queue_project, env=base_env(), capture_output=True, text=True, timeout=30)
+    q_dir = q_timed.stdout.strip().splitlines()[0] if q_timed.returncode == 0 and q_timed.stdout.strip() else ""
+    q_done = bool(q_dir) and wait_until(
+        lambda: json.load(open(os.path.join(q_dir, "queue.json"))).get("state")
+        == "closed", timeout=15)
+    q_record = json.load(open(os.path.join(q_dir, "queue.json"))) if q_dir else {}
+    q_settings = q_record.get("settings") or {}
+    q_run = next((attempt.get("run") for item in q_record.get("items", [])
+                  for attempt in item.get("attempts", []) if attempt.get("run")), "")
+    q_run_fields = meta_fields(q_run) if q_run else {"missing": True}
+    q_from = q_settings.get("pulse_from")
+    queue_ok = (
+        not queue_invalid_errors
+        and q_timed.returncode == 0 and q_dir and q_done
+        and q_settings.get("pulse_minutes") == 9
+        and isinstance(q_from, int) and abs(q_from - int(time.time())) <= 30
+        and q_run and no_pulse_keys(q_run_fields)
+    )
+
+    fresh_pulse(queue_project)
+    q_plain = subprocess.run(
+        [AGENT, "queue", "start", "worker", queue_project, queue_task],
+        cwd=queue_project, env=base_env(), capture_output=True, text=True, timeout=30)
+    q_plain_dir = q_plain.stdout.strip().splitlines()[0] if q_plain.returncode == 0 and q_plain.stdout.strip() else ""
+    q_plain_done = bool(q_plain_dir) and wait_until(
+        lambda: json.load(open(os.path.join(q_plain_dir, "queue.json"))).get("state")
+        == "closed", timeout=15)
+    q_plain_record = json.load(open(os.path.join(q_plain_dir, "queue.json"))) if q_plain_dir else {}
+    q_plain_settings = q_plain_record.get("settings") or {}
+    queue_ok = (queue_ok and q_plain.returncode == 0 and q_plain_dir and q_plain_done
+                and "pulse_minutes" not in q_plain_settings
+                and "pulse_from" not in q_plain_settings)
+
+    fresh_pulse(queue_project)
+    q_qa = subprocess.run(
+        [AGENT, "queue", "start", "qa", queue_project, queue_task, "--pulse-minutes", "4"],
+        cwd=queue_project, env=base_env(), capture_output=True, text=True, timeout=30)
+    q_qa_dir = q_qa.stdout.strip().splitlines()[0] if q_qa.returncode == 0 and q_qa.stdout.strip() else ""
+    q_qa_done = bool(q_qa_dir) and wait_until(
+        lambda: json.load(open(os.path.join(q_qa_dir, "queue.json"))).get("state")
+        == "closed", timeout=15)
+    q_qa_record = json.load(open(os.path.join(q_qa_dir, "queue.json"))) if q_qa_dir else {}
+    q_qa_run = next((attempt.get("run") for item in q_qa_record.get("items", [])
+                     for attempt in item.get("attempts", []) if attempt.get("run")), "")
+    queue_ok = (queue_ok and q_qa.returncode == 0 and q_qa_dir and q_qa_done
+                and (q_qa_record.get("settings") or {}).get("pulse_minutes") == 4
+                and q_qa_run and no_pulse_keys(meta_fields(q_qa_run)))
+    check("queue-start-records-pulse-minutes-and-pulse-from-not-in-runs",
+          queue_ok,
+          f"invalid={queue_invalid_errors!r} timed={q_timed.returncode}:{q_timed.stderr!r} "
+          f"done={q_done} settings={q_settings!r} run={q_run!r} run_fields={q_run_fields!r} "
+          f"plain={q_plain.returncode}:{q_plain.stderr!r}:{q_plain_settings!r} "
+          f"qa={q_qa.returncode}:{q_qa.stderr!r}:{q_qa_record.get('settings')!r}")
+
+    # 8. Old quiet flags and worker pulse display are gone.
+    old_errors = []
+    before = agent_folders(launch_project)
+    for flag in ("--quiet", "--no-quiet"):
+        result = subprocess.run(
+            [AGENT, "worker", launch_project, task, "--no-pulse", flag],
+            cwd=launch_project, env=base_env(), capture_output=True, text=True, timeout=30)
+        if not (result.returncode == 2 and result.stderr.strip() != ""
+                and agent_folders(launch_project) == before):
+            old_errors.append(f"{flag}: rc={result.returncode} stderr={result.stderr!r}")
+    result = subprocess.run([MODEL, "--worker-pulse", "quiet"], cwd=scratch,
+                            env=base_env(), capture_output=True, text=True, timeout=30)
+    if result.returncode != 2:
+        old_errors.append(f"model flag: rc={result.returncode} stderr={result.stderr!r}")
+    result_model = subprocess.run([MODEL], cwd=scratch, env=base_env(),
+                                  capture_output=True, text=True, timeout=30)
+    if result_model.returncode != 0 or any(
+            line.startswith("Worker pulse:") for line in result_model.stdout.splitlines()):
+        old_errors.append(f"model display: rc={result_model.returncode} out={result_model.stdout!r}")
+    result_meta = subprocess.run([META, "--no-guide", launch_project], cwd=launch_project,
+                                 env=base_env(), capture_output=True, text=True, timeout=30)
+    if result_meta.returncode != 0 or any(
+            line.startswith("Worker pulse:") for line in result_meta.stdout.splitlines()):
+        old_errors.append(f"meta display: rc={result_meta.returncode} out={result_meta.stdout!r}")
+    check("old-quiet-flags-and-worker-pulse-option-are-gone",
+          not old_errors, "; ".join(old_errors))
+
+    # 9. An adopted native subagent has no pulse lines.
+    adopt_project = make_project("adopt")
+    adopt_session = "check-pulse-minutes-adopt"
+    write_claude_agent(scratch, adopt_session, "check-adopt-worker", "worker")
+    write_claude_agent(scratch, adopt_session, "check-adopt-qa", "qa")
+    adopt_out = os.path.join(scratch, "adopt.out")
+    adopt_err = os.path.join(scratch, "adopt.err")
+    with open(adopt_out, "w") as stdout, open(adopt_err, "w") as stderr:
+        pulse = subprocess.Popen([PULSE, adopt_project], cwd=adopt_project,
+                                 env=base_env(claude_session=adopt_session),
+                                 stdout=stdout, stderr=stderr)
+    adopt_fields = {}
+    try:
+        def adopt_metas():
+            found = {}
+            for kind, agent in (("worker", "check-adopt-worker"), ("qa", "check-adopt-qa")):
+                paths = glob.glob(os.path.join(adopt_project, ".haring", "runs", "*", "agents",
+                                               f"*-{agent}", "meta"))
+                if paths:
+                    found[kind] = paths[0]
+            return found
+        wait_until(lambda: len(adopt_metas()) == 2, timeout=12)
+        for kind, path in adopt_metas().items():
+            adopt_fields[kind] = meta_fields(os.path.dirname(path))
+    finally:
+        if pulse.poll() is None:
+            pulse.terminate()
+            try:
+                pulse.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pulse.kill()
+    adoption_ok = (
+        adopt_fields.get("worker", {}).get("kind") == "worker"
+        and no_pulse_keys(adopt_fields.get("worker", {}))
+        and adopt_fields.get("qa", {}).get("kind") == "qa"
+        and no_pulse_keys(adopt_fields.get("qa", {}))
+    )
+    check("adopted-native-subagent-has-no-pulse-lines", adoption_ok,
+          f"worker={adopt_fields.get('worker')!r} qa={adopt_fields.get('qa')!r} "
+          f"out={open(adopt_out).read()!r} err={open(adopt_err).read()!r}")
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+
+sys.exit(1 if failed else 0)

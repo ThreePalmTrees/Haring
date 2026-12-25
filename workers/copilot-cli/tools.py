@@ -33,7 +33,6 @@ KIND_NEUTRAL = {
     "worker": ("read", "glob", "grep", "shell", "edit"),
     "qa": ("read", "glob", "grep", "shell"),
     "challenger": ("read", "glob", "grep", "shell"),
-    "supervisor": ("read", "glob", "grep", "shell", "edit"),
     "chief": ("read", "glob", "grep", "shell"),
 }
 USAGE = "usage: tools.py check <kind> <tools> <workdir>"

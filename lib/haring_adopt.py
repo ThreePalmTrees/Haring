@@ -9,13 +9,12 @@ events.jsonl whole before its report is written.
 import os, shutil, time
 from datetime import datetime
 
-import haring_profiles
 import haring_runs
 import haring_workflow
 
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
-KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
+KINDS = ("worker", "qa", "challenger", "chief")
 # The workers whose subagent adoption creates a run folder with an agent_id. A run of any
 # other worker is a normal worker run and does not go through the report handover.
 WORKERS = ("claude", "codex", "copilot-cli")
@@ -79,17 +78,12 @@ def make_run(run, fields, prompt, transcript=None):
 
     fields are the meta's (key, value) pairs in the order they are written, prompt is the
     text for prompt.md, and transcript, when named, is linked as events.jsonl so the run
-    reads the subagent's own stream. A worker gets the worker pulse default when its fields
-    name no pulse; any other kind gets no pulse line. Raises OSError; the caller removes
-    what was made.
+    reads the subagent's own stream. Raises OSError; the caller removes what was made.
 
     A chief or qa run takes its observed workflow step once its meta is in place, unless
     it has already reported. launched catches its own faults, so a workflow problem never
     fails the adoption.
     """
-    field_map = dict(fields)
-    if field_map.get("kind") == "worker" and "pulse" not in field_map:
-        fields = list(fields) + [("pulse", haring_profiles.default_worker_pulse(HARING))]
     os.makedirs(run)
     prompt_tmp = os.path.join(run, ".prompt.tmp")
     with open(prompt_tmp, "w") as f:

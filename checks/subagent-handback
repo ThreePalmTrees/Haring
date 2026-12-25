@@ -37,7 +37,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-quiet_env() {
+pulse_env() {
   env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
       HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
       HARING_COPILOT_STATE="$scratch/copilot-state" \
@@ -77,7 +77,7 @@ for agent in ("race", "silent"):
         json.dump({"agentType": "haring-worker"}, f)
 PY
 
-quiet_env "$pulse" "$project" --first 60 --every 60 >"$scratch/pulse.out" 2>/dev/null &
+pulse_env "$pulse" "$project" >"$scratch/pulse.out" 2>/dev/null &
 pid=$!
 pids="$pids $pid"
 
@@ -235,7 +235,7 @@ with open(base + ".jsonl", "a") as f:
 PY
 repair_run=$(echo "$project"/.haring/runs/*/agents/*-worker-repair)
 
-quiet_env "$pulse" "$project" --first 60 --every 60 >"$scratch/repair.out" 2>/dev/null &
+pulse_env "$pulse" "$project" >"$scratch/repair.out" 2>/dev/null &
 pid=$!
 pids="$pids $pid"
 if wait_for "$scratch/repair.out" "report repaired" 10; then

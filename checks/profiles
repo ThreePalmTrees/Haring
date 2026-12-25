@@ -17,11 +17,11 @@ It proves:
 - mixed actions: combining actions, settings or misplaced --from and --to exits 2 and writes nothing;
 - suggested-profiles: every kind line names a driver folder, so a line without a driver fails the check;
 - picture: every profile and role in suggested-profiles.svg matches the tool from the cell logo, the model and the effort in suggested-profiles, skipping the Orchestrator column;
-- switch: switching away and back restores the first setup with drivers byte-for-byte the same and only dormant model lines appended at the end, keeping pass lines, unsetting the supervisor with its printed line, and refusing incomplete, unsupported, invalid effort and unknown profiles without writing;
+- switch: switching away and back restores the first setup with drivers byte-for-byte the same and only dormant model lines appended at the end, keeping pass lines, and refusing incomplete, invalid effort and unknown profiles without writing;
 - haring-meta: the Drivers and models line ends with the active profile name once a catalog exists and has no suffix without one;
 - failed reinstall: exits 1 saying the switch was saved and which worker did not reinstall;
 - recovery: a switch interrupted after step (a) or step (b) is finished by the next call, which then runs its own command;
-- restore-defaults: an inactive Haring-provided profile has nothing to reset and lists copies, refuses user-created profiles without a shipped base, writes the active Haring-provided profile live in place with the supervisor rule, and a repeat leaves files byte-for-byte the same;
+- restore-defaults: an inactive Haring-provided profile has nothing to reset and lists copies, refuses user-created profiles without a shipped base, writes the active Haring-provided profile live in place, and a repeat leaves files byte-for-byte the same;
 - names: control characters including tab and double quotes are refused, and the longest profile name is 60 characters;
 - shipped refresh: --use on a Haring-provided profile ends with exactly its rows live when a stored copy differs, when it is active with changes, and when a refresh was interrupted between the two live files;
 - user profile: a user-created profile is set as saved, and leaving it saves its live settings;
@@ -32,7 +32,7 @@ It proves:
 - restore role: --restore-defaults X --kind K resets driver, model and effort of one role live and in a copy of a copy, and lists copies of an inactive shipped profile;
 - driver note: haring-agent-driver prints the shipped-profile lifetime note on a Haring-wide driver change and not with --project or a pass setting;
 - catalog decoding: invalid UTF-8 in profiles or suggested-profiles exits 1 cleanly in haring-model and warns and continues in haring-meta;
-- worker pulse: --worker-pulse stores all-profile and single-profile values as format 2 lines, creates the catalog when missing, clears and names singles on an all-profile write, returns a profile to the shared value with default, carries values through create, copy, rename and remove and a clashing-name rename, changes no role or copy, survives switching to a shipped profile again, and shows in haring-model and haring-meta;
+- the profiles catalog keeps format 2 and rejects a saved worker-pulse line, and haring-model and haring-meta print no Worker pulse line;
 - plain write: the lock is taken before validation, so variants and the effort warning run once.
 
 It prints one line per case, ok or FAIL and why.
@@ -58,7 +58,7 @@ shutil.copy2(os.path.join(ROOT, "suggested-profiles.svg"),
 MODEL = os.path.join(haring, "bin", "haring-model")
 META = os.path.join(haring, "bin", "haring-meta")
 AGENT_DRIVER = os.path.join(haring, "bin", "haring-agent-driver")
-KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
+KINDS = ("worker", "qa", "challenger", "chief")
 failed = []
 
 home = os.path.join(scratch, "home")
@@ -313,7 +313,6 @@ def clear_prefs():
 
 
 LIVE_DRIVERS = [
-    "supervisor opencode",
     "worker opencode",
     "challenger opencode",
     "chief codex-cli",
@@ -323,7 +322,6 @@ LIVE_DRIVERS = [
     "max-parallel 2",
 ]
 LIVE_MODELS = [
-    "opencode supervisor opencode-go/deepseek-v4.1-flash high",
     "opencode worker opencode-go/deepseek-v4.1-flash high",
     "opencode challenger opencode-go/deepseek-v4.1-flash high",
     "codex-cli chief gpt-6.3-astra high",
@@ -337,32 +335,26 @@ SIMPLE_DRIVERS = [
     "qa claude",
     "challenger claude",
     "chief claude",
-    "supervisor claude",
 ]
 SIMPLE_MODELS = [
     "claude worker claude-sonnet-5-6 medium",
     "claude qa claude-opus-5-6 low",
     "claude challenger claude-sonnet-5-6 medium",
     "claude chief claude-opus-5-6 high",
-    "claude supervisor claude-sonnet-5-6 medium",
 ]
 CLAUDE_ROWS = {
-    "supervisor": ("claude", "claude-sonnet-5-6", "medium"),
     "worker": ("claude", "claude-sonnet-5-6", "medium"),
     "challenger": ("claude", "claude-sonnet-5-6", "medium"),
     "chief": ("claude", "claude-opus-5-6", "high"),
     "qa": ("claude", "claude-opus-5-6", "low"),
 }
-NO_SUPERVISOR_ROWS = {kind: row for kind, row in CLAUDE_ROWS.items() if kind != "supervisor"}
 COPILOT_ROWS = {
-    "supervisor": ("copilot-cli", "claude-sonnet-5.6", "medium"),
     "worker": ("copilot-cli", "claude-opus-5.6", "low"),
     "challenger": ("copilot-cli", "gemini-4-neon", "medium"),
     "chief": ("copilot-cli", "gpt-6.3-astra", "max"),
     "qa": ("copilot-cli", "gemini-4-neon", "high"),
 }
 CODEX_ROWS = {
-    "supervisor": ("codex-cli", "gpt-6.2-sol", "high"),
     "worker": ("codex-cli", "gpt-6.2-sol", "medium"),
     "qa": ("codex-cli", "gpt-6.3-astra", "medium"),
     "challenger": ("codex-cli", "gpt-6.3-astra", "medium"),
@@ -392,11 +384,10 @@ EXPECTED_LIST = [
 ]
 PICTURE_COLUMNS = {
     152: "orchestrator",
-    294: "supervisor",
-    436: "worker",
-    578: "challenger",
-    720: "chief",
-    862: "qa",
+    294: "worker",
+    436: "challenger",
+    578: "chief",
+    720: "qa",
 }
 PICTURE_TOOLS = {
     "claude": "claude",
@@ -530,7 +521,6 @@ try:
     r_meta_no_catalog = run_meta()
     after_reads = prefs()
     show_expected = [
-        ["supervisor:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
         ["worker:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
         ["challenger:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
         ["chief:", "codex-cli", "gpt-6.3-astra", "high"],
@@ -543,7 +533,7 @@ try:
         and "Location:" not in r_show.stdout
         and r_plain.returncode == 0 and plain_lines
         and not plain_lines[0].startswith("Profile:")
-        and plain_lines[0].startswith("supervisor:")
+        and plain_lines[0].startswith("worker:")
         and r_meta_no_catalog.returncode == 0
         and "(profile " not in line_with(r_meta_no_catalog.stdout, "Drivers and models:")
         and live_bytes() == live_before
@@ -591,7 +581,6 @@ try:
             "qa": ("opencode", "opencode-go/kimi-k3.2-flash", "high"),
             "challenger": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
             "chief": ("codex-cli", "gpt-6.3-astra", "high"),
-            "supervisor": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
         }
         and live_bytes() == live_before
     )
@@ -668,8 +657,8 @@ try:
     r_show_claude = run(["--show", "Claude Only"], env_for("codex"))
     claude_tokens = row_tokens(r_show_claude.stdout)
     claude_ok = (
-        r_show_claude.returncode == 0 and len(claude_tokens) == 5
-        and claude_tokens[3] == ["chief:", "claude", "claude-opus-5-6", "high",
+        r_show_claude.returncode == 0 and len(claude_tokens) == 4
+        and claude_tokens[2] == ["chief:", "claude", "claude-opus-5-6", "high",
                                  "not", "usable", "under", "this", "orchestrator", "(codex)"]
         and all("not usable under this orchestrator (codex)" in line
                 for line in r_show_claude.stdout.splitlines())
@@ -678,14 +667,14 @@ try:
     r_show_codex = run(["--show", "Codex Only"])
     codex_tokens = row_tokens(r_show_codex.stdout)
     codex_ok = (
-        r_show_codex.returncode == 0 and len(codex_tokens) == 5
-        and codex_tokens[0] == ["supervisor:", "codex-cli", "gpt-6.2-sol", "high"]
-        and codex_tokens[1] == ["worker:", "codex-cli", "gpt-6.2-sol", "medium"]
+        r_show_codex.returncode == 0 and len(codex_tokens) == 4
+        and codex_tokens[0] == ["worker:", "codex-cli", "gpt-6.2-sol", "medium"]
+        and codex_tokens[1] == ["challenger:", "codex-cli", "gpt-6.3-astra", "medium"]
     )
     r_show_bal_ok = (
         r_show_bal.returncode == 0
         and row_tokens(r_show_bal.stdout)[0] ==
-            ["supervisor:", "claude", "claude-sonnet-5-6", "medium"]
+            ["worker:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"]
         and "not usable" not in r_show_bal.stdout
     )
     saved_live = prefs()
@@ -696,7 +685,7 @@ try:
     r_show_no_model = run(["--show", "Current"])
     no_model_ok = (
         r_show_no_model.returncode == 0
-        and row_tokens(r_show_no_model.stdout)[1] == ["worker:", "claude", "model", "not", "set"]
+        and row_tokens(r_show_no_model.stdout)[0] == ["worker:", "claude", "model", "not", "set"]
     )
     restore_prefs(saved_live)
     r_show_unknown = run(["--show", "Nope"])
@@ -720,7 +709,7 @@ try:
     r_hand_list = run(["--profiles"])
     hand_ok = (
         r_hand_show.returncode == 0
-        and row_tokens(r_hand_show.stdout)[1] == ["worker:", "opencode", "hand-edited", "high"]
+        and row_tokens(r_hand_show.stdout)[0] == ["worker:", "opencode", "hand-edited", "high"]
         and r_hand_list.returncode == 0 and "* Current (Haring-wide)" in r_hand_list.stdout.splitlines()
         and prefs()["profiles"] == saved_live["profiles"]
     )
@@ -773,11 +762,12 @@ try:
         and "profile Mine: reused" in r_inactive.stdout.splitlines()
         and "(profile Mine)" in r_inactive.stdout
     )
-    run(["--create", "No Supervisor", "--from", "Current"])
-    replace_section("No Supervisor", ["[No Supervisor]"] + format_live_rows(NO_SUPERVISOR_ROWS))
+    run(["--create", "Missing Chief", "--from", "Current"])
+    replace_section("Missing Chief", ["[Missing Chief]"] + format_live_rows(
+        {kind: row for kind, row in CLAUDE_ROWS.items() if kind != "chief"}))
     before_missing_driver = prefs()
-    r_missing_driver = run(["--profile", "No Supervisor", "--as", "No Supervisor",
-                            "--kind", "supervisor", "--model", "super-model"])
+    r_missing_driver = run(["--profile", "Missing Chief", "--as", "Missing Chief",
+                            "--kind", "chief", "--model", "chief-model"])
     r_bad_effort = run(["--profile", "Mine", "--as", "Mine", "--kind", "qa",
                         "--model", "bad-model", "--effort", "bogus"])
     r_unknown_edit = run(["--profile", "Nope", "--kind", "worker", "--model", "x"])
@@ -785,7 +775,7 @@ try:
                              "--kind", "worker", "--model", "x"])
     inactive_refusals_ok = (
         r_missing_driver.returncode == 2
-        and "driver is not set in profile No Supervisor" in r_missing_driver.stderr
+        and "driver is not set in profile Missing Chief" in r_missing_driver.stderr
         and r_bad_effort.returncode == 2
         and "unknown effort level" in r_bad_effort.stderr
         and r_unknown_edit.returncode == 2
@@ -1055,48 +1045,12 @@ try:
           f"back-settings {live_settings() == initial_settings}, drivers-same={back_drivers_bytes == initial_drivers_bytes}, "
           f"models={back_models_bytes.decode()!r} expected={expected_back_models!r}, already {r_already.returncode} {r_already.stdout!r}")
 
-    # Case 12: switching to a profile without a supervisor unsets it and prints the line.
-    run(["--create", "No Supervisor", "--from", "Current"])
-    replace_section("No Supervisor", ["[No Supervisor]"] + format_live_rows(NO_SUPERVISOR_ROWS))
-    r_no_sup = run(["--use", "No Supervisor"])
-    no_sup_drivers = open(os.path.join(haring, "drivers")).read().splitlines()
-    no_sup_models = open(os.path.join(haring, "models")).read().splitlines()
-    supervisor_line = ("supervisor: not set (No Supervisor sets no supervisor); set one with "
-                       "haring-model --kind supervisor ... if a batch needs it")
-    no_sup_ok = (
-        r_no_sup.returncode == 0
-        and supervisor_line in r_no_sup.stdout.splitlines()
-        and live_settings() == NO_SUPERVISOR_ROWS
-        and not any(line.startswith("supervisor ") for line in no_sup_drivers)
-        and "challenge orchestrator-only" in no_sup_drivers
-        and "claude worker claude-sonnet-5-6 medium" in no_sup_models
-        and catalog_text().splitlines()[0] == "active No Supervisor"
-    )
-    r_sup_back = run(["--use", "Current"])
-    sup_back_ok = (
-        r_sup_back.returncode == 0 and live_settings() == CLAUDE_ROWS
-        and "supervisor claude" in open(os.path.join(haring, "drivers")).read().splitlines()
-    )
-    check("switch without supervisor: removes the supervisor driver line, prints the supervisor line, and restores it on switching back",
-          no_sup_ok and sup_back_ok,
-          f"no-sup {r_no_sup.returncode} {r_no_sup.stdout!r} {r_no_sup.stderr!r}, settings {live_settings()}, "
-          f"back {r_sup_back.returncode} {r_sup_back.stderr!r}")
-
-    # Case 13: switch refusals for incomplete, unsupported driver, invalid effort and unknown profile.
+    # Case 12: switch refusals for incomplete, invalid effort and unknown profile.
     run(["--create", "Incomplete", "--from", "Current"])
     replace_section("Incomplete", [
         "[Incomplete]",
         "worker claude",
         "qa claude claude-opus-5-6 medium",
-    ])
-    run(["--create", "Bad Supervisor", "--from", "Current"])
-    replace_section("Bad Supervisor", [
-        "[Bad Supervisor]",
-        "worker claude claude-sonnet-5-6 medium",
-        "qa claude claude-opus-5-6 low",
-        "challenger claude claude-sonnet-5-6 medium",
-        "chief claude claude-opus-5-6 high",
-        "supervisor codex gpt-6.2-sol high",
     ])
     run(["--create", "Bad Effort", "--from", "Current"])
     replace_section("Bad Effort", [
@@ -1108,7 +1062,6 @@ try:
     ])
     before_switch_refusals = prefs()
     r_incomplete = run(["--use", "Incomplete"])
-    r_bad_supervisor = run(["--use", "Bad Supervisor"])
     r_bad_effort_switch = run(["--use", "Bad Effort"])
     r_unknown_use = run(["--use", "Nope"])
     fill_command = ('haring-model --profile "Incomplete" --as "Incomplete" --kind worker --model <model> '
@@ -1118,18 +1071,15 @@ try:
         r_incomplete.returncode == 2
         and fill_command in r_incomplete.stderr
         and '--use "Incomplete" again' in r_incomplete.stderr
-        and r_bad_supervisor.returncode == 2
-        and "use codex-cli" in r_bad_supervisor.stderr
         and r_bad_effort_switch.returncode == 2
         and "unknown effort level" in r_bad_effort_switch.stderr
         and r_unknown_use.returncode == 2
         and "unknown profile" in r_unknown_use.stderr
         and prefs() == before_switch_refusals
     )
-    check("switch refusals: incomplete prints one fill-in command, unsupported driver, invalid effort and unknown refuse, and nothing is written",
+    check("switch refusals: incomplete prints one fill-in command, invalid effort and unknown refuse, and nothing is written",
           switch_refusals_ok,
           f"incomplete {r_incomplete.returncode} {r_incomplete.stderr!r}, "
-          f"supervisor {r_bad_supervisor.returncode} {r_bad_supervisor.stderr!r}, "
           f"effort {r_bad_effort_switch.returncode} {r_bad_effort_switch.stderr!r}, "
           f"unknown {r_unknown_use.returncode} {r_unknown_use.stderr!r}")
 
@@ -1177,14 +1127,13 @@ try:
     write_lines(os.path.join(haring, "drivers"), [
         "challenge orchestrator-only", "qa-pass on-demand", "max-parallel 2",
         "worker copilot-cli", "qa copilot-cli", "challenger copilot-cli",
-        "chief copilot-cli", "supervisor copilot-cli",
+        "chief copilot-cli",
     ])
     write_lines(os.path.join(haring, "models"), SIMPLE_MODELS + [
         "copilot-cli worker claude-opus-5.6 low",
         "copilot-cli qa gemini-4-neon high",
         "copilot-cli challenger gemini-4-neon medium",
         "copilot-cli chief gpt-6.3-astra max",
-        "copilot-cli supervisor claude-sonnet-5.6 medium",
     ])
     before_step_b_recover = (
         open(os.path.join(haring, "drivers"), "rb").read(),
@@ -1248,7 +1197,7 @@ try:
           f"no-base-kind {r_restore_no_base_kind.returncode} {r_restore_no_base_kind.stderr!r}, "
           f"unknown {r_restore_unknown.returncode} {r_restore_unknown.stderr!r}, current {r_restore_active_current.returncode} {r_restore_active_current.stderr!r}")
 
-    # Case 17: restore-defaults of the active Haring-provided profile writes live in place with its supervisor.
+    # Case 17: restore-defaults of the active Haring-provided profile writes live in place.
     r_use_claude_restore = run(["--use", "Claude Only"])
     r_change_restore = run(["--kind", "worker", "--model", "changed"])
     r_restore_active = run(["--restore-defaults", "Claude Only"])
@@ -1276,14 +1225,14 @@ try:
         r_use_codex_restore.returncode == 0
         and r_restore_active_codex.returncode == 0
         and live_settings() == CODEX_ROWS
-        and "supervisor codex-cli" in open(os.path.join(haring, "drivers")).read().splitlines()
+        and "worker codex-cli" in open(os.path.join(haring, "drivers")).read().splitlines()
         and "claude worker claude-sonnet-5-6 medium" in open(os.path.join(haring, "models")).read().splitlines()
         and catalog_text().splitlines()[0] == "active Codex Only"
         and r_restore_active_again.returncode == 0
         and restore_again_bytes == restore_codex_bytes
     )
     restore_prefs(saved_before_switch)
-    check("restore-defaults active: writes the suggested setup live in place, its supervisor line, and a repeat leaves files byte-for-byte the same",
+    check("restore-defaults active: writes the suggested setup live in place, and a repeat leaves files byte-for-byte the same",
           restore_active_ok and restore_active_codex_ok,
           f"use-active {r_use_claude_restore.returncode} {r_use_claude_restore.stderr!r}, "
           f"active {r_restore_active.returncode} {r_restore_active.stdout!r} {r_restore_active.stderr!r}, "
@@ -1530,7 +1479,7 @@ try:
         r_old_read.returncode == 0
         and "format 2" not in catalog_text()
         and not os.path.exists(os.path.join(haring, "profiles.old"))
-        and row_tokens(r_old_show.stdout)[1] == ["worker:", "claude", "claude-sonnet-5-6", "medium"]
+        and row_tokens(r_old_show.stdout)[0] == ["worker:", "claude", "claude-sonnet-5-6", "medium"]
     )
     r_migrate = run(["--create", "New", "--from", "Current"])
     migrated_lines = catalog_text().splitlines()
@@ -1590,8 +1539,8 @@ try:
         and copy_record("Claude Only (custom 2)") == ("Balanced", "Balanced")
         and copy_record("Child") == ("Claude Only (custom 2)", None)
         and copy_record("Claude Only") is None
-        and row_tokens(r_collision_show.stdout)[1] == ["worker:", "claude", "custom-model", "high"]
-        and row_tokens(r_collision_shipped.stdout)[1] == ["worker:", "claude", "claude-sonnet-5-6", "medium"]
+        and row_tokens(r_collision_show.stdout)[0] == ["worker:", "claude", "custom-model", "high"]
+        and row_tokens(r_collision_shipped.stdout)[0] == ["worker:", "claude", "claude-sonnet-5-6", "medium"]
     )
     clear_prefs()
     write_live_rows(CLAUDE_ROWS)
@@ -1627,7 +1576,7 @@ try:
     # Case 24: --use prints replaced roles and project overrides, a plain shipped change prints its lifetime notice and --create command, the differs text shows in haring-model and haring-meta, and leaving drops and prints changes.
     saved_final = prefs()
     clear_prefs()
-    live_missing = {kind: row for kind, row in CLAUDE_ROWS.items() if kind != "supervisor"}
+    live_missing = dict(CLAUDE_ROWS)
     live_missing["worker"] = ("claude", "old-model", "low")
     write_live_rows(live_missing)
     project_drivers = os.path.join(project, ".haring", "drivers")
@@ -1641,7 +1590,6 @@ try:
     output_use_ok = (
         r_output_use.returncode == 0
         and live_settings() == CLAUDE_ROWS
-        and any("replaced supervisor:" in line for line in replaced_lines)
         and any("replaced worker:" in line for line in replaced_lines)
         and not any("replaced qa:" in line for line in replaced_lines)
         and len(override_lines) == 1
@@ -1672,7 +1620,7 @@ try:
                   if line.startswith("profile Claude Only: dropped change to ")]
     drop_ok = (
         r_show_shipped_after.returncode == 0
-        and row_tokens(r_show_shipped_after.stdout)[1] == ["worker:", "claude", "claude-sonnet-5-6", "medium"]
+        and row_tokens(r_show_shipped_after.stdout)[0] == ["worker:", "claude", "claude-sonnet-5-6", "medium"]
         and r_drop_shipped.returncode == 0
         and live_settings() == CODEX_ROWS
         and len(drop_lines) == 1
@@ -1913,8 +1861,7 @@ try:
                     "--driver", "claude", "--kind", "worker", "--model", "repair-worker", "--effort", "medium",
                     "--driver", "claude", "--kind", "qa", "--model", "repair-qa", "--effort", "low",
                     "--driver", "claude", "--kind", "challenger", "--model", "repair-challenger", "--effort", "medium",
-                    "--driver", "claude", "--kind", "chief", "--model", "repair-chief", "--effort", "high",
-                    "--driver", "claude", "--kind", "supervisor", "--model", "repair-supervisor", "--effort", "medium"])
+                    "--driver", "claude", "--kind", "chief", "--model", "repair-chief", "--effort", "high"])
     repair_ok = (
         r_repair.returncode == 0
         and r_repair.stdout.splitlines()[0] == "profile Incomplete: reused"
@@ -1922,7 +1869,6 @@ try:
         and profile_rows("Incomplete")["qa"] == ("claude", "repair-qa", "low")
         and profile_rows("Incomplete")["challenger"] == ("claude", "repair-challenger", "medium")
         and profile_rows("Incomplete")["chief"] == ("claude", "repair-chief", "high")
-        and profile_rows("Incomplete")["supervisor"] == ("claude", "repair-supervisor", "medium")
         and copy_record("Incomplete") == ("Claude Only", "Claude Only")
         and "Incomplete (custom)" not in catalog_text()
         and catalog_text().splitlines()[0] == "active Mine"
@@ -2077,154 +2023,42 @@ try:
           f"pass {r_driver_pass.returncode} {r_driver_pass.stdout!r} {r_driver_pass.stderr!r}, "
           f"plain {r_plain_driver.returncode} {r_plain_driver.stdout!r} {r_plain_driver.stderr!r}")
 
-    # Case 30: worker pulse values live as format 2 lines, survive switching, copy, create, rename and remove, and show in haring-model and haring-meta.
-    saved_pulse = prefs()
+    # Case 30: the worker pulse option and catalog lines are gone; format 2 remains.
+    saved_gone = prefs()
     clear_prefs()
     write_live_rows(CLAUDE_ROWS)
-    live_before_pulse = live_bytes()
-    r_pulse_set = run(["--worker-pulse", "quiet"])
-    pulse_lines = catalog_text().splitlines()
-    pulse_plain = run([])
-    pulse_meta = run_meta()
-    pulse_create_catalog_ok = (
-        r_pulse_set.returncode == 0
-        and r_pulse_set.stderr == ""
-        and "quiet for all profiles" in r_pulse_set.stdout
-        and "no single-profile values to clear" in r_pulse_set.stdout
-        and pulse_lines == ["active Current", "format 2", "worker-pulse\t*\tquiet"]
-        and live_bytes() == live_before_pulse
-        and "Profile: Current (Haring-wide)" in pulse_plain.stdout.splitlines()
-        and "Worker pulse: quiet" in pulse_plain.stdout.splitlines()
-        and "Worker pulse: quiet" in pulse_meta.stdout.splitlines()
-    )
-    r_pulse_profile = run(["--profile", "Balanced", "--worker-pulse", "normal"])
-    pulse_profile_ok = (
-        r_pulse_profile.returncode == 0
-        and "worker-pulse\tBalanced\tnormal" in catalog_text().splitlines()
-        and "[Balanced]" not in catalog_text().splitlines()
-        and copy_record("Balanced") is None
-        and live_bytes() == live_before_pulse
-    )
-    r_pulse_current = run(["--profile", "Current", "--worker-pulse", "quiet"])
-    r_pulse_claude = run(["--profile", "Claude Only", "--worker-pulse", "quiet"])
-    r_pulse_all = run(["--worker-pulse", "quiet"])
-    pulse_all_ok = (
-        r_pulse_current.returncode == 0 and r_pulse_claude.returncode == 0
-        and r_pulse_all.returncode == 0
-        and "cleared single-profile values for:" in r_pulse_all.stdout
-        and "Balanced" in r_pulse_all.stdout
-        and "Current" in r_pulse_all.stdout
-        and "Claude Only" in r_pulse_all.stdout
-        and not any(line.startswith("worker-pulse\t") and not line.startswith("worker-pulse\t*\t")
-                    for line in catalog_text().splitlines())
-        and "worker-pulse\t*\tquiet" in catalog_text().splitlines()
-        and live_bytes() == live_before_pulse
-    )
-    r_pulse_ship_set = run(["--profile", "Balanced", "--worker-pulse", "quiet"])
-    r_use_balanced = run(["--use", "Balanced"])
-    balanced_meta = run_meta()
-    r_use_current = run(["--use", "Current"])
-    r_use_balanced_again = run(["--use", "Balanced"])
-    balanced_meta_again = run_meta()
-    pulse_ship_ok = (
-        r_pulse_ship_set.returncode == 0 and r_use_balanced.returncode == 0
-        and r_use_current.returncode == 0 and r_use_balanced_again.returncode == 0
-        and "worker-pulse\tBalanced\tquiet" in catalog_text().splitlines()
-        and "[Balanced]" not in catalog_text().splitlines()
-        and copy_record("Balanced") is None
-        and "Worker pulse: quiet" in balanced_meta.stdout.splitlines()
-        and "Worker pulse: quiet" in balanced_meta_again.stdout.splitlines()
-    )
-    r_pulse_balanced_normal = run(["--profile", "Balanced", "--worker-pulse", "normal"])
-    normal_meta = run_meta()
-    r_pulse_balanced_default = run(["--profile", "Balanced", "--worker-pulse", "default"])
-    default_meta = run_meta()
-    pulse_default_ok = (
-        r_pulse_balanced_normal.returncode == 0
-        and "Worker pulse: normal" in normal_meta.stdout.splitlines()
-        and r_pulse_balanced_default.returncode == 0
-        and "default (all profiles: quiet)" in r_pulse_balanced_default.stdout
-        and not any(line.startswith("worker-pulse\tBalanced\t")
-                    for line in catalog_text().splitlines())
-        and "Worker pulse: quiet" in default_meta.stdout.splitlines()
-    )
-    r_pulse_create = run(["--create", "Pulse Source", "--from", "Claude Only"])
-    r_pulse_source_set = run(["--profile", "Pulse Source", "--worker-pulse", "quiet"])
-    r_pulse_create_carry = run(["--create", "Pulse Child", "--from", "Pulse Source"])
-    r_pulse_claude_quiet = run(["--profile", "Claude Only", "--worker-pulse", "quiet"])
-    r_pulse_copy_new = run(["--profile", "Claude Only", "--kind", "qa", "--model", "pulse-qa"])
-    r_pulse_claude_normal = run(["--profile", "Claude Only", "--worker-pulse", "normal"])
-    r_pulse_copy_reuse = run(["--profile", "Claude Only", "--as", "Claude Only (custom)",
-                              "--kind", "qa", "--model", "pulse-qa-2"])
-    pulse_carry_ok = (
-        r_pulse_create.returncode == 0 and r_pulse_source_set.returncode == 0
-        and r_pulse_create_carry.returncode == 0
-        and "worker-pulse\tPulse Child\tquiet" in catalog_text().splitlines()
-        and r_pulse_claude_quiet.returncode == 0
-        and r_pulse_copy_new.returncode == 0
-        and "worker-pulse\tClaude Only (custom)\tquiet" in catalog_text().splitlines()
-        and r_pulse_claude_normal.returncode == 0
-        and "worker-pulse\tClaude Only\tnormal" in catalog_text().splitlines()
-        and r_pulse_copy_reuse.returncode == 0
-        and "profile Claude Only (custom): reused" in r_pulse_copy_reuse.stdout.splitlines()
-        and "worker-pulse\tClaude Only (custom)\tquiet" in catalog_text().splitlines()
-    )
-    r_pulse_rename = run(["--rename", "Pulse Child", "--to", "Pulse Renamed"])
-    pulse_rename_ok = (
-        r_pulse_rename.returncode == 0
-        and "worker-pulse\tPulse Renamed\tquiet" in catalog_text().splitlines()
-        and not any(line.startswith("worker-pulse\tPulse Child\t")
-                    for line in catalog_text().splitlines())
-    )
-    r_pulse_remove = run(["--remove", "Pulse Renamed"])
-    pulse_remove_ok = (
-        r_pulse_remove.returncode == 0
-        and not any(line.startswith("worker-pulse\tPulse Renamed\t")
-                    for line in catalog_text().splitlines())
-    )
-    clash_rows = dict(CLAUDE_ROWS)
-    clash_rows["worker"] = ("claude", "clash-model", "high")
+    live_before_gone = live_bytes()
+    r_gone_option = run(["--worker-pulse", "quiet"])
+    r_gone_model = run([])
+    r_gone_meta = run_meta()
     write_lines(os.path.join(haring, "profiles"), (
-        ["active Current", "format 2",
-         "worker-pulse\tClaude Only\tquiet",
-         "worker-pulse\tChild\tnormal",
-         "[Claude Only]"] + format_live_rows(clash_rows) + ["[Child]"] + format_live_rows(clash_rows)))
-    r_pulse_clash_list = run(["--profiles"])
-    r_pulse_clash_write = run(["--create", "Pulse Clash"])
-    clash_text = catalog_text().splitlines()
-    pulse_clash_ok = (
-        r_pulse_clash_list.returncode == 0
-        and "Claude Only (custom)" in r_pulse_clash_list.stderr
-        and r_pulse_clash_write.returncode == 0
-        and "worker-pulse\tClaude Only (custom)\tquiet" in clash_text
-        and "worker-pulse\tChild\tnormal" in clash_text
-        and not any(line.startswith("worker-pulse\tClaude Only\t")
-                    for line in clash_text)
+        ["active Current", "format 2", "worker-pulse\t*\tquiet",
+         "[Current]"] + format_live_rows(CLAUDE_ROWS)))
+    r_gone_catalog_model = run([])
+    r_gone_catalog_meta = run_meta()
+    gone_ok = (
+        r_gone_option.returncode == 2
+        and live_bytes() == live_before_gone
+        and not any(line.startswith("Worker pulse:") for line in r_gone_model.stdout.splitlines())
+        and not any(line.startswith("Worker pulse:") for line in r_gone_meta.stdout.splitlines())
+        and r_gone_catalog_model.returncode == 1
+        and "cannot parse" in r_gone_catalog_model.stderr
+        and "cannot parse" in r_gone_catalog_meta.stderr
     )
-    before_pulse_bad = prefs()
-    r_pulse_bad_value = run(["--worker-pulse", "loud"])
-    r_pulse_bad_name = run(["--profile", "*", "--worker-pulse", "quiet"])
-    r_pulse_bad_mix = run(["--worker-pulse", "quiet", "--kind", "worker", "--model", "x"])
-    r_pulse_bad_action = run(["--profiles", "--worker-pulse", "quiet"])
-    pulse_refuse_ok = (
-        all(r.returncode == 2 for r in (r_pulse_bad_value, r_pulse_bad_name, r_pulse_bad_mix, r_pulse_bad_action))
-        and "invalid profile name" in r_pulse_bad_name.stderr
-        and prefs() == before_pulse_bad
-    )
-    restore_prefs(saved_pulse)
-    check("worker pulse: values are format 2 lines, all-profile write clears and names singles, default returns to shared, values carry through create/copy/rename/remove and clashing rename, change no role or copy, survive shipped switch, and show in model and meta",
-          pulse_create_catalog_ok and pulse_profile_ok and pulse_all_ok and pulse_ship_ok
-          and pulse_default_ok and pulse_carry_ok and pulse_rename_ok and pulse_remove_ok
-          and pulse_clash_ok and pulse_refuse_ok,
-          f"set {r_pulse_set.returncode} {r_pulse_set.stdout!r} {r_pulse_set.stderr!r} cat={pulse_lines!r} plain={pulse_plain.stdout!r} meta={pulse_meta.stdout!r}, "
-          f"profile {r_pulse_profile.returncode} {r_pulse_profile.stderr!r}, "
-          f"all {r_pulse_current.returncode} {r_pulse_claude.returncode} {r_pulse_all.returncode} {r_pulse_all.stdout!r} cat={catalog_text()!r}, "
-          f"ship {r_pulse_ship_set.returncode} {r_use_balanced.returncode} {r_use_current.returncode} {r_use_balanced_again.returncode} meta={balanced_meta.stdout!r}/{balanced_meta_again.stdout!r} cat={catalog_text()!r}, "
-          f"default {r_pulse_balanced_normal.returncode} {normal_meta.stdout!r} {r_pulse_balanced_default.returncode} {r_pulse_balanced_default.stdout!r} {default_meta.stdout!r} cat={catalog_text()!r}, "
-          f"carry {r_pulse_create.returncode} {r_pulse_source_set.returncode} {r_pulse_create_carry.returncode} {r_pulse_copy_new.returncode} {r_pulse_claude_normal.returncode} {r_pulse_copy_reuse.returncode} cat={catalog_text()!r}, "
-          f"rename {r_pulse_rename.returncode} {r_pulse_rename.stderr!r}, remove {r_pulse_remove.returncode} {r_pulse_remove.stderr!r}, "
-          f"clash {r_pulse_clash_list.returncode} {r_pulse_clash_list.stderr!r} {r_pulse_clash_write.returncode} cat={clash_text!r}, "
-          f"refuse {[(r.returncode, r.stderr) for r in (r_pulse_bad_value, r_pulse_bad_name, r_pulse_bad_mix, r_pulse_bad_action)]!r}")
+    clear_prefs()
+    write_live_rows(CLAUDE_ROWS)
+    r_format_still = run(["--create", "Format Check"])
+    catalog_path = os.path.join(haring, "profiles")
+    format_lines = open(catalog_path).read().splitlines() if os.path.exists(catalog_path) else []
+    restore_prefs(saved_gone)
+    check("worker pulse option and catalog lines are gone; format 2 remains",
+          gone_ok and r_format_still.returncode == 0
+          and "format 2" in format_lines,
+          f"option={r_gone_option.returncode} model={r_gone_model.returncode} "
+          f"{r_gone_model.stdout!r} meta={r_gone_meta.returncode} {r_gone_meta.stderr!r} "
+          f"cat-model={r_gone_catalog_model.returncode} {r_gone_catalog_model.stderr!r} "
+          f"cat-meta={r_gone_catalog_meta.returncode} {r_gone_catalog_meta.stderr!r} "
+          f"lines={format_lines!r}")
 
 finally:
     shutil.rmtree(scratch, ignore_errors=True)

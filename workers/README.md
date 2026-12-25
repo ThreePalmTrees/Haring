@@ -13,7 +13,7 @@ The core calls the worker folder by path.
 It does not import the harness and does not read the harness's own configuration.
 This file describes what a worker folder must provide and what the core does with it today.
 `workers/codex-cli/` and `workers/antigravity-cli/` are headless examples; `workers/opencode/` has its own programs too.
-`workers/codex-cli/` carries the supervisor kind with `start` outside the sandbox and a request-file queue bridge; `workers/claude/` and `workers/copilot-cli/` launch headlessly for a queued item, a supervised challenger, the supervisor and a continuation of such a run, and a direct launch uses their orchestrator's own tool; `workers/codex/` is native only and its native supervisor is withdrawn.
+`workers/codex-cli/` starts Codex in a sandbox; `workers/claude/` and `workers/copilot-cli/` launch headlessly for a queued item and for continuing such a run, and a direct launch uses their orchestrator's own tool; `workers/codex/` is native only.
 
 ## The file boundary
 
@@ -57,7 +57,7 @@ The core uses these files.
   Five drivers support `--tools`: `workers/opencode/tools` lists `read glob grep shell edit`; `workers/antigravity-cli/tools` lists `read shell edit` because Antigravity has no glob or grep tool for these agents; `workers/codex-cli/tools` lists `read shell edit`; `workers/claude/tools` and `workers/copilot-cli/tools` each list `read glob grep shell edit` for headless runs.
   `workers/opencode/tools.py` implements the opencode-only `instructions <workdir>` check for `haring-agent --untrusted-instructions`, refusing a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; other launches read those files and `--tools` does not remove them.
   `workers/antigravity-cli/tools.py` implements `check <kind> <tools> <workdir>` for the antigravity-cli driver, refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start writes a narrowed agent file and records the kept set per session in the data folder.
-  `workers/codex-cli/tools.py` implements `check <kind> <tools> <workdir>` for the codex-cli driver, requiring both `read` and `shell` because Codex cannot drop its shell and refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start uses the read-only sandbox on fresh and resumed turns when the kept list lacks `edit`. For a supervisor it keeps workspace-write without network, adds only outside-workdir run-folder and `.haring` writable roots when edit is allowed, and when edit is removed starts Codex with its working folder set to the project's `.haring` folder on fresh, resumed and forked turns so requests and questions work while project files stay read-only. A worker or supervisor with edit also gets the repository's git-dir and git-common-dir as writable roots on every turn. `workers/codex-cli/start` stays outside the sandbox and serves the supervisor's `haring-agent queue ...` calls through request files in its run folder, running the same argument list with the supervisor's environment and no shell; requests fail clearly once start is gone, and the dispatcher and workers outlive the supervisor.
+  `workers/codex-cli/tools.py` implements `check <kind> <tools> <workdir>` for the codex-cli driver, requiring both `read` and `shell` because Codex cannot drop its shell and refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start uses the read-only sandbox on fresh and resumed turns when a worker's kept list lacks `edit`, keeps workspace-write for a challenger so `haring-ask` can write questions, and keeps `qa` and `chief` read-only. A worker with `edit` also gets the repository's git-dir and git-common-dir as writable roots on every turn.
   `workers/claude/tools.py` and `workers/copilot-cli/tools.py` use the same shared checks and `lib/haring_tools.py` private path list.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
@@ -92,7 +92,7 @@ The orchestrator starts it natively with Claude Code's Agent tool, and haring re
 - `workers/claude/agents-config` installs `agents/<kind>.md` into `~/.claude/agents` as a generated copy named `haring-<kind>.md` when the role's claude model is saved; `check` needs claude on PATH and the source kind file.
 - `workers/claude/agents/worker.md`, `qa.md` and `challenger.md` are the Claude Code agents, one for each kind.
 - It has no `steer` or `stop`.
-  The orchestrator starts a direct subagent with the Agent tool, steers it with SendMessage and stops it with TaskStop; `haring-agent` launches `start` only for a queued item, a supervised challenger, the supervisor kind or a continuation of a headless run.
+  The orchestrator starts a direct subagent with the Agent tool, steers it with SendMessage and stops it with TaskStop; `haring-agent` launches `start` only for a queued item or a continuation of a headless run.
   `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
 The Codex example has this shape.
@@ -118,7 +118,7 @@ The orchestrator starts it natively with Copilot CLI's `task` tool, and haring r
   The orchestrator starts a direct subagent with the `task` tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill` and `haring-say` exit 1 and name the agent id.
   `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
-`lib/haring_driver.py` states four facts for each driver in its table: how it launches (`native`, `headless` or `both`), whether it carries the supervisor kind, whether it takes a per-launch effort policy (`orchestrator-decides`), and whether its live session can receive an answer while running. The core reads those facts instead of inferring them from files or names.
+`lib/haring_driver.py` states three facts for each driver in its table: how it launches (`native`, `headless` or `both`), whether it takes a per-launch effort policy (`orchestrator-decides`), and whether its live session can receive an answer while running. The core reads those facts instead of inferring them from files or names.
 
 ## 2. Thinking, fork and steering
 
@@ -322,7 +322,7 @@ For a report retry:
 
 The arguments are:
 
-- `--kind`: one of `worker`, `qa`, `challenger`, `chief` or `supervisor`.
+- `--kind`: one of `worker`, `qa`, `challenger` or `chief`.
 - `--model`: the model this kind runs on, from `<haring-root>/models` when it has a line for the driver and kind, or the caller's one-run override.
   An agent file's `model:` line is not a default.
 - `--effort`: a level the worker takes for the model, from its `variants` program or else its `efforts` file.
@@ -380,8 +380,7 @@ Exit 0 means the session accepted the message.
 Exit 1 means it did not, with the reason on standard error.
 Exit 2 means the call was wrong, with a usage line on standard error.
 
-`haring-say` and `haring-agent queue say` are the callers through `lib/haring_say.py`.
-They stop with exit 1 when `steer` returns non-zero; a queue answer records `not_delivered` and a plain queue message is refused.
+`haring-say` calls `lib/haring_say.py` and exits 1 when `steer` returns non-zero.
 
 ### stop
 
@@ -483,7 +482,7 @@ A pulse started in an OpenCode or Antigravity CLI orchestrator shell, named by `
 An explicit `--once` is a poll whatever the environment names, including when another orchestrator's session variable is inherited beside `OPENCODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`.
 A Claude Code, Codex or Copilot session keeps the ordinary pulse and its output modes.
 A poll that ends for an orchestrator question while a Claude hand-back is still pending names that held run and asks for the next poll, without calling it a live worker.
-Without `--once` the pulse keeps its cadence, output and exit as before.
+Without `--once` the pulse keeps its output and exit as before.
 
 A command-line run this pulse watched live is held through a heartbeat gap of up to `HEARTBEAT_GRACE` seconds before it is called gone.
 A heartbeat that comes back on a later look puts the run back among the live ones under the reader it already had, so its steps continue in the same pulse.
@@ -536,7 +535,7 @@ A module without `session`, `entries` or `summary` raises `AttributeError` when 
 A missing `start` stops a launch before the run folder exists: `haring-agent` exits 2 and names the path.
 A worker the orchestrator starts with its own tools has no `start` program; the orchestrator starts it with its own tool instead.
 
-A missing `steer` makes `haring-say` exit 1 before waiting, with the line that says this worker has no steer program and the orchestrator steers it with its own tools, followed by the run's `agent_id` from `meta` when there is one. A queue answer on such a run is saved `not_delivered` and a plain queue message is refused.
+A missing `steer` makes `haring-say` exit 1 before waiting, with the line that says this worker has no steer program and the orchestrator steers it with its own tools, followed by the run's `agent_id` from `meta` when there is one.
 A missing `stop` makes `haring-kill` exit 1 before it writes a stop request, with the same line for stop; it writes no `stopped` marker.
 The watchdog ignores a missing `stop`'s output and exit code and still kills the run's process group.
 

@@ -8,7 +8,7 @@ It proves:
 
 - fresh haring-meta prints not set for every role, prints the setup block only in the orchestrator form, and keeps only the orchestrator guide section;
 - partial and complete saved settings update the Drivers and models line, the setup block and the guide sections;
-- haring-model with no argument prints aligned rows in the order supervisor, worker, challenger, chief and qa, with not set in the driver column when no driver is saved, model not set after a saved driver with no model, the not-usable note for a saved native driver under a named orchestrator, and a Location line after the rows when one shows a model;
+- haring-model with no argument prints aligned rows in the order worker, challenger, chief and qa, with not set in the driver column when no driver is saved, model not set after a saved driver with no model, the not-usable note for a saved native driver under a named orchestrator, and a Location line after the rows when one shows a model;
 - haring-agent-driver with no argument prints each unset kind as not set;
 - haring-agent --job, --step, --phase and --pass succeed with no saved roles;
 - a refused fresh launch of an unset role exits 2, says the orchestrator asks the client for its driver and model, and writes no file;
@@ -17,7 +17,7 @@ It proves:
 - a continue uses its recorded worker, model and effort although saved settings changed;
 - a legacy run whose meta has no worker line continues as opencode with its recorded model and effort.
 - a one-run --driver supplies an unset role, selects that driver's model and effort, records the chosen driver, refuses use on a continue, and leaves saved settings unchanged;
-- a one-run driver override uses the existing unknown-driver, no-start, native-driver, supervisor, --data, --untrusted-instructions and --tools refusals.
+- a one-run driver override uses the existing unknown-driver, no-start, native-driver, --data, --untrusted-instructions and --tools refusals.
 
 It prints one line per case, ok or FAIL and why.
 It exits 0 only when every case passes, 1 otherwise, and 2 when called wrongly.
@@ -39,8 +39,8 @@ DRIVER = os.path.join(haring, "bin", "haring-agent-driver")
 META = os.path.join(haring, "bin", "haring-meta")
 MODEL = os.path.join(haring, "bin", "haring-model")
 AGENT = os.path.join(haring, "bin", "haring-agent")
-KINDS = ("worker", "qa", "challenger", "chief", "supervisor")
-SETUP_KINDS = KINDS[:-1]
+KINDS = ("worker", "qa", "challenger", "chief")
+SETUP_KINDS = KINDS
 failed = []
 
 home = os.path.join(scratch, "home")
@@ -167,7 +167,6 @@ try:
                 and all(f"{kind} not set" in drivers_line for kind in KINDS)
                 and any(l.startswith("Setup:") for l in setup_lines)
                 and all(f"  {kind}: driver not set, model not set" in setup_lines for kind in SETUP_KINDS)
-                and not any(l.startswith("  supervisor:") for l in setup_lines)
                 and orchestrator_head in r.stdout
                 and all(head not in r.stdout for head in driver_heads))
     no_guide = run([META, "--no-guide", meta_project], cwd=meta_project, env=env)
@@ -201,8 +200,7 @@ try:
                   and all(f"{kind} not set" in partial_drivers for kind in KINDS[1:])
                   and "Setup:" in partial.stdout
                   and "  worker:" not in partial.stdout
-                  and "  qa: driver not set, model not set" in partial.stdout
-                  and "  supervisor:" not in partial.stdout)
+                  and "  qa: driver not set, model not set" in partial.stdout)
     clear_prefs()
     write_lines(os.path.join(haring, "drivers"), [f"{kind} opencode" for kind in KINDS])
     write_lines(os.path.join(haring, "models"), [f"opencode {kind} test-model" for kind in KINDS])
@@ -223,7 +221,6 @@ try:
     model_lines = r.stdout.splitlines()
     model_fresh_ok = (r.returncode == 0
                       and model_lines == [
-                          "supervisor:  not set",
                           "worker:      not set",
                           "challenger:  not set",
                           "chief:       not set",
@@ -652,15 +649,11 @@ try:
         ["--driver", "codex", "--model", "chosen"],
         "not usable under this orchestrator (claude)",
         env_for(session="check-driver-override", orchestrator="claude"))
-    r_supervisor_override, supervisor_override_ok = override_refusal(
-        ["--driver", "stub", "--model", "chosen"],
-        "supervisor is not supported by stub", kind="supervisor")
 
     driver_cases_ok = (override_ok and saved_settings_ok and driver_continue_ok
                        and recorded_continue_ok and explicit_ok and explicit_settings_ok
                        and no_model_override_ok and data_ok and untrusted_ok and tools_ok
-                       and unknown_ok and no_start_ok and native_override_ok
-                       and supervisor_override_ok)
+                       and unknown_ok and no_start_ok and native_override_ok)
     check("--driver launches an unset role on its chosen worker and preserves saved settings and driver checks",
           driver_cases_ok,
           f"saved-model {override_ok} meta {override_meta!r} args {override_args!r}, "
@@ -674,8 +667,7 @@ try:
           f"data {data_ok} {r_data.stderr!r}, untrusted {untrusted_ok} {r_untrusted.stderr!r}, "
           f"tools {tools_ok} {r_tools.stderr!r}, unknown {unknown_ok} {r_unknown.stderr!r}, "
           f"no-start {no_start_ok} {r_no_start.stderr!r}, native {native_override_ok} "
-          f"{r_native_override.stderr!r}, supervisor {supervisor_override_ok} "
-          f"{r_supervisor_override.stderr!r}")
+          f"{r_native_override.stderr!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

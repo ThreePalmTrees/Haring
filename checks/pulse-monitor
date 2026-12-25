@@ -35,6 +35,11 @@ patched, count = re.subn(
 )
 if count != 1:
     raise SystemExit("MONITOR_LIMIT constant not found")
+patched, count = re.subn(
+    r"(?m)^SECONDS_PER_MINUTE = .*$", "SECONDS_PER_MINUTE = 1", patched, count=1
+)
+if count != 1:
+    raise SystemExit("SECONDS_PER_MINUTE constant not found")
 sys.argv = [path] + sys.argv[3:]
 __file__ = path
 exec(compile(patched, path, "exec"), {"__name__": "__main__", "__file__": path})
@@ -91,11 +96,15 @@ def touch_loop():
         beat.wait(0.4)
 
 
-def live_run(orchestrator, name, kind="worker"):
+def live_run(orchestrator, name, kind="worker", pulse=False):
     run = os.path.join(orchestrator, "agents", name)
     os.makedirs(run)
+    now = time.time()
+    lines = [f"kind={kind}", "worker=opencode", "pid=999999", f"started={now}"]
+    if pulse:
+        lines.extend(["pulse_minutes=1", f"pulse_from={int(now) - 5}"])
     with open(os.path.join(run, "meta"), "w") as f:
-        f.write(f"kind={kind}\nworker=opencode\npid=999999\nstarted={time.time()}\n")
+        f.write("\n".join(lines) + "\n")
     open(os.path.join(run, "events.jsonl"), "w").close()
     alive = os.path.join(run, "alive")
     open(alive, "w").close()
@@ -141,8 +150,7 @@ def start_plain(name, project, env):
     err = os.path.join(scratch, name + ".err")
     with open(out, "w") as stdout, open(err, "w") as stderr:
         proc = subprocess.Popen(
-            [sys.executable, "-c", PATCHER, PULSE, "60", project,
-             "--first", "60", "--every", "60"],
+            [sys.executable, "-c", PATCHER, PULSE, "60", project],
             env=env, stdout=stdout, stderr=stderr,
         )
     pulses.append(proc)
@@ -155,7 +163,7 @@ def start_monitor(name, project, limit, env, *extra_args):
     with open(out, "w") as stdout, open(err, "w") as stderr:
         proc = subprocess.Popen(
             [sys.executable, "-c", PATCHER, PULSE, str(limit), project,
-             "--monitor", "--first", "60", "--every", "60", *extra_args],
+             "--monitor", *extra_args],
             env=env, stdout=stdout, stderr=stderr,
         )
     pulses.append(proc)
@@ -196,8 +204,8 @@ thread.start()
 try:
     # Case 1: stop at the shortened deadline and hand over steps, a question and an ending.
     project, orchestrator = project_at("handover space")
-    keeper = live_run(orchestrator, "2026-01-01-000000-worker-keeper")
-    ending = live_run(orchestrator, "2026-01-01-000001-worker-ending")
+    keeper = live_run(orchestrator, "2026-01-01-000000-worker-keeper", pulse=True)
+    ending = live_run(orchestrator, "2026-01-01-000001-worker-ending", pulse=True)
     append_step(keeper, "initial", "INITIAL-STEP")
     append_step(ending, "ending-initial", "ENDING-INITIAL")
     env = clean_env()
@@ -265,8 +273,7 @@ try:
     err = os.path.join(scratch, "plain.err")
     with open(out, "w") as stdout, open(err, "w") as stderr:
         proc = subprocess.Popen(
-            [sys.executable, "-c", PATCHER, PULSE, "3", plain_project,
-             "--first", "60", "--every", "60"],
+            [sys.executable, "-c", PATCHER, PULSE, "3", plain_project],
             env=env, stdout=stdout, stderr=stderr,
         )
     pulses.append(proc)
@@ -390,7 +397,7 @@ try:
     os.makedirs(follow)
     with open(os.path.join(follow, "meta"), "w") as f:
         f.write(f"kind=worker\nworker=claude\nagent_id=follow\ntranscript={base}.jsonl\n"
-                f"started={time.time()}\n")
+                f"started={time.time()}\npulse_minutes=1\npulse_from={int(time.time()) - 5}\n")
     shutil.copyfile(base + ".jsonl", os.path.join(follow, "events.jsonl"))
     with open(os.path.join(follow, "report.json"), "w") as f:
         json.dump({"structured_output": {"summary": "FIRST"}}, f)
@@ -427,8 +434,9 @@ try:
     check("continued-run",
           rc1 == 0 and rc2 == 0 and rc3 == 0
           and "continued: following" in text1
-          and "SECOND" in text2 and "idle again" in text2
-          and "FIRST" not in text2
+          and (text1 + text2).count("SECOND") == 1
+          and "idle again" in text2
+          and "FIRST" not in text1 and "FIRST" not in text2
           and not os.path.exists(os.path.join(follow, "continued"))
           and "worker-follow)" not in text3,
           f"exit {rc1}/{rc2}/{rc3}; stdout1 {text1!r}; stdout2 {text2!r}; "
@@ -523,7 +531,7 @@ try:
     # Case 9: an Antigravity CLI shell polls without --once and names Antigravity when it
     # adopts nothing.
     ag_project, ag_orchestrator = project_at("antigravity-poll")
-    ag_run = live_run(ag_orchestrator, "2026-01-01-000000-worker-ag")
+    ag_run = live_run(ag_orchestrator, "2026-01-01-000000-worker-ag", pulse=True)
     append_step(ag_run, "ag-initial", "ANTIGRAVITY-STEP")
     ag_env = clean_env("", ANTIGRAVITY_CONVERSATION_ID="check-antigravity-session")
     proc, out, err = start_plain("antigravity-poll", ag_project, ag_env)

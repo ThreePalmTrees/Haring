@@ -5,7 +5,7 @@
     agents-config remove
     agents-config check <kind>
 
-install writes Haring's settings file, all five agent files and a copy of the user's
+install writes Haring's settings file, all four agent files and a copy of the user's
 GEMINI.md into the Haring-owned Antigravity data folder when they differ. remove deletes
 only those Haring-owned files. check exits 0 when agy is on PATH and the kind's agent
 source file exists.
