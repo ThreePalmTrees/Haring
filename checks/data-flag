@@ -399,8 +399,8 @@ try:
 
     codex_project = project_at("codex-project")
     os.makedirs(os.path.join(codex_project, ".haring"))
-    with open(os.path.join(codex_project, ".haring", "drivers"), "w") as f:
-        f.write("worker codex-cli\n")
+    with open(os.path.join(codex_project, ".haring", "models"), "w") as f:
+        f.write("worker codex-cli check-model\n")
     before = count_runs(codex_project)
     codex_fresh = subprocess.run(
         [AGENT, "worker", codex_project, TASK, "--data", "--no-watch"],

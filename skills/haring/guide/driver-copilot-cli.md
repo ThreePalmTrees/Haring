@@ -22,8 +22,8 @@ Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.
 
 ### Headless runs
 
-`haring-agent` uses the headless path for a queued item and for continuing such a run.
-A direct launch stays native through the `task` tool.
+`haring-agent` uses the headless path for a role the project sets, for a queued item and for continuing such a run.
+Any other direct launch stays native through the `task` tool.
 A headless Copilot run can reach only its workdir, the `.haring` folder named by its message path, and the temp folder, so its workdir must be the worktree it edits.
 Private paths are denied with `--deny-tool read` and `write` rules.
 A headless run's stream reports only `outputTokens` on each `assistant.message`, not input tokens, so the driver sums those once per message id; a result's usage wins only when it carries token counts, and otherwise usage events and the summed message counts supply the totals.

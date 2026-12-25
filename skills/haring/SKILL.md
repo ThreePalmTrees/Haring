@@ -200,8 +200,9 @@ The client never has to name files, kinds or flags.
 "Set the default driver for haring to <driver>" saves every role's driver with `haring-agent-driver --driver <driver>`, then asks for any role whose model for that driver is not saved.
 "Set my <role> model to <name> on <level>" or "set haring <role> model to <name> on <level>" keeps the role's Haring driver and runs `haring-model --kind <role> --model <id> --effort <level>`, turning the spoken name into the driver's model id and asking only when two ids fit or none does; several roles in one request run one `haring-model` with a setting per role.
 "Don't run <role>" or "run <role> only when I ask" saves `on-demand` with `haring-agent-driver --<role>-pass on-demand`.
-These changes are Haring-wide unless the client says "for this project" (then add `--project` to a driver or run-setting command) or "for this task" (then use a job-only `haring-agent --pass <kind>=<value>` for the run setting).
-A saved model is always Haring-wide; a driver, model or effort change for one run or session is passed at launch.
+These changes are Haring-wide unless the client says "for this project" (then add `--project`: `haring-model --project` for a role's driver, model and effort, `haring-agent-driver --project` for a run setting) or "for this task" (then use a job-only `haring-agent --pass <kind>=<value>` for the run setting).
+"Use profile <profile> for this project" runs `haring-model --project --use "<profile>"`, and "clear this project's models" runs `haring-model --project --clear`.
+A driver, model or effort change for one run or session is passed at launch.
 "List profiles" runs `haring-model --profiles`.
 "Show profile <profile>" runs `haring-model --show "<profile>"`.
 "Create profile <profile>" or "create profile <profile> from <other>" runs `haring-model --create "<profile>" [--from "<other>"]`.
@@ -214,7 +215,7 @@ That changes a copy named "<profile> (custom)" or makes it, and activates nothin
 "Reset profile <profile> <role> to its default" runs `haring-model --restore-defaults "<profile>" --kind <role>`.
 "Restore the default setup of profile <profile>" runs `haring-model --restore-defaults "<profile>"`.
 When a "for profile <profile>" change went to a copy, "reset profile <profile> <role>" means that copy; when there are several copies, ask which one.
-Tell the client every line `haring-model` prints about replaced roles, project overrides, dropped rows and the backup file.
+Tell the client every line `haring-model` prints about replaced roles, project setups, dropped rows and the backup file.
 "Rename profile <old> to <new>" runs `haring-model --rename "<old>" --to "<new>"`.
 "Remove profile <profile>" runs `haring-model --remove "<profile>"`.
 "Give me updates from <worker> every <n> minutes" launches with `--update-minutes <n>`, or runs `haring-agent updates <run-folder> <n>` on a live run; "stop the updates" runs `haring-agent updates <run-folder> off`.

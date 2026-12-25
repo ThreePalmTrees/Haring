@@ -1,6 +1,7 @@
 """The driver and model each kind runs on when its settings are saved.
 
 A kind's driver and model are not set unless a saved line names them.
+A project's own setup, one full row per kind in <project>/.haring/models, wins over the Haring-wide drivers and models files.
 NOT_SET is the one explicit result settle_driver and settle_model return when no line names the setting; shell callers read the same words from the command-line entry.
 Haring runs under a Claude Code orchestrator, a Codex CLI orchestrator, a Copilot CLI orchestrator or an Antigravity CLI orchestrator, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code and ANTIGRAVITY_CONVERSATION_ID under Antigravity CLI.
 When more than one of those four session variables is set, CODEX wins over COPILOT, both win over Claude, and all three win over Antigravity; an OpenCode session, named by OPENCODE_SESSION_ID, counts only when none of the four is set.
@@ -11,6 +12,7 @@ The shell commands run this file, and haring-meta imports it, so the choice is m
 import os, subprocess, sys
 
 NOT_SET = "not set"
+KINDS = ("worker", "qa", "interrogator", "chief")
 HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DRIVER_FACTS = {
     "opencode": {"launch": "headless", "effort_policy": True,
@@ -130,17 +132,64 @@ def driver_from_file(path, kind):
     return driver
 
 
+def main_checkout(root):
+    """The main checkout a linked git worktree belongs to, or root itself."""
+    try:
+        with open(os.path.join(root, ".git")) as f:
+            word, _, git_dir = f.read().strip().partition(" ")
+        if word != "gitdir:":
+            return root
+        git_dir = os.path.join(root, git_dir)
+        with open(os.path.join(git_dir, "commondir")) as f:
+            common = os.path.normpath(os.path.join(git_dir, f.read().strip()))
+    except OSError:
+        return root
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else root
+
+
+def project_models_path(root):
+    """The file with a project's own setup, which its linked worktrees share."""
+    return os.path.join(main_checkout(root), ".haring", "models")
+
+
+def project_rows(root):
+    """A project's own setup as kind -> (driver, model, effort or None).
+
+    Each line is <kind> <driver> <model> [<effort>]. Blank lines, lines whose first word
+    starts with # and lines without a model are skipped, and the last line for a kind wins.
+    """
+    rows = {}
+    try:
+        with open(project_models_path(root)) as f:
+            for line in f:
+                fields = line.split()
+                if len(fields) >= 3 and fields[0] in KINDS:
+                    rows[fields[0]] = (fields[1], fields[2],
+                                       fields[3] if len(fields) >= 4 else None)
+    except OSError:
+        pass
+    return rows
+
+
 def settle_driver(root, haring, kind):
-    # A kind's driver settles from the project's drivers file, then haring's, and is NOT_SET when neither names it.
-    # Within a file the last line for the kind wins; blank lines and lines whose first word starts with # are ignored.
-    # The source is the file that named the driver, or None when it is not set.
-    # The kinds, the file order and the line format are the ones haring-meta prints.
-    for path in (os.path.join(root, ".haring", "drivers"),
-                 os.path.join(haring, "drivers")):
-        driver = driver_from_file(path, kind)
-        if driver:
-            return driver, path
-    return NOT_SET, None
+    """A kind's driver and the file that named it, or NOT_SET and None.
+
+    The project's own setup wins, then <haring-root>/drivers.
+    """
+    row = project_rows(root).get(kind)
+    if row:
+        return row[0], project_models_path(root)
+    return saved_driver(haring, kind)
+
+
+def role_unusable_reason(root, haring, kind, driver):
+    """Why a kind's settled driver cannot run here, or None.
+
+    A role the project sets always starts with haring-agent, so only its headless path counts.
+    """
+    if kind in project_rows(root):
+        return headless_unusable_reason(driver, haring)
+    return driver_unusable_reason(driver, haring)
 
 
 def saved_driver(haring, kind):
@@ -177,12 +226,16 @@ def saved_model(haring, worker, kind):
     return model, effort, path
 
 
-def settle_model(haring, worker, kind):
+def settle_model(haring, worker, kind, root=None):
     """A worker and kind's saved model, effort and source file, or NOT_SET.
 
-    The models file's saved line is the only source; an agent file's model: line is never a default.
+    With root, the project's own setup wins when it names this worker for the kind.
+    Otherwise the models file's saved line is the only source; an agent file's model: line is never a default.
     The source is the models file path even when no line is found.
     """
+    row = project_rows(root).get(kind) if root else None
+    if row and row[0] == worker:
+        return row[1], row[2], project_models_path(root)
     models_path = os.path.join(haring, "models")
     if not worker or worker == NOT_SET:
         return NOT_SET, None, models_path
@@ -377,23 +430,25 @@ if __name__ == "__main__":
             sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             sys.argv[3])
         print(driver + "\t" + (source or ""))
+    elif len(sys.argv) == 5 and sys.argv[1] == "unusable":
+        print(role_unusable_reason(
+            sys.argv[2], os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            sys.argv[3], sys.argv[4]) or "")
     elif len(sys.argv) == 3 and sys.argv[1] == "saved-driver":
         driver, source = saved_driver(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), sys.argv[2])
         print(driver + "\t" + (source or ""))
-    elif len(sys.argv) in (4, 5) and sys.argv[1] == "model" \
-            and (len(sys.argv) == 4 or sys.argv[4] == "--saved"):
+    elif len(sys.argv) == 5 and sys.argv[1] == "model":
         haring = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        saved = len(sys.argv) == 5
-        if saved:
+        if sys.argv[4] == "--saved":
             model, effort, source = saved_model(haring, sys.argv[2], sys.argv[3])
         else:
-            model, effort, source = settle_model(haring, sys.argv[2], sys.argv[3])
+            model, effort, source = settle_model(haring, sys.argv[2], sys.argv[3], sys.argv[4])
         print(model or "")
         print(effort or "")
         print(source or "")
     elif sys.argv[1:] and sys.argv[1] == "model":
-        print("usage: haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
+        print("usage: haring_driver.py model <worker> <kind> <project>|--saved", file=sys.stderr)
         sys.exit(2)
     elif len(sys.argv) == 3 and sys.argv[1] == "interrogate":
         when, source = settle_interrogate(
@@ -421,7 +476,8 @@ if __name__ == "__main__":
         print(source)
         print(warning)
     else:
-        print("usage: haring_driver.py model <worker> <kind> [--saved]", file=sys.stderr)
+        print("usage: haring_driver.py model <worker> <kind> <project>|--saved", file=sys.stderr)
+        print("       haring_driver.py unusable <project> <kind> <driver>", file=sys.stderr)
         print("       haring_driver.py settle <project> <kind>", file=sys.stderr)
         print("       haring_driver.py saved-driver <kind>", file=sys.stderr)
         print("       haring_driver.py interrogate <project>", file=sys.stderr)

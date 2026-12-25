@@ -25,7 +25,7 @@ Continue a claim check for directly related changes to retain unreported finding
 ### Headless runs
 
 `haring-agent <kind>` starts Claude for every kind, under any orchestrator; a queue does the same for its items.
-Under Claude Code use it only when the client asks for it, when the run needs `--tools`, or when your session does not list the `haring-<kind>` agent.
+Under Claude Code use it only when the project sets the role, when the client asks for it, when the run needs `--tools`, or when your session does not list the `haring-<kind>` agent.
 It cannot be steered while it runs, and an answer to its question goes in with `haring-agent continue`.
 It reads the project's instructions and the client's global `CLAUDE.md`, but no user settings, MCP servers or skills.
 A headless run reaches its workdir and other folders the session can see, except the private paths denied with `--disallowedTools` Read, Edit and Bash rules.

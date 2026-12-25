@@ -130,8 +130,8 @@ try:
     subprocess.run(["git", "init", "-q", cap_project], check=True)
     cap_haring = os.path.join(cap_project, ".haring")
     os.makedirs(cap_haring)
-    with open(os.path.join(cap_haring, "drivers"), "w") as f:
-        f.write("worker opencode\n")
+    with open(os.path.join(cap_haring, "models"), "w") as f:
+        f.write("worker opencode test-model\n")
     for index, run_kind in enumerate(("worker", "worker", "interrogator")):
         run_dir = os.path.join(cap_haring, "runs", f"job-{index}", "agents", f"run-{index}")
         os.makedirs(run_dir)

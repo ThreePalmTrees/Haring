@@ -42,7 +42,7 @@ Choose a driver for one kind or all kinds.
     haring-agent-driver --kind <kind> --driver <driver>
     haring-agent-driver --driver <driver>
 
-Add `--project` for one project only.
+For one project only use `haring-model --project --driver <driver> --kind <kind> --model <model>`.
 Without arguments the command lists each kind's driver.
 
 If the harness starts subagents from agent files, build that route first.
@@ -193,7 +193,7 @@ If per-call usage is missing, have the branch explain and exit 1 to avoid false 
 
 **o. Driver choices and native drivers.**
 There is no default driver and no session default: a fresh install has no driver or model set.
-`haring-agent-driver --driver <driver>` saves every role's driver, `--kind <kind> --driver <driver>` saves one, and `--project` writes the project's file.
+`haring-agent-driver --driver <driver>` saves every role's driver, `--kind <kind> --driver <driver>` saves one, both Haring-wide.
 Add the harness's native driver to `NATIVE_DRIVERS` in `lib/haring_driver.py` so it is refused under another named orchestrator.
 `bin/haring-meta`, `bin/haring-model`, `bin/haring-agent` and `bin/haring-agent-driver` share `settle_driver()` and `settle_model()`.
 

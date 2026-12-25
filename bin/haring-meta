@@ -18,6 +18,7 @@ dependency and tooling directories. Nothing else is special-cased.
 When it is the orchestrator's own form, and only then, the block also prints the current job's workflow lines right after the QA line: its id and phase, and each step that is not pending.
 With no session, or with no job named yet, it says so in one line.
 The lines come from lib/haring_workflow.py and are read only: asking for the block never makes a job or a workflow file.
+The orchestrator's form names the roles the project's own setup covers, when there are any.
 The orchestrator's form also prints a setup block naming each role with a missing driver or model, or a driver not usable under this orchestrator.
 --no-guide leaves both out, so agent prompts never carry them.
 
@@ -250,8 +251,8 @@ def build(root, with_job=False):
             entries.append(f"{kind} not set")
             setup.append(f"  {kind}: driver not set, model not set")
             continue
-        unusable = haring_driver.driver_unusable_reason(driver)
-        model, effort, _ = haring_driver.settle_model(haring, driver, kind)
+        unusable = haring_driver.role_unusable_reason(root, haring, kind, driver)
+        model, effort, _ = haring_driver.settle_model(haring, driver, kind, root)
         model_set = bool(model) and model != haring_driver.NOT_SET
         if unusable:
             entries.append(f"{kind} {driver} {unusable}")
@@ -277,6 +278,10 @@ def build(root, with_job=False):
                     if differs else "")
     profile_suffix = f" (profile {active_profile}{profile_diff})" if active_profile else ""
     L.append("Drivers and models: " + ", ".join(entries) + profile_suffix)
+    own = [kind for kind in KINDS if kind in haring_driver.project_rows(root)]
+    if own and with_job:
+        L.append(f"Project setup: this project sets its own {', '.join(own)} in .haring/models; "
+                 "start these roles only with haring-agent, never as a native subagent.")
     parallel_count, _ = haring_driver.settle_max_parallel(root, haring)
     L.append(f"Parallel workers: {parallel_count} (at most {parallel_count} haring-agent runs at once in a project)")
     when, _ = haring_driver.settle_interrogate(root, haring)
@@ -325,7 +330,7 @@ def guide(root):
         driver, _ = settle_driver(root, HARING, kind)
         if not driver or driver == haring_driver.NOT_SET:
             continue
-        if haring_driver.driver_unusable_reason(driver):
+        if haring_driver.role_unusable_reason(root, HARING, kind, driver):
             continue
         if "driver-" + driver not in names:
             names.append("driver-" + driver)

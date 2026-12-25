@@ -32,11 +32,11 @@
 # kind is one of: worker qa interrogator chief
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn.
-# A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers, unless --driver supplies a one-run choice; a queue item's pinned driver wins. If none of these supplies a driver, the role is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
+# A fresh run settles <name> for its kind from the project's own setup in <project>/.haring/models, then <haring-root>/drivers, unless --driver supplies a one-run choice; a queue item's pinned driver wins. If none of these supplies a driver, the role is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
 # A saved native driver (codex or copilot-cli) is refused when its orchestrator is not the running one.
 # A driver's launch mode and effort policy are stated by lib/haring_driver.py.
 # A continue keeps the worker, model and effort recorded in the run it continues, whatever is saved now; a legacy run whose meta has no worker line is read as opencode.
-# A fresh run's model is the line for its worker and kind in <haring-root>/models, <worker> <kind> <model> [<effort>]; an agent file supplies no default.
+# A fresh run's model is the project setup's when it names this worker for the kind, else the line for its worker and kind in <haring-root>/models, <worker> <kind> <model> [<effort>]; an agent file supplies no default.
 # A fresh role with no saved model is refused only when --model is absent, with exit 2 before any further check or file write, and the orchestrator asks the client for its driver and model.
 # --driver is a one-run override, is recorded as the run's worker, and exists only when the person who asked for the work asks for it.
 # --model is a one-run override and is passed through unchecked; it exists only when the person who asked for the work asks for it.
@@ -543,7 +543,7 @@ EOF
   max_parallel_source=${max_parallel_source:-default}
 fi
 
-# A fresh run's driver is settled by lib/haring_driver.py: the project's drivers file, then haring's, or not set; --driver replaces that choice for one run.
+# A fresh run's driver is settled by lib/haring_driver.py: the project's own setup, then haring's drivers file, or not set; --driver replaces that choice for one run.
 # A fresh role with no saved driver is refused only when --driver and a queue pin are both absent, before any driver check or file write.
 # A continue keeps the worker recorded in the run it continues; a legacy meta with no worker line is read as opencode.
 if [ -z "$resume_id" ]; then
@@ -577,7 +577,7 @@ fi
 
 # How this launch is allowed to use a start program. A headless driver always does; a
 # driver that launches both uses its start program only for a queued item, the queue's
-# launch settle, or a continuation of a headless run. The meta records launch=headless
+# launch settle, a role the project's own setup names, or a continuation of a headless run. The meta records launch=headless
 # on runs started this way.
 launch_mode=$(launch_mode_of "$worker")
 prev_was_headless=""
@@ -592,6 +592,7 @@ elif [ "$launch_mode" = "both" ]; then
      || { [ -n "$resume_id" ] && [ -n "$prev_was_headless" ]; }; then
     headless_context=1
   fi
+  case "$worker_source" in */.haring/models) headless_context=1 ;; esac
 fi
 
 if [ -n "$data" ] && [ "$worker" != opencode ]; then
@@ -633,7 +634,7 @@ fi
 # A continued run keeps the model recorded in its meta, whatever is saved now.
 if [ -z "$resume_id" ]; then
   if [ -z "$model" ]; then
-    model_output=$(python3 "$HARING/lib/haring_driver.py" model "$worker" "$kind")
+    model_output=$(python3 "$HARING/lib/haring_driver.py" model "$worker" "$kind" "$project")
     {
       IFS= read -r model
       IFS= read -r model_effort

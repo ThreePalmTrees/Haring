@@ -5,7 +5,7 @@
 
 The haring skill's Agent PreToolUse hook must deny a haring-qa Agent call without effort
 under a saved orchestrator-decides policy, allow one with low, deny orchestrator-decides and an
-unknown level, leave a non-haring subagent alone, and allow an unreadable event. Adoption
+unknown level, deny a role the project sets itself, leave a non-haring subagent alone, and allow an unreadable event. Adoption
 must write the sidecar's effort and the saved effort policy into the run's meta. The check
 also reads the skill's frontmatter to prove the Agent hook is registered. It prints one
 line per case, exits 0 only when every case passes, 1 otherwise, and 2 when called
@@ -225,6 +225,20 @@ def main():
         ]
         for name, event, want, must in cases:
             if not hook_case(name, hook, event, want, must):
+                passed = False
+        own = os.path.join(scratch, "own-project")
+        os.makedirs(os.path.join(own, ".git"))
+        os.makedirs(os.path.join(own, ".haring"))
+        os.makedirs(os.path.join(own, "sub"))
+        with open(os.path.join(own, ".haring", "models"), "w") as f:
+            f.write("qa claude own-model high\n")
+        for name, kind, want, must in (
+                ("role the project sets", "qa", "deny", ("haring-agent qa", os.path.join(own, ".haring", "models"))),
+                ("role the project leaves alone", "worker", "allow", ())):
+            if not hook_case(name, hook, {
+                    "hook_event_name": "PreToolUse", "tool_name": "Agent",
+                    "cwd": os.path.join(own, "sub"),
+                    "tool_input": {"subagent_type": f"haring-{kind}", "effort": "low"}}, want, must):
                 passed = False
         if not malformed_case(hook):
             passed = False
