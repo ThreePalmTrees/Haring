@@ -20,7 +20,7 @@ DRIVER_FACTS = {
     "antigravity-cli": {"launch": "headless", "effort_policy": True,
                         "answers_while_running": True},
     "codex-cli": {"launch": "headless", "effort_policy": True,
-                  "answers_while_running": False},
+                  "answers_while_running": True},
     "claude": {"launch": "headless", "effort_policy": True,
                "answers_while_running": False},
     "codex": {"launch": "native", "effort_policy": False,

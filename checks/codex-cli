@@ -3,8 +3,8 @@
 
     checks/codex-cli
 
-It copies this checkout into a temporary folder, puts a fake `codex` program that records
-its arguments first on PATH, and proves:
+It copies this checkout into a temporary folder, puts a fake `codex` app server that
+records the calls it gets first on PATH, and proves:
 - the tools file lists read, shell and edit, and the docs name codex-cli's tool list;
 - tools.py check accepts canonical lists, requires read and shell, refuses a tool the
   kind lacks, refuses unknown names and usage errors, and uses the shared symlink check;
@@ -16,11 +16,16 @@ its arguments first on PATH, and proves:
 - a narrowed worker without edit gets no PROGRESS.md or writing instruction, while an
   unnarrowed worker and one with edit do;
 - a worker with edit in a git repository runs under the haring-worker permission profile
-  instead of the sandbox flag, which names the git-dir and git-common-dir on fresh, resumed
+  instead of the plain sandbox, which names the git-dir and git-common-dir on fresh, resumed
   and forked turns and keeps the user's network setting; runs without edit, outside git or
   of other kinds get no profile;
 - started in the main checkout it may write the linked worktrees and their git-dirs, a
   removed one is left out, and one started in a linked worktree gets no other checkout;
+- start gives the turn its prompt, effort and schema, never lets Codex approve a command,
+  archives each thread after its turn, and writes events that events.py reads, with a
+  failed turn, a dead server and an approval request each ending the run;
+- steer and stop reach a running turn through a 0700 mailbox and are refused, or harmless,
+  after it;
 - where codex is installed, its own sandbox lets those rules commit in the main checkout
   and in a worktree and refuses a write outside them, with no model called;
 - variants reads a model's levels from Codex's own list, leaves out ultra and persistent,
@@ -30,7 +35,7 @@ It prints one line per case — ok, or FAIL and why — and exits 0 only when al
 1 otherwise, and 2 when called wrongly. It writes only its temporary folder and, for the
 case with the real codex, a folder in the home directory that it removes.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time
+import importlib.util, json, os, shutil, stat, subprocess, sys, tempfile, time
 
 if len(sys.argv) != 1:
     print("usage: checks/codex-cli", file=sys.stderr)
@@ -73,57 +78,104 @@ try:
     os.makedirs(fake_bin)
     fake_codex = r'''#!/usr/bin/env python3
 import json, os, sys
-argv = sys.argv[1:]
-log = os.environ.get("FAKE_CODEX_LOG")
-if log:
-    with open(log, "a") as f:
-        f.write(json.dumps(argv) + "\n")
-if "-C" in argv and ("resume" in argv or "fork" in argv):
-    print("codex: -C is not accepted with resume or fork", file=sys.stderr)
+if sys.argv[1:2] != ["app-server"]:
+    print("fake codex: only app-server is expected", file=sys.stderr)
     sys.exit(2)
-prompt = sys.stdin.read()
-prompt_log = os.environ.get("FAKE_CODEX_PROMPT_LOG")
-if prompt_log:
-    with open(prompt_log, "a") as f:
-        f.write(json.dumps({"argv": argv, "prompt": prompt, "cwd": os.getcwd()}) + "\n")
-thread = os.environ.get("FAKE_CODEX_THREAD", "thread-check-1")
-if "fork" in argv:
-    thread = os.environ.get("FAKE_CODEX_FORK_THREAD", "thread-check-2")
-elif "resume" in argv:
-    thread = argv[-2] if len(argv) >= 2 and argv[-1] == "-" else thread
-worker_report = {
-    "task_as_i_read_it": "fake report",
-    "narrowest_reading": "",
-    "followups": [],
-    "answers": [],
-    "files_changed": [],
-    "verification": [],
-    "one_true_thing": "none",
-    "environment": {"ok": True, "what_failed": ""},
-    "commit": "",
-    "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
-    "redacted": False,
-}
-report = worker_report
-
-good = "Your final message was not the report" in prompt
-if os.environ.get("FAKE_CODEX_RETRY") == "1" and not good:
-    text = "not a report"
-else:
-    text = json.dumps(report)
+log = os.environ.get("FAKE_CODEX_LOG")
+hold = os.environ.get("FAKE_CODEX_HOLD")
+archived = os.environ.get("FAKE_CODEX_ARCHIVED", "").split()
+calls = []
+turn = {}
 
 
-def emit(value):
+def send(value):
     print(json.dumps(value), flush=True)
 
 
-emit({"type": "thread.started", "thread_id": thread})
-emit({"type": "turn.completed",
-      "usage": {"input_tokens": 10, "output_tokens": 2,
-                "reasoning_output_tokens": 0, "cached_input_tokens": 0,
-                "cache_write_input_tokens": 0}})
-emit({"type": "item.completed",
-      "item": {"id": "message-1", "type": "agent_message", "text": text}})
+def event(method, thread, **params):
+    send({"method": method, "params": dict(params, threadId=thread)})
+
+
+def usage(thread, total):
+    event("thread/tokenUsage/updated", thread, turnId="turn-1", tokenUsage={"total": {
+        "totalTokens": total, "inputTokens": total - 2, "cachedInputTokens": 3,
+        "cacheWriteInputTokens": 0, "outputTokens": 2, "reasoningOutputTokens": 1}})
+
+
+def end(status, error=None):
+    event("turn/completed", turn["thread"],
+          turn={"id": "turn-1", "status": status, "error": error, "items": []})
+
+
+def finish(prompt):
+    report = {
+        "task_as_i_read_it": "fake report", "narrowest_reading": "", "followups": [],
+        "answers": [], "files_changed": [], "verification": [], "one_true_thing": "none",
+        "environment": {"ok": True, "what_failed": ""}, "commit": "",
+        "doubts": {"needs_the_client": [], "did_not_check": [], "weak_evidence": []},
+        "redacted": False,
+    }
+    text = json.dumps(report)
+    if os.environ.get("FAKE_CODEX_RETRY") == "1" \
+            and "Your final message was not the report" not in prompt:
+        text = "not a report"
+    thread = turn["thread"]
+    for item in (
+            {"id": "u", "type": "userMessage", "content": []},
+            {"id": "c", "type": "commandExecution", "command": "false", "status": "failed",
+             "aggregatedOutput": "it failed", "exitCode": 1},
+            {"id": "f", "type": "fileChange", "status": "completed",
+             "changes": [{"path": "a.txt", "kind": {"type": "add"}, "diff": "x"}]},
+            {"id": "m", "type": "agentMessage", "text": text, "phase": "final_answer"}):
+        event("item/completed", thread, turnId="turn-1", item=item)
+    event("item/completed", "a-sub-agent", turnId="turn-9",
+          item={"id": "s", "type": "agentMessage", "text": "from a sub-agent"})
+    event("turn/completed", "a-sub-agent", turn={"id": "turn-9", "status": "completed"})
+    usage(thread, 12)
+    end("completed")
+
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method, params, rid = message.get("method"), message.get("params") or {}, message.get("id")
+    calls.append(message)
+    result, error = {}, None
+    if method == "thread/start":
+        result = {"thread": {"id": "thread-check-1"}}
+    elif method == "thread/fork":
+        result = {"thread": {"id": "thread-check-2"}}
+    elif method == "thread/resume":
+        result = {"thread": {"id": params["threadId"]}}
+    elif method == "thread/unarchive":
+        if params["threadId"] in archived:
+            archived.remove(params["threadId"])
+        else:
+            error = "no archived rollout found"
+    if method in ("thread/fork", "thread/resume") and params["threadId"] in archived:
+        error = "the session is archived"
+    if method == "turn/start" and hold == "die":
+        sys.exit(3)
+    if rid is not None and method:
+        send({"id": rid, "error": {"code": -32600, "message": error}} if error
+             else {"id": rid, "result": {"turn": {"id": "turn-1"}} if method == "turn/start"
+                   else {"turnId": "turn-1"} if method == "turn/steer" else result})
+    if method == "turn/start":
+        turn = {"thread": params["threadId"], "prompt": params["input"][0]["text"]}
+        if hold == "fail":
+            event("error", turn["thread"], willRetry=True, error={"message": "a retry"})
+            end("failed", {"message": "the model refused"})
+        elif hold == "ask":
+            send({"id": 900, "method": "item/commandExecution/requestApproval",
+                  "params": {"threadId": turn["thread"]}})
+        elif not hold:
+            finish(turn["prompt"])
+    elif method == "turn/steer" or rid == 900:
+        finish(turn["prompt"])
+    elif method == "turn/interrupt":
+        end("interrupted")
+if log:
+    with open(log, "a") as f:
+        f.write(json.dumps(calls) + "\n")
 '''
     codex_path = os.path.join(fake_bin, "codex")
     with open(codex_path, "w") as f:
@@ -137,6 +189,7 @@ emit({"type": "item.completed",
                              "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
     base_env.update({
         "HOME": home,
+        "CODEX_HOME": os.path.join(home, ".codex"),
         "PATH": fake_bin + os.pathsep + os.path.join(haring, "bin") + os.pathsep
                 + base_env.get("PATH", ""),
         "PYTHONDONTWRITEBYTECODE": "1",
@@ -228,74 +281,82 @@ emit({"type": "item.completed",
             entries = [json.loads(line) for line in open(log) if line.strip()]
         return result, entries
 
-    def has_sandbox_fresh(argv, value):
-        return ("-s" in argv
-                and argv.index("-s") + 1 < len(argv)
-                and argv[argv.index("-s") + 1] == value
-                and not any(arg.startswith("sandbox_mode=") for arg in argv))
+    def sent(calls, method):
+        """The parameters of the one request with this method, or an empty dict."""
+        found = [c.get("params") or {} for c in calls if c.get("method") == method]
+        return found[0] if len(found) == 1 else {}
 
-    def has_sandbox_resume(argv, value):
-        return (f'sandbox_mode="{value}"' in argv and "-s" not in argv)
+    def opened(calls, method):
+        """The thread request, when the turn was opened this way and without approvals."""
+        params = sent(calls, method)
+        return params if params.get("approvalPolicy") == "never" else {}
 
-    def writable_roots(argv):
-        """The folders a haring-worker permission profile lets the run write, in order."""
-        for arg in argv:
-            if arg.startswith("permissions.haring-worker="):
-                return [json.loads(quoted) for quoted in
-                        re.findall(r'("(?:[^"\\]|\\.)*")="write"', arg)]
-        return []
+    def has_sandbox(calls, method, value):
+        params = opened(calls, method)
+        return params.get("sandbox") == value and "config" not in params
 
-    def has_profile(argv):
-        """The profile replaces both forms of the sandbox setting."""
-        return ('default_permissions="haring-worker"' in argv and "-s" not in argv
-                and not any(arg.startswith("sandbox_mode=") for arg in argv)
-                and any('extends=":workspace"' in arg for arg in argv))
+    def profile(calls):
+        """The haring-worker permission profile the thread was opened with."""
+        for method in ("thread/start", "thread/resume", "thread/fork"):
+            config = opened(calls, method).get("config") or {}
+            if config.get("default_permissions") == "haring-worker" \
+                    and "sandbox" not in opened(calls, method):
+                return config["permissions"]["haring-worker"]
+        return {}
+
+    def writable_roots(calls):
+        """The folders the permission profile lets the run write, in order."""
+        return [path for path, access in profile(calls).get("filesystem", {}).items()
+                if access == "write"]
+
+    def has_profile(calls):
+        return profile(calls).get("extends") == ":workspace"
 
     r, log = start("worker-no-tools", ["--kind", "worker", "--model", "test-model"])
     check("fresh-worker-without-tools-workspace-write",
           r.returncode == 0 and len(log) == 1
-          and has_sandbox_fresh(log[0], "workspace-write"),
-          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+          and has_sandbox(log[0], "thread/start", "workspace-write"),
+          f"exit={r.returncode} stderr={r.stderr!r} calls={log!r}")
 
     r, log = start("worker-read-shell", ["--kind", "worker", "--model", "test-model",
                                          "--tools", "read,shell"])
     check("fresh-worker-read-shell-read-only",
           r.returncode == 0 and len(log) == 1
-          and has_sandbox_fresh(log[0], "read-only"),
-          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+          and has_sandbox(log[0], "thread/start", "read-only"),
+          f"exit={r.returncode} stderr={r.stderr!r} calls={log!r}")
 
     r, log = start("worker-read-shell-edit",
                    ["--kind", "worker", "--model", "test-model",
                     "--tools", "read,shell,edit"])
     check("fresh-worker-with-edit-workspace-write",
           r.returncode == 0 and len(log) == 1
-          and has_sandbox_fresh(log[0], "workspace-write")
+          and has_sandbox(log[0], "thread/start", "workspace-write")
           and writable_roots(log[0]) == [],
-          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+          f"exit={r.returncode} stderr={r.stderr!r} calls={log!r}")
 
     r, log = start("interrogator-read-shell",
                    ["--kind", "interrogator", "--model", "test-model",
                     "--tools", "read,shell"])
     check("interrogator-read-shell-stays-workspace-write",
           r.returncode == 0 and len(log) == 1
-          and has_sandbox_fresh(log[0], "workspace-write"),
-          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+          and has_sandbox(log[0], "thread/start", "workspace-write"),
+          f"exit={r.returncode} stderr={r.stderr!r} calls={log!r}")
 
     r, log = start("resume-worker-read-shell",
                    ["--kind", "worker", "--model", "test-model",
                     "--resume", "thread-old", "--tools", "read,shell"])
     check("resumed-worker-read-shell-read-only",
-          r.returncode == 0 and len(log) == 1 and "resume" in log[0]
-          and has_sandbox_resume(log[0], "read-only"),
-          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+          r.returncode == 0 and len(log) == 1
+          and has_sandbox(log[0], "thread/resume", "read-only"),
+          f"exit={r.returncode} stderr={r.stderr!r} calls={log!r}")
 
     r, log = start("fork-worker-read-shell-edit",
                    ["--kind", "worker", "--model", "test-model",
                     "--resume", "thread-old", "--fork", "--tools", "read,shell,edit"])
     check("forked-worker-with-edit-workspace-write",
-          r.returncode == 0 and len(log) == 1 and "fork" in log[0]
-          and has_sandbox_resume(log[0], "workspace-write"),
-          f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
+          r.returncode == 0 and len(log) == 1
+          and has_sandbox(log[0], "thread/fork", "workspace-write"),
+          f"exit={r.returncode} stderr={r.stderr!r} calls={log!r}")
 
     r_qa, log_qa = start("qa-read-shell", ["--kind", "qa", "--model", "test-model",
                                            "--tools", "read,shell"])
@@ -304,9 +365,9 @@ emit({"type": "item.completed",
                                 "--tools", "read,shell"])
     check("qa-and-chief-stay-read-only",
           r_qa.returncode == 0 and len(log_qa) == 1
-          and has_sandbox_fresh(log_qa[0], "read-only")
+          and has_sandbox(log_qa[0], "thread/start", "read-only")
           and r_chief.returncode == 0 and len(log_chief) == 1
-          and has_sandbox_fresh(log_chief[0], "read-only"),
+          and has_sandbox(log_chief[0], "thread/start", "read-only"),
           f"qa=({r_qa.returncode},{log_qa!r},{r_qa.stderr!r}) "
           f"chief=({r_chief.returncode},{log_chief!r},{r_chief.stderr!r})")
 
@@ -315,6 +376,95 @@ emit({"type": "item.completed",
     check("start-refuses-list-without-shell-before-launch",
           r.returncode == 2 and "shell" in r.stderr and not log,
           f"exit={r.returncode} stderr={r.stderr!r} log={log!r}")
+
+    # What the turn is given and what the stream makes of the server's events.
+    session_file = os.path.join(scratch, "session")
+    r, log = start("events", ["--kind", "worker", "--model", "test-model", "--effort", "high",
+                              "--session-file", session_file])
+    lines = [json.loads(line) for line in r.stdout.splitlines()]
+    turn = sent(log[0], "turn/start") if log else {}
+    check("start-sends-prompt-effort-and-schema-and-writes-the-session",
+          turn.get("effort") == "high" and turn.get("input", [{}])[0].get("text")
+          == "Do the fake task.\n" and turn.get("outputSchema", {}).get("type") == "object"
+          and open(session_file).read() == "thread-check-1\n"
+          and lines[0] == {"type": "thread.started", "thread_id": "thread-check-1"},
+          f"turn={turn!r} out={r.stdout!r}")
+    spec = importlib.util.spec_from_file_location("codex_cli_events",
+                                                  os.path.join(WORKER, "events.py"))
+    events = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(events)
+    seen = set()
+    steps = [entry for line in lines for entry in events.entries(line, seen)]
+    said = events.summary(lines)
+    check("events-py-reads-the-stream-without-sub-agents",
+          [(s.get("name"), s.get("error")) for s in steps if s["kind"] == "tool"]
+          == [("Bash", "it failed"), ("Write", None)]
+          and len([s for s in steps if s["kind"] == "says"]) == 1
+          and "fake report" in said["final"] and said["reason"] == "completed"
+          and said["tokens"] == {"input": 10, "output": 2, "reasoning": 1, "cache_read": 3,
+                                 "cache_write": 0},
+          f"steps={steps!r} summary={said!r}")
+    for how, code, reason in (("fail", 1, "the model refused"),
+                              ("die", 1, "ended with exit code 3"), ("ask", 0, None)):
+        r, log = start(f"turn-{how}", ["--kind", "qa", "--model", "test-model"],
+                       extra={"FAKE_CODEX_HOLD": how})
+        got = events.summary([json.loads(line) for line in r.stdout.splitlines()])["error"]
+        check(f"turn-{how}-ends-with-exit-{code}",
+              r.returncode == code and (got is None if reason is None else reason in str(got)),
+              f"exit={r.returncode} error={got!r} err={r.stderr!r}")
+
+    def archive_calls(calls):
+        return [(c["method"].split("/")[1], c["params"]["threadId"]) for c in calls
+                if c.get("method", "").startswith("thread/") and "threadId" in c["params"]]
+
+    r, log = start("archive-fresh", ["--kind", "qa", "--model", "test-model"])
+    r_fork, log_fork = start("archive-fork", ["--kind", "qa", "--model", "test-model",
+                                              "--resume", "thread-old", "--fork"],
+                             extra={"FAKE_CODEX_ARCHIVED": "thread-old"})
+    check("threads-are-archived-again-after-every-turn",
+          archive_calls(log[0]) == [("archive", "thread-check-1")]
+          and r_fork.returncode == 0
+          and archive_calls(log_fork[0]) == [
+              ("unarchive", "thread-old"), ("fork", "thread-old"), ("archive", "thread-old"),
+              ("archive", "thread-check-2")],
+          f"fresh={log!r} fork={log_fork!r} err={r_fork.stderr!r}")
+
+    # steer and stop reach a turn that is running, and only then.
+    mailboxes = os.path.join(base_env["CODEX_HOME"], "haring-mailbox")
+
+    def send_to(program, *args):
+        return subprocess.run([os.path.join(WORKER, program), *args], env=base_env,
+                              capture_output=True, text=True, timeout=20)
+
+    for program, words in (("steer", ["Use the word\nblue."]), ("stop", [])):
+        log_path = os.path.join(scratch, program + "-live.log")
+        live = subprocess.Popen(
+            [START, "--kind", "qa", "--model", "test-model", message], cwd=clean_work,
+            env=dict(base_env, FAKE_CODEX_LOG=log_path, FAKE_CODEX_HOLD="1"),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        first = json.loads(live.stdout.readline())["thread_id"]
+        mode = stat.S_IMODE(os.stat(os.path.join(mailboxes, first)).st_mode)
+        r_live = send_to(program, first, *words)
+        out, err = live.communicate(timeout=20)
+        calls = json.loads(open(log_path).readline())
+        asked = sent(calls, "turn/steer" if program == "steer" else "turn/interrupt")
+        r_late = send_to(program, first, *words)
+        check(f"{program}-reaches-a-running-turn",
+              r_live.returncode == 0 and mode == 0o700 and asked.get("threadId") == first
+              and (asked.get("expectedTurnId") == "turn-1"
+                   and asked["input"][0]["text"] == words[0] and live.returncode == 0
+                   if program == "steer" else
+                   asked.get("turnId") == "turn-1" and live.returncode == 1
+                   and "interrupted" in out),
+              f"exit={r_live.returncode} err={r_live.stderr!r} mode={oct(mode)} "
+              f"calls={calls!r} start={live.returncode} out={out!r} {err!r}")
+        check(f"{program}-after-the-turn",
+              r_late.returncode == (1 if program == "steer" else 0)
+              and not os.path.exists(mailboxes),
+              f"exit={r_late.returncode} err={r_late.stderr!r}")
+    r_wrong = [send_to("steer", "only-a-session"), send_to("stop"), send_to("stop", "../x")]
+    check("steer-and-stop-refuse-a-wrong-call",
+          [r.returncode for r in r_wrong] == [2, 2, 2], f"{r_wrong!r}")
 
     project = os.path.join(scratch, "project")
     os.makedirs(project)
@@ -342,16 +492,16 @@ emit({"type": "item.completed",
           r_repo_fresh.returncode == 0 and len(log_repo_fresh) == 1
           and has_profile(log_repo_fresh[0])
           and writable_roots(log_repo_fresh[0]) == [project_git]
-          and "network" not in " ".join(log_repo_fresh[0])
+          and "network" not in profile(log_repo_fresh[0])
           and r_repo_resume.returncode == 0 and len(log_repo_resume) == 1
-          and "resume" in log_repo_resume[0]
+          and opened(log_repo_resume[0], "thread/resume")
           and has_profile(log_repo_resume[0])
           and writable_roots(log_repo_resume[0]) == [project_git]
           and r_repo_fork.returncode == 0 and len(log_repo_fork) == 1
-          and "fork" in log_repo_fork[0]
+          and opened(log_repo_fork[0], "thread/fork")
           and has_profile(log_repo_fork[0])
           and writable_roots(log_repo_fork[0]) == [project_git]
-          and "network" not in " ".join(log_repo_fork[0]),
+          and "network" not in profile(log_repo_fork[0]),
           f"fresh=({r_repo_fresh.returncode},{log_repo_fresh!r},{r_repo_fresh.stderr!r}) "
           f"resume=({r_repo_resume.returncode},{log_repo_resume!r},{r_repo_resume.stderr!r}) "
           f"fork=({r_repo_fork.returncode},{log_repo_fork!r},{r_repo_fork.stderr!r})")
@@ -367,12 +517,12 @@ emit({"type": "item.completed",
         cwd=project)
     check("worker-without-edit-and-other-kinds-get-no-git-roots",
           r_repo_noedit.returncode == 0 and len(log_repo_noedit) == 1
-          and has_sandbox_resume(log_repo_noedit[0], "read-only")
+          and has_sandbox(log_repo_noedit[0], "thread/resume", "read-only")
           and writable_roots(log_repo_noedit[0]) == []
           and r_repo_qa.returncode == 0 and len(log_repo_qa) == 1
           and writable_roots(log_repo_qa[0]) == []
           and r_repo_interrogator.returncode == 0 and len(log_repo_interrogator) == 1
-          and has_sandbox_fresh(log_repo_interrogator[0], "workspace-write")
+          and has_sandbox(log_repo_interrogator[0], "thread/start", "workspace-write")
           and writable_roots(log_repo_interrogator[0]) == [],
           f"noedit=({r_repo_noedit.returncode},{log_repo_noedit!r},{r_repo_noedit.stderr!r}) "
           f"qa=({r_repo_qa.returncode},{log_repo_qa!r},{r_repo_qa.stderr!r}) "
@@ -411,7 +561,7 @@ emit({"type": "item.completed",
           and linked_git_dir != linked_common_dir
           and writable_roots(log_wt_edit[0]) == [linked_git_dir, linked_common_dir],
           f"exit={r_wt_edit.returncode} stderr={r_wt_edit.stderr!r} "
-          f"argv={log_wt_edit!r} git={linked_git_dir!r} common={linked_common_dir!r}")
+          f"calls={log_wt_edit!r} git={linked_git_dir!r} common={linked_common_dir!r}")
 
     gone = os.path.join(scratch, "gone-worktree")
     subprocess.run(["git", "-C", worktree_main, "worktree", "add", "-q",
@@ -430,7 +580,7 @@ emit({"type": "item.completed",
         check(f"worktrees-writable-from-{name}",
               r_main.returncode == 0 and len(log_main) == 1
               and writable_roots(log_main[0]) == expected,
-              f"exit={r_main.returncode} stderr={r_main.stderr!r} argv={log_main!r}")
+              f"exit={r_main.returncode} stderr={r_main.stderr!r} calls={log_main!r}")
 
     # Codex decides what a rule really allows, so its own sandbox is asked. The folders sit
     # outside the temporary folder, which every sandbox may write.
@@ -445,7 +595,11 @@ emit({"type": "item.completed",
                            f"&& git worktree add -q -b side {side}", shell=True, check=True)
             r_rules, log_rules = start("real-rules", ["--kind", "worker", "--model", "test-model"],
                                        cwd=top)
-            rules = [arg for arg in (log_rules or [[]])[0] if arg.startswith("permissions.")]
+            rule = profile((log_rules or [[]])[0])
+            files = ", ".join(f"{json.dumps(path)} = {json.dumps(access)}"
+                              for path, access in rule.get("filesystem", {}).items())
+            rules = ['permissions.haring-worker={extends = ":workspace", '
+                     f"filesystem = {{{files}}}}}"]
             tried = subprocess.run(
                 [real_codex, "sandbox", "-P", "haring-worker", "-C", top, "-c", *rules, "--",
                  "/bin/sh", "-c",
@@ -462,7 +616,7 @@ emit({"type": "item.completed",
 
     codex_home = os.path.join(scratch, "codex-home")
     os.makedirs(codex_home)
-    for name, text, opened in (
+    for name, text, allowed in (
             ("on", "[sandbox_workspace_write]\nnetwork_access = true\n", True),
             ("off", "[sandbox_workspace_write]\nnetwork_access = false\n", False),
             ("elsewhere", "[sandbox_workspace_write]\n[other]\nnetwork_access = true\n", False)):
@@ -472,8 +626,8 @@ emit({"type": "item.completed",
                                cwd=project, extra={"CODEX_HOME": codex_home})
         check(f"profile-keeps-the-users-network-setting-{name}",
               r_net.returncode == 0 and len(log_net) == 1 and has_profile(log_net[0])
-              and any("network={enabled=true}" in arg for arg in log_net[0]) == opened,
-              f"exit={r_net.returncode} stderr={r_net.stderr!r} argv={log_net!r}")
+              and (profile(log_net[0]).get("network") == {"enabled": True}) == allowed,
+              f"exit={r_net.returncode} stderr={r_net.stderr!r} calls={log_net!r}")
     with open(os.path.join(codex_home, "models_cache.json"), "w") as f:
         json.dump({"models": [{"slug": "deep", "supported_reasoning_levels": [
             {"effort": e} for e in ("low", "high", "max", "ultra", "persistent")]}]}, f)
@@ -534,13 +688,13 @@ emit({"type": "item.completed",
             pass
     check("agent-fresh-worker-read-shell-read-only-no-progress",
           result.returncode == 0 and fresh_run and len(fresh_log) == 1
-          and has_sandbox_fresh(fresh_log[0], "read-only")
+          and has_sandbox(fresh_log[0], "thread/start", "read-only")
           and writable_roots(fresh_log[0]) == []
           and "tools=read,shell" in fresh_meta
           and not fresh_progress
           and "Write your progress" not in fresh_prompt,
           f"exit={result.returncode} run={fresh_run} stderr={result.stderr!r} "
-          f"argv={fresh_log!r} meta={fresh_meta!r} progress={fresh_progress} "
+          f"calls={fresh_log!r} meta={fresh_meta!r} progress={fresh_progress} "
           f"prompt_has_progress={'Write your progress' in fresh_prompt}")
     check("codex-cli-worker-without-edit-notice-names-read-only-limits",
           "Rules needing edit (changing files) do not apply" in fresh_prompt
@@ -563,7 +717,7 @@ emit({"type": "item.completed",
           and has_profile(plain_log[0])
           and plain_progress and "Write your progress" in plain_prompt,
           f"exit={result.returncode} run={plain_run} stderr={result.stderr!r} "
-          f"argv={plain_log!r} progress={plain_progress}")
+          f"calls={plain_log!r} progress={plain_progress}")
 
     result, edit_run, edit_log = launch(
         "agent-worker-read-shell-edit",
@@ -575,11 +729,9 @@ emit({"type": "item.completed",
           result.returncode == 0 and edit_run and len(edit_log) == 1
           and has_profile(edit_log[0])
           and writable_roots(edit_log[0]) == [project_git]
-          and not any(arg == "sandbox_workspace_write.network_access=false"
-                      for arg in edit_log[0])
           and edit_progress,
           f"exit={result.returncode} run={edit_run} stderr={result.stderr!r} "
-          f"argv={edit_log!r} progress={edit_progress}")
+          f"calls={edit_log!r} progress={edit_progress}")
 
     continuation_task = os.path.join(scratch, "continuation-task.md")
     with open(continuation_task, "w") as f:
@@ -603,13 +755,12 @@ emit({"type": "item.completed",
             pass
     check("agent-continuation-inherits-tools-read-only",
           result.returncode == 0 and continued_run and len(continued_log) == 1
-          and "fork" in continued_log[0]
-          and has_sandbox_resume(continued_log[0], "read-only")
+          and has_sandbox(continued_log[0], "thread/fork", "read-only")
           and "tools=read,shell" in continued_meta
           and not continued_progress
           and "Write your progress" not in continued_prompt,
           f"exit={result.returncode} run={continued_run} stderr={result.stderr!r} "
-          f"argv={continued_log!r} meta={continued_meta!r} progress={continued_progress}")
+          f"calls={continued_log!r} meta={continued_meta!r} progress={continued_progress}")
 
     result, retry_run, retry_log = launch(
         "agent-retry", ["worker", project, task, "--tools", "read,shell"],
@@ -624,14 +775,13 @@ emit({"type": "item.completed",
         if isinstance(retry_report, dict) else None
     check("agent-report-retry-keeps-tools-read-only",
           result.returncode == 0 and retry_run and len(retry_log) == 2
-          and has_sandbox_fresh(retry_log[0], "read-only")
-          and "resume" in retry_log[1]
-          and "thread-check-1" in retry_log[1]
-          and has_sandbox_resume(retry_log[1], "read-only")
+          and has_sandbox(retry_log[0], "thread/start", "read-only")
+          and has_sandbox(retry_log[1], "thread/resume", "read-only")
+          and sent(retry_log[1], "thread/resume").get("threadId") == "thread-check-1"
           and isinstance(retry_structured, dict)
           and retry_structured.get("task_as_i_read_it") == "fake report",
           f"exit={result.returncode} run={retry_run} stderr={result.stderr!r} "
-          f"argv={retry_log!r} report={retry_report!r}")
+          f"calls={retry_log!r} report={retry_report!r}")
 
     result, refused_run, refused_log = launch(
         "agent-refused-no-shell",
@@ -640,7 +790,7 @@ emit({"type": "item.completed",
           result.returncode == 2 and not refused_run and not refused_log
           and "shell" in result.stderr,
           f"exit={result.returncode} out={result.stdout!r} err={result.stderr!r} "
-          f"argv={refused_log!r}")
+          f"calls={refused_log!r}")
 
 finally:
     finish()

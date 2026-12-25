@@ -114,6 +114,16 @@ def codex_answer(p):
     return texts, error, session
 
 
+def archive_codex_session(action, session):
+    """Archive or unarchive a Codex thread. False when Codex did not, as for a thread
+    that is already in that state."""
+    try:
+        return subprocess.run(["codex", action, session], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def ask_codex(meta, text, raw_path):
     session = meta.get("respondent_session")
     model = meta.get("target_model")
@@ -121,7 +131,13 @@ def ask_codex(meta, text, raw_path):
     if model:
         cmd += ["-m", model]
     cmd += ["-c", 'sandbox_mode="read-only"', session or meta["target_session"], "-"]
-    p, failure = run_turn(cmd, meta["workdir"], text, raw_path)
+    # start archives a run's thread when its turn ends, and Codex forks no archived thread.
+    opened = not session and archive_codex_session("unarchive", meta["target_session"])
+    try:
+        p, failure = run_turn(cmd, meta["workdir"], text, raw_path)
+    finally:
+        if opened:
+            archive_codex_session("archive", meta["target_session"])
     if failure:
         return Answer(None, failure, None, model)
     texts, error, new_session = codex_answer(p)

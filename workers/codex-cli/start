@@ -4,47 +4,57 @@
     start --kind <kind> --model <model> [--effort <level>] [--tools <list>]
           [--resume <session> [--fork]] [--session-file <path>] <message-file>
 
+The turn runs in a private `codex app-server`, which start talks to over its standard
+input and output. `codex exec` reads its prompt once and takes nothing after it, while
+the app server's turn/steer and turn/interrupt reach a turn that is running; steer and
+stop hand their requests to this program through lib/haring_mailbox.py. The server ends
+with this program.
+
 Codex has no agent directory to read a kind's limits from: the rules and the schema
-travel in the prompt, and the kind's sandbox is a flag on this command. The prompt is
+travel in the prompt, and the kind's sandbox is a setting of the thread. The prompt is
 the core's message file, sent as it is: it already carries the kind's rules and the
 report schema, as workers/codex/agents-config renders them for a subagent. With --tools it
 checks the kept set and uses the read-only sandbox for a worker when edit was removed,
 on fresh and resumed turns alike; other kinds keep their kind's sandbox.
 
-The start program stays outside the sandbox while `codex exec` runs inside it. A worker
-with edit in a git repository runs under a permission profile named haring-worker instead
-of the plain sandbox flag, on fresh, resumed and forked turns. Codex keeps .git read-only
-in its workspace-write sandbox even when it is a writable root, and only a profile rule
-that names the exact folder lifts that, so the profile names the repository's git-dir and
-git-common-dir. When the workdir is in the main checkout the profile adds each linked
-worktree and its git-dir too, because a run starts in the project itself and its task
-names the worktree to edit.
+This program and the server stay outside the sandbox while the turn's commands run inside
+it. The approval policy is never, so Codex cannot let a command leave the sandbox, whatever
+the user's own Codex settings approve. A worker with edit in a git repository runs under a
+permission profile named haring-worker instead of the plain sandbox, on fresh, resumed and
+forked turns. Codex keeps .git read-only in its workspace-write sandbox even when it is a
+writable root, and only a profile rule that names the exact folder lifts that, so the
+profile names the repository's git-dir and git-common-dir. When the workdir is in the main
+checkout the profile adds each linked worktree and its git-dir too, because a run starts
+in the project itself and its task names the worktree to edit.
 
-`codex exec --json` prints one JSON object per line. Every line is passed through to
-standard output unchanged as it arrives. A fresh turn writes the thread id to
---session-file as soon as the stream's thread.started line names it. A continued turn
-uses `codex exec resume`, or `codex exec fork` when asked, and the new id is the
-stream's to name. Standard error and the exit code are Codex's.
+Standard output carries the events in the shape `codex exec --json` gives them, one JSON
+object per line, which is what events.py and the runs already on disk hold. A fresh turn
+writes the thread id to --session-file as soon as the thread exists. A continued turn
+resumes its thread, or forks it when asked, and the new id is the stream's to name.
+Standard error is Codex's. Exits 0 when the turn completed, 1 when it failed or was
+interrupted, and 2 when called wrongly.
 
-Codex takes --output-schema as OpenAI's structured-output schema, which refuses a
-schema whose objects leave a property optional. schema_for() writes a temporary copy of
-the kind's schema with every object closed and every property required, which is the
-same report shape haring's readers already accept.
+A thread made through the app server shows in the user's own Codex history, so the thread
+is archived when its turn ends, and taken out of the archive to continue it.
+
+Codex takes the output schema as OpenAI's structured-output schema, which refuses a
+schema whose objects leave a property optional. strict() makes a copy of the kind's schema
+with every object closed and every property required, which is the same report shape
+haring's readers already accept.
 """
-import json, os, re, subprocess, sys, tempfile
+import json, os, queue, re, signal, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(os.path.dirname(HERE))
 import tools
 sys.path.insert(0, os.path.join(HARING, "lib"))
 import haring_homes
+import haring_mailbox
 
 # The permission profile a worker with edit gets inside a git repository.
 PROFILE = "haring-worker"
 
-# The sandbox is the kind's limit, enforced by Codex rather than by the prompt. A
-# resumed or forked turn takes no -s flag, so it carries the same policy as a config
-# override instead.
+# The sandbox is the kind's limit, enforced by Codex rather than by the prompt.
 # The interrogator writes its conversations under .haring/questions in the project, so
 # it needs the workspace; its rules keep it from changing anything else. The chief
 # changes nothing and writes nothing, so Codex enforces read-only.
@@ -120,23 +130,21 @@ def network_allowed():
 
 
 def turn_configuration(kind, workdir, has_edit):
-    """Codex config overrides for this turn, empty when the sandbox flag is enough."""
+    """The Codex settings for this turn's profile, empty when the plain sandbox is enough."""
     if kind != "worker" or not has_edit:
-        return []
+        return {}
     folders = git_roots(workdir)
     if not folders:
-        return []
+        return {}
     # Git runs what these two hold, outside the sandbox too, and a commit writes neither.
     kept = [os.path.join(folders[-1], name) for name in ("hooks", "config")]
     for worktree in linked_worktrees(workdir):
         folders += [worktree] + git_roots(worktree)
-    # A quoted JSON string is a TOML string too, once it keeps its own characters.
-    access = dict.fromkeys(folders, "write") | dict.fromkeys(kept, "read")
-    rules = ",".join(f'{json.dumps(path, ensure_ascii=False)}="{word}"'
-                     for path, word in access.items())
-    network = ",network={enabled=true}" if network_allowed() else ""
-    return [f'default_permissions="{PROFILE}"',
-            f'permissions.{PROFILE}={{extends=":workspace",filesystem={{{rules}}}{network}}}']
+    profile = {"extends": ":workspace",
+               "filesystem": dict.fromkeys(folders, "write") | dict.fromkeys(kept, "read")}
+    if network_allowed():
+        profile["network"] = {"enabled": True}
+    return {"default_permissions": PROFILE, "permissions": {PROFILE: profile}}
 
 
 def usage():
@@ -187,9 +195,9 @@ def parse(argv):
 
 
 def strict(value):
-    """haring's schema in the shape Codex's --output-schema accepts.
+    """haring's schema in the shape Codex's output schema accepts.
 
-    Codex sends the file as OpenAI's structured-output schema, which requires every
+    Codex sends it as OpenAI's structured-output schema, which requires every
     object to name all its properties as required and to refuse every other key.
     haring's schema leaves the empty-value fields (narrowest_reading, followups and, for
     a worker, blocked) optional and leaves nested objects open. This copy keeps every
@@ -207,35 +215,238 @@ def strict(value):
 
 
 def schema_for(kind):
-    """The path of the schema to give Codex, and the temporary file holding it."""
+    """The kind's report schema as Codex accepts it."""
     with open(os.path.join(HARING, "kinds", kind, "schema.json")) as f:
-        schema = json.load(f)
-    handle, path = tempfile.mkstemp(prefix="haring-codex-cli-schema.", suffix=".json")
-    with os.fdopen(handle, "w") as f:
-        json.dump(strict(schema), f)
-    return path
+        return strict(json.load(f))
 
 
-def command(args, schema_file, sandbox, config=()):
-    """The codex argv for this turn; its prompt is read from standard input."""
-    cmd = ["codex", "exec"]
-    if args["resume"]:
-        cmd.append("fork" if args["fork"] else "resume")
-    cmd += ["--json", "-m", args["model"],
-            "--output-schema", schema_file,
-            "--disable", "apps"]
-    for setting in config:
-        cmd += ["-c", setting]
-    if not config:
-        # A permission profile in config replaces the sandbox setting: Codex takes one or
-        # the other. resume and fork accept no -s flag, so there it is a config value.
-        cmd += (["-c", f'sandbox_mode="{sandbox}"'] if args["resume"] else ["-s", sandbox])
-    if args["effort"]:
-        cmd += ["-c", f'model_reasoning_effort={args["effort"]}']
-    if args["resume"]:
-        cmd.append(args["resume"])
-    cmd.append("-")
-    return cmd
+def emit(event):
+    sys.stdout.write(json.dumps(event, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def snake(name):
+    return re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower()
+
+
+ITEM_TYPES = {"collabAgentToolCall": "collab_tool_call"}
+
+
+def exec_item(item):
+    """An app-server item in the shape `codex exec --json` gives the same item."""
+    out = {snake(key): value for key, value in item.items()}
+    kind = item.get("type") or ""
+    out["type"] = ITEM_TYPES.get(kind) or snake(kind)
+    if isinstance(out.get("status"), str):
+        out["status"] = snake(out["status"])
+    if kind == "fileChange":
+        changes = []
+        for change in item.get("changes") or []:
+            what = change.get("kind")
+            changes.append({"path": change.get("path"),
+                            "kind": what.get("type") if isinstance(what, dict) else what})
+        out["changes"] = changes
+    return out
+
+
+class Failure(Exception):
+    """A turn that could not be run, with the reason for the event stream."""
+
+
+def message_of(error):
+    if not isinstance(error, dict):
+        return str(error)
+    return " ".join(str(part) for part in (error.get("message"), error.get("additionalDetails"))
+                    if part) or json.dumps(error)
+
+
+class Turn:
+    """One turn in a private app server, from its thread to its end."""
+
+    def __init__(self):
+        self.proc = subprocess.Popen(["codex", "app-server", "--disable", "apps"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.lines = queue.Queue()
+        threading.Thread(target=self.read, daemon=True).start()
+        self.last_id = 0
+        self.replies = {}
+        self.steers = {}       # app-server request id -> mailbox request id
+        self.stops = []        # mailbox request ids, answered once the turn has ended
+        self.thread = ""
+        self.turn = ""
+        self.mailbox = ""
+        self.usage = {}
+        self.ended = None      # the finished turn as the server reported it
+        self.answered = False
+
+    def read(self):
+        for line in self.proc.stdout:
+            self.lines.put(line)
+        self.lines.put(None)
+
+    def send(self, message):
+        try:
+            self.proc.stdin.write(json.dumps(message).encode() + b"\n")
+            self.proc.stdin.flush()
+        except (BrokenPipeError, ValueError):
+            pass               # the reader reports the server's end
+
+    def ask(self, method, params):
+        self.last_id += 1
+        self.send({"id": self.last_id, "method": method, "params": params})
+        return self.last_id
+
+    def call(self, method, params):
+        """The server's result for one request; events that arrive meanwhile are handled."""
+        wanted = self.ask(method, params)
+        while wanted not in self.replies:
+            self.pump()
+        reply = self.replies.pop(wanted)
+        if "error" in reply:
+            raise Failure(f"{method}: {message_of(reply['error'])}")
+        return reply.get("result") or {}
+
+    def pump(self):
+        """Handle one message from the server, or wait a moment for one."""
+        try:
+            line = self.lines.get(timeout=0.1)
+        except queue.Empty:
+            return
+        if line is None:
+            raise Failure(f"codex app-server ended with exit code {self.proc.wait()} "
+                          f"before the turn did")
+        try:
+            message = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(message, dict):
+            return
+        if "method" not in message:
+            self.on_reply(message)
+        elif "id" in message:
+            # Only an approval or a question to a person arrives as a request.
+            self.send({"id": message["id"], "error": {
+                "code": -32601, "message": "nobody can answer this in a Haring run"}})
+        else:
+            self.on_event(message["method"], message.get("params") or {})
+
+    def on_reply(self, message):
+        reqid = self.steers.pop(message.get("id"), None)
+        if reqid is None:
+            self.replies[message.get("id")] = message
+        else:
+            self.answer(reqid, message_of(message["error"]) if "error" in message else "")
+
+    def on_event(self, method, params):
+        if not self.thread or params.get("threadId") != self.thread:
+            return             # a sub-agent's thread, or no thread at all
+        if method in ("item/started", "item/completed"):
+            item = params.get("item") or {}
+            if item.get("type") != "userMessage":
+                emit({"type": method.replace("/", "."), "item": exec_item(item)})
+        elif method == "thread/tokenUsage/updated":
+            self.usage = (params.get("tokenUsage") or {}).get("total") or {}
+        elif method == "error":
+            if not params.get("willRetry"):
+                emit({"type": "error", "message": message_of(params.get("error"))})
+        elif method == "turn/completed":
+            self.ended = params.get("turn") or {}
+
+    def answer(self, reqid, error=""):
+        haring_mailbox.answer(self.mailbox, reqid, error)
+        self.answered = True
+
+    def read_mailbox(self):
+        for kind, reqid, payload in haring_mailbox.requests(self.mailbox):
+            if kind == "steer":
+                self.steers[self.ask("turn/steer", {
+                    "threadId": self.thread, "expectedTurnId": self.turn,
+                    "input": [{"type": "text", "text": str(payload.get("message") or "")}],
+                })] = reqid
+            else:
+                self.stops.append(reqid)
+                self.ask("turn/interrupt", {"threadId": self.thread, "turnId": self.turn})
+
+    def open_thread(self, args, settings):
+        """Start, resume or fork the thread, and return its id."""
+        old = args["resume"]
+        if not old:
+            return self.call("thread/start", settings)["thread"]["id"]
+        try:
+            self.call("thread/unarchive", {"threadId": old})
+            archived = True
+        except Failure:
+            archived = False
+        method = "thread/fork" if args["fork"] else "thread/resume"
+        opened = self.call(method, {**settings, "threadId": old, "excludeTurns": True})
+        if args["fork"] and archived:
+            self.archive(old)
+        return opened["thread"]["id"]
+
+    def archive(self, thread):
+        try:
+            self.call("thread/archive", {"threadId": thread})
+        except Failure as exc:
+            print(f"start: {exc}", file=sys.stderr)
+
+    def run(self, args, prompt, settings):
+        self.call("initialize", {
+            "clientInfo": {"name": "haring", "title": "Haring", "version": "1"},
+            "capabilities": {"experimentalApi": False, "requestAttestation": False,
+                             "optOutNotificationMethods": ["item/agentMessage/delta"]}})
+        self.send({"method": "initialized"})
+        self.thread = self.open_thread(args, settings)
+        # The mailbox is there before anything names the session, so an early steer waits.
+        self.mailbox = haring_mailbox.create(mailbox_parent(), self.thread)
+        emit({"type": "thread.started", "thread_id": self.thread})
+        if args["session_file"] and not args["resume"]:
+            with open(args["session_file"], "w") as f:
+                f.write(self.thread + "\n")
+        turn = {"threadId": self.thread, "input": [{"type": "text", "text": prompt}],
+                "outputSchema": schema_for(args["kind"])}
+        if args["effort"]:
+            turn["effort"] = args["effort"]
+        self.turn = self.call("turn/start", turn)["turn"]["id"]
+        while self.ended is None:
+            self.pump()
+            self.read_mailbox()
+        return self.report()
+
+    def report(self):
+        """Say how the turn ended, and return the exit code."""
+        status = self.ended.get("status")
+        if status == "completed":
+            emit({"type": "turn.completed",
+                  "usage": {snake(key): value for key, value in self.usage.items()}})
+            return 0
+        reason = self.ended.get("error")
+        emit({"type": "turn.failed",
+              "error": {"message": message_of(reason) if reason else f"the turn was {status}"}})
+        return 1
+
+    def close(self):
+        """Archive the thread, answer a waiting stop and end the server."""
+        if self.thread and self.proc.poll() is None:
+            self.archive(self.thread)
+        for reqid in self.stops:
+            self.answer(reqid)
+        if self.mailbox:
+            if self.answered:
+                time.sleep(haring_mailbox.LINGER)
+            haring_mailbox.remove(mailbox_parent(), self.thread)
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+
+
+def mailbox_parent():
+    # A run's own commands cannot write here: the sandbox opens the project and /tmp only.
+    return os.path.join(haring_homes.codex(), "haring-mailbox")
 
 
 def main():
@@ -249,42 +460,25 @@ def main():
             sys.exit(2)
     with open(args["message_file"]) as f:
         prompt = f.read()
-    schema_file = schema_for(args["kind"])
-    sandbox = sandbox_for(args["kind"], kept)
-    config = ()
+    workdir = os.path.realpath(os.getcwd())
+    settings = {"model": args["model"], "cwd": workdir, "approvalPolicy": "never"}
+    config = turn_configuration(args["kind"], workdir, kept is None or "edit" in kept)
+    # A permission profile replaces the sandbox setting: Codex takes one or the other.
+    settings.update({"config": config} if config else {"sandbox": sandbox_for(args["kind"], kept)})
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
-        workdir = os.path.realpath(os.getcwd())
-        has_edit = kept is None or "edit" in kept
-        config = turn_configuration(args["kind"], workdir, has_edit)
-        run(args, prompt, schema_file, sandbox, config=config)
+        turn = Turn()
+    except OSError as exc:
+        emit({"type": "error", "message": f"could not start codex app-server: {exc}"})
+        sys.exit(1)
+    try:
+        code = turn.run(args, prompt, settings)
+    except Failure as exc:
+        emit({"type": "error", "message": str(exc)})
+        code = 1
     finally:
-        try:
-            os.unlink(schema_file)
-        except OSError:
-            pass
-
-
-def run(args, prompt, schema_file, sandbox, config=()):
-    proc = subprocess.Popen(command(args, schema_file, sandbox, config),
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None)
-    try:
-        proc.stdin.write(prompt.encode())
-        proc.stdin.close()
-    except BrokenPipeError:
-        pass
-    for line in proc.stdout:
-        sys.stdout.buffer.write(line)
-        sys.stdout.buffer.flush()
-        if args["session_file"] and not args["resume"]:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if event.get("type") == "thread.started" and event.get("thread_id"):
-                with open(args["session_file"], "w") as f:
-                    f.write(event["thread_id"] + "\n")
-                args["session_file"] = ""
-    sys.exit(proc.wait())
+        turn.close()
+    sys.exit(code)
 
 
 if __name__ == "__main__":

@@ -1,15 +1,17 @@
-#!/bin/sh
-# steer — say that a codex exec run cannot take a message mid-run.
-#
-#   steer <session> <message>
-#
-# `codex exec` runs one turn and reads its prompt from standard input before the turn
-# starts; there is no server to deliver a later message to. Exits 1 with the reason, as
-# workers/README.md asks of a worker that cannot steer, and 2 when called wrongly.
-[ $# -eq 2 ] || {
-  echo "usage: steer <session> <message>" >&2
-  exit 2
-}
-echo "a codex exec run takes no message after it starts: its prompt is read from standard" >&2
-echo "input once, and the turn has no live delivery. Stop the run and start another." >&2
-exit 1
+#!/usr/bin/env python3
+"""steer — deliver a message into a live codex-cli turn through its mailbox.
+
+    steer <session> <message>
+
+The live start program hands the message to Codex with turn/steer, and the model reads it
+at its next step. Waits about ten seconds for Codex to accept it. Exits 0 when it did, 1
+with the reason when it did not, and 2 when called wrongly.
+"""
+import os, sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.realpath(__file__)))), "lib"))
+import haring_homes
+import haring_mailbox
+
+sys.exit(haring_mailbox.steer(sys.argv, os.path.join(haring_homes.codex(), "haring-mailbox")))
