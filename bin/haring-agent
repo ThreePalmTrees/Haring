@@ -1354,8 +1354,6 @@ export HARING_NESTED="$run"
 # OpenCode writes a tool call only once it has finished, so a long command counts as silence until it returns.
 # Killing the process group is not enough on its own: the session lives in the OpenCode server and goes on working with nobody reading it, so it is interrupted there first.
 # The `stalled` file is written before the group is signalled, because the watchdog is in that group.
-# After closing the admission lock, the runner starts `/usr/bin/caffeinate -i -w <runner pid>` in the background when it exists, so the Mac stays awake while the run lives; a failure changes nothing.
-# Caffeinate starts after the admission lock is closed, keeps its standard streams on /dev/null, and each run's caffeinate ends when its runner ends.
 # The runner's own heartbeat is a background loop that touches <run>/alive every second.
 # Every liveness test reads that file's age, so a run is alive from the moment it is
 # launched and not alive once the loop stops. The same loop checks <run>/stopped every
@@ -1383,9 +1381,6 @@ print(haring_events.live_session(sys.argv[2]))' "$HARING/lib" "$run" 2>/dev/null
 : > "$run/alive" || exit 1
 echo "pid=\$\$" >> "$run/meta" || exit 1
 exec 9>&- || exit 1
-if [ -x /usr/bin/caffeinate ]; then
-  /usr/bin/caffeinate -i -w \$\$ </dev/null >/dev/null 2>&1 &
-fi
 (
   while :; do
     touch "$run/alive"
