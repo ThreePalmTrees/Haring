@@ -553,7 +553,6 @@ def cmd_add(args):
             raise QueueError(f"no such task file: {source}")
     queue_dir = resolve_queue_arg(queue_arg)
     copied = []
-    reopen = False
     try:
         with queue_lock(queue_dir):
             record = load_record(queue_dir)
@@ -567,9 +566,6 @@ def cmd_add(args):
                                   record.get("kind"), tools_value, record.get("workdir", ""))
             else:
                 tools_value = record.get("settings", {}).get("tools", "") or ""
-            reopen = state == "drained"
-            if reopen:
-                require_fresh_pulse(record["project"])
             items = record.setdefault("items", [])
             at = options["at"]
             if at is None:
@@ -595,9 +591,6 @@ def cmd_add(args):
             for offset, item in enumerate(new_items):
                 append_event(record, "item_added", f"added {item['id']} at position {position + offset}",
                              item=item["id"], position=position + offset, task=item["task"])
-            if reopen:
-                record["state"] = "running"
-                append_event(record, "resumed", "queue resumed by add", requeued=[])
             save_record_locked(queue_dir, record)
     except Exception:
         for path in copied:
@@ -606,8 +599,6 @@ def cmd_add(args):
             except OSError:
                 pass
         raise
-    if reopen:
-        start_dispatcher(queue_dir)
     return 0
 
 
@@ -760,7 +751,7 @@ def cmd_stop(args):
     with queue_lock(queue_dir):
         record = load_record(queue_dir)
         state = record.get("state")
-        if state in ("drained", "closed"):
+        if state == "closed":
             raise QueueError(f"cannot stop a queue in state {state}")
         changed = False
         now = time.time()
@@ -853,10 +844,11 @@ def cmd_continue(args):
             record = load_record(queue_dir)
             state = record.get("state")
             if state == "closed":
-                raise QueueError("queue is closed and cannot be continued")
+                raise QueueError("queue has ended and cannot be continued; continue the item's "
+                                 "run with haring-agent continue <kind> <run> <task-file>")
             if state == "stopping":
                 raise QueueError("cannot continue an item while the queue is stopping")
-            if state in ("running", "drained"):
+            if state == "running":
                 require_fresh_pulse(record["project"])
             item = find_item(record, args[1])
             attempts = item.get("attempts", [])
@@ -893,14 +885,9 @@ def cmd_continue(args):
             set_attempt_state(record, item, attempt, "waiting",
                               f"{item.get('id')} attempt {number} waiting (continue from {previous})",
                               correction=True, continue_from=previous)
-            reopened_continue = state == "drained"
-            if reopened_continue:
-                record["state"] = "running"
             append_event(record, "continued", f"item {item.get('id')} continues {previous}",
                          item=item.get("id"), attempt=number, continue_from=previous,
                          correction=True)
-            if reopened_continue:
-                append_event(record, "resumed", "queue resumed by continue", requeued=[])
             save_record_locked(queue_dir, record)
             final_state = record.get("state")
     except Exception:
@@ -1326,7 +1313,7 @@ class Dispatcher:
                 return bool(active)
 
             keep_running = True
-            if state in ("drained", "closed"):
+            if state == "closed":
                 keep_running = False
             elif state == "paused":
                 keep_running = has_active_attempts()

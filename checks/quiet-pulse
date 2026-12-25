@@ -514,8 +514,8 @@ try:
     time.sleep(1.3)
     qcount_after = queue_counts_lines(read(out), "with-num")
     # End the unnumbered queue; its ending and failure still print, with no counts.
-    rec_none["state"] = "drained"
-    rec_none["events"].append({"seq": 2, "type": "drained", "message": "queue drained"})
+    rec_none["state"] = "closed"
+    rec_none["events"].append({"seq": 2, "type": "closed", "message": "queue drained and closed"})
     write_json_atomic(os.path.join(q_none, "queue.json"), rec_none)
     ended = wait_until(lambda: "queue no-num ended:" in read(out), timeout=4)
     qtext = read(out)

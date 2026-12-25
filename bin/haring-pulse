@@ -1451,9 +1451,9 @@ def queue_counts(record):
 
 
 def queue_is_ended(record):
-    """Whether a queue has ended: drained, closed, or stopping with nothing active."""
+    """Whether a queue has ended: closed, or stopping with nothing active."""
     state = record.get("state")
-    if state in ("drained", "closed"):
+    if state == "closed":
         return True
     if state != "stopping":
         return False
@@ -1542,7 +1542,7 @@ def queue_event_lines(queue_dir, record, event):
         if reason:
             return [f"queue {queue_id}: paused after launch error: {reason}; "
                     f"resume with haring-agent queue resume {queue_id}"], False
-    elif event_type in ("drained", "closed"):
+    elif event_type == "closed":
         if queue_dir in queue_ended:
             return [], False
         return queue_ending_lines(queue_dir, record), True
@@ -1566,12 +1566,6 @@ def look_queues():
                 queue_ended.add(queue_dir)
         if queue_dir not in queue_summary:
             queue_summary[queue_dir] = saved_queue_summary(queue_dir)
-        if not queue_is_ended(record):
-            queue_ended.discard(queue_dir)
-            try:
-                os.remove(ended_marker)
-            except OSError:
-                pass
         events = sorted(record.get("events", []),
                         key=lambda event: int(event.get("seq", 0) or 0))
         cursor = queue_pos[queue_dir]
@@ -1582,12 +1576,6 @@ def look_queues():
                 continue
             if seq <= cursor:
                 continue
-            if event.get("type") in ("continued", "resumed") and queue_dir in queue_ended:
-                queue_ended.discard(queue_dir)
-                try:
-                    os.remove(ended_marker)
-                except OSError:
-                    pass
             lines, ended_now = queue_event_lines(queue_dir, record, event)
             for line in lines:
                 output.line(line)
@@ -2101,7 +2089,8 @@ try:
     seed_polls()
     while True:
         live, reopened, ended_said, queue_said, stuck_said = look()
-        said = bool(reopened) or ended_said or queue_said or stuck_said
+        said = (any(pulse_active(item[0]) for item in reopened) or ended_said
+                or queue_said or stuck_said)
         if live or reopened or ended_said or queue_said or stuck_said or live_dispatchers:
             ever_live = True
         for run, meta, meta_path in live:

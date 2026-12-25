@@ -494,7 +494,7 @@ try:
     q_dir = q_timed.stdout.strip().splitlines()[0] if q_timed.returncode == 0 and q_timed.stdout.strip() else ""
     q_done = bool(q_dir) and wait_until(
         lambda: json.load(open(os.path.join(q_dir, "queue.json"))).get("state")
-        in ("drained", "closed"), timeout=15)
+        == "closed", timeout=15)
     q_record = json.load(open(os.path.join(q_dir, "queue.json"))) if q_dir else {}
     q_settings = q_record.get("settings") or {}
     q_run = next((attempt.get("run") for item in q_record.get("items", [])
@@ -516,7 +516,7 @@ try:
     q_plain_dir = q_plain.stdout.strip().splitlines()[0] if q_plain.returncode == 0 and q_plain.stdout.strip() else ""
     q_plain_done = bool(q_plain_dir) and wait_until(
         lambda: json.load(open(os.path.join(q_plain_dir, "queue.json"))).get("state")
-        in ("drained", "closed"), timeout=15)
+        == "closed", timeout=15)
     q_plain_record = json.load(open(os.path.join(q_plain_dir, "queue.json"))) if q_plain_dir else {}
     q_plain_settings = q_plain_record.get("settings") or {}
     queue_ok = (queue_ok and q_plain.returncode == 0 and q_plain_dir and q_plain_done
@@ -530,7 +530,7 @@ try:
     q_qa_dir = q_qa.stdout.strip().splitlines()[0] if q_qa.returncode == 0 and q_qa.stdout.strip() else ""
     q_qa_done = bool(q_qa_dir) and wait_until(
         lambda: json.load(open(os.path.join(q_qa_dir, "queue.json"))).get("state")
-        in ("drained", "closed"), timeout=15)
+        == "closed", timeout=15)
     q_qa_record = json.load(open(os.path.join(q_qa_dir, "queue.json"))) if q_qa_dir else {}
     q_qa_run = next((attempt.get("run") for item in q_qa_record.get("items", [])
                      for attempt in item.get("attempts", []) if attempt.get("run")), "")

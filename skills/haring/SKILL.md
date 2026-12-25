@@ -421,7 +421,8 @@ Without it the queue prints no counts line; its failures, questions, pauses and 
 Read every report in one script over `haring-agent queue status <id> --json`.
 Read every failure in full.
 Steer a queued worker with `haring-say <run>`.
-Correct an item with `haring-agent queue continue <queue> <item> <task-file>`.
+Correct an item with `haring-agent queue continue <queue> <item> <task-file>` while the queue still runs.
+A queue closes when its last item ends; after that, correct an item with `haring-agent continue <kind> <run> <task-file>`.
 For a queue, challenge every run the review flagged plus at least one passing run, unless the client asks for every run to be challenged.
 A queued qa run does not record validation.qa; after reading the batch the orchestrator records validation.qa itself.
 A queue keeps running until it drains even if the session ends.
