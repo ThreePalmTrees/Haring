@@ -7,10 +7,6 @@ hooks:
       hooks:
         - type: command
           command: 'python3 "$(haring-root)/skills/haring/hooks/pulse-guard.py"'
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: 'python3 "$(haring-root)/skills/haring/hooks/supervisor-identity.py"'
     - matcher: "Agent"
       hooks:
         - type: command
@@ -41,7 +37,7 @@ Your only project edits are the bounded changes under "Make the correction you h
 When `haring-meta` prints its `Setup:` block, walk the client through each listed role before planning.
 Ask one role at a time for its driver, its model, and its effort only when the model takes levels.
 A driver this orchestrator can use is `opencode`, `codex-cli` or `antigravity-cli` under any orchestrator, and `claude`, `codex` or `copilot-cli` only under its own orchestrator.
-For `qa`, `challenger`, `chief` and `supervisor`, also ask its run setting and offer the default: `orchestrator-decides` for `qa`, `always` for `challenger`, and `orchestrator-decides` for `chief` and `supervisor`.
+For `qa`, `challenger` and `chief`, also ask its run setting and offer the default: `orchestrator-decides` for `qa`, `always` for `challenger`, and `orchestrator-decides` for `chief`.
 The worker has no run setting.
 Save the driver with `haring-agent-driver --kind <kind> --driver <driver>`, the model with `haring-model --kind <kind> --model <model> [--effort <level>]`, and the run setting with `haring-agent-driver --<kind>-pass <value>`.
 Run `haring-meta` again after saving the answers.
@@ -98,12 +94,12 @@ If the verified job folder contains `replacement-job`, read the exact replacemen
 Use that folder only if its local `orchestrator` file records the exact folder name as `id` and a label beginning with the requested ticket identifier followed by `-recovery-`.
 Use the verified replacement for selection, workflow reads and continuation.
 When the candidate exists and is verified for the ticket, select it with `haring-agent --job <folder name>` before creating a new job for the ticket identifier, then run `haring-meta` and reread the selected job's `Job:` lines.
-Treat the selected job as a refinement handoff only when its readable `plan.md` is for the verified job and ticket, and its readable `workflow-state.json` shows `planning.finalization` as `completed` and `planning.taskCreation` as `pending`, with no worker or supervisor run and phase `planning` or `implementation`.
+Treat the selected job as a refinement handoff only when its readable `plan.md` is for the verified job and ticket, and its readable `workflow-state.json` shows `planning.finalization` as `completed` and `planning.taskCreation` as `pending`, with no worker run and phase `planning` or `implementation`.
 Phase `implementation` in this case can mean that the first task is being replaced before any worker launches.
 Verify `workflow-state.json` directly for those statuses because `haring-meta` omits pending steps.
 A missing `workflow-state.json` is not a completed handoff.
 
-If the verified job has a worker or supervisor run or is in validation or completed phase, keep it selected and follow the existing continuation rules.
+If the verified job has a worker run or is in validation or completed phase, keep it selected and follow the existing continuation rules.
 A job in implementation with `planning.taskCreation` skipped and `implementation.execution` in progress was started on the direct route, so read its saved plan, the working tree diff and its commits before finishing or undoing that change.
 Never launch another initial worker when the job already has started work.
 When preparation is complete with `planning.finalization` and `planning.taskCreation` set to `completed`, a readable `plan.md` for the verified job and ticket, and no worker has started, keep the verified job selected and resume implementation from the exact task path written in `first-worker-task` in that job folder.
@@ -194,7 +190,6 @@ If the direct change turns out to need investigation or a decision, stop editing
 ### Validation
 
 Follow "Run the QA" for the job's full range.
-Review every supervisor report over its items and fixed commits as in "Review its report".
 Check each finding where cited, decide what to accept and repeat the same grouped corrections and your own reviews until done.
 Before declaring success, confirm any required or chosen QA ran, every finding has a decision and nothing remains open.
 Then follow "When the job is done, hand over one summary".
@@ -222,11 +217,7 @@ When a "for profile <profile>" change went to a copy, "reset profile <profile> <
 Tell the client every line `haring-model` prints about replaced roles, project overrides, dropped rows and the backup file.
 "Rename profile <old> to <new>" runs `haring-model --rename "<old>" --to "<new>"`.
 "Remove profile <profile>" runs `haring-model --remove "<profile>"`.
-"Make workers quiet" or "set the worker pulse default to quiet" runs `haring-model --worker-pulse quiet` for all profiles; "normal" sets it back.
-"Make workers quiet in profile <profile>" runs `haring-model --profile "<profile>" --worker-pulse quiet`, and "reset profile <profile> worker pulse" runs `haring-model --profile "<profile>" --worker-pulse default` to follow the all-profiles value again.
-An all-profiles write clears single-profile values and names the profiles it changed; tell the client those names.
-"Run <worker> quiet" or "don't show its progress" launches with `--quiet`; "run it normal" launches with `--no-quiet`.
-Use quiet for reading and collecting work, where only the ending matters; keep building and code changes normal.
+"Give me updates from <worker> every <n> minutes" launches with `--pulse-minutes <n>`, or runs `haring-agent pulse <run-folder> <n>` on a live run; "stop the updates" runs `haring-agent pulse <run-folder> off`.
 When the active profile changes, tell the client "The default profile for Haring is now set to <name>."
 After every Haring-wide change, tell the client "The default <setting> for Haring is now set to <value>."
 
@@ -408,126 +399,33 @@ Save with `haring-agent-driver --max-parallel <n>`, adding `--project` for one p
 
 ### Use a queue for planned tasks
 
-Use a queue for many similar tasks, for example after a pilot run, and for a supervisor to run its tasks.
+Use a queue for many similar or already planned independent tasks, for example after a pilot run.
 Do not use a queue for tasks where each answer should shape the next.
-A supervisor's queue runs in order by default; use `--parallel <N>` only for independent items that touch different files.
-An ordinary queue runs up to the project cap; use `--parallel 1` for items that touch the same files.
+A queue runs up to the project cap; use `--parallel 1` for items that touch the same files.
 A queue takes the `worker` and `qa` kinds only, on a driver with a start program: `opencode`, `codex-cli`, `antigravity-cli`, and `claude` and `copilot-cli` for headless runs; `codex` is refused.
 
-- `haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--quiet|--no-quiet] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
+- `haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--pulse-minutes <n>] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
 - `haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]` adds task files as new waiting items.
 - `haring-agent queue remove <queue> <item>` removes one waiting item.
 - `haring-agent queue move <queue> <item> --to <pos>` moves one waiting item.
-- `haring-agent queue pause <queue> [--contradicts-plan <text>]` pauses new launches, or records a plan contradiction with that text and pauses the queue.
+- `haring-agent queue pause <queue>` pauses new launches.
 - `haring-agent queue resume <queue>` resumes a paused queue after a fresh pulse.
 - `haring-agent queue stop <queue>` stops new launches and marks waiting items never started.
 - `haring-agent queue stop <queue> --kill` also requests stops on running children.
 - `haring-agent queue stop-item <queue> <item>` requests a stop on one item's running child.
 - `haring-agent queue continue <queue> <item> <task-file>` adds an attempt that continues the item's last run with a new task file.
-- `haring-agent queue result <queue> <item> <done|failed_check> --detail <text> [--fixed <commit>]` records the supervisor's validation outcome, with its own fix commit for a done item.
-- `haring-agent queue challenge <queue> <item> <attempt> [--brief <text>] [--skip <reason>] [--effort <level>]` reserves and launches one challenger bound to a finished worker attempt for a live supervisor.
-- `haring-agent queue say <queue> <item> "<message>" [--answers <Qn>]` steers the item's latest attempt or answers its question; `queue say <queue> <item> --noted <Qn>` closes a question that needs no answer.
-- `haring-agent queue pass-on <queue> <Qn> "<question>"` pauses a supervisor's queue and passes its question to the orchestrator once.
-- `haring-agent queue close <queue>` closes a drained queue owned by a run that has no pending challenge; a supervisor's queue also needs a result on every finished item.
-- `haring-agent queue claim <queue>` claims a queue with no owner.
-- `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders, and every open or passed-on question.
-- `haring-agent queue wait <queue> [--after <seq>] [--timeout S]` waits for the next queue event after the cursor, lists open and passed-on questions, and on timeout shows up to three new steps per running item.
-A worker queue start takes `--quiet` or `--no-quiet`; the settled choice is recorded once in the queue record and used for every attempt, while a continue keeps it unless a flag changes it.
-A quiet queue prints no counts lines; its failures, questions, pauses and ending print as today.
-A quiet queued worker still gets its stuck line without a live supervisor.
+- `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders.
+A queue start takes `--pulse-minutes <n>`; the queue prints its counts line every n minutes when the counts changed, and the number is not passed to its runs.
+Without it the queue prints no counts line; its failures, questions, pauses and ending print at once.
 
 Read every report in one script over `haring-agent queue status <id> --json`.
 Read every failure in full.
-For an ordinary queue, challenge every run the review flagged plus at least one passing run, unless the client asks for every run to be challenged.
+Steer a queued worker with `haring-say <run>`.
+Correct an item with `haring-agent queue continue <queue> <item> <task-file>`.
+For a queue, challenge every run the review flagged plus at least one passing run, unless the client asks for every run to be challenged.
 A queued qa run does not record validation.qa; after reading the batch the orchestrator records validation.qa itself.
-An orchestrator-owned queue keeps running until it drains even if the session ends.
+A queue keeps running until it drains even if the session ends.
 A later session can stop it with `haring-agent queue stop <id> --kill`.
-
-### Use a supervisor for planned tasks
-
-A supervisor is an optional layer between you and the workers: a mini orchestrator for its own workers only.
-It saves your context and tool calls by queueing the tasks, reviewing each result and handling rework, and it returns one bulk report.
-You can always manage workers directly, and a small job needs no supervisor.
-
-Give it any set of well-defined tasks from a finished plan, including different tasks that must be done in order.
-A batch of similar tasks from one proven template is one use, when you or the client choose it.
-Do not hand over work that still needs planning decisions.
-
-Follow the effective `Supervisor:` line in `haring-meta`.
-`always` runs one whenever a job has two or more well-defined worker tasks, unless the client says to skip it; `orchestrator-decides` lets you decide per job; `on-demand` runs one only when the client asks.
-"For this work, use a supervisor" is saved with `haring-agent --pass supervisor=always`; "don't use a supervisor for this task" with `haring-agent --pass supervisor=on-demand`.
-A Haring-wide change is saved with `haring-agent-driver --supervisor-pass <value>`, and the orchestrator then says "The default supervisor-pass for Haring is now set to <value>."
-
-#### Who launches what
-
-You launch the supervisor, and the supervisor owns its queue.
-Haring's dispatcher launches every worker in that queue as a headless process, whatever the driver.
-The supervisor launches no other role on its own initiative; its workers' challengers follow the challenge setting.
-
-Start it with `haring-agent supervisor <workdir> <task-file> --worker-tools <comma-list>`, which names the tools its workers may receive.
-With `edit` in that list the supervisor may also fix a small defect itself; without it, or with `--untrusted-instructions`, it cannot change files.
-Leave `edit` out when the workers read untrusted material.
-The drivers `opencode`, `antigravity-cli`, `claude`, `copilot-cli` and `codex-cli` carry the supervisor kind.
-The native `codex` supervisor is withdrawn and refused with a message to use `codex-cli`.
-Widen the workers' tools later with `haring-agent supervisor-tools <run> <comma-list>`; it only adds tools.
-
-The supervisor's task file names, in order:
-- the plan's goal and the decisions that are closed;
-- the task files, and whether they run in order (the default) or are independent;
-- the check each item must pass and what counts as a failed check;
-- the branch and folder to work in;
-- the proven pattern each item must match, when there is one, and any allowed variation.
-
-Tasks in order run one at a time, and the next starts only after the supervisor has accepted the earlier one.
-Sort the tasks as in "Run independent tasks in parallel", and tell the supervisor which ones are independent so that it runs them with `--parallel <N>`; a parallel queue can fill the project's cap.
-
-#### What the supervisor decides
-
-It reviews each result and records it.
-For rework it chooses the cheaper way: a small fix in its own commit, recorded on the item, or a correction by the item's existing worker.
-It returns early after two failed corrections of the same item, a dead worker, a worker tool outside its list, or an event its rules do not cover.
-A worker's question is not such an event.
-When something it learns contradicts the plan, it pauses the queue with `stopped_early=contradicts_plan`, lets any running item finish and records its result and challenge, then returns to you.
-Revise the plan, then continue the same supervisor with the decision; it first claims its queue with `haring-agent queue claim`, replaces waiting tasks that no longer apply and resumes.
-Its workers ask it with `haring-ask`.
-Before it answers a worker's question, it checks whether the question gives a reason to change the plan: a fact that shows the plan may be wrong, or a sign that the client may want something else.
-If it does, it passes the question on with `haring-agent queue pass-on <queue> <Qn> "<question>"`, also when the plan already decides that point, because the plan was made without that reason.
-It answers every other question itself, from the plan, the task and the code, with `haring-agent queue say <queue> <item> "<answer>" --answers <Qn>`.
-For a passed-on question, answer the supervisor with `haring-say <supervisor run> "<answer>"` while it is running.
-When the supervisor returned with the question instead, continue it with the answer.
-When the supervisor died, continue it, or answer the worker yourself with `queue say` once no supervisor handles the queue.
-It steers a worker of its own queue with `haring-agent queue say <queue> <item> "<message>"` and stops a wrong task with `queue stop-item`.
-It never calls `haring-say`, `haring-kill` or the client, and never merges.
-
-When the challenge target is `worker-only` or `both`, a live supervisor challenges its own finished workers, one at a time, as the challenger setting says.
-It reads the transcripts and reports what each challenge showed, so do not read them by routine; open one when an item looks wrong.
-A challenge it could not run is reported as a gap.
-A supervisor is never challenged itself.
-If the supervisor dies, queue recovery lists the queue state, open and passed-on unanswered questions and the attempts nobody challenged, once.
-
-#### Review its report
-
-Run the checks yourself over every item; do not trust the bulk report alone.
-Run `haring-report --audit <job>`.
-Read the queue's `questions.md`.
-Read the whole diff of every item the report lists under `problems`, every corrected or failed item, and every commit the supervisor made itself, because nobody else has reviewed those.
-Read the whole diff of an item where an answer decided something, or where the answer's delivery is `not_delivered` or `unknown`.
-Sample one or two of the others.
-A mismatch between the report and its queue is not clean: rerun or reject that item.
-`haring-report <supervisor-run>` prints the queue's recovery summary when a supervisor has no report.
-
-#### Continue supervised work
-
-`haring-agent continue worker <run> <task-file>` on a worker that a supervisor managed continues that supervisor, which manages the worker, its challenge and its report as before.
-It is refused while the supervisor is live, or when it never reported; `--no-supervisor` then continues the worker directly.
-To give a supervisor several items to continue, continue it with a task that names them and `haring-agent queue start <kind> <workdir> <task-file>... --tools <comma-list> --continuations <json-file>`, a JSON map from task file to source run.
-
-#### A native Claude supervisor
-
-Under Claude Code the `haring-supervisor` Agent can also supervise; prefer the headless one.
-Start it with `run_in_background: true`, wait for its run under `.haring/runs/<job>/agents/`, then record its tools with `haring-agent supervisor-tools <run> <comma-list>`; it waits for them.
-Check that `haring-agent queue status <queue>` names it as owner; if it names the orchestrator, stop that queue and use a headless supervisor.
-It cannot fix defects itself, keeps its first `report.json` when continued, and gives later bulk answers in the Agent tool result.
 
 ### Continue a worker rather than starting a new one
 
@@ -674,13 +572,11 @@ Its challenge target still says whom to question:
 A Haring-wide change is saved with `haring-agent-driver --challenger-pass <value>`, and the orchestrator then says "The default challenger-pass for Haring is now set to <value>."
 
 Never run challengers together or challenge the orchestrator after an ordinary worker run.
-A live supervisor challenges its own finished worker runs one at a time through its bound queue under `worker-only` or `both`, reads each transcript and reports what each challenge showed, so open a supervised transcript only when an item looks wrong.
-A supervisor run, including a continuation, is never a challenge target.
 No challenges follow QA or challengers.
 Restart the pulse first if needed because only it delivers questions to you.
 Read the challenger's transcript, whose path `haring-report <challenger run>` prints, alongside the worker's report before deciding.
 Any due QA follows.
-During challenges the pulse reports at least every two minutes.
+A challenger's questions arrive at once.
 Tell the client immediately if it reports a possibly stuck subagent.
 
 Use `haring-agent-driver --challenge <choice>` for Haring or add `--project` for `<project>/.haring/drivers`.
@@ -800,8 +696,9 @@ Challenge a changed plan as in "Challenge a decision".
 ## Starting and watching a worker
 
 ```
-haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools <list>] [--quiet|--no-quiet]
-haring-agent continue <kind> <previous-run-folder> <prompt-file> [--quiet|--no-quiet]
+haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools <list>] [--pulse-minutes <n>]
+haring-agent continue <kind> <previous-run-folder> <prompt-file> [--pulse-minutes <n>]
+haring-agent pulse <run-folder> <n>|off
 ```
 
 Use `--driver <name>` to choose a driver for one fresh run; it does not change saved settings and is refused on a continue.
@@ -811,7 +708,7 @@ When a kind's effort shows `orchestrator-decides` on `haring-meta`'s Drivers and
 A one-launch `--model` skips the saved setting, and a continue keeps the level of the run it continues.
 Choose `low` only for one fact from one file, `high` for code changes, checks and QA, and the highest level the model takes for a hard change or one costly to undo.
 
-`--tools` keeps only the named tools (`read`, `glob`, `grep`, `shell`, `edit`) for one launch, can only remove tools, and refuses a tool the kind denies; a supervisor launch takes `--worker-tools` instead.
+`--tools` keeps only the named tools (`read`, `glob`, `grep`, `shell`, `edit`) for one launch, can only remove tools, and refuses a tool the kind denies.
 Use it when the worker reads untrusted material such as downloaded code or text from the web; `--tools read,glob,grep` gives a reader that cannot run commands, write files or read outside its workdir.
 A narrowed launch is refused when the workdir holds a symlink pointing outside it; hard links are not detected, so a workdir must not contain hard links to private files.
 A narrowed run without `shell` and `edit` writes no `PROGRESS.md` and cannot ask questions.
@@ -820,18 +717,18 @@ A continue keeps the run's tools, and `--tools` on a continue is refused.
 The `opencode`, `antigravity-cli` and `codex-cli` drivers support `--tools`, and `claude` and `copilot-cli` support it for headless runs; `codex` refuses it.
 `haring-agent --untrusted-instructions` is an opt-in opencode-only launch flag that refuses a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; default launches read instructions, and `--tools` does not remove them.
 `haring-agent --data` (opencode only) adds a required top-level `data` object to the report schema, checked and retried like the rest of the report; `haring-report` prints it whole (machine location `structured_output.data`).
-Worker launches and continues accept `--quiet` or `--no-quiet` for the worker kind, and the settled choice is recorded in the run's `meta` as `pulse=quiet` or `pulse=normal`.
-A continue keeps the previous run's pulse choice unless a flag changes it; a supervised continue ignores `--quiet` and `--no-quiet` with one line because its supervisor already keeps its workers away.
-Without a flag or inherited choice the choice comes from the active profile, then the all-profiles value, then normal; `haring-model` and `haring-meta` show the value in force as `Worker pulse: <quiet|normal>`.
-A quiet worker prints no routine steps, no short-silence lines and no final steps, also in a continued turn, and its stderr live view is unchanged.
-It prints at once its ending, its question, sleep gaps and one stuck line per spell.
+Every launch and continue, of any kind, accepts `--pulse-minutes <n>` for one whole number of minutes, n at least 1; a continue does not inherit it.
+A run sends no regular updates by default.
+It is silent until it ends, asks, records a sleep gap or is stuck after 10 minutes without writing.
+A run that goes the wrong way while still writing is noticed only at its end.
+Ask for updates only when seeing the route early would change what you do, for example for a risky or unclear change; otherwise launch without them.
+The first update comes after n minutes and then every n minutes.
+A run with updates records `pulse_minutes=<n>` and `pulse_from=<epoch seconds>` in its `meta`, the launch time or the time of the last change; without them it sends no regular updates.
+`haring-agent pulse <run-folder> <n>|off` changes one live run, and it is the only way to give updates to native subagents.
 A native Codex worker's `Message` step prints at once as an attention line; native Claude and Copilot workers have no way to ask while running, so their question comes with their ending.
-`haring-agent pulse <run-folder> quiet|normal` changes one live worker run, and the running pulse follows it within a second or two; native subagents get the default when the pulse adopts them.
 A stuck line comes after 10 minutes without written activity, not counting sleep gaps; it describes the silence or endpoint retries, never says the worker failed, prints once per spell across pulse restarts, and clears on new activity.
-When a worker or supervisor of the same job asks a question, the last few steps of other quiet, unsupervised workers follow it once, at most about 500 characters each, kept in memory only and dropped when those workers end; a challenger's question does not trigger this.
-Each quiet single launch reports its own ending; a batch that should wake the orchestrator once goes in a queue.
+Each single launch reports its own ending; a batch that should wake the orchestrator once goes in a queue.
 A poll that ends while only a queue is still running also says how to start the next poll.
-When a worker is quiet, say so in the launch line you give the client.
 
 The command returns immediately with only the run folder on stdout.
 A separate session keeps running and reports even if you leave or stop the pulse.
@@ -844,7 +741,7 @@ Include any requested `max-parallel` or `MAX_PARALLEL_WORKERS` override.
 Challengers do not count against the cap.
 
 **Do not add timers of your own to a run you are watching.**
-The pulse already reports progress and completion so you can act early.
+The pulse already reports endings, questions and updates when asked, so you can act early.
 Extra timers create tasks the client sees.
 
 Each command for a run accepts its folder or bare name under the current project's runs.
@@ -902,13 +799,8 @@ Read every report in order.
 8. The one true thing offered unasked.
 
 `haring-report --audit <job>` prints each run's tool counts, outside-workdir and `.haring` paths, denied tools with their path summaries, and shell, edit or write warnings, and ends `clean:` only when every run's evidence is complete and matches its pinned tools.
-For a supervisor-launched challenger it keeps the run block, tool counts, violations and artifact references while hiding shell command text and challenge dialogue.
-For a supervised run it hides the text of ask, say and pass-on calls while keeping their shell lines and tool counts.
 It normalizes tool names, including OpenCode `Bash` to `shell` and `write` to `edit`, and compares every recorded call with the run's meta `tools` line when present.
 Legacy runs without a `tools` line keep the broader shell and write warnings.
-For a supervisor with no report, `haring-report` lists every queue item and attempt with state, validation, run folders, whether it is a correction, fixed commit and files, unfinished, killed and never-started flags and per-attempt challenge status, reason, target worker, challenger run and findings before the no-report refusal.
-When a supervisor report exists, it warns on a mismatch in items, states, run folders, attempts, fixed commits, stopped_early, challenge entries, the questions path or an unresolved question.
-A continued native Claude supervisor keeps its first report; `haring-report` shows the current queue recovery summary and points to the orchestrator's Agent tool result for the latest bulk answer.
 
 ### A worker that stops on a contradiction has done the right thing
 
@@ -1103,7 +995,7 @@ Report your decisions when the job returns.
 
 Useful updates include starts with purpose, results with decisions, blocks and kills.
 Name the worker's subject or your decision in every line.
-After you answer any question from an `ask` line (a challenger's, a worker's or a supervisor's), by whatever channel your guide names, send the client exactly one line, `A: <the exact answer you sent>`, and nothing else, because the client already sees the question.
+After you answer any question from an `ask` line (a challenger's or a worker's), by whatever channel your guide names, send the client exactly one line, `A: <the exact answer you sent>`, and nothing else, because the client already sees the question.
 The rule concerns content, not frequency.
 
 ### Check a problem before you raise it
@@ -1176,7 +1068,7 @@ After work ends and all workers return, give one short summary on one screen so 
 - Explain decisions you made for the client and why.
 - Include only open points allowed by "Leave nothing open that you could close".
 - Say what you recorded and where, following the facts rule above.
-- Under `orchestrator-decides`, give each of QA, challenger, chief and supervisor its own summary line saying whether it ran and why.
+- Under `orchestrator-decides`, give each of QA, challenger and chief its own summary line saying whether it ran and why.
   For QA, give that line even for short jobs or no commits, naming the risk, evidence for skipping or lack of commits that prevented QA.
 
 Omit file lists, diffs, worker-by-worker accounts and details useful only if something went wrong.
