@@ -13,7 +13,7 @@ records its arguments, environment and empty standard input first on PATH, and p
   cleaned child environment keeping HARING_NESTED;
 - a refused model's error stream and report, and the report and token totals from the
   stream through lib/haring_report.py;
-- haring-agent's direct-launch refusal text, the headless meta marker, supervisor and
+- haring-agent's direct-launch refusal text, the headless meta marker, and
   continued-headless launches through start, and the refusal to continue an adopted run;
 - a headless report and challenge replay through lib/haring_question.py, and a headless
   challenge replay not retrying on another model;
@@ -219,15 +219,12 @@ emit(result)
     r_qa_edit = tools_check("qa", "read,edit")
     r_chief_edit = tools_check("chief", "read,glob,grep,shell,edit")
     r_chal_edit = tools_check("challenger", "edit")
-    r_sup_edit = tools_check("supervisor", "read,edit")
-    check("tools-check-refuses-edit-for-read-only-kinds-and-allows-supervisor",
+    check("tools-check-refuses-edit-for-read-only-kinds",
           all(r.returncode == 2 and "lacks kept tool" in r.stderr
-              for r in (r_qa_edit, r_chief_edit, r_chal_edit))
-          and r_sup_edit.returncode == 0,
+              for r in (r_qa_edit, r_chief_edit, r_chal_edit)),
           f"qa={r_qa_edit.returncode}/{r_qa_edit.stderr!r} "
           f"chief={r_chief_edit.returncode}/{r_chief_edit.stderr!r} "
-          f"challenger={r_chal_edit.returncode}/{r_chal_edit.stderr!r} "
-          f"supervisor={r_sup_edit.returncode}/{r_sup_edit.stderr!r}")
+          f"challenger={r_chal_edit.returncode}/{r_chal_edit.stderr!r}")
     r_bad = tools_check("worker", "read,write")
     r_usage = subprocess.run([sys.executable, TOOLS_PY, "check"], env=base_env,
                              capture_output=True, text=True, timeout=10)
@@ -369,13 +366,11 @@ emit(result)
     for kind, expected_tools in (
             ("qa", "view,glob,grep,bash,read_bash,write_bash,stop_bash"),
             ("challenger", "view,glob,grep,bash,read_bash,write_bash,stop_bash"),
-            ("chief", "view,glob,grep,bash,read_bash,write_bash,stop_bash"),
-            ("supervisor", "view,glob,grep,bash,read_bash,write_bash,stop_bash,edit,create")):
+            ("chief", "view,glob,grep,bash,read_bash,write_bash,stop_bash")):
         r_k, log_k = start("kind-" + kind, ["--kind", kind, "--model", "test-model"])
         argv_k = log_k[0]["argv"] if log_k else []
-        no_edit = kind == "supervisor" or (
-            "edit" not in (arg(argv_k, "--available-tools") or "")
-            and "create" not in (arg(argv_k, "--available-tools") or ""))
+        no_edit = ("edit" not in (arg(argv_k, "--available-tools") or "")
+                   and "create" not in (arg(argv_k, "--available-tools") or ""))
         kind_checks[kind] = (r_k.returncode == 0 and len(log_k) == 1
                              and arg(argv_k, "--available-tools") == expected_tools
                              and no_edit)
@@ -547,11 +542,10 @@ emit(result)
     # haring-agent: direct refusal, headless continuation and retry, adopted refusal.
     with open(os.path.join(haring, "drivers"), "w") as f:
         f.write("worker copilot-cli\nqa copilot-cli\nchallenger copilot-cli\n"
-                "chief copilot-cli\nsupervisor copilot-cli\n")
+                "chief copilot-cli\n")
     with open(os.path.join(haring, "models"), "w") as f:
         f.write("copilot-cli worker test-model\ncopilot-cli qa test-model\n"
-                "copilot-cli challenger test-model\ncopilot-cli chief test-model\n"
-                "copilot-cli supervisor test-model\n")
+                "copilot-cli challenger test-model\ncopilot-cli chief test-model\n")
     task = os.path.join(scratch, "task.md")
     with open(task, "w") as f:
         f.write("Run the fake task.\n")
@@ -645,31 +639,6 @@ emit(result)
           and "the copilot-cli worker has no start program" in adopted_cont.stderr
           and not adopted_log,
           f"exit={adopted_cont.returncode} stderr={adopted_cont.stderr!r} log={adopted_log!r}")
-
-    sup, sup_log = launch_agent("supervisor", ["supervisor", project, task])
-    sup_run = sup.stdout.strip() if sup.returncode == 0 else ""
-    sup_meta = open(os.path.join(sup_run, "meta")).read() if sup_run else ""
-    sup_argv = sup_log[0]["argv"] if sup_log else []
-    check("supervisor-kind-uses-headless-start-with-no-edit",
-          sup.returncode == 0 and sup_run and sup_log
-          and "launch=headless" in sup_meta and "worker=copilot-cli" in sup_meta
-          and arg(sup_argv, "--available-tools")
-          == "view,glob,grep,bash,read_bash,write_bash,stop_bash",
-          f"exit={sup.returncode} stderr={sup.stderr!r} run={sup_run!r} "
-          f"meta={sup_meta!r} argv={sup_argv!r}")
-    sup_edit, sup_edit_log = launch_agent(
-        "supervisor-edit", ["supervisor", project, task,
-                            "--worker-tools", "read,glob,shell,edit"])
-    sup_edit_run = sup_edit.stdout.strip() if sup_edit.returncode == 0 else ""
-    sup_edit_meta = open(os.path.join(sup_edit_run, "meta")).read() if sup_edit_run else ""
-    sup_edit_argv = sup_edit_log[0]["argv"] if sup_edit_log else []
-    check("supervisor-kind-gets-edit-with-worker-tools-edit",
-          sup_edit.returncode == 0 and sup_edit_run and sup_edit_log
-          and "tools=read,glob,grep,shell,edit" in sup_edit_meta
-          and arg(sup_edit_argv, "--available-tools")
-          == "view,glob,grep,bash,read_bash,write_bash,stop_bash,edit,create",
-          f"exit={sup_edit.returncode} stderr={sup_edit.stderr!r} run={sup_edit_run!r} "
-          f"meta={sup_edit_meta!r} argv={sup_edit_argv!r}")
 
     # Question acceptance and challenge replay: headless replay no model fallback.
     def load_module(name, path):

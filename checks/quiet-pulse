@@ -144,7 +144,6 @@ def base_env(session="check-quiet-pulse"):
            if k not in ("HARING_NESTED", "HARING_ALLOW_NESTING", "MAX_PARALLEL_WORKERS",
                         "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER",
                         "HARING_QUEUE_EFFORT_POLICY", "HARING_QUEUE_PROGRESS_SECONDS",
-                        "HARING_CHALLENGE_LAUNCH", "HARING_CHALLENGE_EFFORT_POLICY",
                         "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID",
                         "COPILOT_AGENT_SESSION_ID", "OPENCODE_SESSION_ID",
                         "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_ROOT_CONVERSATION_ID")}
