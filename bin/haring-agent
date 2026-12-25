@@ -924,9 +924,8 @@ if [ -z "$no_watch" ] && [ -z "${HARING_QUEUE_ITEM-}" ]; then
     why="no haring-watch is watching this project: $watch_file is missing or no watcher has touched it recently"
   fi
   if [ -n "$why" ]; then
-    echo "haring-agent: refused — nobody is watching this run. haring-watch prints one" >&2
-    echo "  line per live worker, and a run started without one runs in silence until" >&2
-    echo "  someone asks what is happening." >&2
+    echo "haring-agent: refused — nobody is watching this run. haring-watch reports its" >&2
+    echo "  ending and its questions, and without one nobody hears about them." >&2
     echo "  $why" >&2
     echo "  The watcher exits when the last run it watched ends, even in the middle of a job;" >&2
     echo "  start it again before this launch." >&2
