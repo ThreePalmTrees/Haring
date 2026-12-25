@@ -562,7 +562,9 @@ try:
           and rec.get("settings", {}).get("model") == "fake-model"
           and rec.get("settings", {}).get("effort") == "high"
           and rec.get("settings", {}).get("effort_policy") == "high"
-          and rec.get("settings", {}).get("pulse") == "normal"
+          and "pulse" not in rec.get("settings", {})
+          and "pulse_minutes" not in rec.get("settings", {})
+          and "pulse_from" not in rec.get("settings", {})
           and rec.get("parallel") == 2 and rec.get("project_cap") == 2
           and closed and rec.get("state") == "closed"
           and att.get("state") == "done" and att.get("run")

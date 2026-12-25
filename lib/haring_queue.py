@@ -19,9 +19,9 @@ by an atomic rename. A detached dispatcher holds <queue>/dispatcher.lock, touche
 the dispatcher when <queue>/progress is older than 300 seconds; the environment variable
 HARING_QUEUE_PROGRESS_SECONDS overrides that limit. When a running queue has no item
 waiting or active, its dispatcher records the queue closed and stops. New ask.jsonl
-lines from a starting or running attempt become question events. A worker queue records
-its settled pulse choice from --quiet or --no-quiet, else the profile default, and
-passes it to every attempt.
+lines from a starting or running attempt become question events. A queue's settings
+hold pulse_minutes and pulse_from when --pulse-minutes was given; they set only how
+often haring-pulse prints the queue's counts line and are not passed to attempts.
 """
 import contextlib, errno, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
 
@@ -35,7 +35,7 @@ PROGRESS_LIMIT_DEFAULT = 300.0
 DISPATCHER_INTERVAL = 0.25
 HEARTBEAT_INTERVAL = 1.0
 KNOWN_TOOLS = ("read", "glob", "grep", "shell", "edit")
-USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--quiet|--no-quiet] [--parallel N] [--continuations FILE]
+USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--pulse-minutes N] [--parallel N] [--continuations FILE]
        haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]
        haring-agent queue remove <queue> <item>
        haring-agent queue move <queue> <item> --to <pos>
@@ -249,7 +249,7 @@ def queue_job(project):
 
 
 def settle_launch(kind, workdir, task_file, driver, model, effort, tools, data,
-                  untrusted_instructions, cwd, pulse=None):
+                  untrusted_instructions, cwd):
     """Run haring-agent's launch checks once and return its settled settings."""
     command = [os.path.join(HARING, "bin", "haring-agent"), kind, workdir, task_file]
     if driver is not None:
@@ -264,10 +264,6 @@ def settle_launch(kind, workdir, task_file, driver, model, effort, tools, data,
         command.append("--data")
     if untrusted_instructions:
         command.append("--untrusted-instructions")
-    if pulse == "quiet":
-        command.append("--quiet")
-    elif pulse == "normal":
-        command.append("--no-quiet")
     env = dict(os.environ)
     for key in ("HARING_NESTED", "HARING_ALLOW_NESTING", "MAX_PARALLEL_WORKERS",
                 "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE"):
@@ -317,19 +313,26 @@ def parse_start(args):
     """Parse start arguments and its launch options."""
     options = {"driver": None, "model": None, "effort": None, "tools": None, "data": False,
                "untrusted_instructions": False, "parallel": None,
-               "continuations": None, "pulse": None}
+               "continuations": None, "pulse_minutes": None}
     positional = []
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg in ("--driver", "--model", "--effort", "--tools", "--parallel", "--continuations"):
+        if arg in ("--driver", "--model", "--effort", "--tools", "--parallel",
+                   "--continuations", "--pulse-minutes"):
             if index + 1 >= len(args):
+                if arg == "--pulse-minutes":
+                    raise QueueError("--pulse-minutes needs a whole number of minutes, 1 or more")
                 raise QueueError(f"{arg} needs a value")
             value = args[index + 1]
             if arg == "--parallel":
                 if not (value.isascii() and value.isdigit() and 1 <= int(value) < 2**63):
                     raise QueueError("--parallel must be a whole number of 1 or more")
                 options["parallel"] = int(value)
+            elif arg == "--pulse-minutes":
+                if not (value.isascii() and value.isdigit() and int(value) >= 1):
+                    raise QueueError("--pulse-minutes needs a whole number of minutes, 1 or more")
+                options["pulse_minutes"] = int(value)
             elif arg == "--driver":
                 options["driver"] = value
             elif arg == "--model":
@@ -346,10 +349,6 @@ def parse_start(args):
             options["data"] = True
         elif arg == "--untrusted-instructions":
             options["untrusted_instructions"] = True
-        elif arg == "--quiet":
-            options["pulse"] = "quiet"
-        elif arg == "--no-quiet":
-            options["pulse"] = "normal"
         elif arg.startswith("-"):
             raise QueueError(f"unknown argument: {arg}")
         else:
@@ -365,8 +364,6 @@ def cmd_start(args):
     kind, workdir, task_files, options = parse_start(args)
     if kind not in ("worker", "qa"):
         raise QueueError(f"queue start supports worker and qa only, not {kind}")
-    if options["pulse"] is not None and kind != "worker":
-        raise QueueError("--quiet and --no-quiet are only for worker queues")
     cwd = os.getcwd()
     if options["tools"] is not None:
         options["tools"] = ",".join(parse_queue_tools(options["tools"]))
@@ -409,7 +406,7 @@ def cmd_start(args):
             raise QueueError(f"no such task file: {source}")
     result = settle_launch(kind, workdir, task_files[0], options["driver"], options["model"],
                            options["effort"], options["tools"], options["data"],
-                           options["untrusted_instructions"], cwd, options["pulse"])
+                           options["untrusted_instructions"], cwd)
     if result.stderr:
         sys.stderr.write(result.stderr)
     if result.returncode != 0:
@@ -488,8 +485,9 @@ def cmd_start(args):
             "data": bool(settled["data"]),
             "untrusted_instructions": bool(settled["untrusted_instructions"]),
         }
-        if kind == "worker":
-            settings["pulse"] = settled.get("pulse") or "normal"
+        if options["pulse_minutes"] is not None:
+            settings["pulse_minutes"] = options["pulse_minutes"]
+            settings["pulse_from"] = int(now)
         record = {
             "id": queue_id,
             "revision": 0,
@@ -1470,11 +1468,6 @@ class Dispatcher:
                 command.append("--data")
             if settings.get("untrusted_instructions"):
                 command.append("--untrusted-instructions")
-            if info.get("kind") == "worker":
-                if settings.get("pulse") == "quiet":
-                    command.append("--quiet")
-                else:
-                    command.append("--no-quiet")
             result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True)
             rc = result.returncode
@@ -1709,11 +1702,10 @@ def arg_bool(value):
 
 def cmd_queued_verify(args):
     """Verify a queued launch pointer and settled settings, printing queue metadata lines."""
-    if len(args) not in (11, 12):
-        raise QueueError("queued-verify needs pointer, project, workdir, kind, driver, model, effort, effort_policy, tools, data, untrusted_instructions and optional pulse")
+    if len(args) != 11:
+        raise QueueError("queued-verify needs pointer, project, workdir, kind, driver, model, effort, effort_policy, tools, data and untrusted_instructions")
     (pointer, project, workdir, kind, driver, model, effort, effort_policy,
-     tools, data, untrusted) = args[:11]
-    pulse = args[11] if len(args) == 12 else ""
+     tools, data, untrusted) = args
     queue_dir, item_id, attempt_id = parse_pointer(pointer)
     record = load_record(queue_dir)
     real_queue = os.path.realpath(queue_dir)
@@ -1763,11 +1755,6 @@ def cmd_queued_verify(args):
         raise QueueError("queued launch settings differ from pinned data")
     if bool(pinned.get("untrusted_instructions")) != arg_bool(untrusted):
         raise QueueError("queued launch settings differ from pinned untrusted_instructions")
-    if kind == "worker":
-        pinned_pulse = pinned.get("pulse") or "normal"
-        settled_pulse = pulse or "normal"
-        if pinned_pulse != settled_pulse:
-            raise QueueError(f"queued launch settings differ from pinned pulse: got {settled_pulse!r}, pinned {pinned_pulse!r}")
     queue_id = record.get("id") or os.path.basename(queue_dir)
     print(queue_id)
     print(item_id)
