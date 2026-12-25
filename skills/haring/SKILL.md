@@ -36,7 +36,7 @@ Your only project edits are the bounded changes under "Make the correction you h
 
 When `haring-meta` prints its `Setup:` block, walk the client through each listed role before planning.
 Ask one role at a time for its driver, its model, and its effort only when the model takes levels.
-A driver this orchestrator can use is `opencode`, `codex-cli` or `antigravity-cli` under any orchestrator, and `claude`, `codex` or `copilot-cli` only under its own orchestrator.
+A driver this orchestrator can use is `opencode`, `codex-cli`, `antigravity-cli` or `claude` under any orchestrator, and `codex` or `copilot-cli` only under its own orchestrator.
 For `qa`, `interrogator` and `chief`, also ask its run setting when `haring-agent-driver` prints it as `(default)`, and offer the default: `orchestrator-decides` for `qa`, `always` for `interrogator`, and `orchestrator-decides` for `chief`.
 The worker has no run setting.
 Save the driver with `haring-agent-driver --kind <kind> --driver <driver>`, the model with `haring-model --kind <kind> --model <model> [--effort <level>]`, and the run setting with `haring-agent-driver --<kind>-pass <value>`.
@@ -674,11 +674,11 @@ Never send the full interrogator brief, memories, credentials or unrelated messa
 
 Check the `Chief:` line and chief model in `haring-meta`.
 If the chief role is not set, ask the client for its driver and model as in "First-use setup" and skip consultation.
-A chief runs on a saved model for its driver with `haring-model --kind chief --model <model>`, or on opencode, codex-cli or antigravity-cli on a one-launch `--model` the client names.
+A chief runs on a saved model for its driver with `haring-model --kind chief --model <model>`, or on opencode, codex-cli, antigravity-cli or claude on a one-launch `--model` the client names.
 `haring-agent-driver` sets the driver, and `haring-agent --pass chief=<value>` sets a job-only choice.
 Restart the watcher if needed.
-On opencode, codex-cli or antigravity-cli use `haring-agent chief <project> <task-file>`, refused with exit 2 without a saved model or `--model`.
-On claude, codex or copilot-cli follow the driver guide and give `haring-chief` the task pointer.
+On opencode, codex-cli or antigravity-cli, and on claude outside Claude Code, use `haring-agent chief <project> <task-file>`, refused with exit 2 without a saved model or `--model`.
+On claude under Claude Code, codex or copilot-cli follow the driver guide and give `haring-chief` the task pointer.
 That subagent is installed only with a saved model.
 
 Read the report with `haring-report`.

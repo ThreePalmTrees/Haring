@@ -11,6 +11,9 @@ with --session-id and records it in --session-file; a continued turn uses --resu
 list selects the kind's Claude tool names on every turn. Private paths are refused with
 --disallowedTools rules for the shared antigravity-cli path list. The child environment
 drops the calling Claude session's markers and keeps HARING_NESTED.
+
+User settings are not read, so the user's hooks and permissions stay out of the run; their
+global CLAUDE.md goes along through --append-system-prompt-file.
 """
 import json, os, subprocess, sys, threading, uuid
 
@@ -66,11 +69,13 @@ def parse(argv):
     return args
 
 
-def child_env():
+def child_env(kind):
     """The environment without the calling Claude session's own markers.
 
     Provider and login settings such as CLAUDE_CODE_USE_BEDROCK and
     CLAUDE_CODE_OAUTH_TOKEN are kept; only the markers naming the calling session go.
+    An interrogator's haring-ask waits up to five minutes for an answer, longer than
+    Claude's two-minute default for a shell call.
     """
     drop = {
         "CLAUDECODE",
@@ -86,7 +91,17 @@ def child_env():
         "CLAUDE_CODE_SUBAGENT_NAME",
         "CLAUDE_CODE_PARENT_AGENT_ID",
     }
-    return {key: value for key, value in os.environ.items() if key not in drop}
+    env = {key: value for key, value in os.environ.items() if key not in drop}
+    if kind == "interrogator":
+        env["BASH_DEFAULT_TIMEOUT_MS"] = "600000"
+    return env
+
+
+def global_instructions():
+    """The user's global CLAUDE.md, or None when there is none."""
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    path = os.path.join(config, "CLAUDE.md")
+    return path if os.path.isfile(path) and os.path.getsize(path) else None
 
 
 def command(args, kept, session_id):
@@ -107,6 +122,9 @@ def command(args, kept, session_id):
             "--permission-prompts", "none",
             "--strict-mcp-config", "--disable-slash-commands",
             "--setting-sources", "project,local"]
+    instructions = global_instructions()
+    if instructions:
+        cmd += ["--append-system-prompt-file", instructions]
     return cmd
 
 
@@ -142,7 +160,7 @@ def main():
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                                errors="replace", bufsize=1, env=child_env())
+                                errors="replace", bufsize=1, env=child_env(args["kind"]))
     except OSError as exc:
         print(f"start: could not launch claude: {exc}", file=sys.stderr)
         sys.exit(1)

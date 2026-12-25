@@ -9,8 +9,7 @@ The watcher names the report on the `ended` line.
 ### Run a Claude Code agent
 
 Start `haring-watch` first so it records the subagent as a run.
-Use the Agent tool with `subagent_type: "haring-<kind>"` for every `claude` kind you launch directly.
-A direct launch stays native.
+Use the Agent tool with `subagent_type: "haring-<kind>"` for every `claude` kind, except in the cases under "Headless runs".
 Steer with SendMessage to the agent id and stop with TaskStop.
 Read the folder with the usual Haring commands.
 Adopted runs keep `prompt.md`, `meta`, `events.jsonl`, `report.json` and `stats.txt` without `PROGRESS.md`.
@@ -25,7 +24,10 @@ Continue a claim check for directly related changes to retain unreported finding
 
 ### Headless runs
 
-`haring-agent` uses the headless path for a queued item and for continuing such a run.
+`haring-agent <kind>` starts Claude for every kind, under any orchestrator; a queue does the same for its items.
+Under Claude Code use it only when the client asks for it, when the run needs `--tools`, or when your session does not list the `haring-<kind>` agent.
+It cannot be steered while it runs, and an answer to its question goes in with `haring-agent continue`.
+It reads the project's instructions and the client's global `CLAUDE.md`, but no user settings, MCP servers or skills.
 A headless run reaches its workdir and other folders the session can see, except the private paths denied with `--disallowedTools` Read, Edit and Bash rules.
 The shell rules match command text and are not a wall.
 

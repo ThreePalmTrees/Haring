@@ -1,6 +1,6 @@
 No driver or model is set until the client chooses one.
-A driver this orchestrator can use is `opencode`, `codex-cli` or `antigravity-cli` under any orchestrator, and `claude` only under Claude Code.
-For `claude` use the Agent tool as in "Run a Claude Code agent".
+A driver this orchestrator can use is `opencode`, `codex-cli`, `antigravity-cli` or `claude`.
+For `claude` use the Agent tool as in "Run a Claude Code agent", or `haring-agent` in the cases under "Headless runs".
 Start `opencode`, `codex-cli` and `antigravity-cli` only through `haring-agent`.
 
 ## Watching a run under Monitor
@@ -48,7 +48,7 @@ Saving the model again without `--effort` removes the policy.
 Only the client chooses models.
 Pass no model unless asked.
 Pass temporary choices at launch without saving them, once for a single run or at every launch for a session.
-A requested headless driver (`opencode`, `codex-cli` or `antigravity-cli`) launches through `haring-agent --driver <name>` even when the saved role is native; start a requested native driver with the Agent tool and the named model, without `--driver`.
+A requested headless driver (`opencode`, `codex-cli` or `antigravity-cli`) launches through `haring-agent --driver <name>` even when the saved role is native; start `claude` with the Agent tool and the named model, without `--driver`.
 Use the Agent tool's `model` for `claude` or `--model` on `haring-agent`.
 
 A `worker` has a shell and edit tools on every driver.

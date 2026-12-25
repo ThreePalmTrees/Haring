@@ -13,7 +13,8 @@ records its arguments and environment first on PATH, and proves:
   antigravity-cli list, and the cleaned child environment keeping HARING_NESTED;
 - a refused model's error stream and report, and the report and token totals from an
   assistant/result stream through lib/haring_report.py;
-- haring-agent's direct-launch refusal text, the headless meta marker, and
+- haring-agent starting every kind directly and under every orchestrator, the headless
+  meta marker, the user's global CLAUDE.md, the interrogator's longer shell wait, and
   continued-headless launches through start, and the refusal to continue an adopted run;
 - a headless report and interrogation replay through lib/haring_question.py, and a headless
   interrogation replay not retrying on another model;
@@ -87,6 +88,7 @@ record = {
     "cwd": os.getcwd(),
     "stdin": prompt,
     "env": {k: os.environ.get(k) for k in (
+        "BASH_DEFAULT_TIMEOUT_MS",
         "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_AGENT_ID", "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_OAUTH_TOKEN", "HARING_NESTED")},
@@ -420,11 +422,26 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           and log[0]["env"].get("HARING_NESTED") == "parent-run",
           f"env={log[0]['env'] if log else None!r}")
 
+    no_global = log and "--append-system-prompt-file" not in log[0]["argv"]
+    os.makedirs(os.path.join(home, ".claude"), exist_ok=True)
+    global_md = os.path.join(home, ".claude", "CLAUDE.md")
+    with open(global_md, "w") as f:
+        f.write("be kind\n")
+    r_glob, log_glob = start("global", ["--kind", "interrogator", "--model", "test-model"])
+    os.remove(global_md)
+    check("global-instructions-go-along-only-when-there-are-any",
+          no_global and log_glob
+          and arg(log_glob[0]["argv"], "--append-system-prompt-file") == global_md,
+          f"{r_glob.stderr!r} {log_glob!r}")
+    check("only-the-interrogator-gets-the-longer-shell-wait",
+          log_glob and log_glob[0]["env"].get("BASH_DEFAULT_TIMEOUT_MS") == "600000"
+          and log[0]["env"].get("BASH_DEFAULT_TIMEOUT_MS") is None, repr(log_glob))
+
     kind_checks = {}
     for kind, expected_tools in (
             ("qa", "Read,Glob,Grep,Bash"),
             ("interrogator", "Read,Glob,Grep,Bash"),
-            ("chief", "Read,Glob,Grep,Bash")):
+            ("chief", "Read,Glob,Grep")):
         r_k, log_k = start("kind-" + kind, ["--kind", kind, "--model", "test-model"])
         argv_k = log_k[0]["argv"] if log_k else []
         no_edit = ("Edit" not in (arg(argv_k, "--tools") or "")
@@ -595,17 +612,29 @@ emit({"type": "result", "subtype": "success", "is_error": False,
             entries = [json.loads(line) for line in open(log) if line.strip()]
         return result, entries
 
-    direct, direct_log = launch_agent("direct-worker", ["worker", project, task])
-    direct_qa, qa_log = launch_agent("direct-qa", ["qa", project, task])
-    check("direct-claude-launch-keeps-today-refusal-and-launches-nothing",
-          direct.returncode == 2
-          and "the claude worker has no start program" in direct.stderr
-          and "This worker is started by the orchestrator with the Agent tool." in direct.stderr
-          and direct_qa.returncode == 2
-          and "Start it with the Agent tool (subagent_type haring-qa)." in direct_qa.stderr
-          and not direct_log and not qa_log,
-          f"worker=({direct.returncode},{direct.stderr!r},{direct_log!r}) "
-          f"qa=({direct_qa.returncode},{direct_qa.stderr!r},{qa_log!r})")
+    direct = {}
+    for kind, tool_names in (("worker", "Read,Glob,Grep,Bash,Edit,Write"),
+                             ("qa", "Read,Glob,Grep,Bash"),
+                             ("interrogator", "Read,Glob,Grep,Bash"),
+                             ("chief", "Read,Glob,Grep")):
+        r_kind, kind_log = launch_agent("direct-" + kind, [kind, project, task])
+        run_kind = r_kind.stdout.strip()
+        meta_kind = (open(os.path.join(run_kind, "meta")).read()
+                     if r_kind.returncode == 0 and run_kind else "")
+        good = (r_kind.returncode == 0 and kind_log
+                and arg(kind_log[0]["argv"], "--tools") == tool_names
+                and f"kind={kind}\n" in meta_kind and "launch=headless\n" in meta_kind)
+        direct[kind] = good or (r_kind.returncode, r_kind.stderr, kind_log)
+    check("every-kind-launches-directly", all(v is True for v in direct.values()),
+          repr(direct))
+    under = {}
+    for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID", "COPILOT_AGENT_SESSION_ID",
+                 "ANTIGRAVITY_CONVERSATION_ID"):
+        r_under, under_log = launch_agent("under-" + name, ["worker", project, task],
+                                          {name: "check-" + name.lower()})
+        under[name] = (r_under.returncode == 0 and len(under_log) == 1) or r_under.stderr
+    check("claude-launches-under-every-orchestrator", all(v is True for v in under.values()),
+          repr(under))
 
     old_job = os.path.join(project, ".haring", "runs", "check-old-job")
     old_run = os.path.join(old_job, "agents", "2026-01-01-000000-worker-old")
@@ -660,9 +689,9 @@ emit({"type": "result", "subtype": "success", "is_error": False,
         json.dump({"session_id": old_session, "is_error": False}, f)
     adopted_cont, adopted_log = launch_agent(
         "continue-adopted", ["continue", "worker", adopted_run, task])
-    check("continue-adopted-claude-keeps-today-refusal",
+    check("continue-adopted-claude-is-refused",
           adopted_cont.returncode == 2
-          and "the claude worker has no start program" in adopted_cont.stderr
+          and "Continue it with SendMessage" in adopted_cont.stderr
           and not adopted_log,
           f"exit={adopted_cont.returncode} stderr={adopted_cont.stderr!r} log={adopted_log!r}")
 

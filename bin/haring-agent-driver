@@ -20,7 +20,7 @@
 # that kind's line and keeps every other line.
 #
 # A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, and is not set when neither names the kind.
-# A native driver (claude, codex or copilot-cli) is usable only under its own orchestrator.
+# A native driver (codex or copilot-cli) is usable only under its own orchestrator.
 #
 # --interrogate writes the interrogation setting, as the line `interrogate <choice>` in the
 # same file, settled the same way. orchestrator-only (the default) questions the orchestrator's plan

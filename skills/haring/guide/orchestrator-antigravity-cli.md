@@ -1,7 +1,7 @@
 # Antigravity CLI orchestrator guide
 
 No driver or model is set until the client chooses one.
-A driver this orchestrator can use is `opencode`, `codex-cli` or `antigravity-cli` under any orchestrator, and `claude`, `codex` or `copilot-cli` only under its own orchestrator.
+A driver this orchestrator can use is `opencode`, `codex-cli`, `antigravity-cli` or `claude` under any orchestrator, and `codex` or `copilot-cli` only under its own orchestrator.
 Start every kind only through `haring-agent`.
 Antigravity has no native Haring subagent driver because Antigravity agent files cannot hold the saved model and effort.
 Start Antigravity CLI from a plain terminal, because a session started inside another harness's shell inherits that older harness's session variable, and the older harness wins.
@@ -49,7 +49,7 @@ Saving the model again without `--effort` removes the policy.
 Only the client chooses models.
 Pass no model unless asked.
 Pass temporary choices at launch without saving them, once for a single run or at every launch for a session.
-A requested headless driver (`opencode`, `codex-cli` or `antigravity-cli`) launches through `haring-agent --driver <name>` even when the saved role is native; a native driver cannot run under this orchestrator.
+A requested headless driver (`opencode`, `codex-cli`, `antigravity-cli` or `claude`) launches through `haring-agent --driver <name>` even when the saved role is native; a native driver cannot run under this orchestrator.
 Use `--model` on `haring-agent`.
 
 A `worker` has a shell and edit tools on every driver.

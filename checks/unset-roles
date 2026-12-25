@@ -344,9 +344,16 @@ try:
                 [f"{driver} worker {driver}-test" for driver in ("claude", "codex", "copilot-cli")])
     native_meta_ok = True
     details = []
-    for driver, orchestrator in (("claude", "codex"), ("codex", "claude"),
+    for orchestrator in ("codex", "copilot-cli", "antigravity-cli"):
+        write_lines(os.path.join(native_project, ".haring", "drivers"), ["worker claude"])
+        meta = run([META, native_project], cwd=native_project,
+                   env=env_for(orchestrator=orchestrator))
+        if meta.returncode != 0 or "not usable" in line_with(meta.stdout, "Drivers and models:") \
+                or "worker: driver claude is not usable" in meta.stdout:
+            native_meta_ok = False
+            details.append(f"claude/{orchestrator}: exit {meta.returncode}, not usable")
+    for driver, orchestrator in (("codex", "claude"),
                             ("copilot-cli", "claude"),
-                            ("claude", "antigravity-cli"),
                             ("codex", "antigravity-cli"),
                             ("copilot-cli", "antigravity-cli")):
         write_lines(os.path.join(native_project, ".haring", "drivers"), [f"worker {driver}"])
@@ -375,7 +382,7 @@ try:
                 or "not usable" in terminal_line:
             native_meta_ok = False
             details.append(f"terminal {driver}: exit {terminal.returncode}, line {terminal_line!r}")
-    write_lines(os.path.join(native_project, ".haring", "drivers"), ["worker claude"])
+    write_lines(os.path.join(native_project, ".haring", "drivers"), ["worker copilot-cli"])
     before = snapshot(native_project)
     r_native = run([AGENT, "worker", native_project, prompt, "--no-watch"],
                    cwd=native_project, env=env_for(session="check-native-launch", orchestrator="codex"))
@@ -384,7 +391,7 @@ try:
                         and "codex" in r_native.stderr
                         and snapshot(native_project) == before
                         and not os.path.exists(os.path.join(native_project, ".haring", "runs")))
-    check("a saved native driver under another named orchestrator is shown not usable, a plain terminal shows it, and its launch is refused",
+    check("claude is usable everywhere, a saved native driver under another named orchestrator is shown not usable, a plain terminal shows it, and its launch is refused",
           native_meta_ok and native_launch_ok,
           f"meta {details!r}, launch {r_native.returncode} {r_native.stderr!r}")
 
