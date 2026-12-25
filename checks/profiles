@@ -655,13 +655,14 @@ try:
     # Case 4: show details, native driver under another orchestrator, not set, model not set.
     r_show_bal = run(["--show", "Balanced"])
     r_show_claude = run(["--show", "Claude Only"], env_for("codex"))
+    r_show_native = run(["--show", "Copilot Quality"], env_for("codex"))
     claude_tokens = row_tokens(r_show_claude.stdout)
     claude_ok = (
         r_show_claude.returncode == 0 and len(claude_tokens) == 4
-        and claude_tokens[2] == ["chief:", "claude", "claude-opus-5-6", "high",
-                                 "not", "usable", "under", "this", "orchestrator", "(codex)"]
+        and claude_tokens[2] == ["chief:", "claude", "claude-opus-5-6", "high"]
+        and len(row_tokens(r_show_native.stdout)) == 4
         and all("not usable under this orchestrator (codex)" in line
-                for line in r_show_claude.stdout.splitlines())
+                for line in r_show_native.stdout.splitlines())
         and all("claude-" in line for line in r_show_claude.stdout.splitlines())
     )
     r_show_codex = run(["--show", "Codex Only"])
