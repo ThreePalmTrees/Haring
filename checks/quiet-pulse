@@ -18,9 +18,9 @@ home folders are never read or written. It covers:
 - kinds other than worker refuse --quiet and --no-quiet with exit 2;
 - a quiet worker gets one stuck line per silence spell, including retries-only spells,
   across a pulse restart, after new activity and not for recorded sleep gaps, alone and in
-  a queue without a live supervisor;
-- a question brings the last steps of other quiet unsupervised workers of its job once,
-  short, never those of normal, ended, supervised or other-job workers;
+  a queue;
+- a question brings the last steps of other quiet workers of its job once,
+  short, never those of normal, ended or other-job workers;
 - a poll that ends while only a queue runs names the next poll;
 - a native continued turn of a quiet worker prints its ending and no steps.
 
@@ -648,7 +648,7 @@ try:
           f"lines={asleep_stuck!r} stdout={read(out)!r}")
     stop_pulse(proc)
 
-    # 7. The same stuck lines for quiet workers in a queue without a live supervisor.
+    # 7. The same stuck lines for quiet workers in a queue.
     project, orchestrator = make_project("stuck-queue")
     q_child1 = live_run(orchestrator, "2026-01-01-000000-worker-qchild1",
                         model="qchild1-model", pulse="quiet",
@@ -719,8 +719,8 @@ try:
           f"got={got_q_new} lines={queue_new!r} stdout={read(out2)!r}")
     stop_pulse(proc2)
 
-    # 8. A question brings the last few steps of other quiet unsupervised workers of its
-    #    job once, short, and not those of normal, ended, supervised or other-job workers.
+    # 8. A question brings the last few steps of other quiet workers of its job once,
+    #    short, and not those of normal, ended or other-job workers.
     project, orchestrator = make_project("waiting-steps")
     other_job = os.path.join(project, ".haring", "runs", "other-job")
     os.makedirs(os.path.join(other_job, "agents"))
@@ -738,33 +738,6 @@ try:
                      model="other-model", pulse="quiet")
     challenger = live_run(orchestrator, "2026-01-01-000000-challenger-check",
                           model="chall-model", pulse=None, kind="challenger")
-    sup = live_run(orchestrator, "2026-01-01-000000-supervisor-sup",
-                   model="sup-model", pulse=None, kind="supervisor")
-    supervised = live_run(
-        orchestrator, "2026-01-01-000000-worker-supervised",
-        model="supervised-model", pulse="quiet",
-        extra_lines=["queue=q-sup-wait", "queue_item=item-1", "queue_attempt=1"])
-    append_step(supervised, "sup-old", "SUPERVISED-CHILD-STEP",
-                timestamp=time.time() - 30)
-    sup_queue_dir = os.path.join(orchestrator, "queues", "q-sup-wait")
-    os.makedirs(sup_queue_dir)
-    now = time.time()
-    sup_record = {
-        "id": "q-sup-wait", "revision": 1, "owner": sup, "state": "running",
-        "kind": "worker", "workdir": project, "project": project, "job": orchestrator,
-        "settings": {"driver": "fake", "model": "fake-model", "effort": "high",
-                     "tools": "", "pulse": "quiet"},
-        "items": [{"id": "item-1", "state": "running", "task": "t",
-                   "attempts": [{"id": 1, "state": "running", "run": supervised,
-                                 "created_at": now, "updated_at": now}]}],
-        "events": [{"seq": 1, "type": "created"}],
-        "supervisor_binding": {"project": project, "job": orchestrator,
-                               "supervisor_run": sup, "supervisor_root": sup},
-    }
-    write_json_atomic(os.path.join(sup_queue_dir, "queue.json"), sup_record)
-    sup_alive = os.path.join(sup_queue_dir, "alive")
-    open(sup_alive, "w").close()
-    alive_paths.append(sup_alive)
     for idx in range(1, 6):
         append_step(helper, f"helper-{idx}", f"B-STEP-{idx}")
     append_step(normal, "normal-1", "N-STEP")
@@ -797,8 +770,7 @@ try:
           and "B-STEP-5" in snippet and "B-STEP-1" not in snippet
           and "N-STEP" not in waiting_lines[0]
           and "D-STEP" not in waiting_lines[0]
-          and "OTHER-STEP" not in waiting_lines[0]
-          and "SUPERVISED-CHILD-STEP" not in waiting_lines[0],
+          and "OTHER-STEP" not in waiting_lines[0],
           f"asked={asked} ended={ended_seen} waiting_seen={waiting_seen} "
           f"lines={waiting_lines!r} question_at={question_at} waiting_at={waiting_at} "
           f"snippet_len={len(snippet)} stdout={text!r}")
@@ -809,16 +781,15 @@ try:
                 if os.path.basename(helper) in line and "waiting steps:" in line]
     check("waiting-steps-not-repeated-by-a-second-question",
           second_asked and len(repeated) == 1, f"asked={second_asked} lines={repeated!r}")
-    supervised_stuck = lines_with(out, os.path.basename(supervised), " stuck: ")
     append_ask(challenger, "CHALLENGER-QUESTION?")
     challenger_seen = wait_until(lambda: "CHALLENGER-QUESTION?" in read(out), timeout=5)
     time.sleep(1.0)
     waiting_after = [line for line in read(out).splitlines()
                      if os.path.basename(helper) in line and "waiting steps:" in line]
-    check("waiting-steps-not-for-challenger-or-supervised",
-          challenger_seen and len(waiting_after) == 1 and not supervised_stuck,
+    check("waiting-steps-not-for-challenger",
+          challenger_seen and len(waiting_after) == 1,
           f"challenger_seen={challenger_seen} waiting={waiting_after!r} "
-          f"supervised_stuck={supervised_stuck!r} stdout={read(out)!r}")
+          f"stdout={read(out)!r}")
     stop_pulse(proc)
 
     # 9. A poll that ends while only a queue is still running names the next poll.

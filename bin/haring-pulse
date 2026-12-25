@@ -224,26 +224,10 @@ printed for it, keeping that last summary in <queue>/events.summary, such as
 `queue <id>: 31 done, 2 failed, 4 running, 50 waiting`. From queue events the pulse prints whole lines
 for a failed, killed or launch-error item (with haring-report when it has a run), a pause
 caused by a launch error with its reason and resume command, a stale dispatcher while the
-queue is not ended with the resume command once per stale spell, owner loss and cleanup,
+queue is not ended with the resume command once per stale spell,
 and the queue ending with counts and `haring-agent queue status <id>`. With the challenge
 setting worker-only or both a queue ending also gets one queue challenge line naming its
-status command when no live supervisor owns the queue.
-lib/haring_queue.py decides whether a live supervisor handles a queue: its recorded owner
-or a live continuation of it, never an orchestrator guardian. While it does, a
-supervisor-bound queue prints no counts, failure or pause lines, stale-dispatcher line,
-ending line, post-queue challenge line or its children's raw ask lines, while all read
-positions still advance and the dispatcher keeps the pulse alive. While no live supervisor
-handles a supervisor-bound queue, every look takes unread ask.jsonl lines into the queue
-under its lock and prints each open or unanswered passed-on question from queue.json by Qn
-once, keeping shown Qn ids in <queue>/pulse.questions. On the first look that finds the
-queue unhandled, old events advance silently and an ended queue is marked ended without
-printing, and the pulse waits while the owner run is still being settled by the pulse
-before printing one recovery block: state, unchallenged worker attempts whose challenge
-is required or started, and the unshown questions. Nothing recovery prints when the last
-owner's latest-turn report is valid with no unresolved question and no missing required
-challenge. Raw ask lines of such a queue's children never print, and later events print
-as for an ordinary queue.
-A supervisor's own ask line, including a question passed on from its queue, prints once.
+status command. A queued run's ask lines print at once.
 Runs whose meta has a queue key send no step rows, quiet lines, end lines
 or per-run challenges to stdout, while their steps still show on the stderr live view.
 A worker whose meta carries pulse=quiet prints no step rows, no short-silence lines and no
@@ -253,23 +237,17 @@ stuck line comes after STUCK_AFTER seconds, 10 minutes, of counted silence in wh
 nothing was written or only endpoint retries were, with sleep gaps not counted and
 recorded observation gaps subtracted; it says what was silent and that the run is still
 live, and <run>/pulse.stuck keeps a restarted pulse from repeating it until new activity
-clears it. It also covers a quiet worker in a queue without a live supervisor.
-When a worker or supervisor of a job asks a question, the last few steps of the other
-live quiet unsupervised workers of that job follow the question, at most about 500
+clears it. It also covers a quiet worker in a queue.
+When a worker of a job asks a question, the last few steps of the other
+live quiet workers of that job follow the question, at most about 500
 characters each and once, from memory only and dropped when the worker ends; a
-challenger's question and a question hidden by a live supervisor do not trigger them.
+challenger's question does not trigger them.
 A native Codex worker's Message step, its message to the orchestrator, prints at once as a
 line `<tag> (<run folder name>) <elapsed> message <text>`. `haring-agent pulse <run>
 quiet|normal` changes the choice in meta while the run is live, and the next look follows
 it. A quiet queue, whose record has settings pulse=quiet, prints no counts lines; its
 failures, questions, pauses and ending print as today. A poll that ends while only a queue
 dispatcher is still live names the command to start the next poll.
-A supervisor-launched challenger, whose meta has kind=challenger and names challenge_launch, sends no live steps, quiet lines, ended line, question dialogue or shell text to stdout or stderr.
-Its run is still watched to completion, and evidence counts, violations, artifact references, supervisor status and independent worker questions remain visible.
-A supervisor run also sends no routine live, final or
-recovered step rows to stdout; its ending, own questions and stuck warnings still print.
-A supervisor silent while one of its queue's child runs is live prints the silent warning
-after 10 minutes; silent with no live child it gets the normal quiet line.
 
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no
 worker ever appears at all — how long this waits for a first worker is what keeps a
@@ -287,11 +265,10 @@ HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers, the adoption helpers and each tool's home folder live in
 # lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
-import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report, haring_workflow, haring_identity, haring_queue, haring_stall
+import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report, haring_workflow, haring_identity, haring_stall
 FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
 MONITOR_LIMIT = 29 * 60  # seconds before a --monitor pulse hands its place to the next one
 QUIET_AFTER = 60     # a run whose last step is this old has gone quiet and says so
-SUPERVISOR_QUIET_AFTER = 600  # a supervisor silent this long prints its silent warning even with a live child
 STUCK_AFTER = 600    # a quiet worker silent this long prints one stuck line per spell
 # Claude Code writes the sidecar's "finished": true before the last transcript line is on
 # disk; the SubagentHandback call carrying the report can follow seconds later. An ended
@@ -525,7 +502,6 @@ queue_pos = {}       # queue folder -> last event seq the pulse printed
 queue_stale = set()  # queues whose stale-dispatcher line this pulse already printed
 queue_ended = set()  # queue folders whose ending this pulse already printed
 queue_summary = {}   # queue folder -> last summary counts printed
-_supervisor_schema = None  # cached supervisor report schema for recovery checks
 queue_summary_dirty = set()  # queue folders whose saved summary needs writing
 live_dispatchers = []  # queue folders whose dispatcher heartbeat is fresh
 
@@ -731,7 +707,7 @@ def look_continued():
         except OSError:
             pass
         taken.add(run)
-        if not is_supervisor_meta(meta) and not run_is_quiet(run, meta):
+        if not run_is_quiet(run, meta):
             output.line(f"{head(run, meta)} continued: following its new turn; "
                         f"haring-report keeps the first turn's answer")
         reopened.append((run, meta, os.path.join(run, "meta")))
@@ -749,7 +725,7 @@ def end_continued(run, meta, meta_path):
     feed = take_feed(run, meta)
     feed.drain()
     lines = feed.take()
-    if not is_supervisor_meta(meta) and not run_is_quiet(run, meta):
+    if not run_is_quiet(run, meta):
         output.rows(*stream_rows(run, meta, lines))
     surface_gaps([(run, meta, meta_path)])
     surface_asks([(run, meta, meta_path)])
@@ -880,8 +856,6 @@ QUEUE_POS = "events.pos"    # <queue>/events.pos, the pulse's queue event sequen
 QUEUE_SUMMARY = "events.summary"  # <queue>/events.summary, the last printed summary counts
 QUEUE_ENDED = "pulse.ended" # <queue>/pulse.ended, the printed queue ending marker
 QUEUE_STALE = "pulse.stale" # <queue>/pulse.stale, the printed stale-dispatcher marker
-QUEUE_RECOVERY = "pulse.recovery" # <queue>/pulse.recovery, the printed recovery prompt marker
-QUEUE_QUESTIONS = "pulse.questions" # <queue>/pulse.questions, shown Qn ids
 STUCK_MARKER = "pulse.stuck"  # <run>/pulse.stuck, the printed stuck line marker
 RECENT_STEPS = 3      # last quiet-worker steps kept in memory for a question follow-up
 WAITING_STEP_CHARS = 160  # longest one remembered step row; three fit about 500 chars
@@ -1016,8 +990,6 @@ class Feed:
     def drain(self):
         """Read the entries added since the last look, show them live, and hold them."""
         lines = self.reader.read(self.events) if os.path.exists(self.events) else []
-        if is_supervised_challenger_meta(self.meta):
-            return
         if lines and live_view:
             live_rows_out(self.tag,
                           haring_view.live_rows(self.start, lines, time.time()))
@@ -1038,7 +1010,7 @@ class Feed:
 
     def waiting(self, meta_path):
         """Say on stderr that a live run has not moved, once per QUIET_AFTER seconds."""
-        if not live_view or is_supervised_challenger_meta(self.meta):
+        if not live_view:
             return
         now = time.time()
         if now - self.reader.when < QUIET_AFTER or now - self.waited_at < QUIET_AFTER:
@@ -1074,11 +1046,10 @@ def end_poll(live, awaiting=(), dispatchers=()):
     still needs the next poll to write its report, so its ending names that poll too. A
     queue whose dispatcher is still live also needs the next poll named.
     """
-    visible = [item for item in live if not is_supervised_challenger_meta(item[1])]
-    if visible:
+    if live:
         tags = ", ".join(f"{tag_of(run, meta)} ({os.path.basename(run)})"
-                         for run, meta, _ in visible)
-        output.line(f"poll ends with {len(visible)} still live ({tags}): start "
+                         for run, meta, _ in live)
+        output.line(f"poll ends with {len(live)} still live ({tags}): start "
                     f"haring-pulse --once {project} again now; nothing more about them "
                     f"reaches you until you do")
     elif awaiting:
@@ -1234,15 +1205,6 @@ def surface_messages(run, meta, lines):
             output.line(f"{prefix} message " + haring_view.cut(line, haring_view.ROW_CAP))
 
 
-def run_is_supervised_live(meta):
-    """Whether a live supervisor handles this queued worker's queue."""
-    if not is_queued_meta(meta):
-        return False
-    _, record = queue_entry_for_id(meta.get("queue"))
-    return isinstance(record, dict) and isinstance(record.get("supervisor_binding"), dict) \
-        and haring_queue.supervisor_handles_queue(record)
-
-
 def remember_steps(run, meta, lines):
     """Keep a quiet worker's last few formatted steps in memory for a question follow-up."""
     entries = [entry for entry in lines if entry[0] != "api_retry"]
@@ -1263,14 +1225,14 @@ def forget_recent(run):
 
 
 def append_waiting_steps(asker_run):
-    """Add the last steps of the other quiet, unsupervised workers of the asker's job."""
+    """Add the last steps of the other quiet workers of the asker's job."""
     job = haring_identity.job_of_run(asker_run)
     if not job:
         return
     for run, meta, _ in list(live_snapshot):
         if run == asker_run or haring_identity.job_of_run(run) != job:
             continue
-        if not run_is_quiet(run, meta) or run_is_supervised_live(meta):
+        if not run_is_quiet(run, meta):
             continue
         rows = recent_steps.get(run)
         if not rows:
@@ -1329,9 +1291,7 @@ def _sleep_seconds(run, start, end):
 
 def stuck_eligible(run, meta):
     """Whether this live run gets the quiet-worker stuck line."""
-    if not run_is_quiet(run, meta):
-        return False
-    return not run_is_supervised_live(meta)
+    return run_is_quiet(run, meta)
 
 
 def _stuck_initial(run, meta, now):
@@ -1484,68 +1444,6 @@ def surface_stuck(runs):
     return said
 
 
-def is_supervisor_meta(meta):
-    """Whether a run is a supervisor."""
-    return meta.get("kind") == "supervisor"
-
-
-def is_supervised_challenger_meta(meta):
-    """Whether a run is a challenger launched by a supervisor-owned queue challenge."""
-    return meta.get("kind") == "challenger" and bool(meta.get("challenge_launch"))
-
-
-def is_supervised_challenger_run(run):
-    """Whether a run folder holds a supervisor-launched challenger."""
-    if not run or not os.path.isdir(run):
-        return False
-    return is_supervised_challenger_meta(marker_value(os.path.join(run, "meta")))
-
-
-def queue_binding(queue_id):
-    """The supervisor binding of one queue record, or an empty dict."""
-    wanted = str(queue_id or "").strip().strip("'\"")
-    for path in queue_paths():
-        record = load_queue_record(path)
-        if record is None:
-            continue
-        name = str(record.get("id") or os.path.basename(os.path.dirname(path)))
-        if name != wanted:
-            continue
-        binding = record.get("supervisor_binding")
-        return binding if isinstance(binding, dict) else {}
-    return {}
-
-
-def binding_matches_supervisor(binding, run):
-    """Whether a queue's immutable supervisor binding names this supervisor run."""
-    if not isinstance(binding, dict):
-        return False
-    run = os.path.realpath(run)
-    for key in ("supervisor_run", "supervisor_root"):
-        value = binding.get(key)
-        if value and os.path.realpath(value) == run:
-            return True
-    root = binding.get("supervisor_root")
-    project_path = binding.get("project")
-    if root and project_path:
-        try:
-            if haring_identity.chain_reaches(run, root, project_path):
-                return True
-        except Exception:
-            pass
-    return False
-
-
-def supervisor_has_live_child(run, live_runs):
-    """Whether a live child of this supervisor's queue is among live_runs."""
-    for child_run, child_meta, _ in live_runs:
-        if child_run == run or not is_queued_meta(child_meta):
-            continue
-        if binding_matches_supervisor(queue_binding(child_meta.get("queue")), run):
-            return True
-    return False
-
-
 def queue_paths():
     """Every queue record path in the project's job folders, sorted."""
     return sorted(glob.glob(os.path.join(haring_runs.runs_root(project), "*", "queues",
@@ -1671,256 +1569,14 @@ def queue_challenge_line(queue_id, record):
             f"one has ended, since their questions reach you through it")
 
 
-def queue_unchallenged_attempts(record):
-    """Finished worker attempts whose challenge is required and unsettled, or pending."""
-    attempts = []
-    if record.get("kind") != "worker":
-        return attempts
-    required = haring_queue.challenge_required_for_record(record)
-    for item in record.get("items") or []:
-        for attempt in item.get("attempts") or []:
-            if attempt.get("state") != "done":
-                continue
-            challenge = attempt.get("challenge")
-            if isinstance(challenge, dict):
-                state = challenge.get("state") or "missing"
-                if state in ("completed", "skipped", "not_applicable"):
-                    continue
-            else:
-                state = "missing"
-            if not required and state not in haring_queue.PENDING_CHALLENGE_STATES:
-                continue
-            label = f"item {item.get('id')} attempt {attempt.get('id')} ({state})"
-            if attempt.get("run"):
-                label += f" run {attempt.get('run')}"
-            attempts.append(label)
-    return attempts
-
-
-def queue_entry_for_id(queue_id):
-    """The (queue folder, record) pair with this id, or (None, None)."""
-    wanted = str(queue_id or "").strip().strip("'\"")
-    if not wanted:
-        return None, None
-    for path in queue_paths():
-        record = load_queue_record(path)
-        if record is None:
-            continue
-        queue_dir = os.path.dirname(path)
-        if queue_name(record, queue_dir) == wanted:
-            return queue_dir, record
-    return None, None
-
-
-def queue_record_for_id(queue_id):
-    """The queue record with this id, or None."""
-    return queue_entry_for_id(queue_id)[1]
-
-
-def supervisor_schema():
-    """The cached supervisor bulk report schema."""
-    global _supervisor_schema
-    if _supervisor_schema is None:
-        try:
-            with open(os.path.join(HARING, "kinds", "supervisor", "schema.json")) as f:
-                _supervisor_schema = json.load(f)
-        except (OSError, ValueError):
-            _supervisor_schema = {}
-    return _supervisor_schema
-
-
-def last_supervisor_owner(record):
-    """The last recorded supervisor owner: owner, else owner_lost_from."""
-    owner = record.get("owner")
-    if owner and owner != "orchestrator":
-        return owner
-    lost = record.get("owner_lost_from")
-    if lost and lost != "orchestrator":
-        return lost
-    guardian = record.get("supervisor_guardian")
-    if isinstance(guardian, dict):
-        previous = guardian.get("previous_owner")
-        if previous and previous != "orchestrator":
-            return previous
-    return None
-
-
-def latest_native_turn_time(run):
-    """The latest recorded native Claude turn time for one run, or None."""
-    times = []
-    try:
-        with open(os.path.join(run, haring_identity.NATIVE_TURNS)) as f:
-            for line in f:
-                try:
-                    marker = json.loads(line)
-                    if isinstance(marker, dict) and marker.get("time") is not None:
-                        times.append(float(marker["time"]))
-                except (TypeError, ValueError):
-                    continue
-    except OSError:
-        pass
-    try:
-        with open(os.path.join(run, haring_identity.NATIVE_TURN)) as f:
-            marker = json.load(f)
-        if isinstance(marker, dict) and marker.get("time") is not None:
-            times.append(float(marker["time"]))
-    except (OSError, ValueError, TypeError):
-        pass
-    return max(times) if times else None
-
-
-def report_belongs_to_latest_turn(run, meta, report_path):
-    """Whether report.json belongs to the native Claude supervisor's latest turn."""
-    if not (meta.get("worker") == "claude" and bool(meta.get("agent_id"))
-            and not str(meta.get("pid") or "").strip()):
-        return True
-    latest = latest_native_turn_time(run)
-    if latest is None:
-        return True
-    try:
-        return os.path.getmtime(report_path) >= latest
-    except OSError:
-        return False
-
-
-def supervisor_report_valid(record):
-    """Whether the last owner's latest turn left a valid bulk report."""
-    binding = record.get("supervisor_binding")
-    if not isinstance(binding, dict):
-        return False
-    run = last_supervisor_owner(record)
-    if not run or not os.path.isdir(run):
-        return False
-    path = os.path.join(run, "report.json")
-    try:
-        if not os.path.exists(path) or os.path.getsize(path) == 0:
-            return False
-        with open(path) as f:
-            report = json.load(f)
-    except (OSError, ValueError):
-        return False
-    if not isinstance(report, dict) or report.get("is_error") is True \
-            or report.get("report_problems"):
-        return False
-    structured = report.get("structured_output")
-    if not isinstance(structured, dict):
-        return False
-    schema = supervisor_schema()
-    if schema and haring_report.problems(structured, schema):
-        return False
-    return report_belongs_to_latest_turn(run, haring_identity.read_meta(run), path)
-
-
-def owner_being_settled(record):
-    """Whether the recorder owner run ended and the pulse is still settling it."""
-    owner = last_supervisor_owner(record)
-    if not owner or haring_adopt.landed(owner):
-        return False
-    try:
-        real_owner = os.path.realpath(owner)
-    except OSError:
-        real_owner = owner
-    for run in list(pending):
-        try:
-            if os.path.realpath(run) == real_owner:
-                return True
-        except OSError:
-            if run == owner:
-                return True
-    return False
-
-
-def queue_recovery_lines(queue_dir, record):
-    """The state recovery line printed once when no live supervisor handles a queue."""
-    queue_id = queue_name(record, queue_dir)
-    unresolved = haring_queue.unresolved_questions(record)
-    attempts = queue_unchallenged_attempts(record)
-    missing = haring_queue.record_missing_required_challenges(record)
-    if supervisor_report_valid(record) and not unresolved and not missing and not attempts:
-        return []
-    status = f"haring-agent queue status {queue_id}"
-    if attempts:
-        state_line = (
-            f"queue {queue_id} supervisor is not live: state {record.get('state')}; "
-            f"unchallenged worker attempts {'; '.join(attempts)}; review with {status} "
-            f"and challenge them manually with haring-ask --to <run> after "
-            f"haring-meta --brief --target <run>; start haring-pulse again first if this "
-            f"one has ended, since their questions reach you through it")
-    else:
-        state_line = (f"queue {queue_id} supervisor is not live: state "
-                      f"{record.get('state')}; review with {status}")
-    return [state_line]
-
-
-def queue_question_lines(queue_id, record, shown):
-    """Unshown open or unanswered passed-on question lines from queue.json."""
-    lines = []
-    newly = []
-    for question in record.get("questions") or []:
-        qid = str(question.get("id") or "")
-        if not qid or qid in shown:
-            continue
-        state = question.get("state")
-        if state == "passed_on" and not question.get("answer"):
-            text = question.get("passed_question") or question.get("question") or ""
-            lines.append(f"queue {queue_id} question {qid} item {question.get('item')} "
-                         f"attempt {question.get('attempt')} already passed on: {text}")
-        elif state == "open":
-            lines.append(f"queue {queue_id} question {qid} item {question.get('item')} "
-                         f"attempt {question.get('attempt')} open: "
-                         f"{question.get('question') or ''}")
-        else:
-            continue
-        newly.append(qid)
-    return lines, newly
-
-
-def saved_shown_questions(queue_dir):
-    try:
-        with open(os.path.join(queue_dir, QUEUE_QUESTIONS)) as f:
-            value = json.load(f)
-        return set(str(item) for item in value) if isinstance(value, list) else set()
-    except (OSError, ValueError):
-        return set()
-
-
-def save_shown_questions(queue_dir, shown):
-    path = os.path.join(queue_dir, QUEUE_QUESTIONS)
-    tmp = path + f".{os.getpid()}.tmp"
-    try:
-        with open(tmp, "w") as f:
-            json.dump(sorted(shown), f)
-            f.write("\n")
-        os.replace(tmp, path)
-    except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-
-
-def mark_queue_recovery_lines(queue_dir, lines):
-    try:
-        with open(os.path.join(queue_dir, QUEUE_RECOVERY), "w") as f:
-            for line in lines:
-                f.write(line + "\n")
-    except OSError:
-        pass
-
-
-def recovery_recorded(queue_dir):
-    return os.path.exists(os.path.join(queue_dir, QUEUE_RECOVERY))
-
-
 def queue_ending_lines(queue_dir, record):
-    """The ending line and challenge or recovery line for one ended queue."""
+    """The ending line and challenge line for one ended queue."""
     queue_id = queue_name(record, queue_dir)
     lines = [f"queue {queue_id} ended: {queue_counts(record)} — "
              f"haring-agent queue status {queue_id}"]
-    if not isinstance(record.get("supervisor_binding"), dict):
-        challenge = queue_challenge_line(queue_id, record)
-        if challenge:
-            lines.append(challenge)
+    challenge = queue_challenge_line(queue_id, record)
+    if challenge:
+        lines.append(challenge)
     return lines
 
 
@@ -1951,16 +1607,9 @@ def queue_event_lines(queue_dir, record, event):
             return lines, False
     elif event_type == "paused":
         reason = event.get("reason")
-        if reason and reason != "question_passed_on":
+        if reason:
             return [f"queue {queue_id}: paused after launch error: {reason}; "
                     f"resume with haring-agent queue resume {queue_id}"], False
-    elif event_type == "owner_lost":
-        owner = event.get("owner") or record.get("owner_lost_from") or "unknown"
-        return [f"queue {queue_id}: owner lost: {owner}; dispatch frozen"], False
-    elif event_type == "owner_cleanup":
-        message = event.get("message") or (
-            f"owner loss cleanup requested stops for {event.get('count', 0)} running child(s)")
-        return [f"queue {queue_id}: {message}"], False
     elif event_type in ("drained", "closed"):
         if queue_dir in queue_ended:
             return [], False
@@ -1969,15 +1618,7 @@ def queue_event_lines(queue_dir, record, event):
 
 
 def look_queues():
-    """Read every queue's new events, print full queue alerts and track live dispatchers.
-
-    A supervisor-bound queue handled by a live supervisor suppresses counts, failures,
-    pauses, stale lines, endings and its children's raw questions while all read positions
-    advance. While no supervisor handles it, every look takes unread ask.jsonl lines into
-    the queue and prints each open or unanswered passed-on question from queue.json by Qn
-    once; the first unhandled look advances old events silently and prints only the
-    recovery block. A supervisor still being settled by the pulse defers the queue.
-    """
+    """Read every queue's new events, print full queue alerts and track live dispatchers."""
     global live_dispatchers
     said = False
     live = []
@@ -1986,32 +1627,6 @@ def look_queues():
         record = load_queue_record(path)
         if record is None:
             continue
-        supervisor_bound = isinstance(record.get("supervisor_binding"), dict)
-        handled = haring_queue.supervisor_handles_queue(record) if supervisor_bound else False
-        if supervisor_bound and not handled and owner_being_settled(record):
-            if queue_dir not in queue_summary:
-                queue_summary[queue_dir] = saved_queue_summary(queue_dir)
-            queue_summary[queue_dir] = queue_counts(record)
-            queue_summary_dirty.add(queue_dir)
-            continue
-        if supervisor_bound and handled:
-            try:
-                os.remove(os.path.join(queue_dir, QUEUE_RECOVERY))
-            except OSError:
-                pass
-        need_recovery = bool(supervisor_bound and not handled
-                             and not recovery_recorded(queue_dir))
-        if supervisor_bound and not handled:
-            scanned = haring_queue.scan_queue_questions(queue_dir)
-            if scanned is not None:
-                record = scanned
-                handled = haring_queue.supervisor_handles_queue(record)
-            if handled:
-                need_recovery = False
-                try:
-                    os.remove(os.path.join(queue_dir, QUEUE_RECOVERY))
-                except OSError:
-                    pass
         ended_marker = os.path.join(queue_dir, QUEUE_ENDED)
         if queue_dir not in queue_pos:
             queue_pos[queue_dir] = saved_queue_pos(queue_dir)
@@ -2025,52 +1640,30 @@ def look_queues():
                 os.remove(ended_marker)
             except OSError:
                 pass
-        question_lines = []
-        new_question_ids = []
-        if supervisor_bound and not handled:
-            shown = saved_shown_questions(queue_dir)
-            question_lines, new_question_ids = queue_question_lines(
-                queue_name(record, queue_dir), record, shown)
         events = sorted(record.get("events", []),
                         key=lambda event: int(event.get("seq", 0) or 0))
         cursor = queue_pos[queue_dir]
-        if need_recovery:
-            last_seq = max([int(event.get("seq", 0) or 0) for event in events] or [0])
-            queue_pos[queue_dir] = max(cursor, last_seq)
-            if queue_is_ended(record):
-                mark_queue_ended(queue_dir)
-            if queue_dir not in queue_summary:
-                queue_summary[queue_dir] = saved_queue_summary(queue_dir)
-            queue_summary[queue_dir] = queue_counts(record)
-            queue_summary_dirty.add(queue_dir)
-        else:
-            for event in events:
+        for event in events:
+            try:
+                seq = int(event.get("seq", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if seq <= cursor:
+                continue
+            if event.get("type") in ("continued", "resumed") and queue_dir in queue_ended:
+                queue_ended.discard(queue_dir)
                 try:
-                    seq = int(event.get("seq", 0) or 0)
-                except (TypeError, ValueError):
-                    continue
-                if seq <= cursor:
-                    continue
-                if event.get("type") in ("continued", "resumed") and queue_dir in queue_ended:
-                    queue_ended.discard(queue_dir)
-                    try:
-                        os.remove(ended_marker)
-                    except OSError:
-                        pass
-                if handled:
-                    if event.get("type") in ("drained", "closed") \
-                            and queue_dir not in queue_ended:
-                        mark_queue_ended(queue_dir)
-                    cursor = seq
-                    continue
-                lines, ended_now = queue_event_lines(queue_dir, record, event)
-                for line in lines:
-                    output.line(line)
-                    said = True
-                if ended_now:
-                    mark_queue_ended(queue_dir)
-                cursor = seq
-            queue_pos[queue_dir] = cursor
+                    os.remove(ended_marker)
+                except OSError:
+                    pass
+            lines, ended_now = queue_event_lines(queue_dir, record, event)
+            for line in lines:
+                output.line(line)
+                said = True
+            if ended_now:
+                mark_queue_ended(queue_dir)
+            cursor = seq
+        queue_pos[queue_dir] = cursor
         ended = queue_is_ended(record) or queue_dir in queue_ended
         stale_marker = os.path.join(queue_dir, QUEUE_STALE)
         if not ended:
@@ -2089,17 +1682,15 @@ def look_queues():
                     record_age = float("inf")
                 if record_age >= haring_live.HEARTBEAT_LIMIT:
                     queue_id = queue_name(record, queue_dir)
-                    if not handled and not need_recovery:
-                        if not os.path.exists(stale_marker):
-                            output.line(f"queue {queue_id}: dispatcher is not running while the queue "
-                                        f"is not ended; resume with haring-agent queue resume {queue_id}")
-                            said = True
-                    try:
-                        if not os.path.exists(stale_marker):
+                    if not os.path.exists(stale_marker):
+                        output.line(f"queue {queue_id}: dispatcher is not running while the queue "
+                                    f"is not ended; resume with haring-agent queue resume {queue_id}")
+                        said = True
+                        try:
                             with open(stale_marker, "w") as f:
                                 f.write(f"at={int(time.time())}\n")
-                    except OSError:
-                        pass
+                        except OSError:
+                            pass
                     queue_stale.add(queue_dir)
         else:
             queue_stale.discard(queue_dir)
@@ -2108,26 +1699,10 @@ def look_queues():
             except OSError:
                 pass
             if queue_dir not in queue_ended:
-                if handled or need_recovery:
-                    mark_queue_ended(queue_dir)
-                else:
-                    for line in queue_ending_lines(queue_dir, record):
-                        output.line(line)
-                        said = True
-                    mark_queue_ended(queue_dir)
-        if supervisor_bound and not handled:
-            if need_recovery:
-                recovery_lines = queue_recovery_lines(queue_dir, record)
-                for line in recovery_lines:
+                for line in queue_ending_lines(queue_dir, record):
                     output.line(line)
                     said = True
-                mark_queue_recovery_lines(queue_dir, recovery_lines)
-            for line in question_lines:
-                output.line(line)
-                said = True
-            if question_lines:
-                save_shown_questions(
-                    queue_dir, saved_shown_questions(queue_dir) | set(new_question_ids))
+                mark_queue_ended(queue_dir)
     live_dispatchers = live
     return said
 
@@ -2154,9 +1729,6 @@ def queue_summaries():
             continue
         queue_summary[queue_dir] = counts
         queue_summary_dirty.add(queue_dir)
-        if isinstance(record.get("supervisor_binding"), dict) \
-                and haring_queue.supervisor_handles_queue(record):
-            continue
         if queue_is_quiet(record):
             continue
         output.line(f"queue {queue_name(record, queue_dir)}: {counts}")
@@ -2301,24 +1873,6 @@ def report_ended(runs):
     for run, meta, meta_path in runs:
         if run in pending:
             continue
-        if is_supervised_challenger_meta(meta):
-            if run not in taken or run in reported_ended:
-                continue
-            if checkpointing and os.path.exists(os.path.join(run, POLL_ENDED)):
-                reported_ended.add(run)
-                continue
-            feed = take_feed(run, meta)
-            feed.drain()
-            feed.take()
-            reported_ended.add(run)
-            forget_recent(run)
-            if checkpointing:
-                try:
-                    with open(os.path.join(run, POLL_ENDED), "w") as f:
-                        f.write(f"at={int(time.time())}\n")
-                except OSError:
-                    pass
-            continue
         if is_queued_meta(meta):
             if run not in taken or run in reported_ended:
                 continue
@@ -2359,7 +1913,7 @@ def report_ended(runs):
         feed = take_feed(run, meta)
         feed.drain()
         lines = feed.take()
-        if not is_supervisor_meta(meta) and not run_is_quiet(run, meta):
+        if not run_is_quiet(run, meta):
             output.rows(*stream_rows(run, meta, lines))
         surface_gaps([(run, meta, meta_path)])
         surface_asks([(run, meta, meta_path)])
@@ -2386,14 +1940,6 @@ def report_ended(runs):
 ask_pos = {}
 
 
-def queued_ask_hidden(meta):
-    """Whether a queued child's raw ask lines belong to a supervisor-bound queue."""
-    if not is_queued_meta(meta):
-        return False
-    _, record = queue_entry_for_id(meta.get("queue"))
-    return isinstance(record, dict) and isinstance(record.get("supervisor_binding"), dict)
-
-
 def surface_asks(runs):
     """Add each question these live runs have asked since the last look, at once.
 
@@ -2416,10 +1962,6 @@ def surface_asks(runs):
         if not fresh:
             continue
         ask_pos[run] += len(fresh)
-        if is_supervised_challenger_meta(meta):
-            continue
-        if queued_ask_hidden(meta):
-            continue
         prefix = head(run, meta)
         rest = f"rest in {os.path.basename(run)}/ask.jsonl"
         printed = False
@@ -2434,7 +1976,7 @@ def surface_asks(runs):
             for row in (question.splitlines() or [""]):
                 output.line(f"{prefix} ask {row}")
                 printed = True
-        if printed and meta.get("kind") in ("worker", "supervisor"):
+        if printed and meta.get("kind") == "worker":
             append_waiting_steps(run)
         said = True
     return said
@@ -2466,8 +2008,6 @@ def surface_gaps(runs):
         if not fresh:
             continue
         gaps_pos[run] += len(fresh)
-        if is_supervised_challenger_meta(meta):
-            continue
         prefix = head(run, meta)
         for line in fresh.decode(errors="replace").splitlines():
             bounds = gap_bounds(line)
@@ -2490,14 +2030,6 @@ def surface_questions():
     """
     said = False
     for conv, n, question in haring_question.unshown(project):
-        try:
-            conv_meta = haring_question.read_meta(conv)
-        except OSError:
-            conv_meta = {}
-        if conv_meta.get("challenge_launch") or is_supervised_challenger_run(
-                conv_meta.get("asker", "")):
-            haring_question.mark_shown(conv, n)
-            continue
         name = os.path.basename(conv)
         if n == 1:
             output.line(f"{name} ask (a challenger is questioning you; answer each "
@@ -2658,9 +2190,8 @@ def stop_monitor(runs, dispatchers=()):
     output.flush()
     save_positions()
     take_pulse_down()
-    visible = [item for item in runs if not is_supervised_challenger_meta(item[1])]
-    if visible:
-        output.line(f"pulse stopping before Monitor's 30-minute limit with {len(visible)} runs live: "
+    if runs:
+        output.line(f"pulse stopping before Monitor's 30-minute limit with {len(runs)} runs live: "
                     f"start it again with Monitor: cd {shlex.quote(project)} && haring-pulse --monitor")
     else:
         output.line(f"pulse stopping before Monitor's 30-minute limit with {len(dispatchers)} "
@@ -2724,26 +2255,18 @@ try:
             for run, meta, meta_path in runs:
                 feed = take_feed(run, meta)
                 feed.drain()
-                if is_queued_meta(meta) or is_supervised_challenger_meta(meta):
+                if is_queued_meta(meta):
                     feed.take()
                     continue
                 lines = feed.take()
                 quiet = run_is_quiet(run, meta)
-                if is_supervisor_meta(meta):
-                    # Routine supervisor step rows stay in the client's live view; the
-                    # supervisor's ending, questions and stuck warnings still reach the
-                    # orchestrator.
-                    pass
-                elif not quiet:
+                if not quiet:
                     tag, name, rows = stream_rows(run, meta, lines)
                     output.rows(tag, name, rows)
                     if rows:
                         reported = True
                 prefix = head(run, meta)
-                quiet_after = QUIET_AFTER
-                if is_supervisor_meta(meta) and supervisor_has_live_child(run, runs):
-                    quiet_after = SUPERVISOR_QUIET_AFTER
-                if not quiet and not lines and time.time() - feed.reader.when >= quiet_after:
+                if not quiet and not lines and time.time() - feed.reader.when >= QUIET_AFTER:
                     # Nothing new is not the same as nothing to say: a worker deep in a
                     # long thought looks, from here, like a dead one, and this is what
                     # keeps the two apart. The elapsed times in the line grow, so each
