@@ -22,6 +22,7 @@ Started in the main checkout, it can also edit and commit in the repository's li
 Started inside a linked worktree, it can edit only that one, and its run folder lands there instead of under the job.
 `workers/codex-cli/start` and the app server stay outside the sandbox while the worker's commands run inside it.
 The approval policy is `never`, so no command leaves the sandbox, whatever the client's own Codex settings approve.
+A project the client has not trusted in Codex stays untrusted, so its own `.codex` settings are not loaded.
 The chief's shell is for reading only.
 The sandbox and `--tools` restrict tools.
 Private paths and other limits depend on instructions.

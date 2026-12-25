@@ -91,6 +91,17 @@ def git_roots(workdir):
     return roots
 
 
+def project_roots(workdir):
+    """The folders whose trust entry Codex applies to workdir: itself, its checkout and
+    the repository's main checkout."""
+    roots = [workdir]
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=workdir,
+                         capture_output=True, text=True)
+    if top.returncode == 0:
+        roots += [os.path.realpath(top.stdout.strip()), os.path.dirname(git_roots(workdir)[-1])]
+    return roots
+
+
 def linked_worktrees(workdir):
     """The linked worktrees of the repository whose main checkout holds workdir, else none.
 
@@ -367,6 +378,20 @@ class Turn:
                 self.stops.append(reqid)
                 self.ask("turn/interrupt", {"threadId": self.thread, "turnId": self.turn})
 
+    def keep_untrusted(self, settings):
+        """The thread's settings, with a project the user never decided on kept untrusted.
+
+        The app server saves such a project as trusted in the user's own config.toml when a
+        thread may write in it, and then starts what the project's .codex folder names.
+        """
+        config = self.call("config/read", {"cwd": settings["cwd"], "includeLayers": False})
+        known = {os.path.realpath(path) for path in
+                 (config.get("config") or {}).get("projects") or {}}
+        if known.intersection(project_roots(settings["cwd"])):
+            return settings
+        projects = {settings["cwd"]: {"trust_level": "untrusted"}}
+        return {**settings, "config": {**settings.get("config", {}), "projects": projects}}
+
     def open_thread(self, args, settings):
         """Start, resume or fork the thread, and return its id."""
         old = args["resume"]
@@ -378,9 +403,12 @@ class Turn:
         except Failure:
             archived = False
         method = "thread/fork" if args["fork"] else "thread/resume"
-        opened = self.call(method, {**settings, "threadId": old, "excludeTurns": True})
-        if args["fork"] and archived:
-            self.archive(old)
+        opened = None
+        try:
+            opened = self.call(method, {**settings, "threadId": old, "excludeTurns": True})
+        finally:
+            if archived and (args["fork"] or not opened):
+                self.archive(old)
         return opened["thread"]["id"]
 
     def archive(self, thread):
@@ -395,7 +423,7 @@ class Turn:
             "capabilities": {"experimentalApi": False, "requestAttestation": False,
                              "optOutNotificationMethods": ["item/agentMessage/delta"]}})
         self.send({"method": "initialized"})
-        self.thread = self.open_thread(args, settings)
+        self.thread = self.open_thread(args, self.keep_untrusted(settings))
         # The mailbox is there before anything names the session, so an early steer waits.
         self.mailbox = haring_mailbox.create(mailbox_parent(), self.thread)
         emit({"type": "thread.started", "thread_id": self.thread})

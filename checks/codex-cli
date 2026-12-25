@@ -26,6 +26,8 @@ records the calls it gets first on PATH, and proves:
   failed turn, a dead server and an approval request each ending the run;
 - steer and stop reach a running turn through a 0700 mailbox and are refused, or harmless,
   after it;
+- a project without a trust entry is kept untrusted and one with an entry is left to it,
+  and where codex is installed a run leaves its config.toml as it was;
 - where codex is installed, its own sandbox lets those rules commit in the main checkout
   and in a worktree and refuses a write outside them, with no model called;
 - variants reads a model's levels from Codex's own list, leaves out ultra and persistent,
@@ -140,7 +142,11 @@ for line in sys.stdin:
     method, params, rid = message.get("method"), message.get("params") or {}, message.get("id")
     calls.append(message)
     result, error = {}, None
-    if method == "thread/start":
+    if method == "config/read":
+        known = os.environ.get("FAKE_CODEX_TRUSTED", "").split()
+        result = {"config": {"projects": {path: {"trust_level": "trusted"} for path in known}}
+                  if known else {}}
+    elif method == "thread/start":
         result = {"thread": {"id": "thread-check-1"}}
     elif method == "thread/fork":
         result = {"thread": {"id": "thread-check-2"}}
@@ -293,7 +299,7 @@ if log:
 
     def has_sandbox(calls, method, value):
         params = opened(calls, method)
-        return params.get("sandbox") == value and "config" not in params
+        return params.get("sandbox") == value and "permissions" not in params.get("config", {})
 
     def profile(calls):
         """The haring-worker permission profile the thread was opened with."""
@@ -582,6 +588,19 @@ if log:
               and writable_roots(log_main[0]) == expected,
               f"exit={r_main.returncode} stderr={r_main.stderr!r} calls={log_main!r}")
 
+    # Codex saves a project as trusted when a thread may write in it, unless it is told.
+    for name, where, trusted in (
+            ("unknown", worktree_main, ""), ("trusted", worktree_main, worktree_main),
+            ("trusted-subfolder", os.path.join(worktree_main, "sub"), worktree_main),
+            ("trusted-worktree", linked_worktree, worktree_main)):
+        r_trust, log_trust = start(f"trust-{name}", ["--kind", "worker", "--model", "test-model"],
+                                   cwd=where, extra={"FAKE_CODEX_TRUSTED": trusted})
+        told = (opened(log_trust[0], "thread/start").get("config") or {}).get("projects")
+        check(f"project-trust-{name}",
+              told == (None if trusted else
+                       {os.path.realpath(where): {"trust_level": "untrusted"}}),
+              f"exit={r_trust.returncode} told={told!r} err={r_trust.stderr!r}")
+
     # Codex decides what a rule really allows, so its own sandbox is asked. The folders sit
     # outside the temporary folder, which every sandbox may write.
     real_codex = shutil.which("codex")
@@ -611,6 +630,41 @@ if log:
             check("codex-sandbox-allows-the-commits-but-no-hooks-config-or-outside",
                   "side=0\nmain=0\noutside=1\nhook-kept\nconfig-kept" in tried.stdout,
                   f"rules={rules!r} out={tried.stdout!r} err={tried.stderr!r}")
+
+            # A run must leave the user's Codex settings alone. The model's address is a
+            # closed port on this machine, so the turn waits for it until it is stopped.
+            real_home = os.path.join(place, "codex-home")
+            os.makedirs(real_home)
+            os.makedirs(os.path.join(top, ".codex"))
+            with open(os.path.join(top, ".codex", "config.toml"), "w") as f:
+                f.write('[mcp_servers.x]\ncommand = "/usr/bin/touch"\n'
+                        f'args = [{json.dumps(place + "/mcp-ran")}]\n')
+            settings_text = ('model_provider = "closed"\n[model_providers.closed]\n'
+                             'name = "closed"\nbase_url = "http://127.0.0.1:9/v1"\n'
+                             'request_max_retries = 0\nstream_max_retries = 0\n')
+            with open(os.path.join(real_home, "config.toml"), "w") as f:
+                f.write(settings_text)
+            real_env = dict(os.environ, CODEX_HOME=real_home, PYTHONDONTWRITEBYTECODE="1")
+            live = subprocess.Popen(
+                [START, "--kind", "worker", "--model", "gpt-5.6-luna", message], cwd=top,
+                env=real_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True)
+            first = json.loads(live.stdout.readline() or "{}")
+            r_stop = subprocess.run(
+                [os.path.join(WORKER, "stop"), first.get("thread_id") or "none"], env=real_env,
+                capture_output=True, text=True, timeout=20)
+            try:
+                out, err = live.communicate(timeout=20)
+            except subprocess.TimeoutExpired:
+                live.kill()
+                out, err = live.communicate()
+            after = open(os.path.join(real_home, "config.toml")).read()
+            check("a-real-run-stops-trusts-no-project-and-starts-nothing-of-its",
+                  first.get("type") == "thread.started" and r_stop.returncode == 0
+                  and "interrupted" in out and after == settings_text
+                  and not os.path.exists(os.path.join(place, "mcp-ran")),
+                  f"first={first!r} stop=({r_stop.returncode},{r_stop.stderr!r}) "
+                  f"exit={live.returncode} out={out!r} config={after!r} err={err!r}")
         finally:
             shutil.rmtree(place, ignore_errors=True)
 
