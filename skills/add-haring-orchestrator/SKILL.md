@@ -225,6 +225,7 @@ Use one flavor name in `install.sh` and `bin/haring-root --check`.
 
 - In `install.sh` extend `--flavor` usage, default `flavors` and the validation `case` (also see item a).
   For flavor-specific workers map install failures to the flavor in the `wflavor` case (item f).
+- In `lib/haring_setup.py` add the flavor and its label to `install_targets()`.
 - `bin/haring-root --check` compares the orchestrator flavor with `installed-flavor` written by `install.sh`.
   Add the `orchestrator()` name to the flavor `case`.
   Extend `grep -E '^(claude|codex|copilot)$'` and `for name in claude codex copilot` so both installed and install lists include it.

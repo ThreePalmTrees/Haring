@@ -95,6 +95,7 @@ Haring works with Claude Code, Codex CLI, GitHub Copilot CLI and Antigravity CLI
 ./install.sh
 ```
 
+It asks what to install for and which roles run.
 Your first `/haring` asks which models to use.
 
 ## Use Haring
