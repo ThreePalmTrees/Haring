@@ -63,6 +63,53 @@ def project_of_run(run):
     return None
 
 
+def canonical(path):
+    """An absolute canonical path for a run folder or a reference to one."""
+    return os.path.realpath(os.path.abspath(path))
+
+
+def read_meta(run):
+    """A run's meta as a string map; quoted values lose one surrounding quote pair."""
+    fields = {}
+    try:
+        with open(os.path.join(run, "meta")) as f:
+            for line in f:
+                key, sep, value = line.rstrip("\n").partition("=")
+                if not sep:
+                    continue
+                value = value.strip()
+                if len(value) > 1 and value[0] == value[-1] == "'":
+                    value = value[1:-1]
+                fields[key] = value
+    except OSError:
+        pass
+    return fields
+
+
+def job_of_run(run):
+    """The orchestrator-run folder holding an agent run."""
+    path = os.path.abspath(run)
+    agents, name = os.path.split(path)
+    if os.path.basename(agents) != "agents":
+        return None
+    return os.path.dirname(agents)
+
+
+def resolve_run_ref(ref, project=None):
+    """Resolve a meta resumed_from value to an existing run folder, or None."""
+    ref = str(ref or "").strip().strip("'\"")
+    if not ref:
+        return None
+    if os.path.isdir(ref) and os.path.isfile(os.path.join(ref, "meta")):
+        return canonical(ref)
+    if project and os.sep not in ref:
+        found = sorted(glob.glob(os.path.join(
+            runs_root(project), "*", "agents", ref, "meta")))
+        if len(found) == 1:
+            return canonical(os.path.dirname(found[0]))
+    return None
+
+
 def agent_runs(project):
     """Every agent run folder under the project's orchestrator runs, sorted.
 

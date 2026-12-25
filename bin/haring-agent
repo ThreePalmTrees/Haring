@@ -6,8 +6,7 @@
 #   haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L]
 #                [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]
 #                [--quiet|--no-quiet]
-#   haring-agent supervisor <workdir> <prompt-file> [--worker-tools read,glob,grep,shell,edit] [...]
-#   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse] [--no-supervisor]
+#   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse]
 #                [--quiet|--no-quiet]
 #   haring-agent pulse <run-folder> quiet|normal
 #   haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
@@ -28,14 +27,14 @@
 # A bare <section.step>=<status> with no / before its = is a step too, as if --step preceded it; any other bare argument is the project.
 # Statuses are pending, in_progress, completed and skipped; phases are planning, implementation, validation and completed.
 # An orchestrator write makes the orchestrator the owner of each step it sets.
-# --pass records a choice for this job only: kind qa, challenger, chief or supervisor, and value always, orchestrator-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
+# --pass records a choice for this job only: kind qa, challenger or chief, and value always, orchestrator-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
 #
-# kind is one of: worker qa challenger chief supervisor
+# kind is one of: worker qa challenger chief
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn.
 # A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers, unless --driver supplies a one-run choice; a queue item's pinned driver wins. If none of these supplies a driver, the role is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
 # A saved native driver (claude, codex or copilot-cli) is refused when its orchestrator is not the running one.
-# A driver's launch mode, supervisor support and effort policy are stated by lib/haring_driver.py. A supervisor launch on a driver without supervisor support is refused before any file is written.
+# A driver's launch mode and effort policy are stated by lib/haring_driver.py.
 # A continue keeps the worker, model and effort recorded in the run it continues, whatever is saved now; a legacy run whose meta has no worker line is read as opencode.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models, <worker> <kind> <model> [<effort>]; an agent file supplies no default.
 # A fresh role with no saved model is refused only when --model is absent, with exit 2 before any further check or file write, and the orchestrator asks the client for its driver and model.
@@ -60,9 +59,7 @@
 # tools=<kept list>, and its session rules can only keep what the agent and global rules
 # already permit. A continue of a narrowed run keeps the same tools, and its start program
 # builds the named kind's rules for them on the fork; passing --tools on a continue is
-# refused. A supervisor launch refuses --tools.
-# --worker-tools, on a fresh supervisor launch only, names the neutral tools its workers may
-# receive and is recorded in meta as worker_tools; supervisor-tools widens it later.
+# refused.
 # --no-pulse starts a run without a live haring-pulse watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
 # --quiet and --no-quiet, on a worker launch or continue only, choose whether haring-pulse
@@ -70,9 +67,7 @@
 # the run's meta as pulse=quiet or pulse=normal; a continue keeps the previous run's choice
 # unless a flag changes it. Without a flag or inherited choice, a fresh run uses the active
 # profile's worker-pulse value, else the all-profiles value, else normal. A catalog that
-# cannot be read never stops a launch: it uses normal and says so in one line. A supervised
-# continue ignores the flags with one line, since its supervisor already keeps its workers
-# away.
+# cannot be read never stops a launch: it uses normal and says so in one line.
 # haring-agent pulse <run-folder> quiet|normal changes one live worker run's pulse choice
 # in its meta; the running haring-pulse sees it within a second or two.
 # --data gives the run its own <run>/schema.json with the kind's schema plus a required top-level data object of type object; the first message and every report check use that file.
@@ -113,11 +108,6 @@ launch_mode_of() {  # launch_mode_of <driver>
   python3 "$HARING/lib/haring_driver.py" launch-mode "$1"
 }
 
-# Why a driver cannot run the supervisor kind, or nothing when it can.
-supervisor_reason() {  # supervisor_reason <driver>
-  python3 "$HARING/lib/haring_driver.py" supervisor-reason "$1"
-}
-
 # The most haring-agent runs that may be live at once in one project. It is a choice, not
 # a measured provider limit: more in flight means more steering when one report changes
 # what the others were told. It settles from the drivers files, 4 by default, and the
@@ -129,28 +119,10 @@ supervisor_reason() {  # supervisor_reason <driver>
 # numbers, every worker competes for the same request limit, and a worker is the same kind
 # of thing as the one that started it.
 #
-# A marked run is identified by HARING_NESTED, which travels through run.sh into the
-# harness and every shell command it runs. A native Claude supervisor has no HARING_NESTED:
-# its PreToolUse Bash hook prefixes the command with HARING_SUPERVISOR_SESSION and
-# HARING_SUPERVISOR_AGENT, and lib/haring_identity.py verifies that command-scoped marker
-# against the adopted run before it is trusted. A supervisor may call only its queue
-# commands; every other marked kind keeps the refusal to start or stop runs.
-caller_kind=$(python3 "$HARING/lib/haring_identity.py" kind 2>/dev/null || echo orchestrator)
-if [ "$caller_kind" = "supervisor" ]; then
-  if [ "${1-}" = "queue" ]; then
-    if [ -n "${HARING_CODEX_QUEUE_BRIDGE-}" ]; then
-      exec python3 "$HARING/lib/haring_codex_queue.py" client "$HARING_CODEX_QUEUE_BRIDGE" "$@"
-    fi
-    shift
-    exec python3 "$HARING/lib/haring_queue.py" "$@"
-  fi
-  echo "haring-agent: refused — a supervisor may act only through its own queue (haring-agent queue)." >&2
-  exit 2
-fi
-if [ "$caller_kind" = "invalid_supervisor" ]; then
-  echo "haring-agent: refused — the native supervisor marker did not verify." >&2
-  exit 2
-fi
+# The check is the marker HARING_NESTED, which the haring-agent that started this worker
+# put in its environment, below. It travels from there through run.sh into the harness and
+# every shell command it runs, so there is no route round it: calling the script through
+# sh, or by its full path, ends here all the same.
 if [ -n "$HARING_NESTED" ]; then
   echo "haring-agent: refused — you are inside a worker ($HARING_NESTED), and workers do" >&2
   echo "  not start workers. Only the orchestrator decides to spend on another run." >&2
@@ -158,20 +130,6 @@ if [ -n "$HARING_NESTED" ]; then
   echo "  you would have run, and put every claim that depends on it in the did_not_check" >&2
   echo "  doubt list rather than reporting it as verified." >&2
   exit 2
-fi
-
-if [ "${1-}" != "continue" ] || [ "${2-}" != "worker" ]; then
-  for no_supervisor_arg in "$@"; do
-    if [ "$no_supervisor_arg" = "--no-supervisor" ]; then
-      echo "haring-agent: refused — --no-supervisor is only for continue worker." >&2
-      exit 2
-    fi
-  done
-fi
-
-if [ "${1-}" = "supervisor-tools" ]; then
-  shift
-  exec python3 "$HARING/lib/haring_identity.py" supervisor-tools "$@"
 fi
 
 # --job alone selects the orchestrator run; with --step, --phase or --pass it validates the
@@ -246,7 +204,7 @@ fi
 # and refuses when the environment names no session.
 step_usage() {
   echo "usage: haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
-  echo "       haring-agent --pass <qa|challenger|chief|supervisor>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
+  echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
   exit 2
 }
 case "${1-}" in
@@ -292,7 +250,7 @@ if [ "${1-}" = "pulse" ]; then
   python3 - "$HARING/lib" "$@" <<'PY'
 import os, sys, tempfile
 sys.path.insert(0, sys.argv[1])
-import haring_events, haring_identity, haring_runs
+import haring_events, haring_runs
 
 if len(sys.argv) != 4 or sys.argv[3] not in ("quiet", "normal"):
     print("usage: haring-agent pulse <run-folder> quiet|normal", file=sys.stderr)
@@ -302,7 +260,7 @@ try:
 except haring_runs.RunError as exc:
     print(f"haring-agent: {exc}", file=sys.stderr)
     sys.exit(2)
-meta = haring_identity.read_meta(run)
+meta = haring_runs.read_meta(run)
 if meta.get("kind") != "worker":
     print(f"haring-agent: pulse choice is for worker runs only, not {meta.get('kind') or 'unknown'}.",
           file=sys.stderr)
@@ -406,14 +364,12 @@ fi
 
 usage() {
   echo "usage: haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse] [--quiet|--no-quiet]" >&2
-  echo "       haring-agent supervisor <workdir> <prompt-file> [--worker-tools read,glob,grep,shell,edit] [the options above except --tools]" >&2
-  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse] [--no-supervisor] [--quiet|--no-quiet]" >&2
+  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse] [--quiet|--no-quiet]" >&2
   echo "       haring-agent pulse <run-folder> quiet|normal" >&2
   echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
-  echo "       haring-agent --pass <qa|challenger|chief|supervisor>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
-  echo "       haring-agent supervisor-tools <run> <comma-list>" >&2
-  echo "       haring-agent queue <start|add|result|remove|move|pause|resume|stop|stop-item|continue|challenge|say|pass-on|close|claim|status|wait> ..." >&2
+  echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
+  echo "       haring-agent queue <start|add|remove|move|pause|resume|stop|stop-item|continue|status> ..." >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
 }
@@ -431,11 +387,6 @@ usage() {
 # the run it came from keeps its transcript whole and can be continued again. A start
 # program that cannot fork resumes the same session instead, and the two runs share
 # that transcript.
-#
-# Continuing a worker whose run came from a supervisor-bound queue resumes the newest run
-# of that supervisor's chain with a generated task file and continuations map kept in
-# the job folder. --no-supervisor on continue worker skips that and continues the worker
-# directly; on any other command it is refused.
 resume_id=""
 # A continue reads the effort and effort_policy from its run's meta; a fresh run starts
 # with none and may take them from --effort or from the models line below.
@@ -448,16 +399,12 @@ effort_override=""
 tools=""
 tools_set=""
 prev_tools=""
-prev_untrusted_chain=""
 data=""
 untrusted_instructions=""
 prev_kind=""
 prev_data=""
-prev_worker_tools=""
 prev_launch=""
 prev_pulse=""
-worker_tools=""
-worker_tools_set=""
 if [ "$1" = "continue" ]; then
   kind=$2; prev=$3; promptfile=$4
   [ -n "$kind" ] && [ -n "$prev" ] && [ -n "$promptfile" ] || usage
@@ -489,13 +436,12 @@ if [ "$1" = "continue" ]; then
     IFS= read -r prev_tools
     IFS= read -r prev_kind
     IFS= read -r prev_data
-    IFS= read -r prev_worker_tools
     IFS= read -r prev_launch
     IFS= read -r prev_pulse
   } <<EOF
 $(python3 -c '
 import sys
-wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data", "worker_tools", "launch", "pulse")
+wanted = ("workdir", "model", "worker", "effort", "effort_policy", "tools", "kind", "data", "launch", "pulse")
 values = {key: "" for key in wanted}
 with open(sys.argv[1]) as meta:
     for line in meta:
@@ -514,9 +460,6 @@ EOF
   if [ -n "$prev_tools" ]; then
     tools=$prev_tools
   fi
-  if [ "$kind" = "supervisor" ] && [ -n "$prev_worker_tools" ]; then
-    worker_tools=$prev_worker_tools
-  fi
   [ -n "$effort_policy" ] || effort_policy=none
 else
   kind=$1; workdir=$2; promptfile=$3
@@ -529,33 +472,29 @@ fi
 [ -f "$promptfile" ] || { echo "no such prompt file: $promptfile" >&2; exit 2; }
 
 no_pulse=""
-no_supervisor=""
 pulse=""
 pulse_flag=""
-pulse_noted=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --driver) [ $# -ge 2 ] && [ -n "$2" ] || usage; worker_override=$2; shift 2
-              if [ -z "${HARING_QUEUE_ITEM-}" ] && [ -z "${HARING_CHALLENGE_LAUNCH-}" ]; then
+              if [ -z "${HARING_QUEUE_ITEM-}" ]; then
                 echo "haring-agent: WARNING — driver overridden to '$worker_override'." >&2
                 echo "  The orchestrator must not do this on its own. Only do it when the person" >&2
                 echo "  who asked for the work asked for it." >&2
               fi ;;
     --model) [ $# -ge 2 ] && [ -n "$2" ] || usage; model=$2; model_override=1; shift 2
-             if [ -z "${HARING_QUEUE_ITEM-}" ] && [ -z "${HARING_CHALLENGE_LAUNCH-}" ]; then
+             if [ -z "${HARING_QUEUE_ITEM-}" ]; then
                echo "haring-agent: WARNING — model overridden to '$model'." >&2
                echo "  The orchestrator must not do this on its own. Only do it when the person" >&2
                echo "  who asked for the work asked for it." >&2
              fi ;;
     --effort) [ $# -ge 2 ] && [ -n "$2" ] || usage; effort=$2; effort_override=1; shift 2 ;;
     --tools) [ $# -ge 2 ] || usage; tools=$2; tools_set=1; shift 2 ;;
-    --worker-tools) [ $# -ge 2 ] || usage; worker_tools=$2; worker_tools_set=1; shift 2 ;;
     --data) data=1; shift ;;
     --untrusted-instructions) untrusted_instructions=1; shift ;;
     --no-pulse) no_pulse=1; shift ;;
-    --no-supervisor) no_supervisor=1; shift ;;
-    --quiet) pulse_flag=quiet; pulse_noted=--quiet; shift ;;
-    --no-quiet) pulse_flag=normal; pulse_noted=--no-quiet; shift ;;
+    --quiet) pulse_flag=quiet; shift ;;
+    --no-quiet) pulse_flag=normal; shift ;;
     *) echo "haring-agent: unknown argument: $1" >&2; usage ;;
   esac
 done
@@ -574,45 +513,9 @@ if [ -n "$tools_set" ] && [ -n "$resume_id" ]; then
   exit 2
 fi
 
-if [ -n "$worker_tools_set" ] && [ -n "$resume_id" ]; then
-  echo "haring-agent: --worker-tools is only for a fresh run; widen a supervisor's worker tools with haring-agent supervisor-tools." >&2
-  exit 2
-fi
-
-if [ -n "$tools_set" ] && [ "$kind" = "supervisor" ]; then
-  echo "haring-agent: a supervisor launch takes no --tools; name its workers' tools with --worker-tools." >&2
-  exit 2
-fi
-
-if [ -n "$worker_tools_set" ] && [ "$kind" != "supervisor" ]; then
-  echo "haring-agent: --worker-tools is only for a supervisor launch; use --tools to narrow this run." >&2
-  exit 2
-fi
-
 if [ -n "$pulse_flag" ] && [ "$kind" != "worker" ]; then
   echo "haring-agent: --quiet and --no-quiet are only for worker launches." >&2
   exit 2
-fi
-
-if [ "$kind" = worker ] && [ -n "$resume_id" ] && [ -z "$no_supervisor" ] \
-   && [ -z "${HARING_QUEUE_ITEM-}" ]; then
-  if [ -n "$model_override" ] || [ -n "$effort_override" ]; then
-    echo "haring-agent: refused — continuing a supervised worker cannot carry --model or --effort." >&2
-    exit 2
-  fi
-  supervised_args=""
-  [ -z "$data" ] || supervised_args="$supervised_args --data"
-  [ -z "$untrusted_instructions" ] || supervised_args="$supervised_args --untrusted-instructions"
-  [ -z "$no_pulse" ] || supervised_args="$supervised_args --no-pulse"
-  supervised_rc=0
-  python3 "$HARING/lib/haring_supervised.py" continue "$prev" "$promptfile" $supervised_args \
-    || supervised_rc=$?
-  if [ "$supervised_rc" -ne 64 ]; then
-    if [ -n "$pulse_flag" ] && [ "$supervised_rc" -eq 0 ]; then
-      echo "haring-agent: $pulse_noted is ignored on a supervised continue; its supervisor already keeps its workers away." >&2
-    fi
-    exit "$supervised_rc"
-  fi
 fi
 
 if [ "$kind" = worker ]; then
@@ -642,29 +545,6 @@ workdir=$(cd "$workdir" && pwd -P) || exit 1
 
 # The project is the git top level of the workdir when there is one, else the workdir.
 project=$(git -C "$workdir" rev-parse --show-toplevel 2>/dev/null || echo "$workdir")
-
-# A continued session keeps every earlier turn's trust decision: once any run in the
-# resumed_from chain read untrusted instructions, this run may never gain edit.
-if [ -n "$resume_id" ]; then
-  if python3 - "$HARING/lib" "$prev" "$project" <<'PY'
-import os, sys
-sys.path.insert(0, sys.argv[1])
-import haring_identity
-run = haring_identity.canonical(sys.argv[2])
-project = sys.argv[3]
-seen = set()
-while run and run not in seen and os.path.isdir(run):
-    seen.add(run)
-    meta = haring_identity.read_meta(run)
-    if meta.get("untrusted_instructions") == "1":
-        sys.exit(0)
-    run = haring_identity.resolve_run_ref(meta.get("resumed_from"), project)
-sys.exit(1)
-PY
-  then
-    prev_untrusted_chain=1
-  fi
-fi
 
 # Without an environment override, the live-run limit settles from the project's drivers
 # file, then haring's, then the default 4.
@@ -710,9 +590,9 @@ else
 fi
 
 # How this launch is allowed to use a start program. A headless driver always does; a
-# driver that launches both uses its start program only for a queued item, a supervised
-# challenger, the supervisor kind, an internal queue settle, or a continuation of a
-# headless run. The meta records launch=headless on runs started this way.
+# driver that launches both uses its start program only for a queued item, the queue's
+# launch settle, or a continuation of a headless run. The meta records launch=headless
+# on runs started this way.
 launch_mode=$(launch_mode_of "$worker")
 prev_was_headless=""
 if [ "$prev_launch" = "headless" ]; then
@@ -723,18 +603,8 @@ if [ "$launch_mode" = "headless" ]; then
   headless_context=1
 elif [ "$launch_mode" = "both" ]; then
   if [ -n "${HARING_QUEUE_ITEM-}" ] || [ -n "${HARING_QUEUE_SETTLE-}" ] \
-     || [ -n "${HARING_CHALLENGE_LAUNCH-}" ] || [ "$kind" = "supervisor" ] \
      || { [ -n "$resume_id" ] && [ -n "$prev_was_headless" ]; }; then
     headless_context=1
-  fi
-fi
-
-if [ "$kind" = "supervisor" ] && [ -n "$worker" ] && [ "$worker" != "not set" ] \
-   && [ -d "$HARING/workers/$worker" ]; then
-  supervisor_reason_output=$(supervisor_reason "$worker")
-  if [ -n "$supervisor_reason_output" ]; then
-    echo "haring-agent: refused — $supervisor_reason_output" >&2
-    exit 2
   fi
 fi
 
@@ -861,35 +731,22 @@ fi
 # Blank lines and lines whose first word starts with # are ignored, and the last line for a worker and kind wins.
 # A fresh role with no saved model was refused above, --model is a one-run override passed through unchecked, and a continue already carries the model from its run's meta.
 case "$kind" in
-  worker|qa|challenger|chief|supervisor) ;;
+  worker|qa|challenger|chief) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
 esac
 
-if [ "$kind" = "supervisor" ] && [ -z "$resume_id" ]; then
-  if ! [ "$MAX_PARALLEL_WORKERS" -ge 2 ] 2>/dev/null; then
-    echo "haring-agent: refused — a supervisor launch needs a child slot, but the project cap is $MAX_PARALLEL_WORKERS." >&2
-    exit 2
-  fi
-fi
-
-# --tools and --worker-tools take a comma list of neutral names. --worker-tools is recorded
-# for the supervisor's workers. Every name kept by --tools must be one this driver
-# declares in workers/<driver>/tools; OpenCode's helper then refuses a kept tool whose
-# inherited rules deny resource "*", or when the agent rules cannot be read. A continue
-# checks the previous run's tools again, since the kind named for it may deny one of them.
-if [ -n "$tools_set" ] || [ -n "$tools" ] || [ -n "$worker_tools_set" ]; then
-  tools_flag=--tools
-  tools_list=$tools
-  if [ -n "$worker_tools_set" ]; then
-    tools_flag=--worker-tools
-    tools_list=$worker_tools
-  fi
-  if [ -z "$tools_list" ]; then
-    echo "haring-agent: $tools_flag needs a non-empty comma list of tool names: read, glob, grep, shell, edit." >&2
+# --tools takes a comma list of neutral names. Every name kept by --tools must be one
+# this driver declares in workers/<driver>/tools; OpenCode's helper then refuses a kept
+# tool whose inherited rules deny resource "*", or when the agent rules cannot be read.
+# A continue checks the previous run's tools again, since the kind named for it may deny
+# one of them.
+if [ -n "$tools_set" ] || [ -n "$tools" ]; then
+  if [ -z "$tools" ]; then
+    echo "haring-agent: --tools needs a non-empty comma list of tool names: read, glob, grep, shell, edit." >&2
     exit 2
   fi
   tools_kept=""
-  remaining=$tools_list
+  remaining=$tools
   while :; do
     case "$remaining" in
       *,*) tool_name=${remaining%%,*}; remaining=${remaining#*,}; more=1 ;;
@@ -897,8 +754,8 @@ if [ -n "$tools_set" ] || [ -n "$tools" ] || [ -n "$worker_tools_set" ]; then
     esac
     case "$tool_name" in
       read|glob|grep|shell|edit) ;;
-      '') echo "haring-agent: $tools_flag has an empty tool name in: $tools_list" >&2; exit 2 ;;
-      *) echo "haring-agent: unknown tool in $tools_flag: $tool_name (known tools: read, glob, grep, shell, edit)" >&2; exit 2 ;;
+      '') echo "haring-agent: --tools has an empty tool name in: $tools" >&2; exit 2 ;;
+      *) echo "haring-agent: unknown tool in --tools: $tool_name (known tools: read, glob, grep, shell, edit)" >&2; exit 2 ;;
     esac
     case ",$tools_kept," in
       *",$tool_name,"*) ;;
@@ -906,77 +763,30 @@ if [ -n "$tools_set" ] || [ -n "$tools" ] || [ -n "$worker_tools_set" ]; then
     esac
     [ -n "$more" ] || break
   done
-  if [ -n "$worker_tools_set" ]; then
-    # The supervisor itself keeps its shell and read tools to control and inspect the queue.
-    worker_tools=$tools_kept
-  else
-    tools=$tools_kept
-    tools_file="$HARING/workers/$worker/tools"
-    if [ ! -f "$tools_file" ]; then
-      echo "haring-agent: the $worker driver does not support --tools." >&2
-      exit 2
-    fi
-    supported_tools=$(tr '\n' ' ' < "$tools_file")
-    remaining=$tools
-    while :; do
-      case "$remaining" in
-        *,*) tool_name=${remaining%%,*}; remaining=${remaining#*,}; more=1 ;;
-        *) tool_name=$remaining; remaining=""; more="" ;;
-      esac
-      case " $supported_tools " in
-        *" $tool_name "*) ;;
-        *) echo "haring-agent: the $worker driver does not support tool: $tool_name (supports: $supported_tools)" >&2; exit 2 ;;
-      esac
-      [ -n "$more" ] || break
-    done
-    if [ -f "$HARING/workers/$worker/tools.py" ]; then
-      python3 "$HARING/workers/$worker/tools.py" check "$kind" "$tools" "$workdir" || {
-        tools_rc=$?
-        exit "$tools_rc"
-      }
-    fi
+  tools=$tools_kept
+  tools_file="$HARING/workers/$worker/tools"
+  if [ ! -f "$tools_file" ]; then
+    echo "haring-agent: the $worker driver does not support --tools." >&2
+    exit 2
   fi
-fi
-
-# A headless supervisor keeps its driver's read and shell tools. It also gets edit
-# only when its worker_tools list includes edit and no run in this chain was launched
-# with --untrusted-instructions. No new option: haring decides here for a fresh launch
-# and for a continue, pins the kept list in meta, and starts every headless supervisor
-# with --tools so a run without edit really has no edit tool.
-if [ "$kind" = "supervisor" ] && [ -x "$HARING/workers/$worker/start" ]; then
-  supervisor_tools=""
-  if [ -f "$HARING/workers/$worker/tools" ]; then
-    for tool_name in $(cat "$HARING/workers/$worker/tools"); do
-      [ "$tool_name" = "edit" ] && continue
-      supervisor_tools="${supervisor_tools:+$supervisor_tools,}$tool_name"
-    done
-  fi
-  if [ -z "$untrusted_instructions" ] && [ -z "$prev_untrusted_chain" ]; then
-    case ",$worker_tools," in
-      *,edit,*) supervisor_tools="${supervisor_tools:+$supervisor_tools,}edit" ;;
+  supported_tools=$(tr '\n' ' ' < "$tools_file")
+  remaining=$tools
+  while :; do
+    case "$remaining" in
+      *,*) tool_name=${remaining%%,*}; remaining=${remaining#*,}; more=1 ;;
+      *) tool_name=$remaining; remaining=""; more="" ;;
     esac
-  fi
-  tools=$supervisor_tools
-  if [ -n "$tools" ]; then
-    supported_tools=$(tr '\n' ' ' < "$HARING/workers/$worker/tools")
-    remaining=$tools
-    while :; do
-      case "$remaining" in
-        *,*) tool_name=${remaining%%,*}; remaining=${remaining#*,}; more=1 ;;
-        *) tool_name=$remaining; remaining=""; more="" ;;
-      esac
-      case " $supported_tools " in
-        *" $tool_name "*) ;;
-        *) echo "haring-agent: the $worker driver does not support supervisor tool: $tool_name (supports: $supported_tools)" >&2; exit 2 ;;
-      esac
-      [ -n "$more" ] || break
-    done
-    if [ -f "$HARING/workers/$worker/tools.py" ]; then
-      python3 "$HARING/workers/$worker/tools.py" check supervisor "$tools" "$workdir" || {
-        tools_rc=$?
-        exit "$tools_rc"
-      }
-    fi
+    case " $supported_tools " in
+      *" $tool_name "*) ;;
+      *) echo "haring-agent: the $worker driver does not support tool: $tool_name (supports: $supported_tools)" >&2; exit 2 ;;
+    esac
+    [ -n "$more" ] || break
+  done
+  if [ -f "$HARING/workers/$worker/tools.py" ]; then
+    python3 "$HARING/workers/$worker/tools.py" check "$kind" "$tools" "$workdir" || {
+      tools_rc=$?
+      exit "$tools_rc"
+    }
   fi
 fi
 
@@ -1047,8 +857,6 @@ else
 fi
 if [ -n "${HARING_QUEUE_ITEM-}" ] && [ -n "${HARING_QUEUE_EFFORT_POLICY-}" ]; then
   effort_policy=$HARING_QUEUE_EFFORT_POLICY
-elif [ -n "${HARING_CHALLENGE_LAUNCH-}" ] && [ -n "${HARING_CHALLENGE_EFFORT_POLICY-}" ]; then
-  effort_policy=$HARING_CHALLENGE_EFFORT_POLICY
 fi
 
 # A worker and model's levels come from the driver's variants program when it exists and
@@ -1123,7 +931,7 @@ fi
 # HEARTBEAT_LIMIT seconds and is not a pulse, and the refusal says so rather than taking
 # the file as the guarantee. --no-pulse lifts the check for one launch; it is consumed
 # here and never reaches the worker or its environment.
-if [ -z "$no_pulse" ] && [ -z "${HARING_QUEUE_ITEM-}" ] && [ -z "${HARING_CHALLENGE_LAUNCH-}" ]; then
+if [ -z "$no_pulse" ] && [ -z "${HARING_QUEUE_ITEM-}" ]; then
   pulse_file="$project/.haring/pulse"
   why=""
   if ! python3 "$HARING/lib/haring_live.py" fresh "$pulse_file"; then
@@ -1184,7 +992,7 @@ lock="$project/.haring/admission.lock"
   exit 1
 }
 exec 9>>"$lock"
-if [ -n "${HARING_QUEUE_ITEM-}" ] || [ -n "${HARING_CHALLENGE_LAUNCH-}" ]; then
+if [ -n "${HARING_QUEUE_ITEM-}" ]; then
   if python3 -c '
 import errno, fcntl, sys
 try:
@@ -1241,11 +1049,6 @@ queue_id=""
 queue_item_id=""
 queue_attempt_id=""
 queue_job=""
-challenge_launch_id=""
-challenge_queue_id=""
-challenge_item_id=""
-challenge_attempt_id=""
-challenge_target_path=""
 if [ -n "${HARING_QUEUE_ITEM-}" ]; then
   if queued_info=$(python3 "$HARING/lib/haring_queue.py" queued-verify \
       "$HARING_QUEUE_ITEM" "$project" "$workdir" "$kind" "$worker" "$model" \
@@ -1263,26 +1066,6 @@ if [ -n "${HARING_QUEUE_ITEM-}" ]; then
     IFS= read -r queue_job
   } <<EOF
 $queued_info
-EOF
-fi
-if [ -n "${HARING_CHALLENGE_LAUNCH-}" ]; then
-  if challenge_info=$(python3 "$HARING/lib/haring_queue.py" challenge-verify \
-      "$HARING_CHALLENGE_LAUNCH" "$project" "$workdir" "$kind" "$worker" "$model" \
-      "$effort" "$effort_policy" "$tools" "$data" "$untrusted_instructions"); then
-    :
-  else
-    challenge_rc=$?
-    exit "$challenge_rc"
-  fi
-  {
-    IFS= read -r challenge_queue_id
-    IFS= read -r challenge_item_id
-    IFS= read -r challenge_attempt_id
-    IFS= read -r challenge_launch_id
-    IFS= read -r queue_job
-    IFS= read -r challenge_target_path
-  } <<EOF
-$challenge_info
 EOF
 fi
 
@@ -1306,7 +1089,7 @@ for meta in "$project"/.haring/runs/*/agents/*/meta; do
 $run_dir"
 done
 if [ "$live_count" -ge "$MAX_PARALLEL_WORKERS" ]; then
-  if [ -n "${HARING_QUEUE_ITEM-}" ] || [ -n "${HARING_CHALLENGE_LAUNCH-}" ]; then
+  if [ -n "${HARING_QUEUE_ITEM-}" ]; then
     echo "haring-agent: queue admission cap is full: $live_count workers at cap $MAX_PARALLEL_WORKERS" >&2
     exit 75
   fi
@@ -1379,7 +1162,6 @@ fi
   echo "launch=headless"
   [ "$kind" != worker ] || echo "pulse=$pulse"
   [ -z "$tools" ] || echo "tools=$tools"
-  [ -z "$worker_tools" ] || echo "worker_tools=$worker_tools"
   [ -z "$effort" ] || echo "effort=$effort"
   echo "effort_policy=$effort_policy"
   [ -z "$data" ] || echo "data=1"
@@ -1393,13 +1175,6 @@ if [ -n "$queue_id" ]; then
   echo "queue_item=$queue_item_id" >> "$run/meta"
   echo "queue_attempt=$queue_attempt_id" >> "$run/meta"
   echo "started_by=queue:$queue_id" >> "$run/meta"
-elif [ -n "$challenge_launch_id" ]; then
-  echo "challenge_launch=$challenge_launch_id" >> "$run/meta"
-  echo "challenge_queue=$challenge_queue_id" >> "$run/meta"
-  echo "challenge_item=$challenge_item_id" >> "$run/meta"
-  echo "challenge_attempt=$challenge_attempt_id" >> "$run/meta"
-  echo "challenge_target='$challenge_target_path'" >> "$run/meta"
-  echo "started_by=queue:$challenge_queue_id" >> "$run/meta"
 elif [ -n "$HARING_NESTED" ]; then
   echo "started_by='$HARING_NESTED'" >> "$run/meta"
 fi
@@ -1492,9 +1267,6 @@ fi
       printf 'Tools kept for this run: %s.\n' "$tools"
     fi
   fi
-  if [ "$kind" = "supervisor" ] && [ -n "$worker_tools" ]; then
-    printf 'Worker tools allowed for this supervisor: %s.\n' "$worker_tools"
-  fi
   # "Quick: " opens every prompt, fresh or continued; the orchestrator never writes it.
   printf 'Quick: '
   cat "$promptfile"
@@ -1521,19 +1293,11 @@ queued_item_pointer=""
 if [ -n "$queue_id" ]; then
   queued_item_pointer=$HARING_QUEUE_ITEM
 fi
-# A supervisor's shell must not inherit the orchestrator's per-launch cap override;
-# its queue cap comes from the project's saved setting.
-if [ "$kind" = "supervisor" ]; then
-  unset MAX_PARALLEL_WORKERS
-fi
 unset HARING_QUEUE_ITEM HARING_ALLOW_NESTING HARING_QUEUE_DRIVER \
-  HARING_QUEUE_EFFORT_POLICY HARING_QUEUE_SETTLE \
-  HARING_CHALLENGE_LAUNCH HARING_CHALLENGE_EFFORT_POLICY \
-  HARING_SUPERVISOR_SESSION HARING_SUPERVISOR_AGENT
+  HARING_QUEUE_EFFORT_POLICY HARING_QUEUE_SETTLE
 
 # Every run this script starts is marked, so that haring-agent and haring-kill refuse if
-# it tries to start or stop a run of its own. A marked supervisor may call only its own
-# queue commands. Supervisor markers are cleared above and are never passed to children.
+# it tries to start or stop a run of its own.
 export HARING_NESTED="$run"
 
 # The worker's first message: the rules, the report it owes and the schema that report
@@ -1563,9 +1327,9 @@ export HARING_NESTED="$run"
 # stays in its launcher's process group, so anything that kills that group — a tool
 # timeout, a cancelled command — kills the worker too, and it dies leaving an empty
 # report. Detaching properly is the only way a long run survives the thing that started it.
-# The supervisor passes the admission lock's fd 9 to run.sh, closes its own copy, and only
+# The launcher passes the admission lock's fd 9 to run.sh, closes its own copy, and only
 # then waits for run.sh: the lock belongs to the run until it publishes pid and heartbeat,
-# never to the supervisor for the worker's lifetime.
+# never to the launcher for the worker's lifetime.
 #
 # The three redirections on the python call below are load-bearing. A detached grandchild
 # inherits whatever descriptors it is handed, and if it keeps the caller's stdout then

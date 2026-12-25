@@ -1,10 +1,10 @@
-"""Shared live delivery for haring-say and haring-agent queue say.
+"""Shared live delivery for haring-say.
 
 `deliver(run, message, meta)` posts one message into a run's live session with the
 worker's steer program and appends it to said.jsonl with the moment it landed. It raises
 SayError when the run already reported, has no steer program, is not running, has no
-session, or the program refuses the message. bin/haring-say and the queue's answer and
-steering commands both call it, so said.jsonl has one format for every message.
+session, or the program refuses the message. bin/haring-say calls it, and said.jsonl
+keeps one format for every message.
 """
 import json, os, subprocess, time
 
