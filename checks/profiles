@@ -58,7 +58,7 @@ shutil.copy2(os.path.join(ROOT, "suggested-profiles.svg"),
 MODEL = os.path.join(haring, "bin", "haring-model")
 META = os.path.join(haring, "bin", "haring-meta")
 AGENT_DRIVER = os.path.join(haring, "bin", "haring-agent-driver")
-KINDS = ("worker", "qa", "challenger", "chief")
+KINDS = ("worker", "qa", "interrogator", "chief")
 failed = []
 
 home = os.path.join(scratch, "home")
@@ -314,50 +314,50 @@ def clear_prefs():
 
 LIVE_DRIVERS = [
     "worker opencode",
-    "challenger opencode",
+    "interrogator opencode",
     "chief codex-cli",
     "qa opencode",
-    "challenge orchestrator-only",
+    "interrogate orchestrator-only",
     "qa-pass on-demand",
     "max-parallel 2",
 ]
 LIVE_MODELS = [
     "opencode worker opencode-go/deepseek-v4.1-flash high",
-    "opencode challenger opencode-go/deepseek-v4.1-flash high",
+    "opencode interrogator opencode-go/deepseek-v4.1-flash high",
     "codex-cli chief gpt-6.3-astra high",
     "opencode qa opencode-go/kimi-k3.2-flash high",
 ]
 SIMPLE_DRIVERS = [
-    "challenge orchestrator-only",
+    "interrogate orchestrator-only",
     "qa-pass on-demand",
     "max-parallel 2",
     "worker claude",
     "qa claude",
-    "challenger claude",
+    "interrogator claude",
     "chief claude",
 ]
 SIMPLE_MODELS = [
     "claude worker claude-sonnet-5-6 medium",
     "claude qa claude-opus-5-6 low",
-    "claude challenger claude-sonnet-5-6 medium",
+    "claude interrogator claude-sonnet-5-6 medium",
     "claude chief claude-opus-5-6 high",
 ]
 CLAUDE_ROWS = {
     "worker": ("claude", "claude-sonnet-5-6", "medium"),
-    "challenger": ("claude", "claude-sonnet-5-6", "medium"),
+    "interrogator": ("claude", "claude-sonnet-5-6", "medium"),
     "chief": ("claude", "claude-opus-5-6", "high"),
     "qa": ("claude", "claude-opus-5-6", "low"),
 }
 COPILOT_ROWS = {
     "worker": ("copilot-cli", "claude-opus-5.6", "low"),
-    "challenger": ("copilot-cli", "gemini-4-neon", "medium"),
+    "interrogator": ("copilot-cli", "gemini-4-neon", "medium"),
     "chief": ("copilot-cli", "gpt-6.3-astra", "max"),
     "qa": ("copilot-cli", "gemini-4-neon", "high"),
 }
 CODEX_ROWS = {
     "worker": ("codex-cli", "gpt-6.2-sol", "medium"),
     "qa": ("codex-cli", "gpt-6.3-astra", "medium"),
-    "challenger": ("codex-cli", "gpt-6.3-astra", "medium"),
+    "interrogator": ("codex-cli", "gpt-6.3-astra", "medium"),
     "chief": ("codex-cli", "gpt-6.3-astra", "high"),
 }
 SUGGESTED = [
@@ -385,7 +385,7 @@ EXPECTED_LIST = [
 PICTURE_COLUMNS = {
     152: "orchestrator",
     294: "worker",
-    436: "challenger",
+    436: "interrogator",
     578: "chief",
     720: "qa",
 }
@@ -522,7 +522,7 @@ try:
     after_reads = prefs()
     show_expected = [
         ["worker:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
-        ["challenger:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
+        ["interrogator:", "opencode", "opencode-go/deepseek-v4.1-flash", "high"],
         ["chief:", "codex-cli", "gpt-6.3-astra", "high"],
         ["qa:", "opencode", "opencode-go/kimi-k3.2-flash", "high"],
     ]
@@ -579,7 +579,7 @@ try:
         and profile_rows("Mine") == {
             "worker": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
             "qa": ("opencode", "opencode-go/kimi-k3.2-flash", "high"),
-            "challenger": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
+            "interrogator": ("opencode", "opencode-go/deepseek-v4.1-flash", "high"),
             "chief": ("codex-cli", "gpt-6.3-astra", "high"),
         }
         and live_bytes() == live_before
@@ -669,7 +669,7 @@ try:
     codex_ok = (
         r_show_codex.returncode == 0 and len(codex_tokens) == 4
         and codex_tokens[0] == ["worker:", "codex-cli", "gpt-6.2-sol", "medium"]
-        and codex_tokens[1] == ["challenger:", "codex-cli", "gpt-6.3-astra", "medium"]
+        and codex_tokens[1] == ["interrogator:", "codex-cli", "gpt-6.3-astra", "medium"]
     )
     r_show_bal_ok = (
         r_show_bal.returncode == 0
@@ -1002,7 +1002,7 @@ try:
         and catalog_text().splitlines()[0] == "active Copilot Quality"
         and "[Current]" in catalog_text().splitlines()
         and "[Copilot Quality]" not in catalog_text().splitlines()
-        and "challenge orchestrator-only" in away_drivers
+        and "interrogate orchestrator-only" in away_drivers
         and "qa-pass on-demand" in away_drivers
         and "max-parallel 2" in away_drivers
         and "claude worker claude-sonnet-5-6 medium" in away_models
@@ -1025,7 +1025,7 @@ try:
         and back_models_bytes.decode() == expected_back_models
         and back_models_bytes.startswith(initial_models_bytes)
         and dormant_models
-        and "challenge orchestrator-only" in back_drivers
+        and "interrogate orchestrator-only" in back_drivers
         and "qa-pass on-demand" in back_drivers
         and "max-parallel 2" in back_drivers
         and "claude worker claude-sonnet-5-6 medium" in back_models
@@ -1057,7 +1057,7 @@ try:
         "[Bad Effort]",
         "worker claude claude-sonnet-5-6 bogus",
         "qa claude claude-opus-5-6 low",
-        "challenger claude claude-sonnet-5-6 medium",
+        "interrogator claude claude-sonnet-5-6 medium",
         "chief claude claude-opus-5-6 high",
     ])
     before_switch_refusals = prefs()
@@ -1065,7 +1065,7 @@ try:
     r_bad_effort_switch = run(["--use", "Bad Effort"])
     r_unknown_use = run(["--use", "Nope"])
     fill_command = ('haring-model --profile "Incomplete" --as "Incomplete" --kind worker --model <model> '
-                    '--driver <driver> --kind challenger --model <model> '
+                    '--driver <driver> --kind interrogator --model <model> '
                     '--driver <driver> --kind chief --model <model>')
     switch_refusals_ok = (
         r_incomplete.returncode == 2
@@ -1125,14 +1125,14 @@ try:
     restore_prefs(saved_ok)
     make_step_a_catalog("Copilot Quality")
     write_lines(os.path.join(haring, "drivers"), [
-        "challenge orchestrator-only", "qa-pass on-demand", "max-parallel 2",
-        "worker copilot-cli", "qa copilot-cli", "challenger copilot-cli",
+        "interrogate orchestrator-only", "qa-pass on-demand", "max-parallel 2",
+        "worker copilot-cli", "qa copilot-cli", "interrogator copilot-cli",
         "chief copilot-cli",
     ])
     write_lines(os.path.join(haring, "models"), SIMPLE_MODELS + [
         "copilot-cli worker claude-opus-5.6 low",
         "copilot-cli qa gemini-4-neon high",
-        "copilot-cli challenger gemini-4-neon medium",
+        "copilot-cli interrogator gemini-4-neon medium",
         "copilot-cli chief gpt-6.3-astra max",
     ])
     before_step_b_recover = (
@@ -1860,14 +1860,14 @@ try:
     r_repair = run(["--profile", "Incomplete", "--as", "Incomplete",
                     "--driver", "claude", "--kind", "worker", "--model", "repair-worker", "--effort", "medium",
                     "--driver", "claude", "--kind", "qa", "--model", "repair-qa", "--effort", "low",
-                    "--driver", "claude", "--kind", "challenger", "--model", "repair-challenger", "--effort", "medium",
+                    "--driver", "claude", "--kind", "interrogator", "--model", "repair-interrogator", "--effort", "medium",
                     "--driver", "claude", "--kind", "chief", "--model", "repair-chief", "--effort", "high"])
     repair_ok = (
         r_repair.returncode == 0
         and r_repair.stdout.splitlines()[0] == "profile Incomplete: reused"
         and profile_rows("Incomplete")["worker"] == ("claude", "repair-worker", "medium")
         and profile_rows("Incomplete")["qa"] == ("claude", "repair-qa", "low")
-        and profile_rows("Incomplete")["challenger"] == ("claude", "repair-challenger", "medium")
+        and profile_rows("Incomplete")["interrogator"] == ("claude", "repair-interrogator", "medium")
         and profile_rows("Incomplete")["chief"] == ("claude", "repair-chief", "high")
         and copy_record("Incomplete") == ("Claude Only", "Claude Only")
         and "Incomplete (custom)" not in catalog_text()

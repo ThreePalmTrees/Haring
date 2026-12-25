@@ -13,8 +13,8 @@ root, so the real <haring-root>/drivers is never read or written. In that root i
 - a bad value (0, -1, abc) is refused with exit 2 and changes no file;
 - writing max-parallel leaves other lines untouched;
 - haring-meta prints the effective parallel-worker cap;
-- a live challenger does not count against the cap for a worker launch: two live
-  workers and one live challenger refuse a worker launch at cap 2, naming 2 workers.
+- a live interrogator does not count against the cap for a worker launch: two live
+  workers and one live interrogator refuse a worker launch at cap 2, naming 2 workers.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
@@ -106,12 +106,12 @@ try:
 
     # Case 5: a max-parallel write leaves other lines alone.
     with open(project_file, "a") as f:
-        f.write("qa claude\nchallenge none\n")
+        f.write("qa claude\ninterrogate none\n")
     r = run("--max-parallel", "2", "--project")
     text = open(project_file).read()
     lines = text.splitlines()
     check("a max-parallel write leaves other lines untouched",
-          r.returncode == 0 and "qa claude" in lines and "challenge none" in lines
+          r.returncode == 0 and "qa claude" in lines and "interrogate none" in lines
           and "max-parallel 2" in lines and "max-parallel 5" not in lines
           and sum(1 for l in lines if l.startswith("max-parallel ")) == 1,
           f"exit {r.returncode}, file {text!r}, stderr {r.stderr!r}")
@@ -124,7 +124,7 @@ try:
           line == "Parallel workers: 2 (at most 2 haring-agent runs at once in a project)",
           line)
 
-    # Case 7: a live challenger is never counted against the cap, whatever kind is launching.
+    # Case 7: a live interrogator is never counted against the cap, whatever kind is launching.
     cap_project = os.path.join(scratch, "cap-project")
     os.makedirs(cap_project)
     subprocess.run(["git", "init", "-q", cap_project], check=True)
@@ -132,7 +132,7 @@ try:
     os.makedirs(cap_haring)
     with open(os.path.join(cap_haring, "drivers"), "w") as f:
         f.write("worker opencode\n")
-    for index, run_kind in enumerate(("worker", "worker", "challenger")):
+    for index, run_kind in enumerate(("worker", "worker", "interrogator")):
         run_dir = os.path.join(cap_haring, "runs", f"job-{index}", "agents", f"run-{index}")
         os.makedirs(run_dir)
         with open(os.path.join(run_dir, "meta"), "w") as f:
@@ -164,7 +164,7 @@ try:
     r = subprocess.run([os.path.join(BIN, "haring-agent"), "worker", cap_project,
                         prompt_file, "--model", "test-model", "--no-watch"],
                        env=cap_env, capture_output=True, text=True)
-    check("a live challenger does not count against the cap for a worker launch",
+    check("a live interrogator does not count against the cap for a worker launch",
           r.returncode == 2 and "2 workers are already going" in r.stderr,
           f"exit {r.returncode}, stdout {r.stdout!r}, stderr {r.stderr!r}")
 finally:

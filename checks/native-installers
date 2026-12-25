@@ -65,7 +65,7 @@ env.update({
     "PATH": fake_bin + os.pathsep + os.pathsep.join(path_dirs),
 })
 failed = []
-ROLES = ("worker", "qa", "challenger", "chief")
+ROLES = ("worker", "qa", "interrogator", "chief")
 
 
 def roles_for(worker):
@@ -220,7 +220,7 @@ try:
         foreign_target = os.path.join(scratch, f"{worker}-foreign-target")
         with open(foreign_target, "w") as f:
             f.write("foreign target\n")
-        foreign_link = agent_path(worker, "challenger")
+        foreign_link = agent_path(worker, "interrogator")
         if os.path.lexists(foreign_link):
             os.remove(foreign_link)
         os.symlink(foreign_target, foreign_link)
@@ -244,9 +244,9 @@ try:
 
     # Case 4: a foreign file or link blocks a saved-model install without being removed.
     reset()
-    write_models(["claude qa qa-model", "claude challenger challenger-model",
-                  "codex qa qa-model", "codex challenger challenger-model",
-                  "copilot-cli qa qa-model", "copilot-cli challenger challenger-model"])
+    write_models(["claude qa qa-model", "claude interrogator interrogator-model",
+                  "codex qa qa-model", "codex interrogator interrogator-model",
+                  "copilot-cli qa qa-model", "copilot-cli interrogator interrogator-model"])
     foreign_ok = True
     details = []
     for worker in ("claude", "codex", "copilot-cli"):
@@ -257,7 +257,7 @@ try:
         foreign_target = os.path.join(scratch, f"{worker}-blocked-target")
         with open(foreign_target, "w") as f:
             f.write("foreign target\n")
-        foreign_link = agent_path(worker, "challenger")
+        foreign_link = agent_path(worker, "interrogator")
         os.symlink(foreign_target, foreign_link)
         r = run_install(worker)
         file_kept = os.path.isfile(foreign_file) and not os.path.islink(foreign_file) \

@@ -35,10 +35,10 @@ import tools
 # The sandbox is the kind's limit, enforced by Codex rather than by the prompt. A
 # resumed or forked turn takes no -s flag, so it carries the same policy as a config
 # override instead.
-# The challenger writes its conversations under .haring/questions in the project, so
+# The interrogator writes its conversations under .haring/questions in the project, so
 # it needs the workspace; its rules keep it from changing anything else. The chief
 # changes nothing and writes nothing, so Codex enforces read-only.
-SANDBOX = {"qa": "read-only", "worker": "workspace-write", "challenger": "workspace-write",
+SANDBOX = {"qa": "read-only", "worker": "workspace-write", "interrogator": "workspace-write",
            "chief": "read-only"}
 
 
@@ -46,7 +46,7 @@ def sandbox_for(kind, kept):
     """The sandbox for this kind and kept tool list.
 
     Only the worker kind falls to read-only when edit was removed; qa and chief stay
-    read-only, and a challenger keeps workspace-write so haring-ask can write questions.
+    read-only, and an interrogator keeps workspace-write so haring-ask can write questions.
     """
     if kind == "worker" and kept is not None and "edit" not in kept:
         return "read-only"

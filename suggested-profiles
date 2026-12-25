@@ -1,65 +1,65 @@
 [Balanced]
 worker opencode opencode-go/deepseek-v4.1-flash high
-challenger claude claude-sonnet-5-6 medium
+interrogator claude claude-sonnet-5-6 medium
 chief codex-cli gpt-6.3-astra high
 qa claude claude-opus-5-6 low
 [Economical]
 worker opencode opencode-go/deepseek-v4.1-flash high
-challenger claude claude-sonnet-5-6 medium
+interrogator claude claude-sonnet-5-6 medium
 chief codex-cli gpt-6.3-astra high
 qa claude claude-sonnet-5-6 medium
 [Codex + OpenCode]
 worker opencode opencode-go/deepseek-v4.1-flash high
-challenger codex-cli gpt-6.3-astra medium
+interrogator codex-cli gpt-6.3-astra medium
 chief codex-cli gpt-6.3-astra high
 qa codex-cli gpt-6.3-astra medium
 [Claude + OpenCode]
 worker opencode opencode-go/deepseek-v4.1-flash high
-challenger claude claude-sonnet-5-6 medium
+interrogator claude claude-sonnet-5-6 medium
 chief claude claude-opus-5-6 high
 qa claude claude-opus-5-6 low
 [Claude + Codex]
 worker codex-cli gpt-6.2-sol medium
-challenger claude claude-sonnet-5-6 medium
+interrogator claude claude-sonnet-5-6 medium
 chief codex-cli gpt-6.3-astra high
 qa claude claude-opus-5-6 low
 [Copilot Quality]
 worker copilot-cli claude-opus-5.6 low
-challenger copilot-cli gemini-4-neon medium
+interrogator copilot-cli gemini-4-neon medium
 chief copilot-cli gpt-6.3-astra max
 qa copilot-cli gemini-4-neon high
 [Claude Only]
 worker claude claude-sonnet-5-6 medium
-challenger claude claude-sonnet-5-6 medium
+interrogator claude claude-sonnet-5-6 medium
 chief claude claude-opus-5-6 high
 qa claude claude-opus-5-6 low
 [Codex Only]
 worker codex-cli gpt-6.2-sol medium
-challenger codex-cli gpt-6.3-astra medium
+interrogator codex-cli gpt-6.3-astra medium
 chief codex-cli gpt-6.3-astra high
 qa codex-cli gpt-6.3-astra medium
 [OpenCode Only]
 worker opencode opencode-go/deepseek-v4.1-flash high
-challenger opencode opencode-go/deepseek-v4.1-flash high
+interrogator opencode opencode-go/deepseek-v4.1-flash high
 chief opencode opencode-go/kimi-k3.2-flash max
 qa opencode opencode-go/kimi-k3.2-flash max
 [Balanced (Antigravity, Codex, OpenCode)]
 worker opencode opencode-go/deepseek-v4.1-flash high
-challenger antigravity-cli gemini-4-neon medium
+interrogator antigravity-cli gemini-4-neon medium
 chief codex-cli gpt-6.3-astra high
 qa codex-cli gpt-6.3-astra medium
 [Antigravity + OpenCode]
 worker opencode opencode-go/deepseek-v4.1-flash high
-challenger antigravity-cli gemini-4-neon medium
+interrogator antigravity-cli gemini-4-neon medium
 chief antigravity-cli gemini-4-neon high
 qa antigravity-cli gemini-4-neon high
 [Antigravity + Codex]
 worker codex-cli gpt-6.2-sol medium
-challenger antigravity-cli gemini-4-neon medium
+interrogator antigravity-cli gemini-4-neon medium
 chief codex-cli gpt-6.3-astra high
 qa codex-cli gpt-6.3-astra medium
 [Gemini Only]
 worker antigravity-cli gemini-helium high
-challenger antigravity-cli gemini-4-neon medium
+interrogator antigravity-cli gemini-4-neon medium
 chief antigravity-cli gemini-4-neon high
 qa antigravity-cli gemini-4-neon high

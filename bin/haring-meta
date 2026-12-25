@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""haring-meta — print a project's <meta> block and <guide>, or write a challenger's briefing.
+"""haring-meta — print a project's <meta> block and <guide>, or write an interrogator's briefing.
 
     haring-meta [--no-guide] [project-dir]
     haring-meta --brief [--target <run-folder>]... [--diff <base>..<head>] [--include <file>]...
@@ -8,7 +8,7 @@ project-dir defaults to the current directory, resolved to its git top level the
 same way haring-agent resolves a workdir. The block hands a worker what it would
 otherwise spend turns finding out: the project's own name, the date and time with
 timezone, the operating system, whether the project is in git, each kind's driver,
-model and saved effort, when challenges, QA passes and the chief run, and a listing of the
+model and saved effort, when interrogations, QA passes and the chief run, and a listing of the
 files and directories under the limits the block itself names — four levels deep, fifty
 entries per directory, names cut at fifty characters.
 Two kinds of directory are named and never walked, each with the reason beside its
@@ -28,13 +28,13 @@ with one line saying the list is empty and naming the path where it would live: 
 reader that sees no tags at all cannot tell an empty list from a feature that is
 not there.
 
-After the block comes a <guide> section: the guidance for the orchestrator in use, then one section for each distinct usable driver the worker, qa, challenger and chief kinds settle on, read from skills/haring/guide/.
+After the block comes a <guide> section: the guidance for the orchestrator in use, then one section for each distinct usable driver the worker, qa, interrogator and chief kinds settle on, read from skills/haring/guide/.
 The orchestrator is the session the environment names (Codex under CODEX_SESSION_ID, Copilot under COPILOT_AGENT_SESSION_ID, Claude Code under CLAUDE_CODE_SESSION_ID, Antigravity CLI under ANTIGRAVITY_CONVERSATION_ID, and Claude Code otherwise), as lib/haring_driver.py decides.
 An unset driver or one not usable under this orchestrator has no driver section.
 So the orchestrator reads only the text for itself and the drivers it uses.
 --no-guide leaves the <guide> section out; haring-agent passes it, because a worker needs the project, not the orchestrator's guidance.
 
---brief writes one briefing file for a challenger under <project>/.haring/briefs/
+--brief writes one briefing file for an interrogator under <project>/.haring/briefs/
 and prints its path: the project's facts and instruction files, the running orchestrator's
 own instructions and memories, each target's task, final answer and rules, the diff, and
 every file named with --include. lib/haring_brief.py says what goes in and why.
@@ -89,7 +89,7 @@ def die(message, code):
 
 
 argv = sys.argv[1:]
-# --brief writes a challenger's briefing instead of the block; lib/haring_brief.py
+# --brief writes an interrogator's briefing instead of the block; lib/haring_brief.py
 # says what goes in it.
 if argv[:1] == ["--brief"]:
     import haring_brief
@@ -142,7 +142,7 @@ def ignored(root, path, git):
 
 
 # The kinds in the order the drivers and models line names them.
-KINDS = ("worker", "qa", "challenger", "chief")
+KINDS = ("worker", "qa", "interrogator", "chief")
 
 
 def settle_driver(root, haring, kind):
@@ -279,15 +279,15 @@ def build(root, with_job=False):
     L.append("Drivers and models: " + ", ".join(entries) + profile_suffix)
     parallel_count, _ = haring_driver.settle_max_parallel(root, haring)
     L.append(f"Parallel workers: {parallel_count} (at most {parallel_count} haring-agent runs at once in a project)")
-    when, _ = haring_driver.settle_challenge(root, haring)
+    when, _ = haring_driver.settle_interrogate(root, haring)
     automatic = {
         "both": "the orchestrator's plan during planning, and each finished worker run when it can be questioned",
         "orchestrator-only": "the orchestrator's plan, during planning; nothing after worker runs",
         "worker-only": "each finished worker run, when it can be questioned",
-        "none": "no automatic challenge; only when the client asks",
+        "none": "no automatic interrogation; only when the client asks",
     }[when]
-    challenger_pass = pass_description(root, haring, "challenger", overrides)
-    L.append(f"Challenge: {when} ({automatic}); challenger-pass: {challenger_pass}")
+    interrogator_pass = pass_description(root, haring, "interrogator", overrides)
+    L.append(f"Interrogate: {when} ({automatic}); interrogator-pass: {interrogator_pass}")
     L.append(f"Chief: {pass_description(root, haring, 'chief', overrides)}")
     L.append(f"QA: {pass_description(root, haring, 'qa', overrides)}")
     if with_job:

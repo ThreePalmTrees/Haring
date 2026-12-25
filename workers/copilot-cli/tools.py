@@ -32,7 +32,7 @@ COPILOT_TOOLS = {
 KIND_NEUTRAL = {
     "worker": ("read", "glob", "grep", "shell", "edit"),
     "qa": ("read", "glob", "grep", "shell"),
-    "challenger": ("read", "glob", "grep", "shell"),
+    "interrogator": ("read", "glob", "grep", "shell"),
     "chief": ("read", "glob", "grep", "shell"),
 }
 USAGE = "usage: tools.py check <kind> <tools> <workdir>"

@@ -1,6 +1,6 @@
-"""How a finished worker answers a challenger: one respondent turn and its session.
+"""How a finished worker answers an interrogator: one respondent turn and its session.
 
-A challenger questions a finished run through a fork of its session (opencode, codex-cli
+An interrogator questions a finished run through a fork of its session (opencode, codex-cli
 and antigravity-cli) or a replay of its recorded events (copilot-cli, claude and codex).
 This module builds the prompt that starts the turn, runs the harness command, parses the
 answer, and removes the session a conversation leaves in its harness. It never writes a
@@ -17,7 +17,7 @@ FORKABLE = ("opencode", "codex-cli", "antigravity-cli")
 REPLAYABLE = ("claude", "codex", "copilot-cli")   # no session of their own: answered from recorded events
 TURN_LIMIT = 600          # seconds one respondent turn may take
 HARING = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESPONDENT_BRIEF = os.path.join(HARING, "kinds", "challenger", "respondent.md")
+RESPONDENT_BRIEF = os.path.join(HARING, "kinds", "interrogator", "respondent.md")
 
 # The replay a copilot-cli or claude respondent gets: its own session cannot be reopened,
 # so a fresh one is told what the record holds and what it cannot answer.

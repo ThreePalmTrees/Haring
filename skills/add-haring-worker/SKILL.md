@@ -35,7 +35,7 @@ Record these answers for the next step.
 - Can you set the id before launch?
   The optional session file lets haring reach it before the first event.
 - How to forbid edits for one turn.
-  Of `worker`, `qa`, `challenger` and `chief`, `qa` must be read only.
+  Of `worker`, `qa`, `interrogator` and `chief`, `qa` must be read only.
   Enforce this with harness settings or flags, never in the prompt.
 - Commands or APIs to message and interrupt a running session and what each returns on success and failure.
 - How the user signs in beforehand because workers have no terminal.

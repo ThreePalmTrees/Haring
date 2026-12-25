@@ -18,8 +18,8 @@ import contextlib, fcntl, os, subprocess, sys, unicodedata
 
 import haring_driver
 
-KINDS = ("worker", "qa", "challenger", "chief")
-LIST_KINDS = ("worker", "challenger", "chief", "qa")
+KINDS = ("worker", "qa", "interrogator", "chief")
+LIST_KINDS = ("worker", "interrogator", "chief", "qa")
 MAX_NAME = 60
 ACTIVE_NAME = "Current"
 FORMAT_LINE = "format 2"

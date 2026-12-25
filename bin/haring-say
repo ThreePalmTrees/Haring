@@ -14,9 +14,9 @@ message into a session that is still working. Each delivered message is written 
 said.jsonl in the run folder, which haring-transcript joins with the stream. The delivery
 code lives in lib/haring_say.py.
 
-The second form answers the question a challenger asked the orchestrator with
+The second form answers the question an interrogator asked the orchestrator with
 haring-ask --to orchestrator: the conversation is the name the watcher's ask line carries, a folder
-under .haring/questions/. The challenger is waiting on that answer and takes it at once.
+under .haring/questions/. The interrogator is waiting on that answer and takes it at once.
 
 Exits 2 when called wrongly: no argument, a missing or empty message, or a path that
 is not a haring run folder. Exits 1 when called rightly but unable to deliver — the
@@ -66,7 +66,7 @@ def resolve_run(arg):
         die(str(exc), 2)
 
 
-# A challenger's question to the orchestrator waits in a conversation folder, and the
+# An interrogator's question to the orchestrator waits in a conversation folder, and the
 # orchestrator's answer is said to it the same way a word is said to a running worker.
 conversation = haring_question.resolve(sys.argv[1])
 if conversation:
@@ -75,7 +75,7 @@ if conversation:
     n = haring_question.post_answer(conversation, sys.argv[2])
     if n is None:
         die(f"no question is waiting in {os.path.basename(conversation)}", 1)
-    print(f"answered question {n} in {os.path.basename(conversation)}; the challenger "
+    print(f"answered question {n} in {os.path.basename(conversation)}; the interrogator "
           f"has it now.", file=sys.stderr)
     sys.exit(0)
 

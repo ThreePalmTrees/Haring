@@ -249,7 +249,7 @@ else
 fi
 
 question_project=$scratch/question-project
-question_asker=$question_project/.haring/runs/orchestrator/agents/2026-01-01-000000-challenger-q
+question_asker=$question_project/.haring/runs/orchestrator/agents/2026-01-01-000000-interrogator-q
 mkdir -p "$question_asker"
 : > "$question_asker/meta"
 question_conv=$(HARING_NESTED="$question_asker" python3 - "$root/lib" <<'PY'
@@ -329,8 +329,8 @@ PY
   wf_init=$(python3 - "$alpha" <<'PY'
 import json, os, sys
 folder = sys.argv[1]
-steps = {"planning": ["research", "draft", "challenge", "challengeEvaluation", "chief",
-                      "chiefEvaluation", "revisedPlanChallenge", "revisedPlanEvaluation",
+steps = {"planning": ["research", "draft", "interrogation", "interrogationEvaluation", "chief",
+                      "chiefEvaluation", "revisedPlanInterrogation", "revisedPlanEvaluation",
                       "finalization", "taskCreation"],
          "implementation": ["execution", "orchestratorReview"],
          "validation": ["qa", "findingsEvaluation", "corrections", "finalReview"]}

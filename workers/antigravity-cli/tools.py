@@ -33,7 +33,7 @@ AGENT_TOOLS = {
 KIND_NEUTRAL = {
     "worker": ("read", "shell", "edit"),
     "qa": ("read", "shell"),
-    "challenger": ("read", "shell"),
+    "interrogator": ("read", "shell"),
     "chief": ("read", "shell"),
     "respondent": (),
 }

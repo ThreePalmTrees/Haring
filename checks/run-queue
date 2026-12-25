@@ -309,7 +309,7 @@ def live_worker_runs(project):
         report = os.path.join(run, "report.json")
         if os.path.exists(report) and os.path.getsize(report) > 0:
             continue
-        if fields.get("kind") == "challenger":
+        if fields.get("kind") == "interrogator":
             continue
         alive = os.path.join(run, "alive")
         if os.path.exists(alive) and time.time() - os.path.getmtime(alive) < 5:
@@ -1466,10 +1466,10 @@ try:
           and "workers      2 launched" in r_session.stdout.splitlines(),
           f"rc={r_session.returncode} out={r_session.stdout!r} err={r_session.stderr!r}")
 
-    # 13. Watcher queue lines, full event alerts, endings, challenge and poll cursor.
+    # 13. Watcher queue lines, full event alerts, endings, interrogation and poll cursor.
     proj = make_project("watch-events", cap=1)
     with open(os.path.join(proj, ".haring", "drivers"), "w") as f:
-        f.write("challenge both\n")
+        f.write("interrogate both\n")
 
     def watch_queue_settings():
         return {"driver": "fake", "model": "fake-model", "effort": "high",
@@ -1519,7 +1519,7 @@ try:
                {"id": "item-2", "state": "failed", "attempts": [], "task_content": "x\n"}])
     r_watcher1 = run_watcher(proj, ["--once"])
     lines1 = r_watcher1.stdout.splitlines()
-    check("watch-prints-queue-summaries-events-endings-and-challenge-once",
+    check("watch-prints-queue-summaries-events-endings-and-interrogation-once",
           r_watcher1.returncode == 0
           and "queue counts-q: 1 done, 1 failed, 1 running, 1 waiting" in lines1
           and "queue alert-q: 1 failed, 1 killed, 1 launch_error" in lines1
@@ -1532,7 +1532,7 @@ try:
           and "queue fresh-q: 1 waiting" in lines1
           and not any("queue fresh-q: dispatcher is not running" in line for line in lines1)
           and "queue ended-q ended: 1 done, 1 failed — haring-agent queue status ended-q" in lines1
-          and any(line.startswith("queue ended-q challenge now:")
+          and any(line.startswith("queue ended-q interrogation now:")
                   and "haring-agent queue status ended-q" in line for line in lines1)
           and not any(line.startswith("queue ended-q:") for line in lines1)
           and int(open(os.path.join(q_alert, "events.pos")).read().strip()) == 4
@@ -1556,7 +1556,7 @@ try:
                            if any(mark in line for mark in
                                   ("attempt 1 failed", "attempt 2 killed",
                                    "attempt 3 launch_error", "paused after launch error",
-                                   "dispatcher is not running", "ended:", "challenge"))]
+                                   "dispatcher is not running", "ended:", "interrogation"))]
     rec_counts = queue_record(q_counts)
     rec_counts["items"][3]["state"] = "done"
     rec_counts["settings"]["update_from"] = int(time.time()) - 121
@@ -1640,7 +1640,22 @@ try:
           f"saw1={saw_cont1} alive1={alive_cont1} saw2={saw_cont2} alive2={alive_cont2} "
           f"out1={cont_text1!r} out2={cont_text2!r}")
 
-    # 15. Queued run default: steps stay on stderr, its question prints, no ending, challenge
+    # 14b. A queue that ended before the watcher started is reported, and the watcher stays.
+    proj = make_project("watch-old-queue", cap=1)
+    fixture_queue(
+        proj, "old-q", state="closed", job_name="watch-old-job",
+        events=[queue_event(1, "closed", "queue drained and closed")],
+        items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"}])
+    out_old = os.path.join(scratch, "watch-old.out")
+    proc_old, oh_old, eh_old = start_watcher(proj, out_old, os.path.join(scratch, "watch-old.err"))
+    saw_old = wait_until(lambda: "queue old-q ended:" in open(out_old).read(), timeout=6)
+    time.sleep(2.5)
+    old_stays = proc_old.poll() is None
+    stop_watcher(proc_old, oh_old, eh_old)
+    check("watch-stays-after-an-old-queue-ending", saw_old and old_stays,
+          f"saw={saw_old} stays={old_stays} out={open(out_old).read()!r}")
+
+    # 15. Queued run default: steps stay on stderr, its question prints, no ending, interrogation
     #     or queue counts; own update_minutes prints steps and the ending.
     proj = make_project("watch-queued-run", cap=1)
     job = os.path.join(proj, ".haring", "runs", "queued-watch-job")
@@ -1686,12 +1701,12 @@ try:
     queued_err = open(err_q).read()
     no_counts = not any(line.startswith("queue queued-q:") and " item " not in line
                         for line in queued_out.splitlines())
-    check("watch-queued-run-default-prints-question-only-no-ending-or-challenge",
+    check("watch-queued-run-default-prints-question-only-no-ending-or-interrogation",
           saw_step_err and saw_question_out
           and "ended," not in queued_out
           and "queued-step-marker" in queued_err
           and "queued-step-marker" not in queued_out
-          and "challenge" not in queued_out
+          and "interrogation" not in queued_out
           and "queued question marker" in queued_out
           and no_counts,
           f"step_err={saw_step_err} question_out={saw_question_out} "
@@ -1740,7 +1755,7 @@ try:
     check("watch-queued-run-own-schedule-prints-steps",
           saw_scheduled_step and saw_scheduled_end
           and "queued-scheduled-marker" in queued_out2
-          and "challenge" not in queued_out2,
+          and "interrogation" not in queued_out2,
           f"step={saw_scheduled_step} end={saw_scheduled_end} "
           f"out={queued_out2!r} err={open(err_q2).read()!r}")
 
@@ -1991,7 +2006,7 @@ try:
     watch_path = os.path.join(proj_check, ".haring", "watcher")
     r_watcher = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
     fresh_watcher(proj_check)
-    r_kind = run_agent(["start", "challenger", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
+    r_kind = run_agent(["start", "interrogator", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
     r_effort = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report")),
                           "--effort", "bogus"], proj_check)
     r_over = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report")),
@@ -2119,7 +2134,7 @@ try:
     project = make_project("unknown-commands", cap=1)
     fresh_watcher(project)
     r_unknown = run_module(["not-a-command"], project)
-    removed_commands = ["result", "challenge", "challenge-admit", "challenge-verify",
+    removed_commands = ["result",
                         "say", "pass-on", "claim", "close", "wait"]
     removed_ok = (r_unknown.returncode == 2 and r_unknown.stdout == ""
                   and "usage: haring-agent queue" in r_unknown.stderr)

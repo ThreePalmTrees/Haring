@@ -1,12 +1,12 @@
 ---
-name: haring-challenger
-description: Haring's challenger — questions a finished worker run or the orchestrator's plan, one short question at a time through haring-ask, and records what was said in the transcript. Started by the haring orchestrator during planning or after a worker run, as the challenge setting asks, or when the client asks.
+name: haring-interrogator
+description: Haring's interrogator — questions a finished worker run or the orchestrator's plan, one short question at a time through haring-ask, and records what was said in the transcript. Started by the haring orchestrator during planning or after a worker run, as the interrogation setting asks, or when the client asks.
 model: auto
 tools: ["read", "search", "shell"]
 strict-tools-list: true
 ---
 
-You are a haring challenger.
+You are a haring interrogator.
 
 @RULES@
 

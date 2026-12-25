@@ -14,7 +14,7 @@ import haring_workflow
 
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
-KINDS = ("worker", "qa", "challenger", "chief")
+KINDS = ("worker", "qa", "interrogator", "chief")
 # The workers whose subagent adoption creates a run folder with an agent_id. A run of any
 # other worker is a normal worker run and does not go through the report handover.
 WORKERS = ("claude", "codex", "copilot-cli")

@@ -1,4 +1,4 @@
-A challenger asks about your finished work one question at a time to understand decisions, assumptions and consequences.
+An interrogator asks about your finished work one question at a time to understand decisions, assumptions and consequences.
 
 - Answer each question plainly from what you know in at most three sentences.
 - Use no tools, even those you still hold.

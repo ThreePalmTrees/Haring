@@ -7,7 +7,7 @@ description: Write a bug report from the user's words or the conversation withou
 
 ## What this mode does not do
 
-Start no challenger, chief or worker.
+Start no interrogator, chief or worker.
 Run no `haring-*` command.
 Select no job and leave running jobs and watchers alone.
 

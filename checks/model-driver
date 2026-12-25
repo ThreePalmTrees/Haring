@@ -6,11 +6,11 @@
 # It copies this checkout (without .git, .haring, models and drivers) to a temporary folder, uses temporary HOME, CODEX_HOME and COPILOT_HOME, and runs the copy's bin/haring-model from temporary directories, so neither the real homes nor the worktree's models and drivers files are touched.
 # Seventeen cases, one line each — ok, or FAIL and why:
 #   1. write: --driver saves `worker copilot-cli` in the copy's drivers file, keeps its other lines, and writes the models line.
-#   2. list: haring-model shows aligned rows in the order worker, challenger, chief and qa, with worker on copilot-cli and test-model in every session case, qa's driver with model not set, and the Location line.
+#   2. list: haring-model shows aligned rows in the order worker, interrogator, chief and qa, with worker on copilot-cli and test-model in every session case, qa's driver with model not set, and the Location line.
 #   3. clear-refused: --clear is an unknown option, exits 2, and changes neither file.
 #   4. change: a second model write replaces the old model line and keeps the rest.
 #   5. no-driver: --kind qa without --driver uses Haring's saved claude driver, writes only claude qa's models line, reinstalls claude's qa agent, and notes the project override naming its file.
-#   6. no-driver-unset: --kind challenger without --driver is refused with exit 2 when Haring's drivers file names no challenger driver, even when the project names one.
+#   6. no-driver-unset: --kind interrogator without --driver is refused with exit 2 when Haring's drivers file names no interrogator driver, even when the project names one.
 #   7. project: a --driver write whose project settles another driver prints the note naming that file.
 #   8. failure: a failing driver write exits 1 with the all-settings message naming the kind and the untried later drivers.
 #   9. multi-worker: two kinds with different workers in one call write both model and driver lines and reinstall each worker once.
@@ -79,7 +79,7 @@ model_copilot() {  # model_copilot <dir> <stdout> <stderr> <haring-model argumen
       "$copy/bin/haring-model" "$@") >"$out" 2>"$err"
 }
 
-printf 'worker opencode\nqa claude\nchallenge orchestrator-only\n' > "$copy/drivers"
+printf 'worker opencode\nqa claude\ninterrogate orchestrator-only\n' > "$copy/drivers"
 
 # 1. write with --driver
 model "$project" "$scratch/write.out" "$scratch/write.err" \
@@ -89,9 +89,9 @@ if [ "$write_rc" -eq 0 ] && [ -f "$copy/drivers" ] \
    && [ "$(grep -c '^worker copilot-cli$' "$copy/drivers")" = 1 ] \
    && ! grep -q '^worker opencode$' "$copy/drivers" \
    && grep -qx 'qa claude' "$copy/drivers" \
-   && grep -qx 'challenge orchestrator-only' "$copy/drivers" \
+   && grep -qx 'interrogate orchestrator-only' "$copy/drivers" \
    && grep -qx 'copilot-cli worker test-model' "$copy/models"; then
-  echo "ok write: drivers has worker copilot-cli, kept qa and challenge lines, and wrote the model"
+  echo "ok write: drivers has worker copilot-cli, kept qa and interrogate lines, and wrote the model"
 else
   echo "FAIL write: rc=$write_rc stderr=$(show "$scratch/write.err") drivers=$([ -f "$copy/drivers" ] && show "$copy/drivers" || echo missing) models=$([ -f "$copy/models" ] && show "$copy/models" || echo missing)"
   failed=1
@@ -104,13 +104,13 @@ model_copilot "$project" "$scratch/copilot.out" "$scratch/copilot.err"
 copilot_rc=$?
 model "$other" "$scratch/other.out" "$scratch/other.err"
 other_rc=$?
-worker_line="worker:      copilot-cli  test-model"
+worker_line="worker:        copilot-cli  test-model"
 location_line="Location: $copy/models"
 if [ "$plain_rc" -eq 0 ] && [ "$copilot_rc" -eq 0 ] && [ "$other_rc" -eq 0 ] \
    && grep -Fqx "$worker_line" "$scratch/plain.out" \
    && grep -Fqx "$worker_line" "$scratch/copilot.out" \
    && grep -Fqx "$worker_line" "$scratch/other.out" \
-   && grep -Fqx 'qa:          claude       model not set' "$scratch/plain.out" \
+   && grep -Fqx 'qa:            claude       model not set' "$scratch/plain.out" \
    && grep -Fqx "$location_line" "$scratch/plain.out"; then
   echo "ok list: worker shows copilot-cli test-model in every session case, qa shows driver with model not set, and Location names the models file"
 else
@@ -151,7 +151,7 @@ fi
 # 5. --kind without --driver uses Haring's saved driver and reports a project override
 mkdir -p "$project_real/.haring"
 project_file=$project_real/.haring/drivers
-printf 'qa opencode\nchallenger opencode\n' > "$project_file"
+printf 'qa opencode\ninterrogator opencode\n' > "$project_file"
 cp "$copy/drivers" "$scratch/drivers.before-no-driver"
 model "$project" "$scratch/no-driver.out" "$scratch/no-driver.err" \
   --kind qa --model qa-model
@@ -173,10 +173,10 @@ fi
 cp "$copy/drivers" "$scratch/drivers.before-missing"
 cp "$copy/models" "$scratch/models.before-missing"
 model "$project" "$scratch/missing.out" "$scratch/missing.err" \
-  --kind challenger --model challenger-model
+  --kind interrogator --model interrogator-model
 missing_rc=$?
 if [ "$missing_rc" -eq 2 ] \
-   && grep -Fq 'the challenger driver is not set' "$scratch/missing.err" \
+   && grep -Fq 'the interrogator driver is not set' "$scratch/missing.err" \
    && grep -Fq "$copy/drivers" "$scratch/missing.err" \
    && cmp -s "$scratch/drivers.before-missing" "$copy/drivers" \
    && cmp -s "$scratch/models.before-missing" "$copy/models"; then
@@ -370,20 +370,20 @@ else
 fi
 
 # 16. the four saved models list aligned in the client's order with one Location line.
-printf 'worker opencode\nchallenger opencode\nchief codex-cli\nqa opencode\n' > "$copy/drivers"
+printf 'worker opencode\ninterrogator opencode\nchief codex-cli\nqa opencode\n' > "$copy/drivers"
 printf '%s\n' \
   'opencode worker opencode-go/deepseek-v4.1-flash high' \
-  'opencode challenger opencode-go/deepseek-v4.1-flash high' \
+  'opencode interrogator opencode-go/deepseek-v4.1-flash high' \
   'codex-cli chief gpt-6.3-astra high' \
   'opencode qa opencode-go/deepseek-v4.1-flash high' \
   > "$copy/models"
 model "$project" "$scratch/four-list.out" "$scratch/four-list.err"
 four_list_rc=$?
 printf '%s\n' \
-  'worker:      opencode   deepseek-v4.1-flash  high' \
-  'challenger:  opencode   deepseek-v4.1-flash  high' \
-  'chief:       codex-cli  gpt-6.3-astra        high' \
-  'qa:          opencode   deepseek-v4.1-flash  high' \
+  'worker:        opencode   deepseek-v4.1-flash  high' \
+  'interrogator:  opencode   deepseek-v4.1-flash  high' \
+  'chief:         codex-cli  gpt-6.3-astra        high' \
+  'qa:            opencode   deepseek-v4.1-flash  high' \
   '' \
   "Location: $copy/models" > "$scratch/four-list.expected"
 if [ "$four_list_rc" -eq 0 ] \

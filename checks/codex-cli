@@ -11,7 +11,7 @@ its arguments first on PATH, and proves:
 - start's sandbox for: a worker without --tools (workspace-write); a worker with
   read,shell on a fresh turn, a resumed turn, a forked turn, a haring-agent continuation
   and a haring-agent report retry (read-only); a worker with read,shell,edit
-  (workspace-write); qa and chief (read-only); a challenger narrowed to read,shell
+  (workspace-write); qa and chief (read-only); an interrogator narrowed to read,shell
   (workspace-write); and refusal before launch of a list without shell;
 - a narrowed worker without edit gets no PROGRESS.md or writing instruction, while an
   unnarrowed worker and one with edit do;
@@ -260,10 +260,10 @@ emit({"type": "item.completed",
           and writable_roots(log[0]) == [],
           f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
 
-    r, log = start("challenger-read-shell",
-                   ["--kind", "challenger", "--model", "test-model",
+    r, log = start("interrogator-read-shell",
+                   ["--kind", "interrogator", "--model", "test-model",
                     "--tools", "read,shell"])
-    check("challenger-read-shell-stays-workspace-write",
+    check("interrogator-read-shell-stays-workspace-write",
           r.returncode == 0 and len(log) == 1
           and has_sandbox_fresh(log[0], "workspace-write"),
           f"exit={r.returncode} stderr={r.stderr!r} argv={log!r}")
@@ -351,8 +351,8 @@ emit({"type": "item.completed",
          "--tools", "read,shell"], cwd=project)
     r_repo_qa, log_repo_qa = start(
         "qa-git-repo", ["--kind", "qa", "--model", "test-model"], cwd=project)
-    r_repo_challenger, log_repo_challenger = start(
-        "challenger-git-repo", ["--kind", "challenger", "--model", "test-model"],
+    r_repo_interrogator, log_repo_interrogator = start(
+        "interrogator-git-repo", ["--kind", "interrogator", "--model", "test-model"],
         cwd=project)
     check("worker-without-edit-and-other-kinds-get-no-git-roots",
           r_repo_noedit.returncode == 0 and len(log_repo_noedit) == 1
@@ -360,13 +360,13 @@ emit({"type": "item.completed",
           and writable_roots(log_repo_noedit[0]) == []
           and r_repo_qa.returncode == 0 and len(log_repo_qa) == 1
           and writable_roots(log_repo_qa[0]) == []
-          and r_repo_challenger.returncode == 0 and len(log_repo_challenger) == 1
-          and has_sandbox_fresh(log_repo_challenger[0], "workspace-write")
-          and writable_roots(log_repo_challenger[0]) == [],
+          and r_repo_interrogator.returncode == 0 and len(log_repo_interrogator) == 1
+          and has_sandbox_fresh(log_repo_interrogator[0], "workspace-write")
+          and writable_roots(log_repo_interrogator[0]) == [],
           f"noedit=({r_repo_noedit.returncode},{log_repo_noedit!r},{r_repo_noedit.stderr!r}) "
           f"qa=({r_repo_qa.returncode},{log_repo_qa!r},{r_repo_qa.stderr!r}) "
-          f"challenger=({r_repo_challenger.returncode},{log_repo_challenger!r},"
-          f"{r_repo_challenger.stderr!r})")
+          f"interrogator=({r_repo_interrogator.returncode},{log_repo_interrogator!r},"
+          f"{r_repo_interrogator.stderr!r})")
 
     # A linked worktree needs both its git-dir and the shared git-common-dir.
     worktree_main = os.path.join(scratch, "worktree-main")

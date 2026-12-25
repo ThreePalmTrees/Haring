@@ -8,7 +8,7 @@ For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a k
 `haring-agent-driver` lists drivers.
 Use `haring-agent-driver --kind <kind> --driver <driver>` for one kind or `haring-agent-driver --driver <driver>` for all.
 Add `--project` for this project only.
-`haring-agent-driver --qa-pass`, `--challenger-pass` and `--chief-pass` set `always`, `orchestrator-decides` or `on-demand` for QA (default `orchestrator-decides`), the challenger (default `always`) and the chief (default `orchestrator-decides`).
+`haring-agent-driver --qa-pass`, `--interrogator-pass` and `--chief-pass` set `always`, `orchestrator-decides` or `on-demand` for QA (default `orchestrator-decides`), the interrogator (default `always`) and the chief (default `orchestrator-decides`).
 `haring-agent --pass <kind>=<value>` sets the same choice for this job only.
 
 `haring-meta [dir]` and `haring-model` show each kind's driver, model and saved effort, or that it is not set.
@@ -55,7 +55,7 @@ For Codex QA follow "Run a Codex subagent" with `agent_type: "haring-qa"`.
    Never write "I will come back when this finishes" because nobody will wake you.
    Until the `ended` line, loop on the watcher session with `write_stdin`, empty chars and `yield_time_ms: 300000`.
    Inside a code cell, wait on the cell with `yield_time_ms: 300000` too.
-   From the launch of a challenger that questions you until its `ended` line, use `yield_time_ms: 30000` for both waits, because `write_stdin` holds a question until its wait ends and `haring-ask` exits 3 after 300 seconds.
+   From the launch of an interrogator that questions you until its `ended` line, use `yield_time_ms: 30000` for both waits, because `write_stdin` holds a question until its wait ends and `haring-ask` exits 3 after 300 seconds.
    Each read covers all new output for every worker.
    Start no separate wait.
    Never call `wait_agent` because each subagent message costs another model request.
@@ -99,7 +99,7 @@ The watcher checks between updates and exits within a second or two of the last 
 Watcher lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
 The watcher prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.
-With the challenge setting `worker-only` or `both` a finished queue also gets one challenge line naming its status command.
+With the interrogation setting `worker-only` or `both` a finished queue also gets one interrogation line naming its status command.
 Queued runs print no steps, sleep gaps or ended lines unless you ask for updates from that run with `haring-agent updates`; their questions print at once.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
 On nonzero exit read the watcher output for the error and usage.
@@ -131,7 +131,7 @@ For slow runs, read `PROGRESS.md` if present, then the live `events.jsonl` strea
 - When the process ends, read the report.
 - For repeated identical calls on a Codex subagent, use `interrupt_agent` then `followup_task` to restate the task and name the loop.
 
-An `ask` line shows a worker's or challenger's question at once.
+An `ask` line shows a worker's or interrogator's question at once.
 A Codex subagent cannot use `haring-ask`.
 The watcher shows when the subagent sends you a question.
 Answer with `send_message`.

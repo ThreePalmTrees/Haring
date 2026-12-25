@@ -27,9 +27,9 @@
 # A bare <section.step>=<status> with no / before its = is a step too, as if --step preceded it; any other bare argument is the project.
 # Statuses are pending, in_progress, completed and skipped; phases are planning, implementation, validation and completed.
 # An orchestrator write makes the orchestrator the owner of each step it sets.
-# --pass records a choice for this job only: kind qa, challenger or chief, and value always, orchestrator-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
+# --pass records a choice for this job only: kind qa, interrogator or chief, and value always, orchestrator-decides or on-demand; repeating it records each named kind, and it combines with --step and --phase.
 #
-# kind is one of: worker qa challenger chief
+# kind is one of: worker qa interrogator chief
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn.
 # A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers, unless --driver supplies a one-run choice; a queue item's pinned driver wins. If none of these supplies a driver, the role is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
@@ -203,7 +203,7 @@ fi
 # and refuses when the environment names no session.
 step_usage() {
   echo "usage: haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
-  echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
+  echo "       haring-agent --pass <qa|interrogator|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
   exit 2
 }
 case "${1-}" in
@@ -372,7 +372,7 @@ usage() {
   echo "       haring-agent updates <run-folder> <n>|off" >&2
   echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
-  echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
+  echo "       haring-agent --pass <qa|interrogator|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
   echo "       haring-agent queue <start|add|remove|move|pause|resume|stop|stop-item|continue|status> ..." >&2
   echo "  MAX_PARALLEL_WORKERS=N overrides the live-run limit for this launch (default 4; N is 1 or more)." >&2
   exit 2
@@ -717,7 +717,7 @@ fi
 # Blank lines and lines whose first word starts with # are ignored, and the last line for a worker and kind wins.
 # A fresh role with no saved model was refused above, --model is a one-run override passed through unchecked, and a continue already carries the model from its run's meta.
 case "$kind" in
-  worker|qa|challenger|chief) ;;
+  worker|qa|interrogator|chief) ;;
   *) echo "unknown kind: $kind" >&2; usage ;;
 esac
 
@@ -1064,9 +1064,9 @@ for meta in "$project"/.haring/runs/*/agents/*/meta; do
   # keeps the python call below to the few runs that could be.
   [ -s "$run_dir/report.json" ] && continue
   [ -f "$run_dir/alive" ] || continue
-  # A challenger is a reviewer rather than a worker, so it does not count against the
+  # An interrogator is a reviewer rather than a worker, so it does not count against the
   # limit or hold back another.
-  grep -qx 'kind=challenger' "$meta" && continue
+  grep -qx 'kind=interrogator' "$meta" && continue
   python3 "$HARING/lib/haring_live.py" fresh "$run_dir/alive" || continue
   live_count=$((live_count + 1))
   live="$live

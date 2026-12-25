@@ -15,8 +15,8 @@ records its arguments, environment and empty standard input first on PATH, and p
   stream through lib/haring_report.py;
 - haring-agent's direct-launch refusal text, the headless meta marker, and
   continued-headless launches through start, and the refusal to continue an adopted run;
-- a headless report and challenge replay through lib/haring_question.py, and a headless
-  challenge replay not retrying on another model;
+- a headless report and interrogation replay through lib/haring_question.py, and a headless
+  interrogation replay not retrying on another model;
 - haring-kill working on a headless Copilot run with no stop program.
 
 It prints one line per case — ok, or FAIL and why — and exits 0 only when all pass,
@@ -218,13 +218,13 @@ emit(result)
           f"qa={r_qa.returncode}/{r_qa.stderr!r}")
     r_qa_edit = tools_check("qa", "read,edit")
     r_chief_edit = tools_check("chief", "read,glob,grep,shell,edit")
-    r_chal_edit = tools_check("challenger", "edit")
+    r_chal_edit = tools_check("interrogator", "edit")
     check("tools-check-refuses-edit-for-read-only-kinds",
           all(r.returncode == 2 and "lacks kept tool" in r.stderr
               for r in (r_qa_edit, r_chief_edit, r_chal_edit)),
           f"qa={r_qa_edit.returncode}/{r_qa_edit.stderr!r} "
           f"chief={r_chief_edit.returncode}/{r_chief_edit.stderr!r} "
-          f"challenger={r_chal_edit.returncode}/{r_chal_edit.stderr!r}")
+          f"interrogator={r_chal_edit.returncode}/{r_chal_edit.stderr!r}")
     r_bad = tools_check("worker", "read,write")
     r_usage = subprocess.run([sys.executable, TOOLS_PY, "check"], env=base_env,
                              capture_output=True, text=True, timeout=10)
@@ -365,7 +365,7 @@ emit(result)
     kind_checks = {}
     for kind, expected_tools in (
             ("qa", "view,glob,grep,bash,read_bash,write_bash,stop_bash"),
-            ("challenger", "view,glob,grep,bash,read_bash,write_bash,stop_bash"),
+            ("interrogator", "view,glob,grep,bash,read_bash,write_bash,stop_bash"),
             ("chief", "view,glob,grep,bash,read_bash,write_bash,stop_bash")):
         r_k, log_k = start("kind-" + kind, ["--kind", kind, "--model", "test-model"])
         argv_k = log_k[0]["argv"] if log_k else []
@@ -541,11 +541,11 @@ emit(result)
 
     # haring-agent: direct refusal, headless continuation and retry, adopted refusal.
     with open(os.path.join(haring, "drivers"), "w") as f:
-        f.write("worker copilot-cli\nqa copilot-cli\nchallenger copilot-cli\n"
+        f.write("worker copilot-cli\nqa copilot-cli\ninterrogator copilot-cli\n"
                 "chief copilot-cli\n")
     with open(os.path.join(haring, "models"), "w") as f:
         f.write("copilot-cli worker test-model\ncopilot-cli qa test-model\n"
-                "copilot-cli challenger test-model\ncopilot-cli chief test-model\n")
+                "copilot-cli interrogator test-model\ncopilot-cli chief test-model\n")
     task = os.path.join(scratch, "task.md")
     with open(task, "w") as f:
         f.write("Run the fake task.\n")
@@ -640,7 +640,7 @@ emit(result)
           and not adopted_log,
           f"exit={adopted_cont.returncode} stderr={adopted_cont.stderr!r} log={adopted_log!r}")
 
-    # Question acceptance and challenge replay: headless replay no model fallback.
+    # Question acceptance and interrogation replay: headless replay no model fallback.
     def load_module(name, path):
         spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)

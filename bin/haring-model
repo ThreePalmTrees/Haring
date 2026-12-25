@@ -13,7 +13,7 @@
 #   haring-model --rename "<old>" --to "<new>"
 #   haring-model --restore-defaults "<profile>" [--kind <kind>]
 #
-# With no argument, prints one aligned row per kind, in the order worker, challenger, chief and qa.
+# With no argument, prints one aligned row per kind, in the order worker, interrogator, chief and qa.
 # Once <haring-root>/profiles exists, a first line Profile: <active> (Haring-wide) names the active profile, with ; differs from Haring's version: <roles> when the active Haring-provided profile's live rows differ.
 # Each row has columns for the kind with its colon, the driver, the model and the saved effort, padded to the widest value plus two spaces, and the last printed cell has no trailing spaces.
 # A kind with no saved driver shows not set in the driver column.
@@ -90,9 +90,9 @@
 set -e
 
 # The kinds in the order validation and messages name them.
-KINDS="worker qa challenger chief"
+KINDS="worker qa interrogator chief"
 # The kinds in the order the listing prints them.
-LIST_KINDS="worker challenger chief qa"
+LIST_KINDS="worker interrogator chief qa"
 
 usage() {
   echo "usage: haring-model" >&2
@@ -348,7 +348,7 @@ validate_destination() {  # validate_destination <profile name> <rows>
     case "$v_kind" in
       worker) w_driver=$v_driver; w_model=$v_model; w_effort=$v_effort ;;
       qa) qa_driver=$v_driver; qa_model=$v_model; qa_effort=$v_effort ;;
-      challenger) c_driver=$v_driver; c_model=$v_model; c_effort=$v_effort ;;
+      interrogator) c_driver=$v_driver; c_model=$v_model; c_effort=$v_effort ;;
       chief) ch_driver=$v_driver; ch_model=$v_model; ch_effort=$v_effort ;;
     esac
   done <<EOF
@@ -361,7 +361,7 @@ EOF
     case "$kind" in
       worker) d=$w_driver; m=$w_model ;;
       qa) d=$qa_driver; m=$qa_model ;;
-      challenger) d=$c_driver; m=$c_model ;;
+      interrogator) d=$c_driver; m=$c_model ;;
       chief) d=$ch_driver; m=$ch_model ;;
     esac
     if [ -z "$d" ]; then
@@ -384,7 +384,7 @@ EOF
     case "$kind" in
       worker) d=$w_driver; m=$w_model; e=$w_effort ;;
       qa) d=$qa_driver; m=$qa_model; e=$qa_effort ;;
-      challenger) d=$c_driver; m=$c_model; e=$c_effort ;;
+      interrogator) d=$c_driver; m=$c_model; e=$c_effort ;;
       chief) d=$ch_driver; m=$ch_model; e=$ch_effort ;;
     esac
     require_worker "$d"
@@ -571,9 +571,9 @@ EOF
     [ "$restore_count" -le 1 ] || {
       echo "haring-model: --restore-defaults takes only one --kind" >&2; usage; }
     case "$restore_kind" in
-      worker|qa|challenger|chief) ;;
+      worker|qa|interrogator|chief) ;;
       *) echo "haring-model: unknown kind: $restore_kind" >&2
-         echo "  the kinds are: worker qa challenger chief" >&2
+         echo "  the kinds are: worker qa interrogator chief" >&2
          usage ;;
     esac
     records=""
@@ -874,9 +874,9 @@ EOF
   [ "$cnt_kind" -gt 0 ] || {
     echo "haring-model: a model write needs --kind <kind>" >&2; usage; }
   case "$s_kind" in
-    worker|qa|challenger|chief) ;;
+    worker|qa|interrogator|chief) ;;
     *) echo "haring-model: unknown kind: $s_kind" >&2
-       echo "  the kinds are: worker qa challenger chief" >&2
+       echo "  the kinds are: worker qa interrogator chief" >&2
        usage ;;
   esac
   case "$seen_kinds" in

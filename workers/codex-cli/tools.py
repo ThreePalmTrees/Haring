@@ -24,7 +24,7 @@ NEUTRAL = ("read", "shell", "edit")
 KIND_NEUTRAL = {
     "worker": ("read", "shell", "edit"),
     "qa": ("read", "shell"),
-    "challenger": ("read", "shell"),
+    "interrogator": ("read", "shell"),
     "chief": ("read", "shell"),
 }
 USAGE = "usage: tools.py check <kind> <tools> <workdir>"

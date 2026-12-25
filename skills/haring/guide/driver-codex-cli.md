@@ -14,9 +14,9 @@ A saved `<worker> <kind>` line in `<haring-root>/models` supplies the model; the
 `--effort` accepts only `minimal`, `low`, `medium`, `high` or `xhigh` from `workers/codex-cli/efforts`.
 Its effort levels come from `workers/codex-cli/efforts` only.
 
-Codex enforces `workspace-write` for `worker` and `challenger` and `read-only` for `qa` and `chief`, regardless of prompt.
+Codex enforces `workspace-write` for `worker` and `interrogator` and `read-only` for `qa` and `chief`, regardless of prompt.
 `--tools` narrows a run to the neutral tools `read`, `shell` and `edit`; a list must keep both `read` and `shell` because Codex cannot drop its shell.
-A narrowed `worker` without `edit` uses the read-only sandbox on fresh and resumed turns, while a `worker` with `edit` uses `workspace-write`; `challenger` keeps `workspace-write` so `haring-ask` can write questions, and `qa` and `chief` stay read-only.
+A narrowed `worker` without `edit` uses the read-only sandbox on fresh and resumed turns, while a `worker` with `edit` uses `workspace-write`; `interrogator` keeps `workspace-write` so `haring-ask` can write questions, and `qa` and `chief` stay read-only.
 A `worker` with `edit` also gets the repository's git-dir and git-common-dir as writable roots on fresh, resumed and forked turns.
 `workers/codex-cli/start` stays outside the sandbox while `codex exec` runs inside it.
 The chief's shell is for reading only.

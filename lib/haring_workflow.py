@@ -3,8 +3,8 @@
 An orchestrator run holds <orchestrator-run>/workflow-state.json in the shape the owner's spec names:
 
     {"phase": "planning",
-     "planning": {"research", "draft", "challenge", "challengeEvaluation", "chief",
-                  "chiefEvaluation", "revisedPlanChallenge", "revisedPlanEvaluation",
+     "planning": {"research", "draft", "interrogation", "interrogationEvaluation", "chief",
+                  "chiefEvaluation", "revisedPlanInterrogation", "revisedPlanEvaluation",
                   "finalization", "taskCreation"},
      "implementation": {"execution", "orchestratorReview"},
      "validation": {"qa", "findingsEvaluation", "corrections", "finalReview"},
@@ -48,8 +48,8 @@ import haring_driver
 import haring_runs
 
 SECTIONS = {
-    "planning": ("research", "draft", "challenge", "challengeEvaluation", "chief",
-                 "chiefEvaluation", "revisedPlanChallenge", "revisedPlanEvaluation",
+    "planning": ("research", "draft", "interrogation", "interrogationEvaluation", "chief",
+                 "chiefEvaluation", "revisedPlanInterrogation", "revisedPlanEvaluation",
                  "finalization", "taskCreation"),
     "implementation": ("execution", "orchestratorReview"),
     "validation": ("qa", "findingsEvaluation", "corrections", "finalReview"),
@@ -67,7 +67,7 @@ USAGE = ("usage: haring_workflow.py init <orchestrator-run folder> | "
          "launch <agent-run folder>")
 PASS_REMINDERS = {
     "qa": "QA: orchestrator-decides — the summary says in one line whether QA ran and why.",
-    "challenger": "Challenger: orchestrator-decides — the summary says in one line whether a challenger ran and why.",
+    "interrogator": "Interrogator: orchestrator-decides — the summary says in one line whether an interrogator ran and why.",
     "chief": "Chief: orchestrator-decides — the summary says in one line whether the chief ran and why.",
 }
 

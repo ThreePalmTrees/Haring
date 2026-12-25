@@ -71,10 +71,10 @@ esac
 EOF
 chmod +x "$stub/variants"
 printf 'low high max\n' > "$stub/efforts"
-for kind in worker qa challenger chief; do
+for kind in worker qa interrogator chief; do
   printf 'model: stub/basic\n' > "$stub/agents/$kind.md"
 done
-printf 'worker stub\nqa stub\nchallenger stub\nchief stub\n' > "$copy/drivers"
+printf 'worker stub\nqa stub\ninterrogator stub\nchief stub\n' > "$copy/drivers"
 printf 'Check the effort policy.\n' > "$scratch/task.md"
 
 set_models() {

@@ -7,7 +7,7 @@ description: Write a new task with basic context and mark it not refined. Use wh
 
 ## What this mode does not do
 
-Start no challenger, chief or worker.
+Start no interrogator, chief or worker.
 Run no `haring-*` command unless the user requests refinement (see Refinement).
 Do no Haring planning.
 
