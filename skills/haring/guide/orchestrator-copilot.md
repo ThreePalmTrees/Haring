@@ -1,7 +1,7 @@
 No driver or model is set until the client chooses one.
 A driver this orchestrator can use is `copilot-cli`, `opencode`, `codex-cli`, `antigravity-cli` or `claude`; `codex` is not usable under Copilot CLI.
 Launch `copilot-cli` with `task`.
-Start `opencode`, `codex-cli` and `antigravity-cli` only with `haring-agent`.
+Start `opencode`, `codex-cli`, `antigravity-cli` and `claude` only with `haring-agent`.
 
 Each driver has a folder under `workers/`.
 For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a kind with no driver named there is not set.

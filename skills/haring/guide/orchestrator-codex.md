@@ -1,8 +1,8 @@
 No driver or model is set until the client chooses one.
 A driver this orchestrator can use is `codex`, `opencode`, `codex-cli`, `antigravity-cli` or `claude`; `copilot-cli` is not usable under Codex.
-A `claude` run started inside Codex's sandbox cannot save its session, so it cannot be continued; start a fresh one.
+A `claude` run started inside Codex's sandbox cannot save its session, so it cannot be continued or asked to repair a badly formed report; start a fresh one.
 Launch `codex` with `spawn_agent`.
-Start `opencode`, `codex-cli` and `antigravity-cli` only with `haring-agent`.
+Start `opencode`, `codex-cli`, `antigravity-cli` and `claude` only with `haring-agent`.
 
 Each driver has a folder under `workers/`.
 For each kind use `<project>/.haring/drivers`, then `<haring-root>/drivers`; a kind with no driver named there is not set.

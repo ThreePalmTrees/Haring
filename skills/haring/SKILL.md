@@ -674,11 +674,11 @@ Never send the full interrogator brief, memories, credentials or unrelated messa
 
 Check the `Chief:` line and chief model in `haring-meta`.
 If the chief role is not set, ask the client for its driver and model as in "First-use setup" and skip consultation.
-A chief runs on a saved model for its driver with `haring-model --kind chief --model <model>`, or on opencode, codex-cli or antigravity-cli on a one-launch `--model` the client names.
+A chief runs on a saved model for its driver with `haring-model --kind chief --model <model>`, or on opencode, codex-cli, antigravity-cli or claude on a one-launch `--model` the client names.
 `haring-agent-driver` sets the driver, and `haring-agent --pass chief=<value>` sets a job-only choice.
 Restart the watcher if needed.
-On opencode, codex-cli or antigravity-cli use `haring-agent chief <project> <task-file>`, refused with exit 2 without a saved model or `--model`.
-On claude, codex or copilot-cli follow the driver guide and give `haring-chief` the task pointer.
+On opencode, codex-cli or antigravity-cli, and on claude outside Claude Code, use `haring-agent chief <project> <task-file>`, refused with exit 2 without a saved model or `--model`.
+On claude under Claude Code, codex or copilot-cli follow the driver guide and give `haring-chief` the task pointer.
 That subagent is installed only with a saved model.
 
 Read the report with `haring-report`.
