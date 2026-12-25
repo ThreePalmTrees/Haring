@@ -207,6 +207,8 @@ It returns one dict with exactly these keys.
 - `last`: the last event time in the stream, in epoch milliseconds, or `None`.
 
 The core uses `final` and `error` to build `report.json`.
+It also calls `summary` on one event at a time from the end of the stream, to learn whether the last word was text or an error.
+A run that ended on an error and has no matching report gets that error as `run_error` in `report.json`, and the watcher says so instead of naming a schema problem.
 It uses the other keys for the report's counts: `session` becomes `session_id`, `steps` becomes `num_turns`, `reason` becomes `stop_reason`, `tokens` becomes `usage`, `cost` becomes `costUSD`, and `first` and `last` become the duration.
 `bin/haring-session` also loads a worker's `events.py` and uses `summary()` for a Codex CLI or Copilot CLI orchestrator session; an Antigravity CLI session reads its transcript directly; `checks/session-orchestrators` holds one log per orchestrator and checks the numbers.
 A worker whose stream reports running thread totals may also define `totals(events)`, which returns the token totals after the last finished turn in the same keys as `tokens`, or `None` when no turn finished, for a continued run to pass as `base`.

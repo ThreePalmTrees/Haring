@@ -138,7 +138,7 @@ def append_gap(run, start, end):
 
 def gap_line_count(text, run, start, end):
     pattern = re.compile(
-        rf"^\S+ \({re.escape(os.path.basename(run))}\) \S+ was not observed from "
+        rf"^\[[^\]]+\] \S+ \({re.escape(os.path.basename(run))}\) \S+ was not observed from "
         rf"{re.escape(start)} to {re.escape(end)} "
         r"\(the machine was probably asleep\)$"
     )
@@ -174,7 +174,7 @@ def stop_line(project, count):
     top = subprocess.run(["git", "-C", project, "rev-parse", "--show-toplevel"],
                          capture_output=True, text=True).stdout.strip()
     project = top or os.path.realpath(project)
-    return (f"watcher stopping before Monitor's 30-minute limit with {count} runs live: "
+    return (f"[{os.path.basename(project)}] watcher stopping before Monitor's 30-minute limit with {count} runs live: "
             f"start it again with Monitor: cd {shlex.quote(project)} && haring-watch --monitor")
 
 

@@ -240,6 +240,12 @@ def summary(events):
         if found is not None:
             handback = found
         content = message.get("content")
+        if d.get("isApiErrorMessage") is True:
+            # Claude Code writes a failed request as an assistant message of its own.
+            said = [block.get("text") or "" for block in
+                    (content if isinstance(content, list) else []) if isinstance(block, dict)]
+            result_error = ("".join(said).strip() or str(d.get("error") or "API error"))[:500]
+            continue
         if not isinstance(content, list):
             continue
         for block in content:

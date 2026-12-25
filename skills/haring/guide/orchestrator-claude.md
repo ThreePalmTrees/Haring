@@ -8,7 +8,7 @@ Start `opencode`, `codex-cli` and `antigravity-cli` only through `haring-agent`.
 Before the first worker, make one Monitor call with exactly `cd <project> && haring-watch --monitor` and `timeout_ms` 1800000.
 When the watcher prints its stopping line before Monitor's 30-minute limit, start the same Monitor command again.
 Use Monitor only for this.
-Use exactly "haring watch" as the description because the client sees it in the task list.
+Use exactly "haring watch" as the description because the client sees it in the task list; with a watcher in each of two projects, add the project's folder name.
 Never run the watcher through Bash with `run_in_background: true` or start another Monitor on `tail -f` or a file.
 Keep stdout and stderr separate.
 Never use `2>&1` because stdout wakes you and stderr shows the client live progress.
@@ -88,6 +88,7 @@ Native subagents have no watchdog and may still be working after `ended by silen
 
 The watcher checks between updates and exits within a second or two of the last worker or after about two minutes if none starts.
 `ended, reported: haring-report <run>` names the report.
+`ended on an error from its provider or driver` is a failed login, limit or connection, not bad work: tell the client the error, and once its cause is gone do what the line says to continue the run.
 Watcher lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
 The watcher prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.

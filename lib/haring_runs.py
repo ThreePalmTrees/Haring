@@ -119,7 +119,8 @@ def resolve_run(arg, cwd=None):
         os.path.join(runs_root(project), "*", "agents", name))
         if os.path.isdir(run) and os.path.isfile(os.path.join(run, "meta")))
     if not found:
-        raise RunError(f"no run named {name} under {runs_root(project)}")
+        raise RunError(f"no run named {name} under {runs_root(project)}; name a run of "
+                       f"another project by its full path, as its watcher's lines do")
     if len(found) > 1:
         raise RunError("ambiguous run name: %s is in more than one orchestrator run:\n  %s"
                        % (name, "\n  ".join(found)))

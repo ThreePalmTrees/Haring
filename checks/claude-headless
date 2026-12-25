@@ -679,6 +679,22 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           f"exit={cont.returncode} stderr={cont.stderr!r} run={cont_run!r} "
           f"meta={cont_meta!r} argv={[e['argv'] for e in cont_log]!r} report={cont_report!r}")
 
+    cut, cut_log = launch_agent("cut-off-run", ["worker", project, task],
+                                {"FAKE_CLAUDE_REFUSE_MODEL": "1"})
+    cut_run = cut.stdout.strip() if cut.returncode == 0 else ""
+    try:
+        cut_report = json.load(open(os.path.join(cut_run, "report.json")))
+    except (OSError, ValueError):
+        cut_report = {}
+    check("a-run-cut-off-by-an-error-is-asked-to-go-on-and-reports-the-error",
+          len(cut_log) == 3
+          and all("Your last turn was cut off: " in entry["stdin"]
+                  and "finish the task" in entry["stdin"]
+                  and "was not the report" not in entry["stdin"] for entry in cut_log[1:])
+          and "is not available" in (cut_report.get("run_error") or ""),
+          f"exit={cut.returncode} stderr={cut.stderr!r} "
+          f"stdin={[entry['stdin'][-300:] for entry in cut_log]!r} report={cut_report!r}")
+
     adopted_run = os.path.join(project, ".haring", "runs", "check-old-job",
                                "agents", "2026-01-01-000001-worker-adopted")
     os.makedirs(adopted_run)

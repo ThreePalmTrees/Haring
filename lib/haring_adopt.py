@@ -6,9 +6,10 @@ turning a transcript timestamp into epoch seconds, reading the text of a message
 naming an agent's haring kind, creating a run folder, and making an ended run's
 events.jsonl whole before its report is written.
 """
-import os, shutil, time
+import glob, os, re, shutil, time
 from datetime import datetime
 
+import haring_live
 import haring_runs
 import haring_workflow
 
@@ -59,6 +60,49 @@ def landed(run):
     """Whether a run has written a report: its report.json exists and holds something."""
     report = os.path.join(run, "report.json")
     return os.path.exists(report) and os.path.getsize(report) > 0
+
+
+def haring_project(path):
+    """The nearest folder at or above path that holds a .haring folder, or None."""
+    path = os.path.abspath(path)
+    while True:
+        if os.path.isdir(os.path.join(path, ".haring")):
+            return os.path.realpath(path)
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+
+
+def other_project(project, agent_id, prompt="", cwd=None):
+    """The other project whose watcher records this subagent, or None when it is ours.
+
+    One orchestrator session may work in two projects, with a watcher in each, and both see
+    every subagent of the session. The subagent belongs to the first project its prompt
+    names by path, and to the project of its working folder when the prompt names none.
+    Another project counts only when it holds this subagent's run already, or a watcher is
+    live there and this session has a job there, so a subagent nobody else records is
+    always ours.
+    """
+    ours = os.path.realpath(project)
+    # Our own path is searched for whole first, since it may hold a space.
+    named = [prompt.find(name) for name in {ours, os.path.abspath(project)} if name in prompt]
+    paths = re.findall(r"/[^\s'\"`<>()\[\]{},;:*]+", prompt[:min(named)] if named else prompt)
+    if named:
+        paths.append(ours)
+    for path in paths + ([cwd] if cwd else []):
+        found = haring_project(path.rstrip("."))
+        if found == ours:
+            return None
+        if not found:
+            continue
+        if glob.glob(os.path.join(glob.escape(haring_runs.runs_root(found)), "*", "agents",
+                                  f"*-{glob.escape(agent_id)}")):
+            return found
+        if haring_live.fresh(os.path.join(found, ".haring", "watcher")) \
+                and haring_runs.session_jobs(found, *haring_runs.harness_session()):
+            return found
+    return None
 
 
 def run_path(project, started, kind, agent_id):

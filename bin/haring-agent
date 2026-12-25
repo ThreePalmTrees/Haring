@@ -1444,8 +1444,14 @@ while :; do
     break
   fi
   sid=\$(live_session)
-  printf 'Your final message was not the report. What is wrong with it:\n%s\n\nSend the report again: one JSON object matching the schema you were given, and nothing else.\n' \
-    "\$problem" > "$run/retry.tmp"
+  case "\$problem" in
+    "the run ended on an error before its report"*)
+      printf 'Your last turn was cut off: %s\n\nGo on from where you stopped and finish the task. Then send the report: one JSON object matching the schema you were given, and nothing else.\n' \
+        "\$problem" > "$run/retry.tmp" ;;
+    *)
+      printf 'Your final message was not the report. What is wrong with it:\n%s\n\nSend the report again: one JSON object matching the schema you were given, and nothing else.\n' \
+        "\$problem" > "$run/retry.tmp" ;;
+  esac
   "$HARING/workers/$worker/start" --kind "$kind" --model "$model" $effort_arg \
     --resume "\$sid" $retry_tools_arg "$run/retry.tmp" \
     </dev/null >> "$run/events.jsonl" 2>> "$run/stderr.txt"

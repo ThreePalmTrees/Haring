@@ -88,6 +88,7 @@ Never paste the stream.
 
 The watcher checks between updates and exits within a second or two of the last worker or after about two minutes if none starts.
 `ended, reported: haring-report <run>` names the report.
+`ended on an error from its provider or driver` is a failed login, limit or connection, not bad work: tell the client the error, and once its cause is gone do what the line says to continue the run.
 Watcher lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
 The watcher prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.

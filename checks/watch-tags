@@ -127,16 +127,16 @@ lines = polled.stdout.splitlines()
 tag_a = "worker-deepseek-v4.1-flash-high"
 tag_b = tag_a + "#2"
 tag_c = "worker-deepseek-v4.1-flash-low"
-head_a = f"{tag_a} ({os.path.basename(first)}) "
-head_b = f"{tag_b} ({os.path.basename(second)}) "
-head_c = f"{tag_c} ({os.path.basename(lower)}) "
-head_d = f"{tag_a} ({os.path.basename(elsewhere)}) "
+head_a = f"[ordinal] {tag_a} ({os.path.basename(first)}) "
+head_b = f"[ordinal] {tag_b} ({os.path.basename(second)}) "
+head_c = f"[ordinal] {tag_c} ({os.path.basename(lower)}) "
+head_d = f"[ordinal] {tag_a} ({os.path.basename(elsewhere)}) "
 ordinal_ok = (polled.returncode == 0
               and any(l.startswith(head_a) and "ended, reported" in l for l in lines)
               and any(l.startswith(head_b) and "ended, reported" in l for l in lines)
               and any(l.startswith(head_c) and "ended, reported" in l for l in lines)
               and any(l.startswith(head_d) and "ended, reported" in l for l in lines)
-              and not any(l.startswith(tag_b + "1") or "#3" in l for l in lines))
+              and not any(l.startswith(f"[ordinal] {tag_b}1") or "#3" in l for l in lines))
 check("ordinal", ordinal_ok,
       f"exit {polled.returncode}; stdout: {polled.stdout!r}; stderr: {polled.stderr!r}")
 

@@ -285,9 +285,9 @@ def make_queue(orchestrator, name, settings, items, events=(), state="running",
 
 
 def queue_counts_lines(text, queue_id):
-    prefix = f"queue {queue_id}: "
+    prefix = f"] queue {queue_id}: "
     return [line for line in text.splitlines()
-            if line.startswith(prefix) and " item " not in line]
+            if prefix in line and " item " not in line]
 
 
 try:
@@ -524,7 +524,7 @@ try:
           and not queued_end and own_step and own_old_hidden and changed
           and counts_initial == 1 and len(qcount_after) == 2 and ended
           and not queue_counts_lines(qtext, "no-num")
-          and "queue no-num ended: 1 waiting — haring-agent queue status no-num" in qtext,
+          and f"queue no-num ended: 1 waiting — haring-agent queue status {os.path.realpath(q_none)}" in qtext,
           f"failure={failure} counts={counts_seen} no_counts={no_counts} "
           f"queued_step_hidden={queued_step_hidden} ask={queued_ask} "
           f"queued_end={queued_end} own_step={own_step} own_old_hidden={own_old_hidden} "

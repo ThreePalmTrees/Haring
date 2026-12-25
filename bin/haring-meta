@@ -19,6 +19,7 @@ When it is the orchestrator's own form, and only then, the block also prints the
 With no session, or with no job named yet, it says so in one line.
 The lines come from lib/haring_workflow.py and are read only: asking for the block never makes a job or a workflow file.
 The orchestrator's form names the roles the project's own setup covers, when there are any.
+The orchestrator's form says when code here may be changed only in a git worktree: this checkout is the installed Haring, or another session's job has a live run or queue here.
 The orchestrator's form also prints a setup block naming each role with a missing driver or model, or a driver not usable under this orchestrator.
 --no-guide leaves both out, so agent prompts never carry them.
 
@@ -51,7 +52,7 @@ one project directory, or a project directory that does not exist — with the r
 and the usage line on standard error. A directory that cannot be read simply lists as
 nothing, and a project outside git says Git-tracked: No.
 """
-import sys, os, subprocess, platform, datetime
+import sys, os, glob, subprocess, platform, datetime
 
 USAGE = ("usage: haring-meta [--no-guide] [project-dir]\n"
          "       haring-meta --brief [--target <run>]... [--diff <range>] [--include <file>]...")
@@ -61,6 +62,8 @@ USAGE = ("usage: haring-meta [--no-guide] [project-dir]\n"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(HARING, "lib"))
 import haring_driver
+import haring_events
+import haring_live
 import haring_profiles
 import haring_runs
 import haring_workflow
@@ -215,6 +218,35 @@ def job_lines(root):
         return [f"Job: unreadable ({exc})"]
 
 
+def shared_lines(root):
+    # Why this checkout must not be edited in place: it is the installed Haring, or another
+    # session's job has a run or a queue going here. A fault leaves the block without them.
+    rule = "change code here only in a git worktree, as in \"Work in a worktree when others use the checkout\""
+    lines = []
+    if os.path.realpath(root) == os.path.realpath(HARING):
+        lines.append(f"Live checkout: this project is the installed Haring, so {rule}.")
+    try:
+        harness, session = haring_runs.harness_session()
+        mine = {os.path.realpath(job) for job in haring_runs.session_jobs(root, harness, session)}
+        busy = []
+        for run in haring_runs.agent_runs(root):
+            report = os.path.join(run, "report.json")
+            if not (os.path.exists(report) and os.path.getsize(report)) \
+                    and haring_events.run_alive(run):
+                busy.append(haring_runs.job_of_run(run))
+        busy += [os.path.dirname(os.path.dirname(os.path.dirname(alive)))
+                 for alive in glob.glob(os.path.join(glob.escape(haring_runs.runs_root(root)),
+                                                     "*", "queues", "*", "alive"))
+                 if haring_live.fresh(alive)]
+        others = sorted({os.path.basename(job) for job in busy
+                         if os.path.realpath(job) not in mine})
+        if others:
+            lines.append(f"Other live job here: {', '.join(others)}, so {rule}.")
+    except (Exception, SystemExit):
+        pass
+    return lines
+
+
 def job_passes(root):
     # The current job's own pass choices, read without making a job, or {}.
     try:
@@ -297,6 +329,7 @@ def build(root, with_job=False):
     L.append(f"QA: {pass_description(root, haring, 'qa', overrides)}")
     if with_job:
         L.extend(job_lines(root))
+        L.extend(shared_lines(root))
         if setup:
             L.append("Setup: the orchestrator asks the client for each missing or unusable driver and model.")
             L.extend(setup)

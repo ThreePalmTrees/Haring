@@ -27,6 +27,11 @@ calls, and n may exceed Monitor's 30-minute limit. When several updates were mis
 prints at once and the schedule continues on its grid. A change to update_minutes or
 update_from in meta is followed within a second or two.
 
+Every standalone line and block header on stdout opens with the project's folder name, as in
+"[shop] ", because one orchestrator may watch two projects, each with its own watcher. The
+commands in those lines name runs, queues and conversations by full path, so they work from
+any folder.
+
 Everything that wakes the orchestrator is on stdout: endings, questions, observation gaps,
 stuck lines, scheduled updates, native Codex Message lines, continued-turn lines, queue
 alerts and scheduled counts lines. Stderr carries the client's live view, which the monitor
@@ -84,7 +89,9 @@ nothing after a worker run, and on-demand prints nothing. interrogator-pass alwa
 interrogation now or skipped, orchestrator-decides says interrogation optional with the same
 haring-ask target, and it settles for the run's parent job. A queued run gets no per-run
 interrogation. Abandoned work, stopped runs, stalled runs and gone runs each get one ended
-line; a run that reports gets `ended, reported: haring-report <run>`.
+line; a run that reports gets `ended, reported: haring-report <run>`. A run whose last word
+was an error gets `ended on an error from its provider or driver`, the error and how to
+continue it, and no interrogation line.
 
 The watcher takes on every live run whenever it started and ends within a second or two of
 the last one. A command-line run watched live is held through a short heartbeat gap before
@@ -161,6 +168,7 @@ SECONDS_PER_MINUTE = 60  # update_minutes values count these
 # disk; the SubagentHandback call carrying the report can follow seconds later. An ended
 # adopted run is held this long for that call before a report is written without it.
 CLAUDE_SETTLE = 15
+ERROR_CAP = 300  # characters of a provider or driver error an ended line quotes
 HEARTBEAT_GRACE = 15  # a live command-line run may miss its heartbeat this long
 WATCH_FILE = "watcher"     # <project>/.haring/watcher, the pid of the running watcher
 def load_adopter(name):
@@ -217,6 +225,9 @@ def live_rows_out(tag, rows):
 class Output:
     """The lines one moment of the watcher prints, held until the moment ends.
 
+    Every standalone line and every block's header opens with the project's folder name in
+    brackets, since one orchestrator may watch two projects at once.
+
     The lines printed before the loop join the first moment's lines, so a startup line and
     the first look together still fit one notification. Steps wait here as rows while the
     rest of the moment is gathered, so fit() can put standalone lines and scheduled
@@ -230,14 +241,17 @@ class Output:
     def line(self, text):
         self.lines.append(text)
 
-    def rows(self, tag, run_name, rows):
+    def rows(self, tag, run, rows):
         if rows:
-            self.runs.append((tag, run_name, rows))
+            self.runs.append((tag, run, rows))
 
     def flush(self):
         """Print this moment's output, fitted to one notification, and empty it."""
         header = update_header(tag for tag, _, _ in self.runs) if live_view and self.runs else ""
-        for text in haring_view.fit(self.lines, self.runs, header=header):
+        mark = f"[{os.path.basename(project)}] "
+        lines = [mark + text for text in self.lines]
+        runs = [(mark + tag, run, rows) for tag, run, rows in self.runs]
+        for text in haring_view.fit(lines, runs, header=header):
             print(text, flush=True)
         if live_view and self.runs:
             live_line(f"── end of update: {', '.join(tag for tag, _, _ in self.runs)} ──")
@@ -309,6 +323,8 @@ project = top or os.path.abspath(project_arg)
 # Run records are haring's, not the project's, so the folder ignores itself. The file is
 # inside .haring/, so the project's own .gitignore is never read or written.
 haring_ignore.ignore_folder(project)
+# A briefing takes its project from the folder it runs in, so the command goes there first.
+BRIEF = f"cd {shlex.quote(project)} && haring-meta --brief --target"
 live_view = not STREAMS_MERGED and not once and ORCHESTRATOR == "claude"
 if STREAMS_MERGED and not once and ORCHESTRATOR == "claude":
     output.line("live view off: stderr is the same file as stdout; start the watcher "
@@ -548,7 +564,7 @@ def look_continued():
                     if not haring_report.no_answer_report(run):
                         output.line(f"{head(run, meta)} report repaired: its first "
                                     f"hand-back arrived after a no-answer report; "
-                                    f"haring-report {os.path.basename(run)}")
+                                    f"haring-report {shlex.quote(run)}")
             continue
         try:
             held = os.path.getsize(os.path.join(run, "events.jsonl"))
@@ -589,9 +605,9 @@ def end_continued(run, meta, meta_path):
     feed.drain()
     if updates_on(run):
         lines = feed.take()
-        tag, name, rows = stream_rows(run, meta, lines)
+        tag, rows = stream_rows(run, meta, lines)
         if rows:
-            output.rows(tag, name, rows)
+            output.rows(tag, run, rows)
             output.flush()
     surface_gaps([(run, meta, meta_path)])
     surface_asks([(run, meta, meta_path)])
@@ -1047,15 +1063,13 @@ def head(run, meta):
 
 
 def stream_rows(run, meta, lines):
-    """One run's entries as notification rows, with the tag and name they belong to.
+    """One run's entries as notification rows, with the tag they belong to.
 
     A block arrives as one entry carrying its whole text, so each of its lines becomes a
     row; an entry with no text at all — a report handover names its tool and nothing else
     — still gives its one row.
     """
-    name = os.path.basename(run)
-    tag = tag_of(run, meta)
-    return tag, name, haring_view.step_rows(
+    return tag_of(run, meta), haring_view.step_rows(
         haring_events.run_started(run, meta), lines, time.time())
 
 
@@ -1481,7 +1495,7 @@ def interrogation_line_word(choice):
     return "optional" if choice == "orchestrator-decides" else "now"
 
 
-def queue_interrogation_line(queue_id, record):
+def queue_interrogation_line(queue_id, queue_dir, record):
     """The one interrogation line a finished queue gets under worker-only or both."""
     when = haring_driver.settle_interrogate(project, HARING)[0]
     if when not in ("worker-only", "both"):
@@ -1494,10 +1508,10 @@ def queue_interrogation_line(queue_id, record):
     if choice == "on-demand":
         return None
     word = interrogation_line_word(choice)
-    status = f"haring-agent queue status {queue_id}"
-    return (f"queue {queue_id} interrogation {word}: review the finished queue with {status} "
+    return (f"queue {queue_id} interrogation {word}: review the finished queue with "
+            f"haring-agent queue status {shlex.quote(queue_dir)} "
             f"and interrogate its runs with haring-ask --to <run>; brief with "
-            f"haring-meta --brief --target <run>; start haring-watch again first if this "
+            f"{BRIEF} <run>; start haring-watch again first if this "
             f"one has ended, since their questions reach you through it")
 
 
@@ -1505,8 +1519,8 @@ def queue_ending_lines(queue_dir, record):
     """The ending line and interrogation line for one ended queue."""
     queue_id = queue_name(record, queue_dir)
     lines = [f"queue {queue_id} ended: {queue_counts(record)} — "
-             f"haring-agent queue status {queue_id}"]
-    interrogation = queue_interrogation_line(queue_id, record)
+             f"haring-agent queue status {shlex.quote(queue_dir)}"]
+    interrogation = queue_interrogation_line(queue_id, queue_dir, record)
     if interrogation:
         lines.append(interrogation)
     return lines
@@ -1535,13 +1549,16 @@ def queue_event_lines(queue_dir, record, event):
             reason = event.get("result") or event.get("error") or event.get("launch_error")
             lines = [f"queue {queue_id}: item {item_id} attempt {attempt_id} {state}"
                      + (f": {reason}" if reason else "")
-                     + (f"; haring-report {os.path.basename(run)}" if run else "")]
+                     + (f"; haring-report {shlex.quote(run)}" if run else "")]
+            if run and run_error(run):
+                lines[0] += (f"; when the cause is gone, continue it with haring-agent queue "
+                             f"continue {shlex.quote(queue_dir)} {item_id} <task-file>")
             return lines, False
     elif event_type == "paused":
         reason = event.get("reason")
         if reason:
             return [f"queue {queue_id}: paused after launch error: {reason}; "
-                    f"resume with haring-agent queue resume {queue_id}"], False
+                    f"resume with haring-agent queue resume {shlex.quote(queue_dir)}"], False
     elif event_type == "closed":
         if queue_dir in queue_ended:
             return [], False
@@ -1604,7 +1621,8 @@ def look_queues():
                     queue_id = queue_name(record, queue_dir)
                     if not os.path.exists(stale_marker):
                         output.line(f"queue {queue_id}: dispatcher is not running while the queue "
-                                    f"is not ended; resume with haring-agent queue resume {queue_id}")
+                                    f"is not ended; resume with haring-agent queue resume "
+                                    f"{shlex.quote(queue_dir)}")
                         said = True
                         try:
                             with open(stale_marker, "w") as f:
@@ -1682,6 +1700,28 @@ def last_gap(run):
     return f"from {bounds[0]} to {bounds[1]} (the machine was probably asleep)"
 
 
+def run_error(run):
+    """The error a reported run ended on, which lib/haring_report.py records, or ""."""
+    try:
+        with open(os.path.join(run, "report.json")) as f:
+            return " ".join(str(json.load(f).get("run_error") or "").split())
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def error_suffix(run, meta, error):
+    """The ending of a run whose last word was an error, and how to go on with it."""
+    if subagent(meta):
+        step = "when the cause is gone, continue the same subagent with your agent tool"
+    elif (haring_question.run_report(run) or {}).get("session_id"):
+        step = (f"when the cause is gone, continue it with haring-agent continue "
+                f"{meta.get('kind', 'worker')} {shlex.quote(run)} <task-file>")
+    else:
+        step = "it has no session to continue, so start it again when the cause is gone"
+    return (f"ended on an error from its provider or driver, before its report: "
+            f"{haring_view.cut(error, ERROR_CAP)}; {step}")
+
+
 def report_problems(run):
     """How many problems lib/haring_report.py found with a run's report, 0 for none."""
     try:
@@ -1701,10 +1741,13 @@ def first_problem(run):
         return "?"
 
 
-def end_suffix(run):
-    """How a run that is no longer live ended."""
-    name = os.path.basename(run)
+def end_suffix(run, meta):
+    """How a run that is no longer live ended, its commands naming the run by its path."""
+    name = shlex.quote(run)
     if haring_adopt.landed(run):
+        error = run_error(run)
+        if error:
+            return error_suffix(run, meta, error)
         problems = report_problems(run)
         if problems:
             # The report landed but is not the kind's report: a weak model can hand back
@@ -1747,7 +1790,7 @@ def follow_up(run, meta):
     A copilot-cli, Claude or Codex run is questioned from a replay of its recorded events.
     The setting does not limit an interrogation the client asks for.
     """
-    if is_queued_meta(meta) or meta.get("kind") != "worker" \
+    if is_queued_meta(meta) or meta.get("kind") != "worker" or run_error(run) \
             or os.path.exists(os.path.join(run, UNFINISHED)):
         return
     when = haring_driver.settle_interrogate(project, HARING)[0]
@@ -1760,7 +1803,7 @@ def follow_up(run, meta):
     choice = haring_driver.settle_pass(project, HARING, "interrogator", job_passes)[0]
     if choice == "on-demand":
         return
-    brief = f"brief with haring-meta --brief --target {os.path.basename(run)}"
+    brief = f"brief with {BRIEF} {shlex.quote(run)}"
     # Their questions to the orchestrator come only through a watcher, and this one ends with
     # the last live run, which may be this one.
     watch = "start haring-watch again first if this one has ended, since their questions reach you through it"
@@ -1777,7 +1820,7 @@ def follow_up(run, meta):
         return
     word = "optional" if choice == "orchestrator-decides" else "now"
     output.line(f"{head(run, meta)} interrogation {word}: one interrogator questioning this "
-                f"run (haring-ask --to {os.path.basename(run)}); {brief}; {watch}")
+                f"run (haring-ask --to {shlex.quote(run)}); {brief}; {watch}")
 
 
 def queued_silent(run, meta):
@@ -1805,7 +1848,7 @@ def report_ended(runs):
         if run in unfinished and run in reported_ended and haring_adopt.landed(run):
             unfinished.discard(run)
             output.line(f"{head(run, meta)} finished after all, reported: haring-report "
-                        f"{os.path.basename(run)}")
+                        f"{shlex.quote(run)}")
             said = True
             continue
         if run not in taken or run in reported_ended:
@@ -1819,9 +1862,9 @@ def report_ended(runs):
         feed.drain()
         if updates_on(run):
             lines = feed.take()
-            tag, name, rows = stream_rows(run, meta, lines)
+            tag, rows = stream_rows(run, meta, lines)
             if rows:
-                output.rows(tag, name, rows)
+                output.rows(tag, run, rows)
                 output.flush()
         asked = surface_asks([(run, meta, meta_path)])
         # A queue reports its own failures and its ending once, so a queued run's ending
@@ -1829,7 +1872,7 @@ def report_ended(runs):
         silent = queued_silent(run, meta)
         if not silent:
             surface_gaps([(run, meta, meta_path)])
-            output.line(f"{head(run, meta)} {end_suffix(run)}")
+            output.line(f"{head(run, meta)} {end_suffix(run, meta)}")
             follow_up(run, meta)
         reported_ended.add(run)
         forget_recent(run)
@@ -1875,7 +1918,7 @@ def surface_asks(runs):
             continue
         ask_pos[run] += len(fresh)
         prefix = head(run, meta)
-        rest = f"rest in {os.path.basename(run)}/ask.jsonl"
+        rest = f"rest in {run}/ask.jsonl"
         printed = False
         for line in fresh.decode(errors="replace").splitlines():
             try:
@@ -1945,8 +1988,8 @@ def surface_questions():
         name = os.path.basename(conv)
         if n == 1:
             output.line(f"{name} ask (an interrogator is questioning you; answer each "
-                        f"question with haring-say {name} \"<answer>\")")
-        rest = f"rest in {name}/pending"
+                        f"question with haring-say {shlex.quote(conv)} \"<answer>\")")
+        rest = f"rest in {conv}/pending"
         if len(question) + 1 > haring_view.ROW_CAP:
             question = haring_view.cut(question, haring_view.ROW_CAP - len(rest) - 1) + " " + rest
         output.line(f"{name} ask Q{n}: {question}")
@@ -1971,7 +2014,7 @@ os.makedirs(os.path.join(project, ".haring"), exist_ok=True)
 watch_file = os.path.join(project, ".haring", WATCH_FILE)
 holder = live_watch_pid(watch_file)
 if holder:
-    die(f"a haring-watch (pid {holder}) is already watching this project", 1)
+    die(f"a haring-watch (pid {holder}) is already watching this project, {project}", 1)
 with open(watch_file, "w") as f:
     f.write(f"{os.getpid()}\n")
 
@@ -2071,8 +2114,8 @@ def scheduled_updates(runs):
         feed = take_feed(run, meta)
         lines = feed.take()
         if lines:
-            tag, name, rows = stream_rows(run, meta, lines)
-            output.rows(tag, name, rows)
+            tag, rows = stream_rows(run, meta, lines)
+            output.rows(tag, run, rows)
         else:
             output.line(schedule_silence_line(run, meta, meta_path, feed, now))
         write_schedule_marker(run, minutes, origin, slot, feed.printed_pos)

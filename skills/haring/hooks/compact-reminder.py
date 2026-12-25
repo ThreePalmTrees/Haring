@@ -15,7 +15,7 @@ Start the watcher as one Monitor command with timeout_ms 1800000, not a Bash bac
 When the watcher prints its stopping line before Monitor's 30-minute limit, start the same Monitor command again.
 Keep stdout and stderr separate.
 The watcher exits when the last run it watched ends, even in the middle of a job; start it again before the next launch.
-A background Bash watcher or a second watcher is a leak.
+A background Bash watcher or a second watcher in the same project is a leak; a job in another project has its own.
 A background Bash haring-watch call is refused by the haring skill's PreToolUse hook.
 When the watcher ends, check the background task list and stop only the Haring tasks you started for this job.
 For every ordinary background shell, read its completion and check that list before starting the next thing.

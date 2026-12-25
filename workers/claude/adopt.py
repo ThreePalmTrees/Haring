@@ -110,6 +110,9 @@ def adopt(project, known):
         facts = transcript_facts(transcript)
         if facts is None:
             continue
+        if haring_adopt.other_project(project, agent_id, facts["prompt"], facts["cwd"]):
+            known.add(agent_id)
+            continue
         kind = haring_adopt.agent_kind(state.get("agentType"))
         run = haring_adopt.run_path(project, facts["started"], kind, agent_id)
         if os.path.exists(run):

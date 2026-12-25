@@ -5,7 +5,7 @@
 #
 #     checks/report-shape
 #
-# Three cases, one line each — ok, or FAIL and why:
+# Four cases, one line each — ok, or FAIL and why:
 #   1. agent-label: workers/copilot-cli/agents-config install, in a temporary copy with a saved interrogator model and into a temporary Copilot home, writes haring-interrogator.agent.md with the line saying the schema below is not the report right before the schema block, and a closing line saying "never the schema itself".
 #   2. schema-echo: haring-watch in a Claude Code session, against an interrogator
 #      subagent whose final message is the interrogator schema itself, prints an ended
@@ -14,6 +14,10 @@
 #   3. report-data: plain haring-report on a fixture report prints structured_output.data
 #      with an empty string, an empty list, a null and an array with an empty object
 #      intact, while other empty fields are still pruned.
+#   4. run-error: for each driver, a stream that ends on an error after some speech gives a
+#      report.json with that error as run_error, and one that speaks after its error does
+#      not; haring-watch then names the error and how to continue the run, and does not
+#      speak of a schema, for a haring-agent run, one with no session and a subagent.
 # It takes a few seconds, exits 0 only when all pass, 1 otherwise, and 2 when called
 # wrongly. Nothing outside a temporary folder is read or written.
 set -u
@@ -128,4 +132,84 @@ else
   echo "FAIL report-data: exit $data_rc: $(cat "$scratch/data.out") $(cat "$scratch/data.err")"
   failed=1
 fi
+
+# Case 4.
+python3 - "$root" "$scratch" <<'PY' || failed=1
+import json, os, subprocess, sys
+root, scratch = sys.argv[1:]
+sys.path.insert(0, os.path.join(root, "lib"))
+import haring_report
+
+limit = "You have hit your limit"
+api = {"type": "assistant", "isApiErrorMessage": True, "error": "rate_limit", "uuid": "e",
+       "message": {"id": "e", "content": [{"type": "text", "text": limit}]}}
+streams = {   # driver -> its session, speech and error events
+    "opencode": ({"type": "text", "sessionID": "s", "part": {"messageID": "m", "text": "Looking."}},
+                 {"type": "error", "sessionID": "s", "error": {"message": limit}}),
+    "codex-cli": ({"type": "item.completed", "item": {"type": "agent_message", "text": "Looking."}},
+                  {"type": "turn.failed", "error": {"message": limit}}),
+    "claude": ({"type": "assistant", "uuid": "a", "message": {
+        "id": "m", "content": [{"type": "text", "text": "Looking."}]}}, api),
+    "copilot-cli": ({"type": "assistant.message", "data": {"messageId": "m", "content": "Looking."}},
+                    {"type": "session.error", "data": {"message": limit}}),
+    "antigravity-cli": ({"type": "text", "text": "Looking."}, {"type": "error", "message": limit}),
+}
+project = os.path.join(scratch, "errors")
+agents = os.path.join(project, ".haring", "runs", "job", "agents")
+os.makedirs(agents)
+subprocess.run(["git", "init", "-q", project], check=True)
+with open(os.path.join(agents, "..", "orchestrator"), "w") as f:
+    f.write("id=job\nlabel=job\nharness=claude\nsession=\ncreated=0\n")
+schema = os.path.join(root, "kinds", "worker", "schema.json")
+
+
+def report(name, worker, events, extra=""):
+    run = os.path.join(agents, name)
+    os.makedirs(run)
+    with open(os.path.join(run, "meta"), "w") as f:
+        f.write(f"kind=worker\nworker={worker}\nmodel=m\nstarted=1\n{extra}")
+    with open(os.path.join(run, "events.jsonl"), "w") as f:
+        f.writelines(json.dumps(event) + "\n" for event in events)
+    asked = haring_report.write(run, schema)
+    haring_report.write(run, schema, final=True)
+    with open(os.path.join(run, "watch.pos"), "w") as f:
+        f.write("0\n")   # a poll had taken this run on
+    with open(os.path.join(run, "report.json")) as f:
+        return asked, json.load(f)
+
+
+wrong = []
+for worker, (speech, error) in streams.items():
+    (code, trouble), cut = report(f"cut-{worker}", worker, [speech, error])
+    if (code != 1 or cut.get("run_error") != limit or cut["is_error"] is not True
+            or trouble != [f"{haring_report.ERROR_PROBLEM}: {limit}"]):
+        wrong.append(f"{worker} cut off: {code} {trouble} {cut}")
+    _, spoke = report(f"spoke-{worker}", worker, [error, speech])
+    if "run_error" in spoke or not spoke.get("report_problems"):
+        wrong.append(f"{worker} spoke after its error: {spoke}")
+report("subagent", "claude", [api], "agent_id=x\n")
+env = {k: v for k, v in os.environ.items() if not k.endswith("_SESSION_ID")
+       and not k.startswith(("HARING_", "ANTIGRAVITY_"))}
+out = subprocess.run([os.path.join(root, "bin", "haring-watch"), project, "--once"], env=env,
+                     capture_output=True, text=True, timeout=30).stdout
+line = {name: next((l for l in out.splitlines() if f"({name})" in l and " ended" in l), "")
+        for name in ("cut-opencode", "cut-antigravity-cli", "spoke-opencode", "subagent")}
+want = {"cut-opencode": f"continue it with haring-agent continue worker "
+                        f"{os.path.realpath(agents)}/cut-opencode <task-file>",
+        "cut-antigravity-cli": "no session to continue",
+        "subagent": "continue the same subagent with your agent tool"}
+for name, text in want.items():
+    if text not in line[name] or limit not in line[name] or "schema" in line[name]:
+        wrong.append(f"watcher on {name}: {line[name]!r}")
+if "does not fit its schema" not in line["spoke-opencode"]:
+    wrong.append(f"watcher on spoke-opencode: {line['spoke-opencode']!r}")
+said = subprocess.run([os.path.join(root, "bin", "haring-report"),
+                       os.path.join(agents, "cut-opencode")], env=env,
+                      capture_output=True, text=True)
+if limit not in said.stderr:
+    wrong.append(f"haring-report: {said.stderr!r}")
+print("FAIL run-error: " + "; ".join(wrong) if wrong else
+      "ok run-error: a run that ended on an error is named by that error, not by its schema")
+sys.exit(1 if wrong else 0)
+PY
 exit $failed
