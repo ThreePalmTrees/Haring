@@ -1334,7 +1334,7 @@ export HARING_NESTED="$run"
 #
 # stdout is the event stream: --format json writes one event per finished part, and
 # events.jsonl is the record haring owns. --thinking puts the worker's reasoning in it
-# too, which is what haring-pulse shows while a worker has no new output. report.json is rebuilt
+# too, which is what haring-pulse shows of a run's thinking. report.json is rebuilt
 # from it by lib/haring_report.py into the shape the readers already read. It is emptied
 # first: an empty report.json is what haring-pulse treats as "not landed yet", and what
 # a killed worker leaves behind.

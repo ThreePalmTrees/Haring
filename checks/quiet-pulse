@@ -291,7 +291,7 @@ def queue_counts_lines(text, queue_id):
 
 
 try:
-    # 1. Every kind is silent by default, queued included; endings print for all.
+    # 1. Every kind is silent by default, queued included; endings print for all but queued runs.
     project, orchestrator = make_project("silent-all")
     kinds = (("worker", "opencode"), ("qa", "opencode"), ("challenger", "opencode"),
              ("chief", "opencode"))
@@ -320,8 +320,10 @@ try:
         write_report(run)
     ended = wait_until(
         lambda: all(os.path.basename(run) + ")" in read(out)
-                   for run in list(runs.values()) + [queued]), timeout=8)
+                   for run in runs.values()), timeout=8)
+    time.sleep(1.5)
     text = read(out)
+    ended = ended and os.path.basename(queued) not in text
     check("every-kind-and-queued-run-silent-by-default",
           silent_ok and ended,
           f"silent={silent_ok} ended={ended} stdout={text!r} stderr={err_text!r}")
@@ -496,9 +498,8 @@ try:
     append_ask(queued_child, "QUEUED-CHILD-ASK?")
     queued_ask = wait_until(lambda: "QUEUED-CHILD-ASK?" in read(out), timeout=4)
     write_report(queued_child)
-    queued_end = wait_until(
-        lambda: "worker-queued-child)" in read(out)
-        and "ended, reported" in read(out), timeout=5)
+    time.sleep(2.5)
+    queued_end = "ended, reported" in read(out)
     set_schedule(own_child, 1, int(time.time()) - 5)
     append_step(own_child, "own", "OWN-CHILD-NEW")
     own_step = wait_until(lambda: "OWN-CHILD-NEW" in read(out), timeout=4)
@@ -520,7 +521,7 @@ try:
     qtext = read(out)
     check("queue-counts-with-and-without-number",
           failure and counts_seen and no_counts and queued_step_hidden and queued_ask
-          and queued_end and own_step and own_old_hidden and changed
+          and not queued_end and own_step and own_old_hidden and changed
           and counts_initial == 1 and len(qcount_after) == 2 and ended
           and not queue_counts_lines(qtext, "no-num")
           and "queue no-num ended: 1 waiting — haring-agent queue status no-num" in qtext,

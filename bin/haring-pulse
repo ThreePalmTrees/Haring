@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-#!/usr/bin/env python3
 """haring-pulse — watch live runs and queues and wake the orchestrator only for what it
 asked to see.
 
@@ -9,7 +8,8 @@ project-dir defaults to the current directory, resolved to its git top level the
 haring-agent resolves a workdir. A pulse looks every second. A run without pulse_minutes
 in its meta prints only its ending, its question, an observation gap, one stuck line per
 silence spell after ten silent minutes, a native Codex worker's Message step, and the
-lines about a continued turn. This holds for every kind and for queued runs. A run whose
+lines about a continued turn. This holds for every kind. A queued run without pulse_minutes
+prints only its question and stuck line, since its queue reports failures and the end. A run whose
 meta holds pulse_minutes=<n> and pulse_from=<epoch seconds> prints an update at
 pulse_from plus n minutes, then every n minutes: the new steps since the last update, or
 the silence line when there are none. Its last steps print before its ending, and the
@@ -1792,6 +1792,11 @@ def follow_up(run, meta):
                 f"run (haring-ask --to {os.path.basename(run)}); {brief}; {watch}")
 
 
+def queued_silent(run, meta):
+    """Whether a queued run's ending and observation gaps stay off stdout."""
+    return is_queued_meta(meta) and not pulse_active(run)
+
+
 def report_ended(runs):
     """Add each taken run's new stream and its ending to this moment, once for each run.
 
@@ -1830,10 +1835,14 @@ def report_ended(runs):
             if rows:
                 output.rows(tag, name, rows)
                 output.flush()
-        surface_gaps([(run, meta, meta_path)])
-        surface_asks([(run, meta, meta_path)])
-        output.line(f"{head(run, meta)} {end_suffix(run)}")
-        follow_up(run, meta)
+        asked = surface_asks([(run, meta, meta_path)])
+        # A queue reports its own failures and its ending once, so a queued run's ending
+        # wakes nobody unless the orchestrator asked for updates from that run.
+        silent = queued_silent(run, meta)
+        if not silent:
+            surface_gaps([(run, meta, meta_path)])
+            output.line(f"{head(run, meta)} {end_suffix(run)}")
+            follow_up(run, meta)
         reported_ended.add(run)
         forget_recent(run)
         if checkpointing:
@@ -1842,7 +1851,8 @@ def report_ended(runs):
                     f.write(f"at={int(time.time())}\n")
             except OSError:
                 pass
-        said = True
+        if asked or not silent:
+            said = True
     return said
 
 
@@ -2101,7 +2111,7 @@ try:
             feed.waiting(meta_path)
         if scheduled_updates(live):
             said = True
-        if surface_gaps(live):
+        if surface_gaps([item for item in live if not queued_silent(*item[:2])]):
             said = True
         if surface_asks(live):
             said = True

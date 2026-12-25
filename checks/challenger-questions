@@ -313,10 +313,12 @@ try:
 
     # Case 6: a worker run ends, and the default orchestrator-only adds no challenge line.
     worker = run_folder(project, time.strftime("%Y-%m-%d-%H%M%S") + "-worker-check")
+    # The heartbeat comes before the pid, or a look between the two reads the run as dead.
+    beating.add(worker)
+    open(os.path.join(worker, "alive"), "w").close()
     with open(os.path.join(worker, "meta"), "w") as f:
         f.write(f"kind=worker\nworker=opencode\npid=999998\nstarted={int(time.time())}\n")
     open(os.path.join(worker, "events.jsonl"), "w").close()
-    beating.add(worker)
     time.sleep(3)
     beating.discard(worker)
     with open(os.path.join(worker, "report.json"), "w") as f:

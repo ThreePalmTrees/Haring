@@ -1640,8 +1640,8 @@ try:
           f"saw1={saw_cont1} alive1={alive_cont1} saw2={saw_cont2} alive2={alive_cont2} "
           f"out1={cont_text1!r} out2={cont_text2!r}")
 
-    # 15. Queued run default: steps stay on stderr, question and ending print, no challenge
-    #     and no queue counts without settings.pulse_minutes; own pulse_minutes prints steps.
+    # 15. Queued run default: steps stay on stderr, its question prints, no ending, challenge
+    #     or queue counts; own pulse_minutes prints steps and the ending.
     proj = make_project("pulse-queued-run", cap=1)
     job = os.path.join(proj, ".haring", "runs", "queued-pulse-job")
     os.makedirs(os.path.join(job, "agents"), exist_ok=True)
@@ -1680,23 +1680,22 @@ try:
     with open(os.path.join(qrun, "report.json"), "w") as f:
         json.dump({"is_error": False, "structured_output": {"ok": True},
                    "result": "done", "session_id": "ses_queue"}, f)
-    saw_queued_end = wait_until(
-        lambda: os.path.exists(out_q) and "worker-qrun)" in open(out_q).read()
-        and "ended, reported" in open(out_q).read(), timeout=6)
+    time.sleep(2.5)
     stop_pulse(proc_q, out_hq, err_hq)
     queued_out = open(out_q).read()
     queued_err = open(err_q).read()
     no_counts = not any(line.startswith("queue queued-q:") and " item " not in line
                         for line in queued_out.splitlines())
-    check("pulse-queued-run-default-silent-steps-question-ending-no-challenge",
-          saw_step_err and saw_question_out and saw_queued_end
+    check("pulse-queued-run-default-prints-question-only-no-ending-or-challenge",
+          saw_step_err and saw_question_out
+          and "ended," not in queued_out
           and "queued-step-marker" in queued_err
           and "queued-step-marker" not in queued_out
           and "challenge" not in queued_out
           and "queued question marker" in queued_out
           and no_counts,
           f"step_err={saw_step_err} question_out={saw_question_out} "
-          f"queued_end={saw_queued_end} no_counts={no_counts} "
+          f"no_counts={no_counts} "
           f"out={queued_out!r} err={queued_err!r}")
 
     proj2 = make_project("pulse-queued-run-own-schedule", cap=1)
