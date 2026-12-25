@@ -74,33 +74,59 @@ def haring_project(path):
         path = parent
 
 
-def other_project(project, agent_id, prompt="", cwd=None):
+WATCHER_SESSION = "watcher.session"  # beside <project>/.haring/watcher: whose watcher it is
+PATH_ENDS = r"\s'\"`<>()\[\]{},;:*"      # characters that end a path written in a prompt
+
+
+def claim_watch(project):
+    """Write whose watcher this project's is, for other_project to read in another project."""
+    with open(os.path.join(project, ".haring", WATCHER_SESSION), "w") as f:
+        f.write("%s %s\n" % haring_runs.harness_session())
+
+
+def watched_by_session(project):
+    """Whether a live watcher of this same orchestrator session watches a project."""
+    folder = os.path.join(project, ".haring")
+    if not haring_live.fresh(os.path.join(folder, "watcher")):
+        return False
+    try:
+        with open(os.path.join(folder, WATCHER_SESSION)) as f:
+            return f.read().strip() == "%s %s" % haring_runs.harness_session()
+    except OSError:
+        return False
+
+
+def other_project(project, agent_id, known, prompt="", cwd=None):
     """The other project whose watcher records this subagent, or None when it is ours.
 
     One orchestrator session may work in two projects, with a watcher in each, and both see
     every subagent of the session. The subagent belongs to the first project its prompt
     names by path, and to the project of its working folder when the prompt names none.
-    Another project counts only when it holds this subagent's run already, or a watcher is
-    live there and this session has a job there, so a subagent nobody else records is
-    always ours.
+    Another project counts only when it holds this subagent's run already, or a watcher of
+    this same session is live there, so a subagent nobody else records is always ours.
+    Only a run already held there settles it and joins known; until then the next look asks
+    again, so the subagent is ours after all if that watcher goes before recording it.
     """
     ours = os.path.realpath(project)
     # Our own path is searched for whole first, since it may hold a space.
-    named = [prompt.find(name) for name in {ours, os.path.abspath(project)} if name in prompt]
-    paths = re.findall(r"/[^\s'\"`<>()\[\]{},;:*]+", prompt[:min(named)] if named else prompt)
+    # A longer sibling name, /p/shop-api for /p/shop, is not our path.
+    named = [match.start() for name in {ours, os.path.abspath(project)}
+             for match in [re.search(rf"(?<![\w.-]){re.escape(name)}"
+                                     rf"(?=$|[/{PATH_ENDS}]|[.!?](?:\s|$))", prompt)] if match]
+    paths = re.findall(rf"/[^{PATH_ENDS}]+", prompt[:min(named)] if named else prompt)
     if named:
         paths.append(ours)
     for path in paths + ([cwd] if cwd else []):
-        found = haring_project(path.rstrip("."))
+        found = haring_project(path.rstrip(".!?"))
         if found == ours:
             return None
         if not found:
             continue
         if glob.glob(os.path.join(glob.escape(haring_runs.runs_root(found)), "*", "agents",
                                   f"*-{glob.escape(agent_id)}")):
+            known.add(agent_id)
             return found
-        if haring_live.fresh(os.path.join(found, ".haring", "watcher")) \
-                and haring_runs.session_jobs(found, *haring_runs.harness_session()):
+        if watched_by_session(found):
             return found
     return None
 

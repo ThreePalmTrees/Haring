@@ -65,6 +65,7 @@ For Codex QA follow "Run a Codex subagent" with `agent_type: "haring-qa"`.
    `interrupt_agent` stops the current turn.
    For a wrong task, stop it and give the right task with `followup_task`.
    `haring-say` and `haring-kill` both exit 1 naming the thread id.
+   With jobs in two projects, a native subagent is recorded in the project whose folder it started in, whatever its task names, so use `haring-agent` for the other project.
 6. On completion the watcher writes `report.json` and the pending read returns immediately with the `ended` line.
    Read `haring-report <run>`.
 

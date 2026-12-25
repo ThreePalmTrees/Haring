@@ -45,7 +45,8 @@ before them, such as "── Update from Chief ──", naming the kinds of its 
 counted inside the notification. stdout prints only these moments.
 
 While it lives, this process's pid is written to <project>/.haring/watcher and touched on
-every look. The file goes on every exit, but only while it still names this process. One
+every look, and the orchestrator session it belongs to to watcher.session beside it, which
+another project's watcher reads. The file goes on every exit, but only while it still names this process. One
 watcher watches a project. A second one refuses with one stdout line naming the pid and exit
 1 when the file is fresh; a missing, unreadable, empty or stale file is taken over.
 
@@ -2015,6 +2016,8 @@ watch_file = os.path.join(project, ".haring", WATCH_FILE)
 holder = live_watch_pid(watch_file)
 if holder:
     die(f"a haring-watch (pid {holder}) is already watching this project, {project}", 1)
+# The session is written first, so a fresh pid file never stands beside another session's.
+haring_adopt.claim_watch(project)
 with open(watch_file, "w") as f:
     f.write(f"{os.getpid()}\n")
 
@@ -2036,10 +2039,11 @@ def take_watch_down():
         text = ""
     if text and text != str(os.getpid()):
         return   # another watcher holds the file now, and needs it standing
-    try:
-        os.remove(watch_file)
-    except OSError:
-        pass
+    for path in (os.path.join(project, ".haring", haring_adopt.WATCHER_SESSION), watch_file):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def look():

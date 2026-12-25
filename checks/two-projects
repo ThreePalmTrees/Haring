@@ -9,8 +9,11 @@ subagents all started in the first project's folder. One line per case, ok or FA
   project its prompt names first, and in its working folder's project when it names none;
 - late-watcher: a watcher started later in the second project takes over no subagent the
   first project holds;
-- other-session: a live watcher of a project this session has no job in takes nothing, so
-  the subagent is recorded where this session's watcher runs;
+- other-session: another session's live watcher in a project where this session also has a
+  job takes nothing, so the subagent is recorded where this session's watcher runs;
+- gone-watcher: a subagent left to another watcher is recorded here when that one goes
+  without recording it;
+- prefix: of two projects whose paths start alike, only the one the prompt names records it;
 - lines: each watcher's lines open with its project's name and name the run by full path,
   and that path works in haring-report from the other project;
 - question: the answer command an ask line prints works from the other project, and a bare
@@ -117,7 +120,7 @@ def run(args, cwd):
 
 
 try:
-    shop, blog, other = project_at("shop"), project_at("blog"), project_at("other", "someone")
+    shop, blog, other = project_at("shop"), project_at("blog"), project_at("other")
     (shop_proc, shop_out), (blog_proc, blog_out) = watch(shop), watch(blog)
     bases = [subagent("a1", f"Project: {shop}\nCompare it with {blog}.", shop),
              subagent("b1", f"Project: {blog}/\nThe idea came from {shop}.", shop),
@@ -165,6 +168,8 @@ try:
     # The other project's watcher belongs to a session this one is not.
     with open(os.path.join(other, ".haring", "watcher"), "w") as f:
         f.write("1\n")
+    with open(os.path.join(other, ".haring", "watcher.session"), "w") as f:
+        f.write("claude someone\n")
     subagent("o1", f"Read {other}/README.md first.", blog)
     end = time.time() + 4
     while time.time() < end:
@@ -173,8 +178,28 @@ try:
     check("late-watcher", not {"a1", "n1"} & set(held(blog)), f"blog {held(blog)}")
     check("other-session", "o1" in held(blog) and not held(other),
           f"blog {held(blog)}, other {held(other)}")
+    # Now that watcher is ours, has not recorded it yet, and then goes.
+    with open(os.path.join(other, ".haring", "watcher.session"), "w") as f:
+        f.write(f"claude {SESSION}\n")
+    os.utime(os.path.join(other, ".haring", "watcher"), None)
+    subagent("g1", f"Read {other}/README.md first.", blog)
+    time.sleep(2.5)
+    left = "g1" not in held(blog)
+    check("gone-watcher", left and wait(lambda: "g1" in held(blog)),
+          f"left alone at first {left}, blog {held(blog)}")
     late.terminate()
     late.wait(timeout=10)
+
+    api = project_at("shop-api")
+    pair = [watch(shop)[0], watch(api)[0]]
+    subagent("p1", f"Project: {api}\nDo it.", shop)
+    wait(lambda: "p1" in held(api))
+    time.sleep(2.5)
+    check("prefix", "p1" in held(api) and "p1" not in held(shop),
+          f"shop {held(shop)}, shop-api {held(api)}")
+    for proc in pair:
+        proc.terminate()
+        proc.wait(timeout=10)
 
     quiet = run([os.path.join(BIN, "haring-meta"), shop], shop).stdout
     for folder, name in ((job(shop, "job-theirs", "someone"), "theirs"),
