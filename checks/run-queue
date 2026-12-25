@@ -1640,6 +1640,21 @@ try:
           f"saw1={saw_cont1} alive1={alive_cont1} saw2={saw_cont2} alive2={alive_cont2} "
           f"out1={cont_text1!r} out2={cont_text2!r}")
 
+    # 14b. A queue that ended before the watcher started is reported, and the watcher stays.
+    proj = make_project("watch-old-queue", cap=1)
+    fixture_queue(
+        proj, "old-q", state="closed", job_name="watch-old-job",
+        events=[queue_event(1, "closed", "queue drained and closed")],
+        items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"}])
+    out_old = os.path.join(scratch, "watch-old.out")
+    proc_old, oh_old, eh_old = start_watcher(proj, out_old, os.path.join(scratch, "watch-old.err"))
+    saw_old = wait_until(lambda: "queue old-q ended:" in open(out_old).read(), timeout=6)
+    time.sleep(2.5)
+    old_stays = proc_old.poll() is None
+    stop_watcher(proc_old, oh_old, eh_old)
+    check("watch-stays-after-an-old-queue-ending", saw_old and old_stays,
+          f"saw={saw_old} stays={old_stays} out={open(out_old).read()!r}")
+
     # 15. Queued run default: steps stay on stderr, its question prints, no ending, interrogation
     #     or queue counts; own update_minutes prints steps and the ending.
     proj = make_project("watch-queued-run", cap=1)

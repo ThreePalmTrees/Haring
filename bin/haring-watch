@@ -2091,7 +2091,9 @@ try:
         live, reopened, ended_said, queue_said, stuck_said = look()
         said = (any(updates_on(item[0]) for item in reopened) or ended_said
                 or queue_said or stuck_said)
-        if live or reopened or ended_said or queue_said or stuck_said or live_dispatchers:
+        # Old news of a queue that ended before this watcher is no reason to leave: the run
+        # it was started for has not begun yet.
+        if live or reopened or ended_said or stuck_said or live_dispatchers:
             ever_live = True
         for run, meta, meta_path in live:
             taken.add(run)
