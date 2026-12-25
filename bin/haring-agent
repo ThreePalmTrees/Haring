@@ -33,7 +33,7 @@
 #
 # The worker is the folder under workers/<name>/: its start program runs one turn.
 # A fresh run settles <name> for its kind from <project>/.haring/drivers, then <haring-root>/drivers, unless --driver supplies a one-run choice; a queue item's pinned driver wins. If none of these supplies a driver, the role is refused as not set before any further check or file write, and the orchestrator asks the client for its driver and model.
-# A saved native driver (claude, codex or copilot-cli) is refused when its orchestrator is not the running one.
+# A saved native driver (codex or copilot-cli) is refused when its orchestrator is not the running one.
 # A driver's launch mode and effort policy are stated by lib/haring_driver.py.
 # A continue keeps the worker, model and effort recorded in the run it continues, whatever is saved now; a legacy run whose meta has no worker line is read as opencode.
 # A fresh run's model is the line for its worker and kind in <haring-root>/models, <worker> <kind> <model> [<effort>]; an agent file supplies no default.
@@ -602,6 +602,13 @@ if [ -n "$untrusted_instructions" ] && [ "$worker" != opencode ]; then
   echo "haring-agent: --untrusted-instructions needs the opencode driver." >&2
   exit 2
 fi
+# Claude Code owns the session of a subagent its Agent tool started, so nothing here can
+# resume it.
+if [ "$worker" = claude ] && [ -n "$resume_id" ] && [ -z "$prev_was_headless" ]; then
+  echo "haring-agent: Claude Code's Agent tool started this run, so haring-agent cannot continue it." >&2
+  echo "  Continue it with SendMessage to its agent id, or start a fresh run." >&2
+  exit 2
+fi
 if [ -n "$untrusted_instructions" ]; then
   python3 "$HARING/workers/$worker/tools.py" instructions "$workdir" || exit $?
 fi
@@ -665,7 +672,7 @@ fi
 
 # A direct launch of a driver that has no headless path, or of a both-mode driver outside
 # the allowed headless cases above, is refused here with the existing text. The
-# orchestrator starts those subagents with the Agent tool, spawn_agent or the task tool,
+# orchestrator starts those subagents with spawn_agent or the task tool,
 # and haring only reads the transcript the subagent writes. Refused before the run folder
 # or anything else is created.
 if [ -z "$headless_context" ] || [ ! -x "$HARING/workers/$worker/start" ]; then
@@ -680,10 +687,6 @@ if [ -z "$headless_context" ] || [ ! -x "$HARING/workers/$worker/start" ]; then
     fi
   elif [ "$worker" = copilot-cli ]; then
     echo "  Start it with the task tool (agent_type haring-$kind)." >&2
-  elif [ "$kind" = qa ]; then
-    echo "  Start it with the Agent tool (subagent_type haring-qa)." >&2
-  else
-    echo "  This worker is started by the orchestrator with the Agent tool." >&2
   fi
   exit 2
 fi

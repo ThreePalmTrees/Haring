@@ -1,5 +1,5 @@
 No driver or model is set until the client chooses one.
-A driver this orchestrator can use is `copilot-cli`, `opencode`, `codex-cli` or `antigravity-cli`; `claude` and `codex` are not usable under Copilot CLI.
+A driver this orchestrator can use is `copilot-cli`, `opencode`, `codex-cli`, `antigravity-cli` or `claude`; `codex` is not usable under Copilot CLI.
 Launch `copilot-cli` with `task`.
 Start `opencode`, `codex-cli` and `antigravity-cli` only with `haring-agent`.
 
@@ -25,7 +25,7 @@ Saving the model again without `--effort` removes the policy.
 Only the client chooses models.
 Pass no model unless asked.
 Pass temporary choices at launch without saving them, once for a single run or at every launch for a session.
-A requested headless driver (`opencode`, `codex-cli` or `antigravity-cli`) launches through `haring-agent --driver <name>` even when the saved role is native; start a requested native driver with the task tool and the named model, without `--driver`.
+A requested headless driver (`opencode`, `codex-cli`, `antigravity-cli` or `claude`) launches through `haring-agent --driver <name>` even when the saved role is native; start a requested native driver with the task tool and the named model, without `--driver`.
 Use `task`'s `model` for `copilot-cli` and `--model` on `haring-agent` otherwise.
 
 `haring-model` reinstalls the generated Copilot agents with their saved model and effort; the installer installs a role only when its model is saved, counting an explicit `auto`.

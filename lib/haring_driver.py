@@ -4,7 +4,7 @@ A kind's driver and model are not set unless a saved line names them.
 NOT_SET is the one explicit result settle_driver and settle_model return when no line names the setting; shell callers read the same words from the command-line entry.
 Haring runs under a Claude Code orchestrator, a Codex CLI orchestrator, a Copilot CLI orchestrator or an Antigravity CLI orchestrator, and the environment names the session: CODEX_SESSION_ID under Codex CLI, COPILOT_AGENT_SESSION_ID under Copilot CLI, CLAUDE_CODE_SESSION_ID under Claude Code and ANTIGRAVITY_CONVERSATION_ID under Antigravity CLI.
 When more than one of those four session variables is set, CODEX wins over COPILOT, both win over Claude, and all three win over Antigravity; an OpenCode session, named by OPENCODE_SESSION_ID, counts only when none of the four is set.
-Each driver declares three facts here: how it launches (native, headless or both), whether it takes a per-launch effort policy, and whether its live session can receive an answer while the run is still going. A native launch is usable only under its own orchestrator; a headless launch works under any orchestrator; a driver that launches both ways uses its native path under its own orchestrator and may launch headless elsewhere. A driver outside this table is treated as headless when its start program is executable and native otherwise, so a temporary stub driver in a check keeps working.
+Each driver declares three facts here: how it launches (native, headless or both), whether it takes a per-launch effort policy, and whether its live session can receive an answer while the run is still going. A native launch is usable only under its own orchestrator; a headless launch works under any orchestrator; a driver that launches both ways uses its native path under its own orchestrator and may launch headless elsewhere. claude counts as headless, and Claude Code may also start it with its own Agent tool. A driver outside this table is treated as headless when its start program is executable and native otherwise, so a temporary stub driver in a check keeps working.
 
 The shell commands run this file, and haring-meta imports it, so the choice is made in one place.
 """
@@ -19,7 +19,7 @@ DRIVER_FACTS = {
                         "answers_while_running": True},
     "codex-cli": {"launch": "headless", "effort_policy": True,
                   "answers_while_running": False},
-    "claude": {"launch": "both", "effort_policy": True,
+    "claude": {"launch": "headless", "effort_policy": True,
                "answers_while_running": False},
     "codex": {"launch": "native", "effort_policy": False,
               "answers_while_running": False},
