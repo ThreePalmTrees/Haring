@@ -415,7 +415,7 @@ A queue takes the `worker` and `qa` kinds only, on a driver with a start program
 - `haring-agent queue stop-item <queue> <item>` requests a stop on one item's running child.
 - `haring-agent queue continue <queue> <item> <task-file>` adds an attempt that continues the item's last run with a new task file.
 - `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders.
-A queue start takes `--pulse-minutes <n>`; the queue prints its counts line every n minutes from its start, and the number is not passed to its runs.
+A queue start takes `--pulse-minutes <n>`; the queue prints its counts line every n minutes when the counts changed, and the number is not passed to its runs.
 Without it the queue prints no counts line; its failures, questions, pauses and ending print at once.
 
 Read every report in one script over `haring-agent queue status <id> --json`.
@@ -717,7 +717,7 @@ A continue keeps the run's tools, and `--tools` on a continue is refused.
 The `opencode`, `antigravity-cli` and `codex-cli` drivers support `--tools`, and `claude` and `copilot-cli` support it for headless runs; `codex` refuses it.
 `haring-agent --untrusted-instructions` is an opt-in opencode-only launch flag that refuses a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; default launches read instructions, and `--tools` does not remove them.
 `haring-agent --data` (opencode only) adds a required top-level `data` object to the report schema, checked and retried like the rest of the report; `haring-report` prints it whole (machine location `structured_output.data`).
-Worker launches and continues accept `--pulse-minutes <n>` for one whole number of minutes, n at least 1; a continue does not inherit it.
+Every launch and continue, of any kind, accepts `--pulse-minutes <n>` for one whole number of minutes, n at least 1; a continue does not inherit it.
 A run sends no regular updates by default.
 It is silent until it ends, asks, records a sleep gap or is stuck after 10 minutes without writing.
 A run that goes the wrong way while still writing is noticed only at its end.

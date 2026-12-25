@@ -63,7 +63,7 @@ QA tries to break the reviewed change and reports only defects.
 - `haring-stats-page [project] [--out file]` shows all runs in one offline HTML page.
 - `haring-session [dir] [-l|-n N]` gives this orchestrator session's cost so far.
 
-`haring-pulse [dir]` controls reporting.
+`haring-pulse [dir] --monitor` is the only form you start.
 The client's `[stderr]` panel shows steps within about a second and prints `waiting` each idle minute.
 It groups repeated tools and shows only the last lines of long blocks.
 Updates with step rows mark them `── Pulse received from <kind> ──`, naming each kind once.
@@ -91,7 +91,7 @@ Pulse lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
 The pulse prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.
 With the challenge setting `worker-only` or `both` a finished queue also gets one challenge line naming its status command.
-Queued runs hide routine live and final step rows and their ended lines; their questions print at once.
+Queued runs print no ended lines, and no steps unless you ask for updates from that run with `haring-agent pulse`; their questions print at once.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
 On nonzero exit read the pulse's stdout for the error and usage.
 Never replace the pulse with a report watcher because the client loses sight of progress.
