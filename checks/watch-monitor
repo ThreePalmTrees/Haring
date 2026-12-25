@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Prove haring-pulse --monitor stops before Monitor's limit and hands over its place.
+"""Prove haring-watch --monitor stops before Monitor's limit and hands over its place.
 
-    checks/pulse-monitor
+    checks/watch-monitor
 
-Each case runs bin/haring-pulse with a shortened MONITOR_LIMIT patched in memory from the
+Each case runs bin/haring-watch with a shortened MONITOR_LIMIT patched in memory from the
 module constant. Cases cover monitor handover, held hand-backs, continued runs, observation
-gaps, and an Antigravity CLI shell whose pulse polls without --once and names Antigravity
+gaps, and an Antigravity CLI shell whose watcher polls without --once and names Antigravity
 when it adopts nothing.
 It prints one line per case: ok, or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly. Nothing outside temporary folders is read or
@@ -25,7 +25,7 @@ import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-PULSE = os.path.join(ROOT, "bin", "haring-pulse")
+WATCHER = os.path.join(ROOT, "bin", "haring-watch")
 PATCHER = """
 import re, sys
 path, limit = sys.argv[1], sys.argv[2]
@@ -46,12 +46,12 @@ exec(compile(patched, path, "exec"), {"__name__": "__main__", "__file__": path})
 """
 
 if len(sys.argv) != 1:
-    print("usage: checks/pulse-monitor", file=sys.stderr)
+    print("usage: checks/watch-monitor", file=sys.stderr)
     sys.exit(2)
 
-scratch = tempfile.mkdtemp(prefix="haring-pulse-monitor.")
+scratch = tempfile.mkdtemp(prefix="haring-watch-monitor.")
 beat = threading.Event()
-pulses = []
+watchers = []
 failed = []
 
 
@@ -96,13 +96,13 @@ def touch_loop():
         beat.wait(0.4)
 
 
-def live_run(orchestrator, name, kind="worker", pulse=False):
+def live_run(orchestrator, name, kind="worker", watcher=False):
     run = os.path.join(orchestrator, "agents", name)
     os.makedirs(run)
     now = time.time()
     lines = [f"kind={kind}", "worker=opencode", "pid=999999", f"started={now}"]
-    if pulse:
-        lines.extend(["pulse_minutes=1", f"pulse_from={int(now) - 5}"])
+    if watcher:
+        lines.extend(["update_minutes=1", f"update_from={int(now) - 5}"])
     with open(os.path.join(run, "meta"), "w") as f:
         f.write("\n".join(lines) + "\n")
     open(os.path.join(run, "events.jsonl"), "w").close()
@@ -150,10 +150,10 @@ def start_plain(name, project, env):
     err = os.path.join(scratch, name + ".err")
     with open(out, "w") as stdout, open(err, "w") as stderr:
         proc = subprocess.Popen(
-            [sys.executable, "-c", PATCHER, PULSE, "60", project],
+            [sys.executable, "-c", PATCHER, WATCHER, "60", project],
             env=env, stdout=stdout, stderr=stderr,
         )
-    pulses.append(proc)
+    watchers.append(proc)
     return proc, out, err
 
 
@@ -162,11 +162,11 @@ def start_monitor(name, project, limit, env, *extra_args):
     err = os.path.join(scratch, name + ".err")
     with open(out, "w") as stdout, open(err, "w") as stderr:
         proc = subprocess.Popen(
-            [sys.executable, "-c", PATCHER, PULSE, str(limit), project,
+            [sys.executable, "-c", PATCHER, WATCHER, str(limit), project,
              "--monitor", *extra_args],
             env=env, stdout=stdout, stderr=stderr,
         )
-    pulses.append(proc)
+    watchers.append(proc)
     return proc, out, err
 
 
@@ -174,8 +174,8 @@ def stop_line(project, count):
     top = subprocess.run(["git", "-C", project, "rev-parse", "--show-toplevel"],
                          capture_output=True, text=True).stdout.strip()
     project = top or os.path.realpath(project)
-    return (f"pulse stopping before Monitor's 30-minute limit with {count} runs live: "
-            f"start it again with Monitor: cd {shlex.quote(project)} && haring-pulse --monitor")
+    return (f"watcher stopping before Monitor's 30-minute limit with {count} runs live: "
+            f"start it again with Monitor: cd {shlex.quote(project)} && haring-watch --monitor")
 
 
 def wait_text(path, text, seconds):
@@ -204,8 +204,8 @@ thread.start()
 try:
     # Case 1: stop at the shortened deadline and hand over steps, a question and an ending.
     project, orchestrator = project_at("handover space")
-    keeper = live_run(orchestrator, "2026-01-01-000000-worker-keeper", pulse=True)
-    ending = live_run(orchestrator, "2026-01-01-000001-worker-ending", pulse=True)
+    keeper = live_run(orchestrator, "2026-01-01-000000-worker-keeper", watcher=True)
+    ending = live_run(orchestrator, "2026-01-01-000001-worker-ending", watcher=True)
     append_step(keeper, "initial", "INITIAL-STEP")
     append_step(ending, "ending-initial", "ENDING-INITIAL")
     env = clean_env()
@@ -217,8 +217,8 @@ try:
     text1 = read(out)
     stop1 = stop_line(project, 2)
     check("stop", rc == 0 and stop1 in text1.splitlines()
-          and not os.path.exists(os.path.join(project, ".haring", "pulse")),
-          f"exit {rc}; pid exists {os.path.exists(os.path.join(project, '.haring', 'pulse'))}; "
+          and not os.path.exists(os.path.join(project, ".haring", "watcher")),
+          f"exit {rc}; pid exists {os.path.exists(os.path.join(project, '.haring', 'watcher'))}; "
           f"stdout {text1!r}; stderr {read(err)!r}")
 
     append_step(keeper, "gap", "GAP-STEP")
@@ -241,14 +241,14 @@ try:
     )
     check("handover",
           rc == 0 and stop2 in text2.splitlines()
-          and not os.path.exists(os.path.join(project, ".haring", "pulse"))
+          and not os.path.exists(os.path.join(project, ".haring", "watcher"))
           and question_count == 1 and initial_count == 1 and gap_count == 1
           and ending_count == 1,
           f"exit {rc}; question {question_count}; initial {initial_count}; "
           f"gap {gap_count}; ending {ending_count}; stdout1 {text1!r}; "
           f"stdout2 {text2!r}; stderr {read(err)!r}")
 
-    # Case 2: with no run live at the deadline, a monitor pulse ends as a plain pulse does.
+    # Case 2: with no run live at the deadline, a monitor watcher ends as a plain watcher does.
     plain_project, plain_orchestrator = project_at("no-live")
     run = live_run(plain_orchestrator, "2026-01-01-000000-worker-done")
     proc, out, err = start_monitor("nolive", plain_project, 4, env)
@@ -261,29 +261,29 @@ try:
     text = read(out)
     check("no-live",
           rc == 0 and "ended, reported" in text
-          and "pulse stopping" not in text
-          and not os.path.exists(os.path.join(plain_project, ".haring", "pulse")),
+          and "watcher stopping" not in text
+          and not os.path.exists(os.path.join(plain_project, ".haring", "watcher")),
           f"exit {rc}; stdout {text!r}; stderr {read(err)!r}")
 
-    # Case 3: a plain pulse ignores the monitor deadline.
+    # Case 3: a plain watcher ignores the monitor deadline.
     plain_project, plain_orchestrator = project_at("plain")
     live_run(plain_orchestrator, "2026-01-01-000000-worker-plain")
-    pid_file = os.path.join(plain_project, ".haring", "pulse")
+    pid_file = os.path.join(plain_project, ".haring", "watcher")
     out = os.path.join(scratch, "plain.out")
     err = os.path.join(scratch, "plain.err")
     with open(out, "w") as stdout, open(err, "w") as stderr:
         proc = subprocess.Popen(
-            [sys.executable, "-c", PATCHER, PULSE, "3", plain_project],
+            [sys.executable, "-c", PATCHER, WATCHER, "3", plain_project],
             env=env, stdout=stdout, stderr=stderr,
         )
-    pulses.append(proc)
+    watchers.append(proc)
     time.sleep(4.5)
     still = proc.poll() is None and os.path.exists(pid_file)
     if proc.poll() is None:
         proc.terminate()
         proc.wait(timeout=10)
     check("plain-unchanged",
-          still and "pulse stopping" not in read(out),
+          still and "watcher stopping" not in read(out),
           f"still running and pid file exists {still}; stdout {read(out)!r}; "
           f"stderr {read(err)!r}")
 
@@ -376,7 +376,7 @@ try:
           f"stdout1 {text1!r}; stdout2 {text2!r}; stderr1 {read(err1)!r}; "
           f"stderr2 {read(err2)!r}")
 
-    # Case 5: a continued run that goes idle between pulses says so once, not again.
+    # Case 5: a continued run that goes idle between watchers says so once, not again.
     cont_project, cont_orchestrator = project_at("continued")
     agents = os.path.join(scratch, "claude-projects", "p", "cl-session", "subagents")
     os.makedirs(agents, exist_ok=True)
@@ -397,7 +397,7 @@ try:
     os.makedirs(follow)
     with open(os.path.join(follow, "meta"), "w") as f:
         f.write(f"kind=worker\nworker=claude\nagent_id=follow\ntranscript={base}.jsonl\n"
-                f"started={time.time()}\npulse_minutes=1\npulse_from={int(time.time()) - 5}\n")
+                f"started={time.time()}\nupdate_minutes=1\nupdate_from={int(time.time()) - 5}\n")
     shutil.copyfile(base + ".jsonl", os.path.join(follow, "events.jsonl"))
     with open(os.path.join(follow, "report.json"), "w") as f:
         json.dump({"structured_output": {"summary": "FIRST"}}, f)
@@ -443,7 +443,7 @@ try:
           f"stdout3 {text3!r}; stderr1 {read(err1)!r}; stderr2 {read(err2)!r}; "
           f"stderr3 {read(err3)!r}")
 
-    # Case 6: an observation gap on a live run prints once on a plain pulse.
+    # Case 6: an observation gap on a live run prints once on a plain watcher.
     gap_project, gap_orchestrator = project_at("plain-gaps")
     gaps_run = live_run(gap_orchestrator, "2026-01-01-000000-worker-gaps")
     gap_from, gap_to = "2026-01-01T10:00:00", "2026-01-01T10:05:00"
@@ -458,7 +458,7 @@ try:
     check("plain-gaps", gap_count == 1,
           f"gap count {gap_count}; stdout {text!r}; stderr {read(err)!r}")
 
-    # Case 7: under --monitor, a gap written between pulses prints once by the next pulse.
+    # Case 7: under --monitor, a gap written between watchers prints once by the next watcher.
     mg_project, mg_orchestrator = project_at("monitor-gaps")
     mg_run = live_run(mg_orchestrator, "2026-01-01-000000-worker-gapmon")
     proc, out, err = start_monitor("monitor-gaps1", mg_project, 3, env)
@@ -531,7 +531,7 @@ try:
     # Case 9: an Antigravity CLI shell polls without --once and names Antigravity when it
     # adopts nothing.
     ag_project, ag_orchestrator = project_at("antigravity-poll")
-    ag_run = live_run(ag_orchestrator, "2026-01-01-000000-worker-ag", pulse=True)
+    ag_run = live_run(ag_orchestrator, "2026-01-01-000000-worker-ag", watcher=True)
     append_step(ag_run, "ag-initial", "ANTIGRAVITY-STEP")
     ag_env = clean_env("", ANTIGRAVITY_CONVERSATION_ID="check-antigravity-session")
     proc, out, err = start_plain("antigravity-poll", ag_project, ag_env)
@@ -542,12 +542,12 @@ try:
     text = read(out)
     check("antigravity-poll",
           rc == 0 and "ANTIGRAVITY-STEP" in text
-          and "adopt nothing: this pulse adopts no Antigravity subagents" in text
-          and not os.path.exists(os.path.join(ag_project, ".haring", "pulse")),
+          and "adopt nothing: this watcher adopts no Antigravity subagents" in text
+          and not os.path.exists(os.path.join(ag_project, ".haring", "watcher")),
           f"exit {rc}; stdout {text!r}; stderr {read(err)!r}")
 finally:
     beat.set()
-    for proc in pulses:
+    for proc in watchers:
         if proc.poll() is None:
             proc.terminate()
             try:

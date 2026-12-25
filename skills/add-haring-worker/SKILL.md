@@ -82,7 +82,7 @@ Follow `workers/README.md` and the core.
 
 - No thinking.
   Emit neither `thinking` nor `thinking_tokens`.
-  `haring-pulse` shows calls and speech but reports thinking only after a thought or thinking token count, otherwise inactivity.
+  `haring-watch` shows calls and speech but reports thinking only after a thought or thinking token count, otherwise inactivity.
 - No fork.
   Continues always pass `--fork` to `start`.
   If unable to fork, resume the same session so both runs share the transcript.
@@ -108,7 +108,7 @@ Use a small scratch project under `/tmp`, never the user's project.
 
 1. Install per-kind files with `./install.sh` in the haring root or `workers/<name>/agents-config install`.
 2. Run `haring-agent-driver --kind worker --driver <name> --project` to set `<project>/.haring/drivers` (`workers/README.md` section 6).
-3. Start `haring-pulse` first or use `--no-pulse` for one test run.
+3. Start `haring-watch` first or use `--no-watch` for one test run.
    Start a small question task with `haring-agent` asking for one fact from one file.
    It prints the run folder.
 4. Use `haring-transcript <run-folder>` to check that calls, speech and any thinking appear in stream order.

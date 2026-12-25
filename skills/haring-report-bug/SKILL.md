@@ -9,7 +9,7 @@ description: Write a bug report from the user's words or the conversation withou
 
 Start no challenger, chief or worker.
 Run no `haring-*` command.
-Select no job and leave running jobs and pulses alone.
+Select no job and leave running jobs and watchers alone.
 
 ## The report's content
 

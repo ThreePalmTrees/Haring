@@ -1,5 +1,5 @@
 #!/bin/sh
-# checks/subagent-continued — prove the pulse follows a subagent the orchestrator continues
+# checks/subagent-continued — prove the watcher follows a subagent the orchestrator continues
 # after its report: the new turn's steps reach the orchestrator, the first turn is not printed
 # again, its end is said once, and report.json keeps the first turn's answer.
 #
@@ -10,18 +10,18 @@
 #      subagent.completed line, live again once lines follow it, still live at a turn_end
 #      whose message asked for a tool, and ended again at a turn_end whose message asked
 #      for none.
-#   2. copilot-polls: three haring-pulse --once polls in a Copilot session, against a
+#   2. copilot-polls: three haring-watch --once polls in a Copilot session, against a
 #      reported subagent worker whose log then gets a continued turn. The first says the
 #      run was continued and that the poll ends with it live; the second prints the new
 #      tool call and not the first turn's answer; the third, after the turn goes idle,
 #      prints its last words and the "idle for now" line with read_agent.
-#   3. claude-follow: one continuous haring-pulse in a Claude Code session, against a
+#   3. claude-follow: one continuous haring-watch in a Claude Code session, against a
 #      reported subagent whose sidecar loses "finished" and whose transcript grows: it
 #      says the run was continued, prints the new answer and not the first, says "idle
 #      again" when "finished" returns, and exits; events.jsonl is a copy of the whole
 #      transcript again, not a link.
-#   4. old-turn: in the same pulse, a second reported subagent whose transcript grew
-#      before the pulse began, and has finished, gets its events.jsonl made whole and no
+#   4. old-turn: in the same watcher, a second reported subagent whose transcript grew
+#      before the watcher began, and has finished, gets its events.jsonl made whole and no
 #      line at all.
 #   5. report-kept: no report.json in either session changed.
 # It takes about thirty seconds, exits 0 only when all pass, 1 otherwise, and 2 when
@@ -34,7 +34,7 @@ case $# in
 esac
 
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
-pulse=$root/bin/haring-pulse
+watcher=$root/bin/haring-watch
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-subagent-continued.XXXXXX") || exit 2
 pids=
 failed=0
@@ -97,7 +97,7 @@ elif what == "sidecar":
 PY
 fx() { python3 "$scratch/fx.py" "$@"; }
 
-pulse_env() {
+watch_env() {
   env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
       HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
       HARING_COPILOT_STATE="$scratch/copilot-state" \
@@ -159,11 +159,11 @@ for step in "subagent.started" "user.message task" "assistant.message FIRST" \
   # shellcheck disable=SC2086
   fx copilot "$cp_log" check-copilot $step
 done
-reported_run "$cp_run" "kind=worker\nworker=copilot-cli\nagent_id=check-copilot\ntranscript=$cp_log\nstarted=$(date +%s)\npulse_minutes=1\npulse_from=$(( $(date +%s) - 120 ))\n" "$cp_log" || exit 2
+reported_run "$cp_run" "kind=worker\nworker=copilot-cli\nagent_id=check-copilot\ntranscript=$cp_log\nstarted=$(date +%s)\nupdate_minutes=1\nupdate_from=$(( $(date +%s) - 120 ))\n" "$cp_log" || exit 2
 cp "$cp_run/report.json" "$scratch/cp-report.before"
 
 poll() {  # poll OUT — one --once poll in the Copilot session, waited for up to 60 s
-  pulse_env env COPILOT_AGENT_SESSION_ID=cp-session "$pulse" "$cp_project" --once \
+  watch_env env COPILOT_AGENT_SESSION_ID=cp-session "$watcher" "$cp_project" --once \
     > "$1" 2>/dev/null &
   poll_pid=$!
   pids="$pids $poll_pid"
@@ -215,18 +215,18 @@ for a in follow old; do
   fx claude "$agents/agent-$a.jsonl" assistant FIRST
   fx sidecar "$agents/agent-$a.meta.json" finished
   reported_run "$cl_orchestrator/agents/2026-01-01-00000$([ $a = follow ] && echo 0 || echo 1)-worker-$a" \
-    "kind=worker\nworker=claude\nagent_id=$a\ntranscript=$agents/agent-$a.jsonl\nstarted=$(date +%s)\npulse_minutes=1\npulse_from=$(( $(date +%s) - 120 ))\n" \
+    "kind=worker\nworker=claude\nagent_id=$a\ntranscript=$agents/agent-$a.jsonl\nstarted=$(date +%s)\nupdate_minutes=1\nupdate_from=$(( $(date +%s) - 120 ))\n" \
     "$agents/agent-$a.jsonl" || exit 2
 done
 follow=$cl_orchestrator/agents/2026-01-01-000000-worker-follow
 old=$cl_orchestrator/agents/2026-01-01-000001-worker-old
 cp "$follow/report.json" "$scratch/follow-report.before"
 cp "$old/report.json" "$scratch/old-report.before"
-# The old one was continued and finished before the pulse began.
+# The old one was continued and finished before the watcher began.
 fx claude "$agents/agent-old.jsonl" user "go on"
 fx claude "$agents/agent-old.jsonl" assistant OLDTURN
 
-pulse_env env CLAUDE_CODE_SESSION_ID=cl-session "$pulse" "$cl_project" \
+watch_env env CLAUDE_CODE_SESSION_ID=cl-session "$watcher" "$cl_project" \
   > "$scratch/claude.out" 2>/dev/null &
 cl_pid=$!
 pids="$pids $cl_pid"
@@ -239,13 +239,13 @@ if wait_for "$scratch/claude.out" "continued: following" 15; then
   n=0; while kill -0 "$cl_pid" 2>/dev/null && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
 fi
 if kill -0 "$cl_pid" 2>/dev/null; then
-  echo "FAIL claude-follow: the pulse was still going; it printed: $(cat "$scratch/claude.out")"
+  echo "FAIL claude-follow: the watcher was still going; it printed: $(cat "$scratch/claude.out")"
   failed=1
 elif ! grep -q "worker-follow.*continued: following" "$scratch/claude.out" ||
      ! grep -q "SECOND" "$scratch/claude.out" || grep -q "FIRST" "$scratch/claude.out" ||
      ! grep -q "worker-follow.*idle again" "$scratch/claude.out" ||
      [ -L "$follow/events.jsonl" ] || ! cmp -s "$follow/events.jsonl" "$agents/agent-follow.jsonl"; then
-  echo "FAIL claude-follow: the pulse printed: $(cat "$scratch/claude.out")"
+  echo "FAIL claude-follow: the watcher printed: $(cat "$scratch/claude.out")"
   failed=1
 else
   echo "ok claude-follow: continued, the new answer and not the first, idle again; the copy is whole"
@@ -254,7 +254,7 @@ if grep -q "worker-old" "$scratch/claude.out" || ! cmp -s "$old/events.jsonl" "$
   echo "FAIL old-turn: a line was printed or the copy is not whole: $(grep worker-old "$scratch/claude.out")"
   failed=1
 else
-  echo "ok old-turn: a turn that ended before the pulse is copied in silence"
+  echo "ok old-turn: a turn that ended before the watcher is copied in silence"
 fi
 
 # Case 5.

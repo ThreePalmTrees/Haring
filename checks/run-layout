@@ -623,7 +623,7 @@ PY
   fi
 
   # A real haring-agent launch and continue, in a copied tree whose OpenCode start is a
-  # stub. Nothing outside the scratch folder is written: HOME is a fake, the pulse is a
+  # stub. Nothing outside the scratch folder is written: HOME is a fake, the watcher is a
   # touched file, and no model runs.
   tree=$scratch/tree
   mkdir -p "$tree"
@@ -650,10 +650,10 @@ PY
   continue_project=$scratch/continue-project
   mkdir -p "$continue_project/.haring"
   git -C "$continue_project" init -q
-  : > "$continue_project/.haring/pulse"
+  : > "$continue_project/.haring/watcher"
   printf 'task for the continue case\n' > "$scratch/continue-task.md"
   continue_alpha=$(cd "$continue_project" && run_tree_agent --job alpha "$continue_project")
-  : > "$continue_project/.haring/pulse"
+  : > "$continue_project/.haring/watcher"
   continue_first=$(cd "$continue_project" && run_tree_agent worker "$continue_project" \
                    "$scratch/continue-task.md")
   first_rc=$?
@@ -667,7 +667,7 @@ PY
       "$scratch/a b/t.jsonl" "$scratch/sourced" >> "$continue_first/meta"
   fi
   continue_beta=$(cd "$continue_project" && run_tree_agent --job beta "$continue_project")
-  : > "$continue_project/.haring/pulse"
+  : > "$continue_project/.haring/watcher"
   continue_second=$(cd "$continue_project" && run_tree_agent continue worker \
                     "$(basename "$continue_first")" "$scratch/continue-task.md" 2>&1)
   second_rc=$?
@@ -705,9 +705,9 @@ PY
   wf_project=$scratch/workflow-project
   mkdir -p "$wf_project/.haring"
   git -C "$wf_project" init -q
-  : > "$wf_project/.haring/pulse"
+  : > "$wf_project/.haring/watcher"
   wf_job=$(cd "$wf_project" && run_tree_agent --job alpha "$wf_project")
-  : > "$wf_project/.haring/pulse"
+  : > "$wf_project/.haring/watcher"
   wf_qa=$(cd "$wf_project" && run_tree_agent qa "$wf_project" "$scratch/continue-task.md" 2>&1)
   wf_qa_rc=$?
   n=0

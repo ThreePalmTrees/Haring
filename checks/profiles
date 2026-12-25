@@ -32,7 +32,7 @@ It proves:
 - restore role: --restore-defaults X --kind K resets driver, model and effort of one role live and in a copy of a copy, and lists copies of an inactive shipped profile;
 - driver note: haring-agent-driver prints the shipped-profile lifetime note on a Haring-wide driver change and not with --project or a pass setting;
 - catalog decoding: invalid UTF-8 in profiles or suggested-profiles exits 1 cleanly in haring-model and warns and continues in haring-meta;
-- the profiles catalog keeps format 2 and rejects a saved worker-pulse line, and haring-model and haring-meta print no Worker pulse line;
+- the profiles catalog keeps format 2 and rejects a saved line it does not know;
 - plain write: the lock is taken before validation, so variants and the effort warning run once.
 
 It prints one line per case, ok or FAIL and why.
@@ -2023,25 +2023,17 @@ try:
           f"pass {r_driver_pass.returncode} {r_driver_pass.stdout!r} {r_driver_pass.stderr!r}, "
           f"plain {r_plain_driver.returncode} {r_plain_driver.stdout!r} {r_plain_driver.stderr!r}")
 
-    # Case 30: the worker pulse option and catalog lines are gone; format 2 remains.
+    # Case 30: an unknown catalog line is refused; format 2 is written.
     saved_gone = prefs()
     clear_prefs()
     write_live_rows(CLAUDE_ROWS)
-    live_before_gone = live_bytes()
-    r_gone_option = run(["--worker-pulse", "quiet"])
-    r_gone_model = run([])
-    r_gone_meta = run_meta()
     write_lines(os.path.join(haring, "profiles"), (
-        ["active Current", "format 2", "worker-pulse\t*\tquiet",
+        ["active Current", "format 2", "unknown-line\t*\tvalue",
          "[Current]"] + format_live_rows(CLAUDE_ROWS)))
     r_gone_catalog_model = run([])
     r_gone_catalog_meta = run_meta()
     gone_ok = (
-        r_gone_option.returncode == 2
-        and live_bytes() == live_before_gone
-        and not any(line.startswith("Worker pulse:") for line in r_gone_model.stdout.splitlines())
-        and not any(line.startswith("Worker pulse:") for line in r_gone_meta.stdout.splitlines())
-        and r_gone_catalog_model.returncode == 1
+        r_gone_catalog_model.returncode == 1
         and "cannot parse" in r_gone_catalog_model.stderr
         and "cannot parse" in r_gone_catalog_meta.stderr
     )
@@ -2051,11 +2043,9 @@ try:
     catalog_path = os.path.join(haring, "profiles")
     format_lines = open(catalog_path).read().splitlines() if os.path.exists(catalog_path) else []
     restore_prefs(saved_gone)
-    check("worker pulse option and catalog lines are gone; format 2 remains",
+    check("an unknown catalog line is refused; format 2 is written",
           gone_ok and r_format_still.returncode == 0
           and "format 2" in format_lines,
-          f"option={r_gone_option.returncode} model={r_gone_model.returncode} "
-          f"{r_gone_model.stdout!r} meta={r_gone_meta.returncode} {r_gone_meta.stderr!r} "
           f"cat-model={r_gone_catalog_model.returncode} {r_gone_catalog_model.stderr!r} "
           f"cat-meta={r_gone_catalog_meta.returncode} {r_gone_catalog_meta.stderr!r} "
           f"lines={format_lines!r}")

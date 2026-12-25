@@ -6,7 +6,7 @@ hooks:
     - matcher: "Bash|Monitor"
       hooks:
         - type: command
-          command: 'python3 "$(haring-root)/skills/haring/hooks/pulse-guard.py"'
+          command: 'python3 "$(haring-root)/skills/haring/hooks/watch-guard.py"'
   SessionStart:
     - matcher: "compact"
       hooks:

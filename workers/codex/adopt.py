@@ -8,7 +8,7 @@ prompt.md says Codex keeps the orchestrator's task encrypted in its session log.
 root is ~/.codex/sessions unless HARING_CODEX_SESSIONS names another folder.
 CODEX_HOME/sessions takes the place of ~/.codex/sessions when CODEX_HOME is set.
 
-bin/haring-pulse loads this module for a Codex orchestrator alone and calls session() once,
+bin/haring-watch loads this module for a Codex orchestrator alone and calls session() once,
 before_scan() every one-second look, adopt() after every scan, and finish() for an ended
 run whose events.jsonl must be made whole before its report is written.
 """
@@ -30,7 +30,7 @@ judged = set()
 
 
 def session():
-    """The Codex CLI session this pulse belongs to, or "" when it names none."""
+    """The Codex CLI session this watcher belongs to, or "" when it names none."""
     return SESSION
 
 
@@ -43,7 +43,7 @@ def rollout_files():
 
     Codex files a rollout under <sessions root>/YYYY/MM/DD/ by local date, so a session
     that started before midnight is found in yesterday's folder. A file already read and
-    found not to be one of this session's subagents is left out, so the pulse never reads
+    found not to be one of this session's subagents is left out, so the watcher never reads
     it again.
     """
     if not SESSION:
@@ -90,11 +90,11 @@ def model(path, agent_id):
 
 
 def adopt(project, known):
-    """Create a run for every subagent of this pulse's Codex session that has none.
+    """Create a run for every subagent of this watcher's Codex session that has none.
 
     A run is created at the moment the subagent's session_meta line was written, its meta
     holds the rollout to read, the thread id and the start, and a subagent whose model is
-    not written yet is left for the next look. known holds the agent ids this pulse has
+    not written yet is left for the next look. known holds the agent ids this watcher has
     already seen and is added to here; the new run folders are returned.
     """
     if not SESSION:

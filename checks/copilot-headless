@@ -556,7 +556,7 @@ emit(result)
         env["FAKE_COPILOT_LOG"] = log
         if extra:
             env.update(extra)
-        result = subprocess.run([AGENT, *args, "--no-pulse"], cwd=project, env=env,
+        result = subprocess.run([AGENT, *args, "--no-watch"], cwd=project, env=env,
                                 capture_output=True, text=True, timeout=30)
         if result.returncode == 0 and result.stdout.strip() and \
                 not env.get("FAKE_COPILOT_SLEEP_SECONDS"):
@@ -693,7 +693,7 @@ emit(result)
     kill_env = dict(agent_env)
     kill_env["FAKE_COPILOT_LOG"] = kill_log
     kill_env["FAKE_COPILOT_SLEEP_SECONDS"] = "15"
-    launcher = subprocess.run([AGENT, "continue", "worker", old_run, task, "--no-pulse"],
+    launcher = subprocess.run([AGENT, "continue", "worker", old_run, task, "--no-watch"],
                               cwd=project, env=kill_env, capture_output=True, text=True,
                               timeout=20)
     kill_run = launcher.stdout.strip() if launcher.returncode == 0 else ""

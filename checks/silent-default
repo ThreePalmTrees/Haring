@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""checks/quiet-pulse — prove haring-pulse sends regular updates only when asked.
+"""checks/silent-default — prove haring-watch sends regular updates only when asked.
 
-    checks/quiet-pulse
+    checks/silent-default
 
-It copies this checkout into a temporary folder, shortens the pulse's schedule minute
+It copies this checkout into a temporary folder, shortens the watcher's schedule minute
 and stuck threshold there, and uses a temporary home, so the real haring root and home
 folders are never read or written. It covers:
 - every kind is silent by default: only endings, questions, observation gaps, stuck lines,
   native Codex Message lines and continued-turn lines reach stdout;
 - a scheduled run updates after its first n minutes and not before, then every n minutes,
   with new steps or the silence line, and its last steps before its ending;
-- one update after a missed gap, a restarted pulse that does not repeat it, and restarted
+- one update after a missed gap, a restarted watcher that does not repeat it, and restarted
   --once and --monitor calls that keep the schedule;
-- a live change of pulse_minutes and pulse_from is followed, and turning it off stops
+- a live change of update_minutes and update_from is followed, and turning it off stops
   regular updates while the ending still prints;
-- a queue without settings.pulse_minutes prints no counts line, while one with it prints
+- a queue without settings.update_minutes prints no counts line, while one with it prints
   counts on its schedule only when the counts changed; a queued run prints its own steps
-  only when its own meta has pulse_minutes;
+  only when its own meta has update_minutes;
 - quiet default runs still surface a question, a native Codex Message and the last steps
   of other default runs after a worker's question, once and short;
 - one stuck line per silence spell, including retries, restarts and scheduled runs;
@@ -29,29 +29,29 @@ It prints one line per case, ok or FAIL and why. It exits 0 only when every case
 import json, os, shutil, subprocess, sys, tempfile, threading, time
 
 if len(sys.argv) != 1:
-    print("usage: checks/quiet-pulse", file=sys.stderr)
+    print("usage: checks/silent-default", file=sys.stderr)
     sys.exit(2)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-quiet-pulse."))
+scratch = os.path.realpath(tempfile.mkdtemp(prefix="haring-silent-default."))
 tree = os.path.join(scratch, "haring")
 for name in ("bin", "lib", "workers", "kinds"):
     shutil.copytree(os.path.join(ROOT, name), os.path.join(tree, name),
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-PULSE = os.path.join(tree, "bin", "haring-pulse")
-pulse_source = open(PULSE).read()
-pulse_source = pulse_source.replace("SECONDS_PER_MINUTE = 60", "SECONDS_PER_MINUTE = 1", 1)
-pulse_source = pulse_source.replace("WAITING_AFTER = 60", "WAITING_AFTER = 1", 1)
-pulse_source = pulse_source.replace("STUCK_AFTER = 600", "STUCK_AFTER = 4", 1)
-pulse_source = pulse_source.replace("MONITOR_LIMIT = 29 * 60", "MONITOR_LIMIT = 4", 1)
-with open(PULSE, "w") as f:
-    f.write(pulse_source)
+WATCHER = os.path.join(tree, "bin", "haring-watch")
+watch_source = open(WATCHER).read()
+watch_source = watch_source.replace("SECONDS_PER_MINUTE = 60", "SECONDS_PER_MINUTE = 1", 1)
+watch_source = watch_source.replace("WAITING_AFTER = 60", "WAITING_AFTER = 1", 1)
+watch_source = watch_source.replace("STUCK_AFTER = 600", "STUCK_AFTER = 4", 1)
+watch_source = watch_source.replace("MONITOR_LIMIT = 29 * 60", "MONITOR_LIMIT = 4", 1)
+with open(WATCHER, "w") as f:
+    f.write(watch_source)
 
 home = os.path.join(scratch, "home")
 os.makedirs(home)
 
 failed = []
-pulses = []
+watchers = []
 alive_paths = []
 beat = threading.Event()
 
@@ -88,7 +88,7 @@ def touch_alive_loop():
 threading.Thread(target=touch_alive_loop, daemon=True).start()
 
 
-def base_env(session="check-quiet-pulse"):
+def base_env(session="check-silent-default"):
     env = {k: v for k, v in os.environ.items()
            if k not in ("HARING_NESTED", "HARING_ALLOW_NESTING", "MAX_PARALLEL_WORKERS",
                         "HARING_QUEUE_ITEM", "HARING_QUEUE_SETTLE", "HARING_QUEUE_DRIVER",
@@ -165,11 +165,11 @@ def rewrite_meta(run, set_fields=None, remove=()):
 
 
 def set_schedule(run, minutes, origin):
-    rewrite_meta(run, {"pulse_minutes": minutes, "pulse_from": origin})
+    rewrite_meta(run, {"update_minutes": minutes, "update_from": origin})
 
 
 def clear_schedule(run):
-    rewrite_meta(run, remove=("pulse_minutes", "pulse_from"))
+    rewrite_meta(run, remove=("update_minutes", "update_from"))
 
 
 def append_step(run, part_id, text, timestamp=None):
@@ -220,18 +220,18 @@ def lines_with(path, *needles):
             if all(needle in line for needle in needles)]
 
 
-def start_pulse(project, name, *extra_args, session="check-quiet-pulse"):
+def start_watcher(project, name, *extra_args, session="check-silent-default"):
     out = os.path.join(scratch, name + ".out")
     err = os.path.join(scratch, name + ".err")
     with open(out, "w") as stdout, open(err, "w") as stderr:
-        proc = subprocess.Popen([sys.executable, PULSE, project, *extra_args],
+        proc = subprocess.Popen([sys.executable, WATCHER, project, *extra_args],
                                 cwd=project, env=base_env(session),
                                 stdout=stdout, stderr=stderr)
-    pulses.append(proc)
+    watchers.append(proc)
     return proc, out, err
 
 
-def stop_pulse(proc):
+def stop_watcher(proc):
     if proc.poll() is None:
         proc.terminate()
         try:
@@ -241,8 +241,8 @@ def stop_pulse(proc):
             proc.wait()
 
 
-def run_pulse(project, *args, session="check-quiet-pulse", timeout=10):
-    return subprocess.run([sys.executable, PULSE, project, *args],
+def run_watcher(project, *args, session="check-silent-default", timeout=10):
+    return subprocess.run([sys.executable, WATCHER, project, *args],
                           cwd=project, env=base_env(session),
                           capture_output=True, text=True, timeout=timeout)
 
@@ -305,7 +305,7 @@ try:
                       model="queued-model", extra_lines=["queue=silent-queue",
                                                          "queue_item=item-1", "queue_attempt=1"])
     append_step(queued, "step-queued", "DEFAULT-QUEUED-STEP")
-    proc, out, err = start_pulse(project, "silent-all")
+    proc, out, err = start_watcher(project, "silent-all")
     time.sleep(1.5)
     text = read(out)
     err_text = read(err)
@@ -327,7 +327,7 @@ try:
     check("every-kind-and-queued-run-silent-by-default",
           silent_ok and ended,
           f"silent={silent_ok} ended={ended} stdout={text!r} stderr={err_text!r}")
-    stop_pulse(proc)
+    stop_watcher(proc)
 
     # 2. Scheduled run: first update after n and not before, next after n, silence line,
     #    new steps only, and final steps before ending.
@@ -336,7 +336,7 @@ try:
     now = int(time.time())
     set_schedule(run, 3, now)
     append_step(run, "a", "SCHED-A")
-    proc, out, err = start_pulse(project, "first-next")
+    proc, out, err = start_watcher(project, "first-next")
     time.sleep(1.0)
     early = "SCHED-A" in read(out)
     first_seen = wait_until(lambda: "SCHED-A" in read(out), timeout=6)
@@ -368,20 +368,20 @@ try:
           f"second={second_seen} delta={second_at - first_at:.2f} b={b_seen} "
           f"a_count={a_count} b_count={b_count} ended={ended} "
           f"final={final_pos} ended_pos={ended_pos} stdout={text!r}")
-    stop_pulse(proc)
+    stop_watcher(proc)
 
     # 3. One update after a missed gap, with the next slot kept on the schedule grid.
     project, orchestrator = make_project("missed-gap")
     run = live_run(orchestrator, "2026-01-01-000000-worker-gap", model="gap-model")
     set_schedule(run, 2, int(time.time()) - 20)
     append_step(run, "gap", "GAP-STEP")
-    proc, out, err = start_pulse(project, "missed-gap")
+    proc, out, err = start_watcher(project, "missed-gap")
     seen = wait_until(lambda: "GAP-STEP" in read(out), timeout=4)
     time.sleep(0.2)
-    stop_pulse(proc)
+    stop_watcher(proc)
     marker = {}
     try:
-        for line in read(os.path.join(run, "pulse.update")).splitlines():
+        for line in read(os.path.join(run, "watch.update")).splitlines():
             key, _, value = line.partition("=")
             marker[key] = value
     except OSError:
@@ -392,26 +392,26 @@ try:
           and marker.get("at", "").isdigit()
           and abs(time.time() - int(marker["at"])) <= 3,
           f"seen={seen} count={text.count('GAP-STEP')} marker={marker!r} stdout={text!r}")
-    stop_pulse(proc)
+    stop_watcher(proc)
 
     # 4. Restart and --once/--monitor calls do not repeat an update.
     project, orchestrator = make_project("restart-sched")
     run = live_run(orchestrator, "2026-01-01-000000-worker-restart", model="restart-model")
     set_schedule(run, 4, int(time.time()) - 16)
     append_step(run, "r", "RESTART-STEP")
-    first_once = run_pulse(project, "--once", timeout=8)
+    first_once = run_watcher(project, "--once", timeout=8)
     seen_once = "RESTART-STEP" in first_once.stdout
-    proc, out, err = start_pulse(project, "restart-once", "--once")
+    proc, out, err = start_watcher(project, "restart-once", "--once")
     time.sleep(0.5)
     during_once = read(out)
-    stop_pulse(proc)
-    proc, out2, err2 = start_pulse(project, "restart-monitor", "--monitor")
+    stop_watcher(proc)
+    proc, out2, err2 = start_watcher(project, "restart-monitor", "--monitor")
     time.sleep(0.5)
     during_monitor = read(out2)
     try:
         rc_monitor = proc.wait(timeout=8)
     except subprocess.TimeoutExpired:
-        stop_pulse(proc)
+        stop_watcher(proc)
         rc_monitor = None
     monitor_text = read(out2)
     check("restart-and-poll-schedule-do-not-repeat",
@@ -419,18 +419,18 @@ try:
           and "RESTART-STEP" not in during_once
           and "RESTART-STEP" not in during_monitor
           and "RESTART-STEP" not in monitor_text
-          and "pulse stopping before Monitor's 30-minute limit" in monitor_text
+          and "watcher stopping before Monitor's 30-minute limit" in monitor_text
           and rc_monitor == 0,
           f"once_rc={first_once.returncode} once={seen_once} "
           f"during_once={during_once!r} monitor={monitor_text!r} "
           f"during_monitor={during_monitor!r} monitor_rc={rc_monitor}")
 
-    # 5. Change pulse_minutes while live, then turn it off; ending still prints.
+    # 5. Change update_minutes while live, then turn it off; ending still prints.
     project, orchestrator = make_project("change-off")
     run = live_run(orchestrator, "2026-01-01-000000-worker-change", model="change-model")
     set_schedule(run, 2, int(time.time()) - 10)
     append_step(run, "before", "BEFORE-STEP")
-    proc, out, err = start_pulse(project, "change-off")
+    proc, out, err = start_watcher(project, "change-off")
     first = wait_until(lambda: "BEFORE-STEP" in read(out), timeout=4)
     set_schedule(run, 1, int(time.time()) - 5)
     append_step(run, "changed", "CHANGED-STEP")
@@ -455,10 +455,10 @@ try:
           f"first={first} changed={changed} delay={changed_delay:.2f} "
           f"before_off={before_off!r} after_off={after_off!r} ended={ended} "
           f"final={final_text!r}")
-    stop_pulse(proc)
+    stop_watcher(proc)
 
-    # 6. Queues: no counts line without settings.pulse_minutes; scheduled counts only when
-    #    changed; a queued run's own steps need its own meta pulse_minutes.
+    # 6. Queues: no counts line without settings.update_minutes; scheduled counts only when
+    #    changed; a queued run's own steps need its own meta update_minutes.
     project, orchestrator = make_project("queue-counts")
     now = time.time()
     q_none, rec_none = make_queue(
@@ -473,8 +473,8 @@ try:
                                          "queue_attempt=1"])
     append_step(queued_child, "qc", "QUEUED-CHILD-STEP")
     q_num, rec_num = make_queue(
-        orchestrator, "with-num", queue_settings(pulse_minutes=1,
-                                                 pulse_from=int(now) - 5),
+        orchestrator, "with-num", queue_settings(update_minutes=1,
+                                                 update_from=int(now) - 5),
         [{"id": "item-1", "state": "done", "task": "t", "task_content": "x\n",
           "created_at": now, "updated_at": now, "attempts": []},
          {"id": "item-2", "state": "waiting", "task": "t", "task_content": "x\n",
@@ -484,7 +484,7 @@ try:
                          extra_lines=["queue=with-num", "queue_item=item-1",
                                       "queue_attempt=1"])
     append_step(own_child, "oc", "OWN-CHILD-OLD")
-    proc, out, err = start_pulse(project, "queue-counts")
+    proc, out, err = start_watcher(project, "queue-counts")
     failure = wait_until(
         lambda: "item item-1 attempt 1 failed: crashed" in read(out), timeout=5)
     counts_seen = wait_until(
@@ -530,14 +530,14 @@ try:
           f"queued_end={queued_end} own_step={own_step} own_old_hidden={own_old_hidden} "
           f"changed={changed} initial={counts_initial} after={qcount_after!r} "
           f"ended={ended} stdout={qtext!r}")
-    stop_pulse(proc)
+    stop_watcher(proc)
 
     # 7. Question and native Codex Message print at once for default runs.
     project, orchestrator = make_project("at-once")
     asker = live_run(orchestrator, "2026-01-01-000001-worker-asker", model="ask-model")
     codex = live_run(orchestrator, "2026-01-01-000002-worker-codex",
                      model="codex-model", worker="codex")
-    proc, out, err = start_pulse(project, "at-once")
+    proc, out, err = start_watcher(project, "at-once")
     time.sleep(0.8)
     append_ask(asker, "DEFAULT-ASK?")
     append_codex_message(codex, "orchestrator")
@@ -554,7 +554,7 @@ try:
           got_both and len(ask_lines) == 1 and len(msg_lines) == 1
           and "Message to=orchestrator" not in text,
           f"got={got_both} ask={ask_lines!r} msg={msg_lines!r} stdout={text!r}")
-    stop_pulse(proc)
+    stop_watcher(proc)
 
     # 8. Waiting steps after a worker's question, once and short.
     project, orchestrator = make_project("waiting-steps")
@@ -577,7 +577,7 @@ try:
     append_step(scheduled, "scheduled-1", "S-STEP")
     append_step(ended_run, "ended-1", "D-STEP")
     append_step(other, "other-1", "OTHER-STEP")
-    proc, out, err = start_pulse(project, "waiting-steps")
+    proc, out, err = start_watcher(project, "waiting-steps")
     time.sleep(1.0)
     write_report(ended_run)
     ended_seen = wait_until(lambda: "worker-ended)" in read(out), timeout=5)
@@ -622,7 +622,7 @@ try:
     check("waiting-steps-not-for-challenger",
           challenger_seen and len(waiting_after) == 1,
           f"seen={challenger_seen} waiting={waiting_after!r} stdout={read(out)!r}")
-    stop_pulse(proc)
+    stop_watcher(proc)
 
     # 9. Stuck lines for default and scheduled runs, once per spell across a restart,
     #    and again after new activity.
@@ -634,7 +634,7 @@ try:
     set_schedule(scheduled_run, 4, int(time.time()))
     append_step(default_run, "start", "START-STEP")
     append_step(scheduled_run, "start2", "START-STEP-2")
-    proc, out, err = start_pulse(project, "stuck")
+    proc, out, err = start_watcher(project, "stuck")
     got_stuck = wait_until(
         lambda: len(lines_with(out, os.path.basename(default_run), " stuck: ")) == 1
         and len(lines_with(out, os.path.basename(scheduled_run), " stuck: ")) == 1,
@@ -647,8 +647,8 @@ try:
           and "nothing was written" in first_default[0],
           f"got={got_stuck} default={first_default!r} sched={first_sched!r} "
           f"stdout={read(out)!r}")
-    stop_pulse(proc)
-    proc2, out2, err2 = start_pulse(project, "stuck-restart")
+    stop_watcher(proc)
+    proc2, out2, err2 = start_watcher(project, "stuck-restart")
     time.sleep(1.5)
     restarted = (lines_with(out2, os.path.basename(default_run), " stuck: ")
                  + lines_with(out2, os.path.basename(scheduled_run), " stuck: "))
@@ -661,14 +661,14 @@ try:
     new_stuck = lines_with(out2, os.path.basename(default_run), " stuck: ")
     check("stuck-new-after-activity", got_new and len(new_stuck) == 1,
           f"got={got_new} lines={new_stuck!r} stdout={read(out2)!r}")
-    stop_pulse(proc2)
+    stop_watcher(proc2)
 
     # 10. Retries alone still count as silence for a stuck line.
     project, orchestrator = make_project("stuck-retries")
     retry_run = live_run(orchestrator, "2026-01-01-000000-worker-retry",
                          model="retry-model")
     append_step(retry_run, "start", "START-STEP")
-    proc, out, err = start_pulse(project, "stuck-retries")
+    proc, out, err = start_watcher(project, "stuck-retries")
     deadline = time.time() + 8
     while time.time() < deadline and not lines_with(
             out, os.path.basename(retry_run), " stuck: "):
@@ -680,7 +680,7 @@ try:
           len(retry_stuck) == 1
           and "only endpoint retries were written" in retry_stuck[0],
           f"lines={retry_stuck!r} stdout={read(out)!r}")
-    stop_pulse(proc)
+    stop_watcher(proc)
 
     # 11. A poll with only a live queue and a printed event names the next poll.
     project, orchestrator = make_project("poll-queue")
@@ -693,13 +693,13 @@ try:
                         "created_at": now, "updated_at": now}]}],
         events=[{"seq": 1, "type": "attempt_state", "message": "item-1 failed",
                  "item": "item-1", "attempt": 1, "state": "failed", "result": "crashed"}])
-    poll = run_pulse(project, "--once", timeout=10)
+    poll = run_watcher(project, "--once", timeout=10)
     poll_lines = poll.stdout.splitlines()
     last_poll = poll_lines[-1] if poll_lines else ""
     check("poll-ends-names-next-poll-for-live-queue",
           poll.returncode == 0
           and "poll ends with 1 queue dispatcher(s) live (poll-q):" in last_poll
-          and f"haring-pulse --once {project} again now" in last_poll,
+          and f"haring-watch --once {project} again now" in last_poll,
           f"rc={poll.returncode} last={last_poll!r} out={poll.stdout!r} "
           f"err={poll.stderr!r}")
 
@@ -736,7 +736,7 @@ try:
             f.write(json.dumps(line) + "\n")
     with open(os.path.join(follow, "report.json"), "w") as f:
         json.dump({"structured_output": {"summary": "FIRST-DEFAULT-STEP"}}, f)
-    proc, out, err = start_pulse(project, "native-continued", session="cl-session")
+    proc, out, err = start_watcher(project, "native-continued", session="cl-session")
     time.sleep(1.0)
     with open(base + ".meta.json", "w") as f:
         json.dump({"agentType": "haring-worker"}, f)
@@ -760,10 +760,10 @@ try:
           and "worker-follow)" in text
           and "idle again after its continued turn" in text,
           f"reopened={reopened} ended={ended_follow} stdout={text!r} stderr={read(err)!r}")
-    stop_pulse(proc)
+    stop_watcher(proc)
 finally:
     beat.set()
-    for proc in pulses:
+    for proc in watchers:
         try:
             if proc.poll() is None:
                 proc.terminate()

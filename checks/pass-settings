@@ -12,7 +12,7 @@ It proves:
 - haring-agent --pass records job-only choices in workflow-state.json, combines with --step and --phase, repeats and merges, refuses a bad kind, value or form with exit 2 and usage, and leaves the record unchanged;
 - haring-meta shows a job's choice on the Challenge, Chief and QA lines, two jobs keep different choices, and a later --step, --phase, launch and report write keep the map;
 - validation and completed phase lines use each job's effective choices, including one reminder per role whose effective choice is orchestrator-decides;
-- haring-pulse's worker-run challenge line follows the finished run's parent job rather than the session's current job: always says challenge now, orchestrator-decides says challenge optional with the same haring-ask target, and on-demand prints nothing.
+- haring-watch's worker-run challenge line follows the finished run's parent job rather than the session's current job: always says challenge now, orchestrator-decides says challenge optional with the same haring-ask target, and on-demand prints nothing.
 
 It prints one line per case, ok or FAIL and why. It exits 0 only when every case passes,
 1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
@@ -31,7 +31,7 @@ for name in ("bin", "lib", "workers", "kinds", "skills"):
 DRIVER = os.path.join(haring, "bin", "haring-agent-driver")
 META = os.path.join(haring, "bin", "haring-meta")
 AGENT = os.path.join(haring, "bin", "haring-agent")
-PULSE = os.path.join(haring, "bin", "haring-pulse")
+WATCHER = os.path.join(haring, "bin", "haring-watch")
 GLOBAL_FILE = os.path.join(haring, "drivers")
 failed = []
 
@@ -378,14 +378,14 @@ try:
           f"fresh {fresh_ok}, beta ok {beta_ok}, beta lines {beta_lines_ok}, "
           f"reminders {reminders_ok}, alpha back {alpha_back_ok}")
 
-    # Case 10: the pulse follows the finished run's parent job, not the session's current job.
-    def pulse_case(name, saved_pass, current_pass, run_pass, want):
+    # Case 10: the watcher follows the finished run's parent job, not the session's current job.
+    def watch_case(name, saved_pass, current_pass, run_pass, want):
         project = project_at(name)
         drivers = os.path.join(project, ".haring", "drivers")
         os.makedirs(os.path.dirname(drivers), exist_ok=True)
         with open(drivers, "w") as f:
             f.write(f"challenge both\nchallenger-pass {saved_pass}\n")
-        sess = "check-pulse-" + name
+        sess = "check-watcher-" + name
         current = run_agent(project, sess, "--job", "current").stdout.strip()
         if current_pass:
             run_agent(project, sess, "--pass", f"challenger={current_pass}")
@@ -400,9 +400,9 @@ try:
         open(os.path.join(run, "events.jsonl"), "w").close()
         with open(os.path.join(run, "report.json"), "w") as f:
             json.dump({"subtype": "success"}, f)
-        with open(os.path.join(run, "pulse.pos"), "w") as f:
+        with open(os.path.join(run, "watch.pos"), "w") as f:
             f.write("0\n")
-        out = subprocess.run([PULSE, project, "--once"], env=session_env(sess),
+        out = subprocess.run([WATCHER, project, "--once"], env=session_env(sess),
                              capture_output=True, text=True, timeout=30)
         text = out.stdout
         tag = os.path.basename(run)
@@ -417,17 +417,17 @@ try:
                 and "challenge now" in challenge[0]
                 and f"--to {tag}" in challenge[0]), text
 
-    optional_ok, optional_out = pulse_case(
-        "pulse-optional", "always", "always", "orchestrator-decides", "optional")
-    check("the pulse prints challenge optional from the run's own orchestrator-decides job",
+    optional_ok, optional_out = watch_case(
+        "watch-optional", "always", "always", "orchestrator-decides", "optional")
+    check("the watcher prints challenge optional from the run's own orchestrator-decides job",
           optional_ok, optional_out)
-    none_ok, none_out = pulse_case(
-        "pulse-none", "always", "always", "on-demand", "none")
-    check("the pulse prints no challenge line from the run's own on-demand job",
+    none_ok, none_out = watch_case(
+        "watch-none", "always", "always", "on-demand", "none")
+    check("the watcher prints no challenge line from the run's own on-demand job",
           none_ok, none_out)
-    now_ok, now_out = pulse_case(
-        "pulse-now", "on-demand", "on-demand", "always", "now")
-    check("the pulse prints challenge now from the run's own always job over the current job",
+    now_ok, now_out = watch_case(
+        "watch-now", "on-demand", "on-demand", "always", "now")
+    check("the watcher prints challenge now from the run's own always job over the current job",
           now_ok, now_out)
 finally:
     shutil.rmtree(scratch, ignore_errors=True)

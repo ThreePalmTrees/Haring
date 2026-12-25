@@ -408,7 +408,7 @@ emit({"type": "item.completed",
         env["FAKE_CODEX_LOG"] = log
         if extra:
             env.update(extra)
-        result = subprocess.run([AGENT, *args, "--no-pulse"], cwd=project, env=env,
+        result = subprocess.run([AGENT, *args, "--no-watch"], cwd=project, env=env,
                                 capture_output=True, text=True, timeout=30)
         run = result.stdout.strip() if result.returncode == 0 else ""
         if run:

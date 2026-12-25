@@ -16,7 +16,7 @@ You lack Write and Edit.
 Use the shell only for reading and haring-ask conversation forms.
 
 Prefix every haring-ask with `cd <project> &&` using the project on the task's first line.
-Only there can the orchestrator's pulse find the conversation.
+Only there can the orchestrator's watcher find the conversation.
 Replies can take minutes, so give every haring-ask call your shell's longest timeout.
 
 Your final message is one JSON object matching the schema, never the schema itself: send only `{"conversation": "<name>"}` with the name haring-ask printed, and nothing else — no words before or after it, no markdown fence.

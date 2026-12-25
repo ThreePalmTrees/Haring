@@ -9,7 +9,7 @@ shape haring-report, haring-stats and haring-kill read: structured_output,
 result, session_id, is_error, num_turns, duration_ms, modelUsage.
 
 A schema of `-`, or no schema at all, is the no-schema mode: the final text is a
-success with no structured_output. haring-pulse uses it for an adopted agent-kind run,
+success with no structured_output. haring-watch uses it for an adopted agent-kind run,
 which has no report shape to match.
 
 Exits 0 with report.json written when the report parsed and matched. Exits 1 with the
@@ -19,7 +19,7 @@ given — the launcher sends the problem back to the same session and asks again
 with is_error set, so the orchestrator reads the raw text rather than nothing. Exits 2,
 writing nothing, when the stream holds no answer at all — a run that never started, or
 one stopped before it said anything — which leaves report.json empty, the signal
-haring-kill and haring-pulse already read as "no report". --no-answer writes that report
+haring-kill and haring-watch already read as "no report". --no-answer writes that report
 instead, with is_error set and an empty result, so a caller that must not retry gets one.
 The no-schema mode writes the same no-answer report rather than exiting 2.
 """

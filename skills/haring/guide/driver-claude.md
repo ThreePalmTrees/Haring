@@ -4,11 +4,11 @@ For QA use `subagent_type: "haring-qa"`.
 Include the base and head commits and project path in the task file.
 Run QA in the background and carry on.
 The agent reads its QA rules and schema and returns JSON as its final message.
-The pulse names the report on the `ended` line.
+The watcher names the report on the `ended` line.
 
 ### Run a Claude Code agent
 
-Start `haring-pulse` first so it records the subagent as a run.
+Start `haring-watch` first so it records the subagent as a run.
 Use the Agent tool with `subagent_type: "haring-<kind>"` for every `claude` kind you launch directly.
 A direct launch stays native.
 Steer with SendMessage to the agent id and stop with TaskStop.

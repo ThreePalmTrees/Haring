@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-# checks/pulse-tags — prove haring-pulse names each run by kind, model and effort, pins
+# checks/watch-tags — prove haring-watch names each run by kind, model and effort, pins
 # the name once per run block, and counts repeats in the job's agents folder.
 #
-#     checks/pulse-tags
+#     checks/watch-tags
 #
 # Four cases, one line each — ok, or FAIL and why:
 #   1. tag: lib/haring_view.py run_tag() gives kind-model-effort, keeps a bare model with
 #      any provider removed, uses model-unknown for an empty model, leaves out an absent
 #      effort, and appends #n only from ordinal 2.
-#   2. ordinal: bin/haring-pulse --once against a temporary project with same-tag runs in
+#   2. ordinal: bin/haring-watch --once against a temporary project with same-tag runs in
 #      one agents/ folder prints no #n on the first, #2 on the second, and none on a run
 #      of another effort or in another orchestrator folder; ended runs count.
 #   3. fit: lib/haring_view.py fit() with two runs over budget gives each run its header,
 #      a drop line without a tag, and keeps the whole moment under NOTIFY_CHARS.
-#   4. live-tags: bin/haring-pulse in a Claude Code session opens every live row with its
+#   4. live-tags: bin/haring-watch in a Claude Code session opens every live row with its
 #      run's tag, including rows after another run and after a waiting line, keeps the
 #      waiting line's "<tag> <elapsed>" start, and prints no bare "<tag>:" header.
 # It exits 0 only when all pass, 1 otherwise, and 2 when called wrongly. Nothing outside a
@@ -21,13 +21,13 @@
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 if len(sys.argv) != 1:
-    print("usage: checks/pulse-tags", file=sys.stderr)
+    print("usage: checks/watch-tags", file=sys.stderr)
     sys.exit(2)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-PULSE = os.path.join(ROOT, "bin", "haring-pulse")
+WATCHER = os.path.join(ROOT, "bin", "haring-watch")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-scratch = tempfile.mkdtemp(prefix="haring-pulse-tags.")
+scratch = tempfile.mkdtemp(prefix="haring-watch-tags.")
 failed = []
 
 
@@ -80,7 +80,7 @@ def make_run(orchestrator, name, meta_lines, report=None, poll=False):
         with open(os.path.join(run, "report.json"), "w") as f:
             json.dump(report, f)
     if poll:
-        with open(os.path.join(run, "pulse.pos"), "w") as f:
+        with open(os.path.join(run, "watch.pos"), "w") as f:
             f.write("0\n")
     return run
 
@@ -121,7 +121,7 @@ lower = make_run(ord_orchestrator, "2026-01-01-000002-worker-c",
                  f"effort=low\nstarted={now}\n", report={}, poll=True)
 elsewhere = make_run(other_orchestrator, "2026-01-01-000003-worker-d", same,
                      report={}, poll=True)
-polled = subprocess.run([PULSE, ordinal_project, "--once"], env=base_env,
+polled = subprocess.run([WATCHER, ordinal_project, "--once"], env=base_env,
                         capture_output=True, text=True, timeout=30)
 lines = polled.stdout.splitlines()
 tag_a = "worker-deepseek-v4.1-flash-high"
@@ -195,7 +195,7 @@ out_path = os.path.join(scratch, "live.out")
 err_path = os.path.join(scratch, "live.err")
 live_env = dict(base_env, CLAUDE_CODE_SESSION_ID="check-live-session")
 with open(out_path, "w") as out_file, open(err_path, "w") as err_file:
-    pulse = subprocess.Popen([PULSE, live_project],
+    watcher = subprocess.Popen([WATCHER, live_project],
                              env=live_env, stdout=out_file, stderr=err_file)
 
 
@@ -244,12 +244,12 @@ try:
                 else:
                     live_ok = True
 finally:
-    pulse.terminate()
+    watcher.terminate()
     try:
-        pulse.wait(timeout=10)
+        watcher.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        pulse.kill()
-        pulse.wait()
+        watcher.kill()
+        watcher.wait()
     stop_beating.set()
     beater.join(timeout=2)
 

@@ -10,12 +10,12 @@ conversation is a folder, <project>/.haring/questions/<name>/, holding:
     transcript.jsonl  one line per question: n, question, asked, answer, answered
     transcript.md     the same, for reading
     pending           the question the orchestrator has not answered yet, as JSON {n, question}
-    shown             the n of the last pending question the pulse printed
+    shown             the n of the last pending question the watcher printed
     answer            the orchestrator's answer to the pending question, as JSON {n, answer}
     ended             why the challenger ended the conversation
 
 A question to the orchestrator is the only one that waits on a person: haring-ask writes
-`pending` and waits for `answer`; haring-pulse prints the pending question as an ask line;
+`pending` and waits for `answer`; haring-watch prints the pending question as an ask line;
 haring-say <conversation> "<answer>" writes `answer`. Everything is a file, as the file
 boundary in workers/README.md requires.
 """
@@ -94,7 +94,7 @@ def post_answer(conversation, text):
 
 
 def unshown(project):
-    """Each pending orchestrator question the pulse has not printed yet, oldest first, as
+    """Each pending orchestrator question the watcher has not printed yet, oldest first, as
     (conversation folder, n, question). Marks nothing: the caller calls mark_shown."""
     root = questions_dir(project)
     try:

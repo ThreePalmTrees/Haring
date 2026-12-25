@@ -116,7 +116,7 @@ launch() {  # launch <name> <haring-agent arguments...>
       COPILOT_AGENT_SESSION_ID= OPENCODE_SESSION_ID= \
       ANTIGRAVITY_CONVERSATION_ID= ANTIGRAVITY_ROOT_CONVERSATION_ID= \
       STUB_ARGS="$launch_log" \
-      "$copy/bin/haring-agent" "$@" --no-pulse) >"$launch_out" 2>"$launch_err"
+      "$copy/bin/haring-agent" "$@" --no-watch) >"$launch_out" 2>"$launch_err"
   launch_rc=$?
   launch_run=$(cat "$launch_out" 2>/dev/null || :)
   if [ "$launch_rc" -eq 0 ] && [ -n "$launch_run" ]; then

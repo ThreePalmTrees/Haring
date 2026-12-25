@@ -2,7 +2,7 @@
 
 CODEX_HOME and COPILOT_HOME are each tool's own alternative to ~/.codex and ~/.copilot,
 and no command prints the folder, so the variable is the only source. Antigravity CLI
-keeps its files in ~/.gemini. The installers run this file, and bin/haring-pulse imports
+keeps its files in ~/.gemini. The installers run this file, and bin/haring-watch imports
 it, so every reader of a home folder agrees. It also names a project's Claude Code folder.
 """
 import os, re, sys

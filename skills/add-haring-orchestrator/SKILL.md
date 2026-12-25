@@ -27,7 +27,7 @@ Read these under `$ROOT`.
 - `bin/haring-meta` for `ORCHESTRATOR_SECTION` and `guide()`.
 - `workers/claude/agents/`, `workers/claude/agents-config`, `workers/claude/events.py` and `workers/claude/adopt.py`.
   Other subagent workers are `workers/codex/` and `workers/copilot-cli/`.
-- `bin/haring-pulse` for `load_adopter()` and `ORCHESTRATOR = haring_driver.orchestrator()`.
+- `bin/haring-watch` for `load_adopter()` and `ORCHESTRATOR = haring_driver.orchestrator()`.
 
 ## 2. Know what an orchestrator is
 
@@ -35,7 +35,7 @@ Read these under `$ROOT`.
   `haring-agent` starts `workers/<name>/start` separately (see `workers/opencode/` and `skills/add-haring-worker`).
 - Subagents require the orchestrator's own harness.
   The orchestrator starts them with its session tool as in `workers/claude/`.
-  `haring-pulse` adopts each as a run and reads its transcript.
+  `haring-watch` adopts each as a run and reads its transcript.
 
 Choose a driver for one kind or all kinds.
 
@@ -89,23 +89,23 @@ Stop if the orchestrator cannot run commands or find `haring-*` on `PATH`.
 A login shell like Codex's `zsh -lc` may resolve commands to the last tree linked by `./install.sh`.
 Before installing the flavor, probe with full paths under `$ROOT/bin` to use this tree.
 
-**c. Following a run is the pulse.**
-`haring-pulse` prints the stream and an `ended` line naming `haring-report <run>` for valid reports.
+**c. Following a run is the watcher.**
+`haring-watch` prints the stream and an `ended` line naming `haring-report <run>` for valid reports.
 No separate background completion signal is needed.
 
 **d. A wake-up on each output line of a running command.**
-Claude Code's Monitor delivers pulse lines during runs.
-By default `haring-agent` requires a live pulse.
+Claude Code's Monitor delivers watcher lines during runs.
+By default `haring-agent` requires a live watcher.
 
-If only command completion wakes the orchestrator, `haring-pulse --once` waits for a worker and exits after the first pass that prints output.
+If only command completion wakes the orchestrator, `haring-watch --once` waits for a worker and exits after the first pass that prints output.
 It saves positions per run folder so polls show only new output.
 Start it in the background before the worker and restart on each completion while a run is live.
 Use `haring-stats` only as a check.
 Warn that the orchestrator learns of trouble only when the command ends.
 
-Without wake-ups, if shell reads can wait (Codex `write_stdin`), keep one `haring-pulse` running.
-Repeat a single 300-second read of its session per pulse interval.
-The last worker's exit ends the pulse and returns the read immediately.
+Without wake-ups, if shell reads can wait (Codex `write_stdin`), keep one `haring-watch` running.
+Repeat a single 300-second read of its session per watcher interval.
+The last worker's exit ends the watcher and returns the read immediately.
 This takes one Codex request per pass versus 3.3 with `wait_agent`, which also wakes on subagent messages.
 Measure the longest single shell read, and whether new output ends it early.
 Codex `exec_command` stopped at 30 seconds, but `write_stdin` held 275 seconds until completion with the code cell wait also set to 300 seconds.
@@ -116,7 +116,7 @@ Codex `write_stdin` returns new output only when its wait ends, so use 30-second
 Add the new session variable to `named_orchestrator()` before `return None` because adoption needs the id (item l) and native driver usability names the orchestrator.
 `orchestrator()` returns that name or `claude`; keep it for adoption, session reporting and the orchestrator guide.
 Add the harness's native driver name to `NATIVE_DRIVERS` in `lib/haring_driver.py`.
-Use the worker folder name for the orchestrator so `bin/haring-pulse` loads `workers/<that name>/adopt.py`.
+Use the worker folder name for the orchestrator so `bin/haring-watch` loads `workers/<that name>/adopt.py`.
 Without an id use command-line workers.
 
 **f. Custom subagent definitions.**
@@ -170,8 +170,8 @@ Find transcript location, format, final message and token usage.
 `workers/copilot-cli/adopt.py` reads lines tagged with its id between start and end events in the orchestrator log.
 Write `workers/<harness>/events.py` following `workers/README.md` section 3, including `alive()`.
 Implement `session()`, `before_scan()`, `adopt()`, `finish()`, `grown()` and `reopen()` in `workers/<harness>/adopt.py` using `lib/haring_adopt.py` helpers.
-The pulse needs the last two for continued subagents though `workers/README.md` lists only four.
-Every orchestrator needs `adopt.py` because the pulse loads it at startup.
+The watcher needs the last two for continued subagents though `workers/README.md` lists only four.
+Every orchestrator needs `adopt.py` because the watcher loads it at startup.
 Without subagents return `""` from `session()` and do nothing in the other functions.
 
 - For shared logs wait for both subagent start and first prompt line before creating the run.
@@ -241,10 +241,10 @@ Use a small scratch project under `/tmp`, never the user's project.
 1. Run `./install.sh` in the haring root.
 2. Open an interactive harness session in the scratch project and start the haring skill because one-shot mode may wait differently for background work.
 3. Run `haring-meta`.
-4. Start `haring-pulse` using item d's fallback if lines cannot wake the orchestrator.
+4. Start `haring-watch` using item d's fallback if lines cannot wake the orchestrator.
 5. Send one small question task through each supported route.
-6. Read each run using the pulse's `ended` line and `haring-report <run>`.
-7. Follow one subagent from `haring-pulse` adoption through pulse or one-pass display.
+6. Read each run using the watcher's `ended` line and `haring-report <run>`.
+7. Follow one subagent from `haring-watch` adoption through watcher or one-pass display.
    Check its `ended` line names `haring-report <run>` and `report.json` matches the kind's schema.
 8. Check the run folder contains `report.json`, `haring-transcript` reads the run in order and `haring-stats` shows it.
 9. Run `./install.sh --flavor <name>` and export the new orchestrator's session variable with any non-empty value.
@@ -252,7 +252,7 @@ Use a small scratch project under `/tmp`, never the user's project.
    Remove `<name>` from `installed-flavor` in the haring root and repeat the check.
    Expect `Install it with ... ./install.sh --flavor ...` and exit 1.
    Rerun `./install.sh --flavor <name>`.
-10. Add a `checks/pulse-adopt` fixture subagent in its own session, a `check` call for it alone and a mixed case with its session variable alongside Claude's.
+10. Add a `checks/watch-adopt` fixture subagent in its own session, a `check` call for it alone and a mixed case with its session variable alongside Claude's.
     Name the new orchestrator in the header comment.
     Run the check and verify every line says ok.
     If the orchestrator has a cost reader, also run `checks/session-orchestrators` (item n).

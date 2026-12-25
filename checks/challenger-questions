@@ -4,10 +4,10 @@ and the orchestrator's answer comes back, through files alone.
 
     checks/challenger-questions
 
-In a temporary git project holding one live challenger run, it starts bin/haring-pulse
+In a temporary git project holding one live challenger run, it starts bin/haring-watch
 and plays both sides:
 
-- haring-ask --to orchestrator asks question 1 and waits; the pulse must print it once as an
+- haring-ask --to orchestrator asks question 1 and waits; the watcher must print it once as an
   ask line naming the conversation; haring-say <conversation> answers it, and
   haring-ask must print that answer and exit 0. Question 2 goes --in the same
   conversation the same way, and the transcript must hold both, word for word.
@@ -29,7 +29,7 @@ and plays both sides:
   value is skipped like an unknown value to the next file or the default.
 - the setting is global, a project override leaves the global file and another eval copy
   alone, and haring-meta prints each of the four effective choices.
-- an OpenCode orchestrator shell, named by OPENCODE_SESSION_ID, runs the pulse as one poll with
+- an OpenCode orchestrator shell, named by OPENCODE_SESSION_ID, runs the watcher as one poll with
   no --once flag: an orchestrator question with no live run is printed on stdout, the poll ends,
   the next poll does not print it again, and answering it releases haring-ask.
 - an orchestrator question is not held by a Claude hand-back still inside its settle window: the
@@ -95,9 +95,9 @@ env = dict(os.environ, HARING_CLAUDE_PROJECTS=os.path.join(scratch, "c"),
            ANTIGRAVITY_ROOT_CONVERSATION_ID="")
 env.pop("HARING_NESTED", None)
 asker = dict(env, HARING_NESTED=run)
-pulse_out = open(os.path.join(scratch, "pulse.out"), "w")
-pulse = subprocess.Popen([os.path.join(BIN, "haring-pulse"), project], env=env,
-                         stdout=pulse_out, stderr=subprocess.DEVNULL)
+watch_out = open(os.path.join(scratch, "watcher.out"), "w")
+watcher = subprocess.Popen([os.path.join(BIN, "haring-watch"), project], env=env,
+                         stdout=watch_out, stderr=subprocess.DEVNULL)
 failed = []
 
 
@@ -117,8 +117,8 @@ def say(target, text):
                           env=env, capture_output=True, text=True)
 
 
-def pulse_lines():
-    with open(os.path.join(scratch, "pulse.out")) as f:
+def watch_lines():
+    with open(os.path.join(scratch, "watcher.out")) as f:
         return f.read().splitlines()
 
 
@@ -200,7 +200,7 @@ def read_final_report(run):
 
 
 def one_shot(choice, tag, worker="opencode", report=None):
-    """Run one pulse poll on a separate project whose only worker run has landed.
+    """Run one watcher poll on a separate project whose only worker run has landed.
 
     The poll's saved position and a landed report make it follow that one ending even
     though it ended before the poll began. The whole stdout is returned with the short
@@ -220,9 +220,9 @@ def one_shot(choice, tag, worker="opencode", report=None):
     open(os.path.join(run, "events.jsonl"), "w").close()
     with open(os.path.join(run, "report.json"), "w") as f:
         json.dump(report if report is not None else {}, f)
-    with open(os.path.join(run, "pulse.pos"), "w") as f:
+    with open(os.path.join(run, "watch.pos"), "w") as f:
         f.write("0\n")
-    polled = subprocess.run([os.path.join(BIN, "haring-pulse"), folder, "--once"],
+    polled = subprocess.run([os.path.join(BIN, "haring-watch"), folder, "--once"],
                             env=env, capture_output=True, text=True, timeout=30)
     return polled.stdout, tag, os.path.basename(run)
 
@@ -231,10 +231,10 @@ try:
     time.sleep(2)
     # Case 1: two questions to the orchestrator, each printed once and answered.
     p = question("--to", "orchestrator", "Why this design and not another?", "--timeout", "60")
-    shown = wait_for(lambda: any("ask Q1: Why this design" in l for l in pulse_lines()))
+    shown = wait_for(lambda: any("ask Q1: Why this design" in l for l in watch_lines()))
     name = conversation()
     check("question 1 is printed as an ask line", shown and name is not None,
-          "the pulse printed no ask line")
+          "the watcher printed no ask line")
     answered = say(name, "Because the handoff asked for it.")
     out, err = p.communicate(timeout=30)
     check("haring-say answers question 1", answered.returncode == 0, answered.stderr.strip())
@@ -242,7 +242,7 @@ try:
           and out.startswith("Because the handoff asked for it.") and name in out,
           f"exit {p.returncode}, stdout {out!r}, stderr {err!r}")
     p = question("--in", name, "What does it rest on?", "--timeout", "60")
-    wait_for(lambda: any("ask Q2: What does it rest on?" in l for l in pulse_lines()))
+    wait_for(lambda: any("ask Q2: What does it rest on?" in l for l in watch_lines()))
     say(name, "On one run.")
     out, _ = p.communicate(timeout=30)
     check("question 2 in the same conversation", p.returncode == 0 and out.startswith("On one run."),
@@ -253,7 +253,7 @@ try:
                                         "**A1.** Because the handoff asked for it.",
                                         "**Q2.** What does it rest on?", "**A2.** On one run.")),
           transcript)
-    asks = [l for l in pulse_lines() if " ask Q" in l]
+    asks = [l for l in watch_lines() if " ask Q" in l]
     check("each question printed once", len(asks) == 2, "\n".join(asks))
 
     # Case 2: no answer in time, then --wait takes it.
@@ -324,11 +324,11 @@ try:
     with open(os.path.join(worker, "report.json"), "w") as f:
         json.dump({"subtype": "success", "session_id": "ses_worker"}, f)
     said = wait_for(lambda: any("worker-check" in l and "ended, reported" in l
-                                for l in pulse_lines()))
+                                for l in watch_lines()))
     time.sleep(1)
-    quiet = not any("worker-check" in l and "challenge" in l for l in pulse_lines())
+    quiet = not any("worker-check" in l and "challenge" in l for l in watch_lines())
     check("the default orchestrator-only adds no line after an ended worker run", said and quiet,
-          "\n".join(pulse_lines()[-5:]))
+          "\n".join(watch_lines()[-5:]))
 
     # Case 7: under both, a copilot-cli worker run has no session of its own, so it is
     # questioned from a replay of its events, and asks for the run only.
@@ -503,7 +503,7 @@ try:
           all(meta_seen[choice].startswith(expected_meta[choice]) for choice in expected_meta),
           f"{meta_seen}")
 
-    # Case 15: an OpenCode orchestrator shell, named by OPENCODE_SESSION_ID, runs the pulse as a
+    # Case 15: an OpenCode orchestrator shell, named by OPENCODE_SESSION_ID, runs the watcher as a
     # poll without --once. An orchestrator question with no live run must reach stdout and end
     # that poll, and the next poll must not print it again.
     oc_project = os.path.join(scratch, "opencode-project")
@@ -526,7 +526,7 @@ try:
     polled = None
     if oc_name is not None:
         try:
-            polled = subprocess.run([os.path.join(BIN, "haring-pulse"), oc_project],
+            polled = subprocess.run([os.path.join(BIN, "haring-watch"), oc_project],
                                     env=oc_env, capture_output=True, text=True, timeout=20)
         except subprocess.TimeoutExpired:
             polled = None
@@ -538,7 +538,7 @@ try:
                                   text=True)
     if asked.poll() is None:
         asked.communicate(timeout=30)
-    second = subprocess.Popen([os.path.join(BIN, "haring-pulse"), oc_project],
+    second = subprocess.Popen([os.path.join(BIN, "haring-watch"), oc_project],
                              env=oc_env, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True)
     time.sleep(2)
@@ -576,7 +576,7 @@ try:
         f.write(f"kind=worker\nworker=claude\nagent_id=hb\n"
                 f"transcript={hb_transcript}\nstarted={int(time.time())}\n")
     os.symlink(hb_transcript, os.path.join(hb_run, "events.jsonl"))
-    with open(os.path.join(hb_run, "pulse.pos"), "w") as f:
+    with open(os.path.join(hb_run, "watch.pos"), "w") as f:
         f.write("0\n")
     hb_question = "check-handback: does the question wait for the settle?"
     hb_asked = subprocess.Popen([os.path.join(BIN, "haring-ask"), "--to", "orchestrator",
@@ -596,7 +596,7 @@ try:
     hb_polled = None
     if hb_name is not None:
         try:
-            hb_polled = subprocess.run([os.path.join(BIN, "haring-pulse"), hb_project,
+            hb_polled = subprocess.run([os.path.join(BIN, "haring-watch"), hb_project,
                                         "--once"], env=hb_env, capture_output=True,
                                        text=True, timeout=10)
         except subprocess.TimeoutExpired:
@@ -780,11 +780,11 @@ try:
 
 finally:
     stop.set()
-    pulse.terminate()
+    watcher.terminate()
     try:
-        pulse.wait(timeout=10)
+        watcher.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        pulse.kill()
+        watcher.kill()
     shutil.rmtree(scratch, ignore_errors=True)
 
 sys.exit(1 if failed else 0)

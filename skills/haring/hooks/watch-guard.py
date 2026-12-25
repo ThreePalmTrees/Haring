@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Refuse a background Bash haring-pulse call and an incomplete Monitor pulse call.
+"""Refuse a background Bash haring-watch call and an incomplete Monitor watcher call.
 
 Claude Code sends this hook one PreToolUse event on stdin.
 Only a Bash or Monitor call matching one of the two plain forms below is checked:
 
-    haring-pulse [args]
-    cd <dir> && haring-pulse [args]
+    haring-watch [args]
+    cd <dir> && haring-watch [args]
 
 A background Bash call in either form is denied and names the supported Monitor command.
 Unquoted paths and command names may use backslash escapes.
 A Monitor call in either form is denied when `--monitor` is missing, when timeout_ms is
 missing, or when timeout_ms is below 1800000.
-Its reason names the exact command `cd <project> && haring-pulse --monitor` and
+Its reason names the exact command `cd <project> && haring-watch --monitor` and
 timeout_ms 1800000.
 Foreground Bash calls, Monitor calls for other commands and every other command are left
 alone.
@@ -35,24 +35,24 @@ PLAIN = re.compile(
     re.VERBOSE,
 )
 MONITOR_TIMEOUT_MS = 1800000
-SUPPORTED_MONITOR = "cd <project> && haring-pulse --monitor"
+SUPPORTED_MONITOR = "cd <project> && haring-watch --monitor"
 
 
-def plain_pulse_args(command):
-    """The argument text of a plain pulse command, or None when it is not one."""
+def plain_watch_args(command):
+    """The argument text of a plain watcher command, or None when it is not one."""
     match = PLAIN.fullmatch(command)
     if not match:
         return None
     name = match.group("command")
     if len(name) >= 2 and name[0] == name[-1] and name[0] in ("'", '"'):
         name = name[1:-1]
-    if os.path.basename(name) != "haring-pulse":
+    if os.path.basename(name) != "haring-watch":
         return None
     return match.group("args") or ""
 
 
 def has_monitor_arg(args):
-    """Whether the pulse argument text carries --monitor as a word of its own."""
+    """Whether the watcher argument text carries --monitor as a word of its own."""
     try:
         tokens = shlex.split(args)
     except ValueError:
@@ -92,21 +92,21 @@ def main():
     command = tool_input.get("command")
     if not isinstance(command, str):
         return 0
-    args = plain_pulse_args(command)
+    args = plain_watch_args(command)
     if args is None:
         return 0
     if tool == "Bash":
         if tool_input.get("run_in_background") is not True:
             return 0
         return deny(
-            "This Bash call starts haring-pulse in the background, so a watcher "
-            "outlives the pulse. Start the pulse directly as one Monitor command: "
+            "This Bash call starts haring-watch in the background, so its shell "
+            "outlives the job. Start the watcher directly as one Monitor command: "
             f"{SUPPORTED_MONITOR} with timeout_ms 1800000. Keep stdout and stderr "
-            "separate; the Monitor command's lifetime follows the pulse."
+            "separate; the Monitor command's lifetime follows the watcher."
         )
     if not has_monitor_arg(args):
         return deny(
-            "This Monitor call starts haring-pulse without --monitor. Use exactly "
+            "This Monitor call starts haring-watch without --monitor. Use exactly "
             f"{SUPPORTED_MONITOR} with timeout_ms 1800000; this call's command was "
             f"`{command}`."
         )

@@ -17,7 +17,7 @@ Use the shell only for reading and haring-ask conversation forms.
 You start in the orchestrator's folder, often outside the project.
 Run every shell command in the project named on the task's first line.
 Set the project as working directory or prefix the command with `cd <project> &&`.
-Only there can the orchestrator's pulse find haring-ask conversations.
+Only there can the orchestrator's watcher find haring-ask conversations.
 Replies can take minutes, so give every haring-ask call your shell's longest timeout.
 
 Your final message is one JSON object matching the schema, never the schema itself: send only `{"conversation": "<name>"}` with the name haring-ask printed, and nothing else — no words before or after it, no markdown fence.

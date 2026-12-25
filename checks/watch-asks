@@ -1,14 +1,14 @@
 #!/bin/sh
-# checks/pulse-asks — prove haring-pulse prints a worker's question once, even when it
+# checks/watch-asks — prove haring-watch prints a worker's question once, even when it
 # lands in the run's last second, and keeps a live command-line run through a heartbeat
 # gap before calling it gone.
 #
-#     checks/pulse-asks
+#     checks/watch-asks
 #
-# For two cases it starts bin/haring-pulse against a temporary git project holding one
+# For two cases it starts bin/haring-watch against a temporary git project holding one
 # live run, whose alive file a background loop keeps fresh. In the first case ask.jsonl
 # gets a question and the run's report.json in one moment while the run is live, and the
-# pulse must print the question exactly once, before that run's ended line. In the second
+# watcher must print the question exactly once, before that run's ended line. In the second
 # case the question is written while the run is live and the report a few seconds later,
 # and the question must be printed once and not again at the end. A third case stops the
 # heartbeat for longer than its freshness limit and then touches it again: the run must
@@ -18,12 +18,12 @@
 # 1 otherwise, and 2 when called wrongly.
 #
 # Nothing outside the temporary folder is read or written: the project is a temporary git
-# repository, the run lives inside it, and every session root and session id the pulse is
+# repository, the run lives inside it, and every session root and session id the watcher is
 # given points there.
 set -u
 
 usage() {
-  echo "usage: checks/pulse-asks" >&2
+  echo "usage: checks/watch-asks" >&2
   exit 2
 }
 
@@ -33,16 +33,16 @@ case $# in
 esac
 
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
-pulse=$root/bin/haring-pulse
+watcher=$root/bin/haring-watch
 
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-pulse-asks.XXXXXX") || exit 2
-pulse_pid=
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-watch-asks.XXXXXX") || exit 2
+watch_pid=
 beat_pid=
 
 cleanup() {
-  if [ -n "$pulse_pid" ]; then
-    kill -TERM "$pulse_pid" 2>/dev/null
-    wait "$pulse_pid" 2>/dev/null
+  if [ -n "$watch_pid" ]; then
+    kill -TERM "$watch_pid" 2>/dev/null
+    wait "$watch_pid" 2>/dev/null
   fi
   if [ -n "$beat_pid" ]; then
     kill "$beat_pid" 2>/dev/null
@@ -54,13 +54,13 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 # start_case CASE STAMP — make a temporary git project holding one live worker run, start
-# the pulse against it, and keep the run's alive file fresh in the background.
+# the watcher against it, and keep the run's alive file fresh in the background.
 start_case() {
   case_name=$1
   stamp=$2
   project=$scratch/$case_name/project
-  out=$scratch/$case_name/pulse.out
-  err=$scratch/$case_name/pulse.err
+  out=$scratch/$case_name/watcher.out
+  err=$scratch/$case_name/watcher.err
   orchestrator=$project/.haring/runs/check-orchestrator
   run=$orchestrator/agents/$stamp-worker-check-ask-$case_name
   if ! mkdir -p "$run" || ! git -C "$project" init -q 2>/dev/null; then
@@ -84,8 +84,8 @@ start_case() {
       OPENCODE_SESSION_ID= \
       ANTIGRAVITY_CONVERSATION_ID= \
       ANTIGRAVITY_ROOT_CONVERSATION_ID= \
-      "$pulse" "$project" >"$out" 2>"$err" &
-  pulse_pid=$!
+      "$watcher" "$project" >"$out" 2>"$err" &
+  watch_pid=$!
 }
 
 # write_ask RUN QUESTION — append one question line to the run's ask.jsonl.
@@ -99,7 +99,7 @@ PY
 }
 
 # write_ask_then_report RUN QUESTION — the question and a landing report in one process,
-# so the pulse's next look sees both and cannot see the question while the run is live.
+# so the watcher's next look sees both and cannot see the question while the run is live.
 write_ask_then_report() {
   python3 - "$1" "$2" <<'PY'
 import json, sys
@@ -116,17 +116,17 @@ write_report() {
   printf '{"type":"result","subtype":"success","is_error":false}\n' > "$1/report.json"
 }
 
-# stop_pulse NAME — wait up to 20 seconds for the pulse to end by itself, then stop it.
-stop_pulse() {
+# stop_watcher NAME — wait up to 20 seconds for the watcher to end by itself, then stop it.
+stop_watcher() {
   waited=0
   while [ "$waited" -lt 100 ]; do
-    kill -0 "$pulse_pid" 2>/dev/null || break
+    kill -0 "$watch_pid" 2>/dev/null || break
     sleep 0.2
     waited=$((waited + 1))
   done
-  kill -TERM "$pulse_pid" 2>/dev/null
-  wait "$pulse_pid" 2>/dev/null
-  pulse_pid=
+  kill -TERM "$watch_pid" 2>/dev/null
+  wait "$watch_pid" 2>/dev/null
+  watch_pid=
   if [ -n "$beat_pid" ]; then
     kill "$beat_pid" 2>/dev/null
     wait "$beat_pid" 2>/dev/null
@@ -152,12 +152,12 @@ verify() {
 failed=0
 
 # Case 1: the question and the report land in the same moment, while the run is live, and
-# the pulse's next look sees both. The question is what the orchestrator must still learn.
+# the watcher's next look sees both. The question is what the orchestrator must still learn.
 question_one="check-ask-last-second: should I stop here?"
 start_case last-second "$(date +%Y-%m-%d-%H%M%S)" || exit 1
 sleep 2
 write_ask_then_report "$run" "$question_one"
-stop_pulse
+stop_watcher
 verify last-second "$out" "$question_one" || failed=1
 
 # Case 2: the question lands while the run is live and is printed then; the report lands a
@@ -174,11 +174,11 @@ while [ "$waited" -lt 50 ]; do
 done
 sleep 2
 write_report "$run"
-stop_pulse
+stop_watcher
 verify live-question "$out" "$question_two" || failed=1
 
 # Case 3: the heartbeat goes stale for longer than the freshness limit, then comes back.
-# The run was live under this pulse, so it must be held through the gap, and its report
+# The run was live under this watcher, so it must be held through the gap, and its report
 # must end it by the ordinary path rather than a "gone without a report" line.
 start_case heartbeat-gap "$(date +%Y-%m-%d-%H%M%S)" || exit 1
 sleep 2
@@ -189,7 +189,7 @@ sleep 7
 : > "$run/alive"
 sleep 3
 write_report "$run"
-stop_pulse
+stop_watcher
 if grep -q "gone without a report" "$out"; then
   echo "FAIL heartbeat-gap: a recovered heartbeat was called gone: $(tail -n 3 "$out")"
   failed=1
@@ -208,7 +208,7 @@ kill "$beat_pid" 2>/dev/null
 wait "$beat_pid" 2>/dev/null
 beat_pid=
 sleep 22
-stop_pulse
+stop_watcher
 dead_seen=$(grep -c "gone without a report" "$out")
 if [ "$dead_seen" -eq 1 ]; then
   echo "ok heartbeat-dead: a run that stayed dead was called gone once"

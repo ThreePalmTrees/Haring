@@ -1,7 +1,7 @@
 """Turn a run's events.jsonl into the entries haring's readers show.
 
 A run's event stream is the one record haring owns, and more than one command reads
-it: haring-pulse sends its newest steps to the orchestrator and shows the stream live on
+it: haring-watch sends its newest steps to the orchestrator and shows the stream live on
 stderr, and anything that wants a single detail
 out of a run reads the same file. This module holds what they share — how one tool
 call's arguments become a line of text, the clock a step is timed by, and how the
@@ -85,7 +85,7 @@ def run_started(run, meta=None):
 
     haring-agent writes meta as it launches, so its file time is the worker's start.
     A run adopted from a transcript that was already writing has a start earlier than
-    its meta file, so the pulse records it in started= and every reader that measures
+    its meta file, so the watcher records it in started= and every reader that measures
     elapsed time uses that number instead.
     """
     if meta is None:

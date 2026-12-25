@@ -42,7 +42,7 @@ from datetime import datetime, timedelta
 USAGE = "usage: haring-session [-n N | -l] [project-dir]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The orchestrator that is running and each tool's home folder live in lib/, shared with the
-# pulse and the installers.
+# watcher and the installers.
 sys.path.insert(0, os.path.join(HARING, "lib"))
 import haring_driver, haring_homes, haring_runs
 

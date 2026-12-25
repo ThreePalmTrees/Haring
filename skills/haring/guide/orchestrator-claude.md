@@ -5,18 +5,18 @@ Start `opencode`, `codex-cli` and `antigravity-cli` only through `haring-agent`.
 
 ## Watching a run under Monitor
 
-Before the first worker, make one Monitor call with exactly `cd <project> && haring-pulse --monitor` and `timeout_ms` 1800000.
-When the pulse prints its stopping line before Monitor's 30-minute limit, start the same Monitor command again.
+Before the first worker, make one Monitor call with exactly `cd <project> && haring-watch --monitor` and `timeout_ms` 1800000.
+When the watcher prints its stopping line before Monitor's 30-minute limit, start the same Monitor command again.
 Use Monitor only for this.
-Use exactly "haring pulse" as the description because the client sees it in the task list.
-Never run the pulse through Bash with `run_in_background: true` or start another Monitor on `tail -f` or a file.
+Use exactly "haring watch" as the description because the client sees it in the task list.
+Never run the watcher through Bash with `run_in_background: true` or start another Monitor on `tail -f` or a file.
 Keep stdout and stderr separate.
 Never use `2>&1` because stdout wakes you and stderr shows the client live progress.
-`haring-agent` refuses launches without a pulse.
-After the last run check the background list and confirm the pulse exited.
-Monitor's "x" stops only the pulse.
+`haring-agent` refuses launches without a watcher.
+After the last run check the background list and confirm the watcher exited.
+Monitor's "x" stops only the watcher.
 
-The skill's PreToolUse hook blocks direct `haring-pulse` in background Bash and Monitor calls without `--monitor` or `timeout_ms` 1800000, and gives the Monitor command.
+The skill's PreToolUse hook blocks direct `haring-watch` in background Bash and Monitor calls without `--monitor` or `timeout_ms` 1800000, and gives the Monitor command.
 It allows other Bash calls and Monitor commands.
 Claude Code documents that skill hooks stay active through compaction.
 The SessionStart `compact` hook repeats the Monitor command and cleanup rule.
@@ -63,43 +63,43 @@ QA tries to break the reviewed change and reports only defects.
 - `haring-stats-page [project] [--out file]` shows all runs in one offline HTML page.
 - `haring-session [dir] [-l|-n N]` gives this orchestrator session's cost so far.
 
-`haring-pulse [dir] --monitor` is the only form you start.
+`haring-watch [dir] --monitor` is the only form you start.
 The client's `[stderr]` panel shows steps within about a second and prints `waiting` each idle minute.
 It groups repeated tools and shows only the last lines of long blocks.
-Updates with step rows mark them `── Pulse received from <kind> ──`, naming each kind once.
+Updates with step rows mark them `── Update from <kind> ──`, naming each kind once.
 Each stdout line wakes you, with lines within 200 milliseconds grouped into one notification.
 Each update covers the runs due for it, including new ones, and excludes your own shell commands.
 Endings, questions, sleep gaps and stuck lines print first in full.
 Next come the newest steps that fit since launch or the last update.
 They show thoughts, speech and calls with arguments in order, without tool output.
-If steps were omitted, the pulse names the run and missing character count.
+If steps were omitted, the watcher names the run and missing character count.
 Read `haring-transcript <run>` for the rest.
 Give the client one short sentence per update naming what the worker is doing.
 A run sends no updates by default, so it is silent until it ends, asks, records a sleep gap or is stuck after 10 minutes without writing.
 A run that goes the wrong way while still writing is noticed only at its end.
 Ask for updates only when seeing the route early would change what you do, for example for a risky or unclear change; otherwise launch without them.
-`--pulse-minutes <n>` sets updates every n minutes, the first after n minutes too, and a continue does not inherit it.
-`haring-agent pulse <run-folder> <n>|off` changes a live run, and it is the only way to give updates to native subagents.
+`--update-minutes <n>` sets updates every n minutes, the first after n minutes too, and a continue does not inherit it.
+`haring-agent updates <run-folder> <n>|off` changes a live run, and it is the only way to give updates to native subagents.
 Never paste the stream.
 
 `haring-agent` stops runs after 15 silent minutes.
 Native subagents have no watchdog and may still be working after `ended by silence`.
 
-The pulse checks between updates and exits within a second or two of the last worker or after about two minutes if none starts.
+The watcher checks between updates and exits within a second or two of the last worker or after about two minutes if none starts.
 `ended, reported: haring-report <run>` names the report.
-Pulse lines for queues name the queue.
+Watcher lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
-The pulse prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.
+The watcher prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.
 With the challenge setting `worker-only` or `both` a finished queue also gets one challenge line naming its status command.
-Queued runs print no steps, sleep gaps or ended lines unless you ask for updates from that run with `haring-agent pulse`; their questions print at once.
+Queued runs print no steps, sleep gaps or ended lines unless you ask for updates from that run with `haring-agent updates`; their questions print at once.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
-On nonzero exit read the pulse's stdout for the error and usage.
-Never replace the pulse with a report watcher because the client loses sight of progress.
-Once the pulse watches a run, never check it by hand.
-Repeated checks show only elapsed time and a second pulse refuses to start.
+On nonzero exit read the watcher's stdout for the error and usage.
+Never replace the watcher with your own check for the report because the client loses sight of progress.
+Once the watcher watches a run, never check it by hand.
+Repeated checks show only elapsed time and a second watcher refuses to start.
 
 Stop `haring-agent` runs with `haring-kill <run-folder>`.
-Ending the pulse only hides progress and signalling the launcher leaves the session running.
+Ending the watcher only hides progress and signalling the launcher leaves the session running.
 `haring-kill` reports what it stopped and writes `stopped` in the run folder.
 The file works even where sandboxes block signals.
 It distinguishes a deliberate stop from a crash when both leave empty reports.
@@ -109,4 +109,4 @@ A worker may treat `haring-say` as the entire task, so follow "A steering messag
 When correcting one item after a report, say nothing remains in progress.
 Name the item and one command proving the fix and say nothing else reopens.
 A precise correction saves repeating the whole check and commit.
-The pulse shows a worker's or challenger's question on an `ask` line at once.
+The watcher shows a worker's or challenger's question on an `ask` line at once.

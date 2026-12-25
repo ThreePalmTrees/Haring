@@ -20,8 +20,8 @@ the dispatcher when <queue>/progress is older than 300 seconds; the environment 
 HARING_QUEUE_PROGRESS_SECONDS overrides that limit. When a running queue has no item
 waiting or active, its dispatcher records the queue closed and stops. New ask.jsonl
 lines from a starting or running attempt become question events. A queue's settings
-hold pulse_minutes and pulse_from when --pulse-minutes was given; they set only how
-often haring-pulse prints the queue's counts line and are not passed to attempts.
+hold update_minutes and update_from when --update-minutes was given; they set only how
+often haring-watch prints the queue's counts line and are not passed to attempts.
 """
 import contextlib, errno, fcntl, glob, json, os, shutil, subprocess, sys, tempfile, threading, time
 
@@ -35,7 +35,7 @@ PROGRESS_LIMIT_DEFAULT = 300.0
 DISPATCHER_INTERVAL = 0.25
 HEARTBEAT_INTERVAL = 1.0
 KNOWN_TOOLS = ("read", "glob", "grep", "shell", "edit")
-USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--pulse-minutes N] [--parallel N] [--continuations FILE]
+USAGE = """usage: haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--update-minutes N] [--parallel N] [--continuations FILE]
        haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]
        haring-agent queue remove <queue> <item>
        haring-agent queue move <queue> <item> --to <pos>
@@ -272,13 +272,13 @@ def settle_launch(kind, workdir, task_file, driver, model, effort, tools, data,
     return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
 
 
-def require_fresh_pulse(project):
-    """Refuse a command that starts a dispatcher unless a fresh pulse watches the project."""
-    pulse_file = os.path.join(project, ".haring", "pulse")
-    if not haring_live.fresh(pulse_file):
+def require_fresh_watcher(project):
+    """Refuse a command that starts a dispatcher unless a fresh watcher watches the project."""
+    watch_file = os.path.join(project, ".haring", "watcher")
+    if not haring_live.fresh(watch_file):
         raise QueueError("refused: nobody is watching this queue's project; a fresh "
-                         f"haring-pulse is needed ({pulse_file} is missing or stale). "
-                         f"Start it again: haring-pulse {project}")
+                         f"haring-watch is needed ({watch_file} is missing or stale). "
+                         f"Start it again: haring-watch {project}")
 
 
 def valid_continuation_source(source, kind, project, job, driver):
@@ -313,26 +313,26 @@ def parse_start(args):
     """Parse start arguments and its launch options."""
     options = {"driver": None, "model": None, "effort": None, "tools": None, "data": False,
                "untrusted_instructions": False, "parallel": None,
-               "continuations": None, "pulse_minutes": None}
+               "continuations": None, "update_minutes": None}
     positional = []
     index = 0
     while index < len(args):
         arg = args[index]
         if arg in ("--driver", "--model", "--effort", "--tools", "--parallel",
-                   "--continuations", "--pulse-minutes"):
+                   "--continuations", "--update-minutes"):
             if index + 1 >= len(args):
-                if arg == "--pulse-minutes":
-                    raise QueueError("--pulse-minutes needs a whole number of minutes, 1 or more")
+                if arg == "--update-minutes":
+                    raise QueueError("--update-minutes needs a whole number of minutes, 1 or more")
                 raise QueueError(f"{arg} needs a value")
             value = args[index + 1]
             if arg == "--parallel":
                 if not (value.isascii() and value.isdigit() and 1 <= int(value) < 2**63):
                     raise QueueError("--parallel must be a whole number of 1 or more")
                 options["parallel"] = int(value)
-            elif arg == "--pulse-minutes":
+            elif arg == "--update-minutes":
                 if not (value.isascii() and value.isdigit() and int(value) >= 1):
-                    raise QueueError("--pulse-minutes needs a whole number of minutes, 1 or more")
-                options["pulse_minutes"] = int(value)
+                    raise QueueError("--update-minutes needs a whole number of minutes, 1 or more")
+                options["update_minutes"] = int(value)
             elif arg == "--driver":
                 options["driver"] = value
             elif arg == "--model":
@@ -441,7 +441,7 @@ def cmd_start(args):
             check_child_tools(settled["driver"], kind, inherited,
                               settled.get("workdir") or workdir)
             continuation_sources.append((canonical(source_run), inherited))
-    require_fresh_pulse(project)
+    require_fresh_watcher(project)
     haring_ignore.ignore_folder(project)
     queues_dir = os.path.join(job, "queues")
     os.makedirs(queues_dir, exist_ok=True)
@@ -485,9 +485,9 @@ def cmd_start(args):
             "data": bool(settled["data"]),
             "untrusted_instructions": bool(settled["untrusted_instructions"]),
         }
-        if options["pulse_minutes"] is not None:
-            settings["pulse_minutes"] = options["pulse_minutes"]
-            settings["pulse_from"] = int(now)
+        if options["update_minutes"] is not None:
+            settings["update_minutes"] = options["update_minutes"]
+            settings["update_from"] = int(now)
         record = {
             "id": queue_id,
             "revision": 0,
@@ -695,7 +695,7 @@ def cmd_resume(args):
         state = record.get("state")
         if state not in ("paused", "running"):
             raise QueueError(f"cannot resume a queue in state {state}")
-        require_fresh_pulse(record["project"])
+        require_fresh_watcher(record["project"])
         record["state"] = "running"
         requeued = []
         now = time.time()
@@ -849,7 +849,7 @@ def cmd_continue(args):
             if state == "stopping":
                 raise QueueError("cannot continue an item while the queue is stopping")
             if state == "running":
-                require_fresh_pulse(record["project"])
+                require_fresh_watcher(record["project"])
             item = find_item(record, args[1])
             attempts = item.get("attempts", [])
             for existing in attempts:

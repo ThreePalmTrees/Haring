@@ -2,7 +2,7 @@
 # checks/subagent-silence — prove a stuck subagent reaches the orchestrator:
 # a Copilot subagent silent for fifteen minutes reads as ended even while the
 # orchestrator keeps its log fresh, but gets no report until it really ends; a silent
-# subagent's line says it may be thinking or stuck; and a pulse prints its ending by
+# subagent's line says it may be thinking or stuck; and a watcher prints its ending by
 # silence without a report or a challenge line.
 #
 #     checks/subagent-silence
@@ -14,7 +14,7 @@
 #   2. silence-words: lib/haring_view.py silence_text() for a subagent silent past
 #      SILENT_AFTER says it may be thinking or stuck and to tell the client; for a
 #      haring-agent run it keeps "may still be thinking".
-#   3. unfinished: bin/haring-pulse, against a project holding a Copilot subagent worker
+#   3. unfinished: bin/haring-watch, against a project holding a Copilot subagent worker
 #      whose own last line turns fifteen minutes old a few seconds in, prints its ending by
 #      silence with no report and no challenge line; once the log gets the subagent's
 #      completed line, it prints that the run finished after all and its report lands.
@@ -28,7 +28,7 @@ case $# in
 esac
 
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
-pulse=$root/bin/haring-pulse
+watcher=$root/bin/haring-watch
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-subagent-silence.XXXXXX") || exit 2
 pids=
 beats=
@@ -100,7 +100,7 @@ sys.exit(0 if ok else 1)
 PY
 
 # Case 3 runs against its own temporary project.
-pulse_env() {
+watch_env() {
   env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
       HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
       HARING_COPILOT_STATE="$scratch/copilot-state" \
@@ -131,7 +131,7 @@ for p in unfinished; do
 done
 
 # Case 3: a Copilot subagent worker whose own last line is 14m57s old, beside a live qa run
-# that keeps the pulse going after the subagent reads as ended.
+# that keeps the watcher going after the subagent reads as ended.
 live_run "$scratch/unfinished" 2026-01-01-000000-qa-keeper qa
 sub=$scratch/unfinished/.haring/runs/check-orchestrator/agents/2026-01-01-000001-worker-check-copilot
 log=$scratch/copilot.log
@@ -151,7 +151,7 @@ with open(log, "w") as f:
     f.write(json.dumps({"type": "assistant.message", "timestamp": stamp(now)}) + "\n")
 PY
 
-pulse_env "$pulse" "$scratch/unfinished" >"$scratch/unfinished.out" 2>/dev/null &
+watch_env "$watcher" "$scratch/unfinished" >"$scratch/unfinished.out" 2>/dev/null &
 unfinished_pid=$!
 pids="$unfinished_pid"
 
@@ -163,7 +163,7 @@ wait_for() {
 }
 
 if ! wait_for "$scratch/unfinished.out" "ended by silence" 30; then
-  echo "FAIL unfinished: no ending by silence; the pulse printed: $(cat "$scratch/unfinished.out")"
+  echo "FAIL unfinished: no ending by silence; the watcher printed: $(cat "$scratch/unfinished.out")"
   failed=1
 elif [ -e "$sub/report.json" ] || grep -q "challenge now" "$scratch/unfinished.out"; then
   echo "FAIL unfinished: a report or a challenge line came with the ending by silence"
@@ -173,7 +173,7 @@ else
   if wait_for "$scratch/unfinished.out" "finished after all, reported" 15 && [ -e "$sub/report.json" ]; then
     echo "ok unfinished: no report at the silence, and the real end is reported when it comes"
   else
-    echo "FAIL unfinished: the real end was not reported; the pulse printed: $(cat "$scratch/unfinished.out")"
+    echo "FAIL unfinished: the real end was not reported; the watcher printed: $(cat "$scratch/unfinished.out")"
     failed=1
   fi
 fi

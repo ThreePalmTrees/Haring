@@ -1,4 +1,4 @@
-"""How one moment of the pulse's output fits in one notification.
+"""How one moment of the watcher's output fits in one notification.
 
 Under Claude Code's Monitor every stdout line wakes the orchestrator, and lines printed within
 200 milliseconds arrive as one notification that is cut at 3,000 characters with the
@@ -28,7 +28,7 @@ SILENT_AFTER = 180
 
 
 def fmt_elapsed(seconds):
-    """A length of time as the pulse writes it, "4m07s"."""
+    """A length of time as the watcher writes it, "4m07s"."""
     s = max(0, int(seconds))
     return f"{s // 60}m{s % 60:02d}s"
 
