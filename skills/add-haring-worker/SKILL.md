@@ -107,7 +107,7 @@ Follow `workers/README.md` and the core.
 Use a small scratch project under `/tmp`, never the user's project.
 
 1. Install per-kind files with `./install.sh` in the haring root or `workers/<name>/agents-config install`.
-2. Run `haring-agent-driver --kind worker --driver <name> --project` to set `<project>/.haring/drivers` (`workers/README.md` section 6).
+2. Run `haring-model --project --driver <name> --kind worker --model <model>` to set `<project>/.haring/models` (`workers/README.md` section 6).
 3. Start `haring-watch` first or use `--no-watch` for one test run.
    Start a small question task with `haring-agent` asking for one fact from one file.
    It prints the run folder.

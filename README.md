@@ -111,7 +111,7 @@ You can use `/haring-create-task` or `/haring-report-bug` to create a ticket (re
 Just tell the orchestrator:
 
 - `Switch to profile Balanced`
-- `Set haring qa model to Opus 5.6 on low`
+- `Set haring qa model to Opus 5.6 on low` (add `for this project` to change only that project)
 - `Run chief only when I ask`
 - `Give me updates from the worker every 5 minutes`
 

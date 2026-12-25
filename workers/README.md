@@ -25,7 +25,7 @@ The one exception is the runner ending the worker it started, after it sees the 
 ## 1. What a worker folder is
 
 A worker folder lives at `workers/<name>/` under the haring root.
-A fresh run settles its kind's driver from `<project>/.haring/drivers`, then `<haring-root>/drivers`, and the kind is not set when neither names it.
+A fresh run settles its kind's driver from the project's own setup in `<project>/.haring/models`, then `<haring-root>/drivers`, and the kind is not set when neither names it.
 A continued run uses the `worker=` line in the run it continues, or `opencode` when that line is absent.
 Section 6 gives the full rule.
 
@@ -52,12 +52,13 @@ The core uses these files.
   `haring-model --effort` saves one beside the worker's model.
 - `variants` is optional.
   It prints a model's levels for the core to check; without it the efforts file is used.
+  `workers/codex/variants` reads the list Codex keeps in its home folder, and `workers/codex-cli/variants` links to it.
 - `tools` is optional.
   It lists the neutral tool names the driver supports for `haring-agent --tools`, one space-separated line.
   Five drivers support `--tools`: `workers/opencode/tools` lists `read glob grep shell edit`; `workers/antigravity-cli/tools` lists `read shell edit` because Antigravity has no glob or grep tool for these agents; `workers/codex-cli/tools` lists `read shell edit`; `workers/claude/tools` and `workers/copilot-cli/tools` each list `read glob grep shell edit` for headless runs.
   `workers/opencode/tools.py` implements the opencode-only `instructions <workdir>` check for `haring-agent --untrusted-instructions`, refusing a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; other launches read those files and `--tools` does not remove them.
   `workers/antigravity-cli/tools.py` implements `check <kind> <tools> <workdir>` for the antigravity-cli driver, refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start writes a narrowed agent file and records the kept set per session in the data folder.
-  `workers/codex-cli/tools.py` implements `check <kind> <tools> <workdir>` for the codex-cli driver, requiring both `read` and `shell` because Codex cannot drop its shell and refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start uses the read-only sandbox on fresh and resumed turns when a worker's kept list lacks `edit`, keeps workspace-write for an interrogator so `haring-ask` can write questions, and keeps `qa` and `chief` read-only. A worker with `edit` also gets the repository's git-dir and git-common-dir as writable roots on every turn.
+  `workers/codex-cli/tools.py` implements `check <kind> <tools> <workdir>` for the codex-cli driver, requiring both `read` and `shell` because Codex cannot drop its shell and refusing a kept tool the kind lacks and a workdir symlink leaving the workdir through the shared `lib/haring_tools.py` check; start uses the read-only sandbox on fresh and resumed turns when a worker's kept list lacks `edit`, keeps workspace-write for an interrogator so `haring-ask` can write questions, and keeps `qa` and `chief` read-only. In a git repository a worker with `edit` runs under a permission profile that also opens the repository's git folders, and the linked worktrees when it starts in the main checkout.
   `workers/claude/tools.py` and `workers/copilot-cli/tools.py` use the same shared checks and `lib/haring_tools.py` private path list.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
@@ -558,7 +559,9 @@ The settle order lives in `settle_driver()` in `lib/haring_driver.py`.
 `bin/haring-meta` imports it, and `bin/haring-agent`, `bin/haring-model` and `bin/haring-agent-driver` run `lib/haring_driver.py settle <project> <kind>`.
 
 A fresh run settles its kind's driver from two files.
-It reads the last line for the kind in `<project>/.haring/drivers`, then in `<haring-root>/drivers`; the project file wins when it names the kind.
+It reads the last line for the kind in the project's own setup, `<project>/.haring/models`, then in `<haring-root>/drivers`; the project wins when it names the kind.
+The project's file holds one `<kind> <driver> <model> [<effort>]` per line, and linked worktrees use the main checkout's file.
+A role the project sets always starts with `haring-agent`, so its driver needs a `start` program; `copilot-cli` then uses its headless path.
 A drivers file holds one `<kind> <driver>` per line; blank lines and lines whose first word starts with # are ignored, and the last line for a kind wins.
 When neither file names the kind, the kind is not set.
 A saved driver that launches natively (`codex`) or both ways (`copilot-cli`) cannot run its direct path under a named orchestrator other than its own; its headless runs work as in section 1.
@@ -581,15 +584,15 @@ It then loads `workers/<name>/events.py`.
 The commands that need a program call it in `workers/<name>/`.
 
 `haring-model` and `haring-meta` answer before a run exists.
-They settle each kind's driver the same way a fresh run does: `<project>/.haring/drivers`, then `<haring-root>/drivers`, and the kind is not set when neither names it.
-Each kind's model is its line in `<haring-root>/models`; an agent file's `model:` line is not a default.
+They settle each kind's driver the same way a fresh run does.
+Each kind's model comes from the project's own setup, else from its line in `<haring-root>/models`; an agent file's `model:` line is not a default.
 `haring-meta` prints one line, `Drivers and models: ...`, with every kind's driver and model or not set.
 
 `haring-agent-driver` prints each kind's driver or not set.
-`--kind <kind> --driver <driver>` sets one kind and `--driver <driver>` sets every kind; `--project` writes `<project>/.haring/drivers` instead of `<haring-root>/drivers`.
+`--kind <kind> --driver <driver>` sets one kind and `--driver <driver>` sets every kind, Haring-wide; `--project` saves a run setting in `<project>/.haring/drivers` and is refused with `--driver`.
 A name with no folder under `workers/` is refused.
 
-A fresh run's model is the line for its driver and kind in `<haring-root>/models`; an agent file's `model:` line is not a default.
+A fresh run's model is the project setup's when it names that driver for the kind, else the line for its driver and kind in `<haring-root>/models`; an agent file's `model:` line is not a default.
 It is read after the driver settles and before the run folder is created.
 The models file is untracked, so changing a model there leaves the repo untouched.
 A fresh role with no saved model and no one-run `--model` stops with exit 2 as not set before any driver check or file write.
@@ -597,8 +600,8 @@ A fresh role with no saved model and no one-run `--model` stops with exit 2 as n
 
 `haring-model` with no argument prints each kind's driver, its model and where the model came from, or not set, or `<driver>, model not set`.
 `haring-model --kind <kind> --model <model> [--effort <level>]` writes only the kind's model line in `<haring-root>/models` using the kind's driver from `<haring-root>/drivers`, and reinstalls that worker's agents; it is refused with exit 2 when that driver is not set.
-`haring-model --driver <name> --kind <kind> --model <model> [--effort <level>]` writes that driver's model for that kind and saves that driver as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project's own `.haring/drivers` names another driver.
-When a project's `.haring/drivers` settles the kind to a different driver, the write prints a note naming it and that file.
+`haring-model --driver <name> --kind <kind> --model <model> [--effort <level>]` writes that driver's model for that kind and saves that driver as the kind's driver in `<haring-root>/drivers`, so it applies in every directory, terminal and session unless a project sets that kind itself, which the write then notes.
+`haring-model --project` shows, sets, copies a profile into (`--use`) and clears (`--clear`) the project's own setup; it reinstalls no agents.
 
 `install.sh` takes `--flavor claude,codex,copilot,antigravity`, or all four with no argument.
 In a person's terminal with no argument it first opens the setup flow of `lib/haring_setup.py`, which also saves the run settings and can leave `workers/opencode` out.

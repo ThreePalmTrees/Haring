@@ -14,16 +14,17 @@
 #
 # --driver writes the driver for every kind, and --kind writes it for one.
 # A Haring-wide driver change while a Haring-provided profile is active prints the same lifetime note as a plain haring-model change.
-# With --project the write goes to <project>/.haring/drivers, else to <haring-root>/drivers.
+# --driver is Haring-wide only: a project sets a role with haring-model --project, so --driver with --project is refused.
+# For the other settings --project writes to <project>/.haring/drivers, else the write goes to <haring-root>/drivers.
 # A drivers file holds one <kind> <driver> per line; blank lines and lines whose first
 # word starts with # are ignored, and the last line for a kind wins. A write replaces
 # that kind's line and keeps every other line.
 #
-# A driver settles from <project>/.haring/drivers, then <haring-root>/drivers, and is not set when neither names the kind.
+# A driver settles from the project's own setup in <project>/.haring/models, then <haring-root>/drivers, and is not set when neither names the kind.
 # A native driver (codex or copilot-cli) is usable only under its own orchestrator.
 #
 # --interrogate writes the interrogation setting, as the line `interrogate <choice>` in the
-# same file, settled the same way. orchestrator-only (the default) questions the orchestrator's plan
+# drivers file; the project's drivers file wins over haring's. orchestrator-only (the default) questions the orchestrator's plan
 # during planning and nothing after a worker run; worker-only questions each finished
 # worker run, when it can be questioned; both does both; none starts none, and the client
 # may still ask for one. With no argument the effective choices are printed last.
@@ -44,7 +45,7 @@
 # bin/haring-agent resolves a workdir.
 #
 # Exits 2 when called wrongly: an unknown option or kind, --kind without --driver, a
-# bare word, --project with nothing to write, a --max-parallel value that is not a
+# bare word, --project with --driver or with nothing to write, a --max-parallel value that is not a
 # whole number of 1 or more, or a driver with no worker folder. Exits
 # 1 when haring's own directory could not be found, or a driver could not be written.
 set -e
@@ -52,7 +53,7 @@ set -e
 KINDS="worker qa interrogator chief"
 
 usage() {
-  echo "usage: haring-agent-driver [--kind <kind>] --driver <driver> [--project]" >&2
+  echo "usage: haring-agent-driver [--kind <kind>] --driver <driver>" >&2
   echo "       haring-agent-driver --interrogate both|orchestrator-only|worker-only|none [--project]" >&2
   echo "       haring-agent-driver --qa-pass always|orchestrator-decides|on-demand [--project]" >&2
   echo "       haring-agent-driver --interrogator-pass always|orchestrator-decides|on-demand [--project]" >&2
@@ -94,7 +95,7 @@ fi
 # bin/haring-agent resolves a workdir.
 project=$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null || pwd)
 
-# A kind's driver and its source are settled by lib/haring_driver.py: the project's drivers file, then haring's, or not set.
+# A kind's driver and its source are settled by lib/haring_driver.py: the project's own setup, then haring's drivers file, or not set.
 # An empty source means the driver is not set.
 driver_of() {  # driver_of <kind>
   driver_settled=$(python3 "$HARING/lib/haring_driver.py" settle "$project" "$1")
@@ -195,13 +196,19 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ -n "$project_flag" ] && [ -n "$driver_flag" ]; then
+  echo "haring-agent-driver: a project sets a role's driver together with its model:" >&2
+  echo "  haring-model --project --driver $driver_flag --kind ${kind_flag:-<kind>} --model <model> [--effort <level>]" >&2
+  exit 2
+fi
+
 if [ -n "$kind_flag" ] && [ -z "$driver_flag" ]; then
   echo "haring-agent-driver: --kind needs --driver" >&2
   usage
 fi
 
 if [ -z "$driver_flag" ] && [ -z "$interrogate_flag" ] && [ -z "$qa_pass_flag" ] && [ -z "$interrogator_pass_flag" ] && [ -z "$chief_pass_flag" ] && [ -z "$max_parallel_flag" ]; then
-  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --driver, --interrogate, a pass setting or --max-parallel" >&2; usage; }
+  [ -z "$project_flag" ] || { echo "haring-agent-driver: --project needs --interrogate, a pass setting or --max-parallel" >&2; usage; }
   for kind in $KINDS; do
     driver_of "$kind"
     if [ -z "$driver" ] || [ "$driver" = "not set" ]; then

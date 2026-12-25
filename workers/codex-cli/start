@@ -12,8 +12,13 @@ checks the kept set and uses the read-only sandbox for a worker when edit was re
 on fresh and resumed turns alike; other kinds keep their kind's sandbox.
 
 The start program stays outside the sandbox while `codex exec` runs inside it. A worker
-with edit also gets the repository's git-dir and git-common-dir as writable roots on
-fresh, resumed and forked turns, so git can write its index and metadata.
+with edit in a git repository runs under a permission profile named haring-worker instead
+of the plain sandbox flag, on fresh, resumed and forked turns. Codex keeps .git read-only
+in its workspace-write sandbox even when it is a writable root, and only a profile rule
+that names the exact folder lifts that, so the profile names the repository's git-dir and
+git-common-dir. When the workdir is in the main checkout the profile adds each linked
+worktree and its git-dir too, because a run starts in the project itself and its task
+names the worktree to edit.
 
 `codex exec --json` prints one JSON object per line. Every line is passed through to
 standard output unchanged as it arrives. A fresh turn writes the thread id to
@@ -26,11 +31,16 @@ schema whose objects leave a property optional. schema_for() writes a temporary 
 the kind's schema with every object closed and every property required, which is the
 same report shape haring's readers already accept.
 """
-import json, os, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(os.path.dirname(HERE))
 import tools
+sys.path.insert(0, os.path.join(HARING, "lib"))
+import haring_homes
+
+# The permission profile a worker with edit gets inside a git repository.
+PROFILE = "haring-worker"
 
 # The sandbox is the kind's limit, enforced by Codex rather than by the prompt. A
 # resumed or forked turn takes no -s flag, so it carries the same policy as a config
@@ -71,20 +81,62 @@ def git_roots(workdir):
     return roots
 
 
+def linked_worktrees(workdir):
+    """The linked worktrees of the repository whose main checkout holds workdir, else none.
+
+    A worker started inside a linked worktree is kept to that one.
+    """
+    try:
+        listed = subprocess.run(
+            ["git", "-C", workdir, "worktree", "list", "--porcelain", "-z"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+        top = subprocess.run(
+            ["git", "-C", workdir, "rev-parse", "--show-toplevel"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if listed.returncode != 0 or top.returncode != 0:
+        return []
+    # git lists the main checkout first.
+    paths = [os.path.realpath(field[len("worktree "):]) for field in listed.stdout.split("\0")
+             if field.startswith("worktree ")]
+    if not paths or paths[0] != os.path.realpath(top.stdout.rstrip("\n")):
+        return []
+    return [path for path in paths[1:] if os.path.isdir(path)]
+
+
+def network_allowed():
+    """Whether the user's own Codex config opens the network for workspace-write.
+
+    A permission profile does not read that older setting, so it is carried over.
+    """
+    try:
+        with open(os.path.join(haring_homes.codex(), "config.toml"), encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return False
+    section = re.search(r"^\[sandbox_workspace_write\][^\n]*\n(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    return bool(section and re.search(r"^\s*network_access\s*=\s*true\b", section[1], re.M))
+
+
 def turn_configuration(kind, workdir, has_edit):
-    """Codex config overrides for this turn."""
-    settings = []
-    roots = []
-    if has_edit and kind == "worker":
-        roots.extend(git_roots(workdir))
-    unique_roots = []
-    for root in roots:
-        real = os.path.realpath(os.path.abspath(root))
-        if real not in unique_roots:
-            unique_roots.append(real)
-    if unique_roots:
-        settings.append("sandbox_workspace_write.writable_roots=" + json.dumps(unique_roots))
-    return settings
+    """Codex config overrides for this turn, empty when the sandbox flag is enough."""
+    if kind != "worker" or not has_edit:
+        return []
+    folders = git_roots(workdir)
+    if not folders:
+        return []
+    # Git runs what these two hold, outside the sandbox too, and a commit writes neither.
+    kept = [os.path.join(folders[-1], name) for name in ("hooks", "config")]
+    for worktree in linked_worktrees(workdir):
+        folders += [worktree] + git_roots(worktree)
+    # A quoted JSON string is a TOML string too, once it keeps its own characters.
+    access = dict.fromkeys(folders, "write") | dict.fromkeys(kept, "read")
+    rules = ",".join(f'{json.dumps(path, ensure_ascii=False)}="{word}"'
+                     for path, word in access.items())
+    network = ",network={enabled=true}" if network_allowed() else ""
+    return [f'default_permissions="{PROFILE}"',
+            f'permissions.{PROFILE}={{extends=":workspace",filesystem={{{rules}}}{network}}}']
 
 
 def usage():
@@ -174,11 +226,10 @@ def command(args, schema_file, sandbox, config=()):
             "--disable", "apps"]
     for setting in config:
         cmd += ["-c", setting]
-    if args["resume"]:
-        # resume and fork accept no -s flag; the same policy arrives as a config value.
-        cmd += ["-c", f'sandbox_mode="{sandbox}"']
-    else:
-        cmd += ["-s", sandbox]
+    if not config:
+        # A permission profile in config replaces the sandbox setting: Codex takes one or
+        # the other. resume and fork accept no -s flag, so there it is a config value.
+        cmd += (["-c", f'sandbox_mode="{sandbox}"'] if args["resume"] else ["-s", sandbox])
     if args["effort"]:
         cmd += ["-c", f'model_reasoning_effort={args["effort"]}']
     if args["resume"]:

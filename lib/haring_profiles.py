@@ -17,6 +17,7 @@ bin/haring-model runs this file for the profile commands.
 import contextlib, fcntl, os, subprocess, sys, unicodedata
 
 import haring_driver
+import haring_ignore
 
 KINDS = ("worker", "qa", "interrogator", "chief")
 LIST_KINDS = ("worker", "interrogator", "chief", "qa")
@@ -1092,7 +1093,7 @@ def _write_role_live(haring, kind, row):
     return [driver]
 
 
-def use_profile(haring, raw_to, project=None):
+def use_profile(haring, raw_to):
     with locked(haring):
         catalog = load_catalog(haring)
         kind_found, to_name, dest_rows = resolve_named(haring, catalog, raw_to)
@@ -1124,16 +1125,6 @@ def use_profile(haring, raw_to, project=None):
                     messages.append(
                         f"profile {to_name}: replaced {kind}: "
                         f"{_row_summary(old_live.get(kind))} -> {_row_summary(dest_rows.get(kind))}")
-            if project:
-                project_file = os.path.join(project, ".haring", "drivers")
-                for kind in LIST_KINDS:
-                    if kind not in dest_rows:
-                        continue
-                    project_driver = haring_driver.driver_from_file(project_file, kind)
-                    if project_driver and project_driver != dest_rows[kind][0]:
-                        messages.append(
-                            f"project override: {kind} runs on {project_driver} in this project "
-                            f"({project_file}), not {dest_rows[kind][0]}")
         catalog.switching = (old_name, to_name)
         write_catalog(haring, catalog)
         workers = _write_switch_live(haring, dest_rows)
@@ -1298,9 +1289,30 @@ USAGE = ("usage: haring_profiles.py list | show-rows <profile> | active-if-exist
          "profile-header | active-shipped | lifetime-note | differs <profile> | status <profile> | "
          "driver <profile> <kind> | rows <profile> | create <profile> [--from <profile>] | "
          "remove <profile> | rename <old> <new> | edit-plan <profile> [<destination>] | "
-         "edit-profile <profile> [<destination>] | use <profile> [<project>] | "
+         "edit-profile <profile> [<destination>] | use <profile> | "
+         "project-rows <project> | project-set <project> | project-clear <project> <kind>... | "
          "recover | restore-rows <profile> [<kind>] | restore-inactive <profile> [<kind>] | "
          "restore-active <profile> [<kind>] | run-locked <haring> <command...>")
+
+
+def write_project_rows(root, rows, clear=()):
+    """Save rows in a project's own setup, drop the kinds in clear, and return the file.
+
+    Other lines stay as they are, and a file left with no lines is removed.
+    """
+    path = haring_driver.project_models_path(root)
+    dropped = set(rows) | set(clear)
+    lines = [line for line in _read_lines(path)
+             if not line.split() or line.split()[0] not in dropped]
+    for kind in LIST_KINDS:
+        if kind in rows:
+            lines.append(" ".join(word for word in (kind, *rows[kind]) if word))
+    if any(line.strip() for line in lines):
+        haring_ignore.ignore_folder(os.path.dirname(os.path.dirname(path)))
+        _write_file(path, _join_lines(lines))
+    elif os.path.exists(path):
+        os.remove(path)
+    return path
 
 
 def _run_command(haring, argv):
@@ -1380,12 +1392,25 @@ def _run_command(haring, argv):
             haring, argv[2], records, argv[3] if len(argv) == 4 else None)
         print("\t".join(["edited", dest_kind, dest_name, mode, source_name]))
         return 0
-    if command == "use" and len(argv) in (3, 4):
-        old_name, to_name, workers, messages = use_profile(
-            haring, argv[2], argv[3] if len(argv) == 4 else None)
+    if command == "use" and len(argv) == 3:
+        old_name, to_name, workers, messages = use_profile(haring, argv[2])
         print("\t".join(["switched", old_name, to_name, " ".join(workers)]))
         for message in messages:
             print(message)
+        return 0
+    if command == "project-rows" and len(argv) == 3:
+        for line in format_rows(haring_driver.project_rows(argv[2])):
+            print(line)
+        return 0
+    if command == "project-set" and len(argv) == 3:
+        rows = {}
+        for line in sys.stdin.read().splitlines():
+            kind, driver, model, effort = line.split("\t")
+            rows[kind] = (driver, model, None if effort == "-" else effort)
+        print(write_project_rows(argv[2], rows))
+        return 0
+    if command == "project-clear" and len(argv) >= 4:
+        print(write_project_rows(argv[2], {}, argv[3:]))
         return 0
     if command == "recover" and len(argv) == 2:
         meta = recover_switch(haring)

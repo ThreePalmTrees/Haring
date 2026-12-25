@@ -17,6 +17,7 @@ It proves:
 - a continue uses its recorded worker, model and effort although saved settings changed;
 - a legacy run whose meta has no worker line continues as opencode with its recorded model and effort.
 - a one-run --driver supplies an unset role, selects that driver's model and effort, records the chosen driver, refuses use on a continue, and leaves saved settings unchanged;
+- a project's own setup wins over the Haring-wide settings for a launch and in haring-meta, also from a linked worktree, starts copilot-cli headless, and leaves other roles and projects alone;
 - a one-run driver override uses the existing unknown-driver, no-start, native-driver, --data, --untrusted-instructions and --tools refusals.
 
 It prints one line per case, ok or FAIL and why.
@@ -263,11 +264,11 @@ try:
     kind_lines = [l for l in r.stdout.splitlines()
                   if any(l.startswith(kind + ":") for kind in KINDS)]
     driver_fresh_ok = r.returncode == 0 and kind_lines == [f"{kind}: not set" for kind in KINDS]
-    driver_file = os.path.join(driver_project, ".haring", "drivers")
+    driver_file = os.path.join(haring, "drivers")
     write_lines(driver_file, ["qa opencode"])
     r2 = run([DRIVER], cwd=driver_project, env=base_env)
     driver_ok = (r2.returncode == 0
-                 and line_with(r2.stdout, "qa:") == f"qa: opencode ({os.path.realpath(driver_file)})"
+                 and line_with(r2.stdout, "qa:") == f"qa: opencode ({driver_file})"
                  and line_with(r2.stdout, "worker:") == "worker: not set")
     check("haring-agent-driver prints unset kinds as not set and saved kinds with their source",
           driver_fresh_ok and driver_ok,
@@ -315,14 +316,14 @@ try:
     model_override_ok = (r_model.returncode == 2 and "not set" in r_model.stderr
                          and snapshot(refuse_project) == before
                          and not os.path.exists(os.path.join(refuse_project, ".haring")))
-    write_lines(os.path.join(refuse_project, ".haring", "drivers"), ["worker"])
+    write_lines(os.path.join(haring, "drivers"), ["worker"])
     before_empty = snapshot(refuse_project)
     r_empty = run([AGENT, "worker", refuse_project, prompt, "--model", "test-model", "--no-watch"],
                   cwd=refuse_project, env=env)
     empty_driver_ok = (r_empty.returncode == 2 and "not set" in r_empty.stderr
                        and "unknown driver" not in r_empty.stderr
                        and snapshot(refuse_project) == before_empty)
-    write_lines(os.path.join(refuse_project, ".haring", "drivers"), ["worker opencode"])
+    write_lines(os.path.join(haring, "drivers"), ["worker opencode"])
     before_model = snapshot(refuse_project)
     r_no_model = run([AGENT, "worker", refuse_project, prompt, "--no-watch"],
                      cwd=refuse_project, env=env)
@@ -345,7 +346,7 @@ try:
     native_meta_ok = True
     details = []
     for orchestrator in ("codex", "copilot-cli", "antigravity-cli"):
-        write_lines(os.path.join(native_project, ".haring", "drivers"), ["worker claude"])
+        write_lines(os.path.join(haring, "drivers"), ["worker claude"])
         meta = run([META, native_project], cwd=native_project,
                    env=env_for(orchestrator=orchestrator))
         if meta.returncode != 0 or "not usable" in line_with(meta.stdout, "Drivers and models:") \
@@ -356,7 +357,7 @@ try:
                             ("copilot-cli", "claude"),
                             ("codex", "antigravity-cli"),
                             ("copilot-cli", "antigravity-cli")):
-        write_lines(os.path.join(native_project, ".haring", "drivers"), [f"worker {driver}"])
+        write_lines(os.path.join(haring, "drivers"), [f"worker {driver}"])
         meta = run([META, "--no-guide", native_project], cwd=native_project,
                    env=env_for(orchestrator=orchestrator))
         line = line_with(meta.stdout, "Drivers and models:")
@@ -382,7 +383,7 @@ try:
                 or "not usable" in terminal_line:
             native_meta_ok = False
             details.append(f"terminal {driver}: exit {terminal.returncode}, line {terminal_line!r}")
-    write_lines(os.path.join(native_project, ".haring", "drivers"), ["worker copilot-cli"])
+    write_lines(os.path.join(haring, "drivers"), ["worker copilot-cli"])
     before = snapshot(native_project)
     r_native = run([AGENT, "worker", native_project, prompt, "--no-watch"],
                    cwd=native_project, env=env_for(session="check-native-launch", orchestrator="codex"))
@@ -675,6 +676,49 @@ try:
           f"tools {tools_ok} {r_tools.stderr!r}, unknown {unknown_ok} {r_unknown.stderr!r}, "
           f"no-start {no_start_ok} {r_no_start.stderr!r}, native {native_override_ok} "
           f"{r_native_override.stderr!r}")
+
+    # A project's own setup: driver, model and effort for one role, over the Haring-wide ones.
+    clear_prefs()
+    write_lines(os.path.join(haring, "drivers"), ["worker opencode", "qa opencode"])
+    write_lines(os.path.join(haring, "models"), ["opencode worker wide-model", "opencode qa wide-model",
+                                               "stub worker wide-stub low"])
+    own = project_at("own-project")
+    subprocess.run(["git", "-C", own, "-c", "user.name=check", "-c", "user.email=check@localhost",
+                    "commit", "-q", "--allow-empty", "-m", "start"], check=True)
+    own_tree = os.path.join(scratch, "own-tree")
+    subprocess.run(["git", "-C", own, "worktree", "add", "-q", own_tree], check=True)
+    shutil.copy2(os.path.join(stub, "start"), os.path.join(haring, "workers", "copilot-cli", "start"))
+
+    def launched(workdir, kind="worker"):
+        r = run([AGENT, kind, workdir, prompt, "--no-watch"], cwd=workdir,
+                env=dict(env_for(session="check-own"), STUB_ARGS=os.path.join(scratch, "own-args")))
+        if r.returncode != 0:
+            return r.stderr
+        with open(os.path.join(r.stdout.strip().splitlines()[-1], "meta")) as f:
+            meta = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+        return tuple(meta.get(key) for key in ("worker", "model", "effort", "launch"))
+
+    own_file = os.path.join(own, ".haring", "models")
+    write_lines(own_file, ["worker stub own-model high"])
+    from_main, from_tree = launched(own), launched(own_tree)
+    own_meta = run([META, own], cwd=own, env=env_for())
+    write_lines(own_file, ["worker copilot-cli own-copilot high"])
+    from_copilot = launched(own)
+    copilot_meta = run([META, "--no-guide", own], cwd=own, env=env_for())
+    other_meta = run([META, "--no-guide", refuse_project], cwd=refuse_project, env=env_for())
+    check("a project's own setup wins for its role, also from a linked worktree, and starts copilot-cli headless",
+          from_main[:3] == ("stub", "own-model", "high")
+          and from_tree[:3] == ("stub", "own-model", "high")
+          and from_copilot == ("copilot-cli", "own-copilot", "high", "headless")
+          and "worker stub own-model effort high, qa opencode wide-model" in own_meta.stdout
+          and "Project setup: this project sets its own worker in .haring/models" in own_meta.stdout
+          and "worker copilot-cli own-copilot effort high" in copilot_meta.stdout
+          and "worker opencode wide-model" in other_meta.stdout,
+          f"main {from_main!r}, worktree {from_tree!r}, copilot {from_copilot!r}, "
+          f"meta {line_with(own_meta.stdout, 'Drivers and models:')!r} "
+          f"{line_with(own_meta.stdout, 'Project setup:')!r}, "
+          f"copilot meta {line_with(copilot_meta.stdout, 'Drivers and models:')!r}, "
+          f"other {line_with(other_meta.stdout, 'Drivers and models:')!r}")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 

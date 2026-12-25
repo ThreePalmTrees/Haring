@@ -26,11 +26,11 @@ It proves:
 - shipped refresh: --use on a Haring-provided profile ends with exactly its rows live when a stored copy differs, when it is active with changes, and when a refresh was interrupted between the two live files;
 - user profile: a user-created profile is set as saved, and leaving it saves its live settings;
 - migration: an old-format file becomes format 2 at its first write with profiles.old kept once and the notice printed, and a format 2 section whose name is now shipped is renamed and kept;
-- output: --use prints replaced roles and project driver overrides, a plain role change on a shipped profile prints the lifetime notice and --create command, and haring-model and haring-meta show the differs text;
+- output: --use prints replaced roles and names the roles the project sets, a plain role change on a shipped profile prints the lifetime notice and --create command, and haring-model and haring-meta show the differs text;
 - copy records: create writes them, rename follows and remove clears them, and a switching name with an arrow reads back;
 - profile copy: --profile changes or makes the right copy with --as, reuses only a related <profile> (custom), never changes a foreign one, leaves the source and activation alone, and refuses a shipped destination;
 - restore role: --restore-defaults X --kind K resets driver, model and effort of one role live and in a copy of a copy, and lists copies of an inactive shipped profile;
-- driver note: haring-agent-driver prints the shipped-profile lifetime note on a Haring-wide driver change and not with --project or a pass setting;
+- driver note: haring-agent-driver prints the shipped-profile lifetime note on a Haring-wide driver change and not with a pass setting, and refuses a driver with --project;
 - catalog decoding: invalid UTF-8 in profiles or suggested-profiles exits 1 cleanly in haring-model and warns and continues in haring-meta;
 - the profiles catalog keeps format 2 and rejects a saved line it does not know;
 - plain write: the lock is taken before validation, so variants and the effort warning run once.
@@ -1574,30 +1574,31 @@ try:
           f"collision-show {r_collision_show.returncode} {r_collision_show.stdout!r}, shipped-show {r_collision_shipped.returncode} {r_collision_shipped.stdout!r}, "
           f"old-switch {r_old_switch.returncode} {r_old_switch.stdout!r} {r_old_switch.stderr!r}")
 
-    # Case 24: --use prints replaced roles and project overrides, a plain shipped change prints its lifetime notice and --create command, the differs text shows in haring-model and haring-meta, and leaving drops and prints changes.
+    # Case 24: --use prints replaced roles and the roles the project sets, a plain shipped change prints its lifetime notice and --create command, the differs text shows in haring-model and haring-meta, and leaving drops and prints changes.
     saved_final = prefs()
     clear_prefs()
     live_missing = dict(CLAUDE_ROWS)
     live_missing["worker"] = ("claude", "old-model", "low")
     write_live_rows(live_missing)
     project_drivers = os.path.join(project, ".haring", "drivers")
-    os.makedirs(os.path.dirname(project_drivers), exist_ok=True)
-    write_lines(project_drivers, ["worker codex-cli", "qa claude"])
+    project_models = os.path.join(project, ".haring", "models")
+    os.makedirs(os.path.dirname(project_models), exist_ok=True)
+    write_lines(project_models, ["worker codex-cli own-model high"])
     r_output_use = run(["--use", "Claude Only"])
     replaced_lines = [line for line in r_output_use.stdout.splitlines()
                       if line.startswith("profile Claude Only: replaced ")]
     override_lines = [line for line in r_output_use.stdout.splitlines()
-                      if line.startswith("project override: ")]
+                      if line.startswith("Project setup: ")]
     output_use_ok = (
         r_output_use.returncode == 0
         and live_settings() == CLAUDE_ROWS
         and any("replaced worker:" in line for line in replaced_lines)
         and not any("replaced qa:" in line for line in replaced_lines)
-        and len(override_lines) == 1
-        and override_lines[0].startswith("project override: worker runs on codex-cli in this project")
-        and f"({os.path.realpath(project_drivers)})" in override_lines[0]
-        and override_lines[0].endswith(", not claude")
+        and override_lines == [f"Project setup: worker ({os.path.realpath(project_models)})"]
+        and ["worker:", "codex-cli", "own-model", "high"] in [
+            line.split() for line in r_output_use.stdout.splitlines()]
     )
+    os.remove(project_models)
     r_plain_shipped = run(["--kind", "worker", "--model", "changed"])
     plain_notice_ok = (
         r_plain_shipped.returncode == 0
@@ -1629,10 +1630,8 @@ try:
         and "changed" in drop_lines[0]
         and "[Claude Only]" not in catalog_text().splitlines()
     )
-    if os.path.exists(project_drivers):
-        os.remove(project_drivers)
     restore_prefs(saved_final)
-    check("output: --use prints one line per replaced role and per different project driver, a plain shipped change prints the lifetime and --create notice, haring-model and haring-meta show differs, and leaving drops and prints changes",
+    check("output: --use prints one line per replaced role and names the roles the project sets, a plain shipped change prints the lifetime and --create notice, haring-model and haring-meta show differs, and leaving drops and prints changes",
           output_use_ok and plain_notice_ok and differs_ok and drop_ok,
           f"ok={output_use_ok}/{plain_notice_ok}/{differs_ok}/{drop_ok}, use {r_output_use.returncode} {r_output_use.stdout!r} {r_output_use.stderr!r}, "
           f"plain {r_plain_shipped.returncode} {r_plain_shipped.stdout!r} {r_plain_shipped.stderr!r}, "
@@ -2002,12 +2001,12 @@ try:
     r_driver_project = run_driver(["--project", "--kind", "worker", "--driver", "claude"])
     r_driver_pass = run_driver(["--qa-pass", "on-demand"])
     no_note_ok = (
-        r_driver_project.returncode == 0 and r_driver_pass.returncode == 0
+        r_driver_project.returncode == 2 and not os.path.exists(project_drivers)
+        and "haring-model --project --driver claude --kind worker" in r_driver_project.stderr
+        and r_driver_pass.returncode == 0
         and "lasts until" not in r_driver_project.stdout
         and "lasts until" not in r_driver_pass.stdout
     )
-    if os.path.exists(project_drivers):
-        os.remove(project_drivers)
     r_plain_driver = run(["--driver", "claude", "--kind", "worker",
                           "--model", "note-once", "--effort", "high"])
     plain_once_ok = (
@@ -2016,7 +2015,7 @@ try:
         and r_plain_driver.stdout.count(note_text) == 1
     )
     restore_prefs(saved_final)
-    check("driver note: haring-agent-driver prints the shipped-profile lifetime note on a Haring-wide driver change, not for --project or a pass setting, and haring-model prints it once",
+    check("driver note: haring-agent-driver prints the shipped-profile lifetime note on a Haring-wide driver change and not for a pass setting, it refuses a driver with --project, and haring-model prints it once",
           driver_note_ok and no_note_ok and plain_once_ok,
           f"use {r_use_note.returncode} {r_use_note.stderr!r}, "
           f"driver {r_driver_note.returncode} {r_driver_note.stdout!r} {r_driver_note.stderr!r}, "

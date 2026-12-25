@@ -15,14 +15,22 @@ its arguments first on PATH, and proves:
   (workspace-write); and refusal before launch of a list without shell;
 - a narrowed worker without edit gets no PROGRESS.md or writing instruction, while an
   unnarrowed worker and one with edit do;
-- a worker with edit gets the repository's git-dir and git-common-dir as writable roots
-  on fresh, resumed and forked turns, linked worktrees get both folders once, and runs
-  without edit or other kinds get none.
+- a worker with edit in a git repository runs under the haring-worker permission profile
+  instead of the sandbox flag, which names the git-dir and git-common-dir on fresh, resumed
+  and forked turns and keeps the user's network setting; runs without edit, outside git or
+  of other kinds get no profile;
+- started in the main checkout it may write the linked worktrees and their git-dirs, a
+  removed one is left out, and one started in a linked worktree gets no other checkout;
+- where codex is installed, its own sandbox lets those rules commit in the main checkout
+  and in a worktree and refuses a write outside them, with no model called;
+- variants reads a model's levels from Codex's own list, leaves out ultra and persistent,
+  and an unlisted model falls back to the efforts file, for codex and codex-cli.
 
 It prints one line per case — ok, or FAIL and why — and exits 0 only when all pass,
-1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
+1 otherwise, and 2 when called wrongly. It writes only its temporary folder and, for the
+case with the real codex, a folder in the home directory that it removes.
 """
-import json, os, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 
 if len(sys.argv) != 1:
     print("usage: checks/codex-cli", file=sys.stderr)
@@ -230,13 +238,18 @@ emit({"type": "item.completed",
         return (f'sandbox_mode="{value}"' in argv and "-s" not in argv)
 
     def writable_roots(argv):
+        """The folders a haring-worker permission profile lets the run write, in order."""
         for arg in argv:
-            if arg.startswith("sandbox_workspace_write.writable_roots="):
-                try:
-                    return json.loads(arg.split("=", 1)[1])
-                except ValueError:
-                    return None
+            if arg.startswith("permissions.haring-worker="):
+                return [json.loads(quoted) for quoted in
+                        re.findall(r'("(?:[^"\\]|\\.)*")="write"', arg)]
         return []
+
+    def has_profile(argv):
+        """The profile replaces both forms of the sandbox setting."""
+        return ('default_permissions="haring-worker"' in argv and "-s" not in argv
+                and not any(arg.startswith("sandbox_mode=") for arg in argv)
+                and any('extends=":workspace"' in arg for arg in argv))
 
     r, log = start("worker-no-tools", ["--kind", "worker", "--model", "test-model"])
     check("fresh-worker-without-tools-workspace-write",
@@ -327,20 +340,18 @@ emit({"type": "item.completed",
          "--fork", "--tools", "read,shell,edit"], cwd=project)
     check("worker-with-edit-adds-repository-git-folder-on-every-turn",
           r_repo_fresh.returncode == 0 and len(log_repo_fresh) == 1
-          and has_sandbox_fresh(log_repo_fresh[0], "workspace-write")
+          and has_profile(log_repo_fresh[0])
           and writable_roots(log_repo_fresh[0]) == [project_git]
-          and not any(arg == "sandbox_workspace_write.network_access=false"
-                      for arg in log_repo_fresh[0])
+          and "network" not in " ".join(log_repo_fresh[0])
           and r_repo_resume.returncode == 0 and len(log_repo_resume) == 1
           and "resume" in log_repo_resume[0]
-          and has_sandbox_resume(log_repo_resume[0], "workspace-write")
+          and has_profile(log_repo_resume[0])
           and writable_roots(log_repo_resume[0]) == [project_git]
           and r_repo_fork.returncode == 0 and len(log_repo_fork) == 1
           and "fork" in log_repo_fork[0]
-          and has_sandbox_resume(log_repo_fork[0], "workspace-write")
+          and has_profile(log_repo_fork[0])
           and writable_roots(log_repo_fork[0]) == [project_git]
-          and not any(arg == "sandbox_workspace_write.network_access=false"
-                      for arg in log_repo_fork[0]),
+          and "network" not in " ".join(log_repo_fork[0]),
           f"fresh=({r_repo_fresh.returncode},{log_repo_fresh!r},{r_repo_fresh.stderr!r}) "
           f"resume=({r_repo_resume.returncode},{log_repo_resume!r},{r_repo_resume.stderr!r}) "
           f"fork=({r_repo_fork.returncode},{log_repo_fork!r},{r_repo_fork.stderr!r})")
@@ -396,11 +407,91 @@ emit({"type": "item.completed",
         cwd=linked_worktree)
     check("worker-with-edit-adds-linked-worktree-git-and-common-folders",
           r_wt_edit.returncode == 0 and len(log_wt_edit) == 1
-          and has_sandbox_fresh(log_wt_edit[0], "workspace-write")
+          and has_profile(log_wt_edit[0])
           and linked_git_dir != linked_common_dir
           and writable_roots(log_wt_edit[0]) == [linked_git_dir, linked_common_dir],
           f"exit={r_wt_edit.returncode} stderr={r_wt_edit.stderr!r} "
           f"argv={log_wt_edit!r} git={linked_git_dir!r} common={linked_common_dir!r}")
+
+    gone = os.path.join(scratch, "gone-worktree")
+    subprocess.run(["git", "-C", worktree_main, "worktree", "add", "-q",
+                    "-b", "gone", gone], check=True)
+    shutil.rmtree(gone)
+    os.makedirs(os.path.join(worktree_main, "sub"))
+    main_git = os.path.realpath(os.path.join(worktree_main, ".git"))
+    all_folders = [main_git, linked_real, linked_git_dir]
+    for name, where, more, expected in (
+            ("main", worktree_main, [], all_folders),
+            ("subfolder", os.path.join(worktree_main, "sub"), [], all_folders),
+            ("resume", worktree_main, ["--resume", "sess-1"], all_folders),
+            ("no-edit", worktree_main, ["--tools", "read,shell"], [])):
+        r_main, log_main = start(f"worktrees-from-{name}",
+                                 ["--kind", "worker", "--model", "test-model", *more], cwd=where)
+        check(f"worktrees-writable-from-{name}",
+              r_main.returncode == 0 and len(log_main) == 1
+              and writable_roots(log_main[0]) == expected,
+              f"exit={r_main.returncode} stderr={r_main.stderr!r} argv={log_main!r}")
+
+    # Codex decides what a rule really allows, so its own sandbox is asked. The folders sit
+    # outside the temporary folder, which every sandbox may write.
+    real_codex = shutil.which("codex")
+    if real_codex and sys.platform == "darwin":
+        place = tempfile.mkdtemp(prefix=".haring-codex-cli-check.", dir=os.path.expanduser("~"))
+        try:
+            top, side = os.path.join(place, "main"), os.path.join(place, "side")
+            commit = ("git -c user.name=Check -c user.email=check@example.com "
+                      "commit -q --allow-empty -m check")
+            subprocess.run(f"git init -q {top} && cd {top} && {commit} "
+                           f"&& git worktree add -q -b side {side}", shell=True, check=True)
+            r_rules, log_rules = start("real-rules", ["--kind", "worker", "--model", "test-model"],
+                                       cwd=top)
+            rules = [arg for arg in (log_rules or [[]])[0] if arg.startswith("permissions.")]
+            tried = subprocess.run(
+                [real_codex, "sandbox", "-P", "haring-worker", "-C", top, "-c", *rules, "--",
+                 "/bin/sh", "-c",
+                 f"cd {side} && echo x > new.txt && git add new.txt && {commit}; echo side=$?; "
+                 f"cd {top} && {commit}; echo main=$?; touch {place}/outside; echo outside=$?; "
+                 f"touch {top}/.git/hooks/pre-commit || echo hook-kept; "
+                 "git config a.b c || echo config-kept"],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            check("codex-sandbox-allows-the-commits-but-no-hooks-config-or-outside",
+                  "side=0\nmain=0\noutside=1\nhook-kept\nconfig-kept" in tried.stdout,
+                  f"rules={rules!r} out={tried.stdout!r} err={tried.stderr!r}")
+        finally:
+            shutil.rmtree(place, ignore_errors=True)
+
+    codex_home = os.path.join(scratch, "codex-home")
+    os.makedirs(codex_home)
+    for name, text, opened in (
+            ("on", "[sandbox_workspace_write]\nnetwork_access = true\n", True),
+            ("off", "[sandbox_workspace_write]\nnetwork_access = false\n", False),
+            ("elsewhere", "[sandbox_workspace_write]\n[other]\nnetwork_access = true\n", False)):
+        with open(os.path.join(codex_home, "config.toml"), "w") as f:
+            f.write(text)
+        r_net, log_net = start(f"network-{name}", ["--kind", "worker", "--model", "test-model"],
+                               cwd=project, extra={"CODEX_HOME": codex_home})
+        check(f"profile-keeps-the-users-network-setting-{name}",
+              r_net.returncode == 0 and len(log_net) == 1 and has_profile(log_net[0])
+              and any("network={enabled=true}" in arg for arg in log_net[0]) == opened,
+              f"exit={r_net.returncode} stderr={r_net.stderr!r} argv={log_net!r}")
+    with open(os.path.join(codex_home, "models_cache.json"), "w") as f:
+        json.dump({"models": [{"slug": "deep", "supported_reasoning_levels": [
+            {"effort": e} for e in ("low", "high", "max", "ultra", "persistent")]}]}, f)
+    for driver in ("codex", "codex-cli"):
+        for model, home, expected in (
+                ("deep", codex_home, ["low high max", "variants", ""]),
+                ("other", codex_home, ["low medium high xhigh max", "efforts", "warning"]),
+                ("deep", scratch, ["low medium high xhigh max", "efforts", "warning"])):
+            r_levels = subprocess.run(
+                [sys.executable, os.path.join(haring, "lib", "haring_driver.py"), "levels",
+                 driver, model], env=dict(base_env, CODEX_HOME=home),
+                capture_output=True, text=True, timeout=20)
+            got = (r_levels.stdout.split("\n") + ["", "", ""])[:3]
+            check(f"levels-{driver}-{model}-{expected[1]}-{os.path.basename(home)[:10]}",
+                  r_levels.returncode == 0 and got[0] == expected[0]
+                  and os.path.basename(got[1]) == expected[1]
+                  and got[2].startswith(expected[2]) and bool(got[2]) == bool(expected[2]),
+                  f"exit={r_levels.returncode} out={r_levels.stdout!r} err={r_levels.stderr!r}")
 
     def launch(name, args, extra=None):
         log = os.path.join(scratch, name + ".log")
@@ -469,7 +560,7 @@ emit({"type": "item.completed",
             pass
     check("agent-worker-without-tools-workspace-write-and-progress",
           result.returncode == 0 and plain_run and len(plain_log) == 1
-          and has_sandbox_fresh(plain_log[0], "workspace-write")
+          and has_profile(plain_log[0])
           and plain_progress and "Write your progress" in plain_prompt,
           f"exit={result.returncode} run={plain_run} stderr={result.stderr!r} "
           f"argv={plain_log!r} progress={plain_progress}")
@@ -482,7 +573,7 @@ emit({"type": "item.completed",
         edit_progress = os.path.exists(os.path.join(edit_run, "PROGRESS.md"))
     check("agent-worker-with-edit-workspace-write-and-progress",
           result.returncode == 0 and edit_run and len(edit_log) == 1
-          and has_sandbox_fresh(edit_log[0], "workspace-write")
+          and has_profile(edit_log[0])
           and writable_roots(edit_log[0]) == [project_git]
           and not any(arg == "sandbox_workspace_write.network_access=false"
                       for arg in edit_log[0])

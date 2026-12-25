@@ -2015,13 +2015,10 @@ try:
     fresh_watcher(proj_check)
     r_model = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
     fixture_models(DEFAULT_MODELS + "codex worker codex-model\n")
-    project_drivers = os.path.join(proj_check, ".haring", "drivers")
-    with open(project_drivers, "w") as f:
-        f.write("worker codex\nmax-parallel 2\n")
+    fixture_drivers(DEFAULT_DRIVERS + "worker codex\n")
     fresh_watcher(proj_check)
     r_headless = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
-    with open(project_drivers, "w") as f:
-        f.write("max-parallel 2\n")
+    fixture_drivers(DEFAULT_DRIVERS)
     fixture_models("fake worker fake-model high\nfake qa fake-model orchestrator-decides\n")
     fresh_watcher(proj_check)
     r_qa_missing = run_agent(["start", "qa", proj_check, str(make_task("checks-qa.md", "report"))], proj_check)
