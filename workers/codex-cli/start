@@ -126,11 +126,14 @@ def turn_configuration(kind, workdir, has_edit):
     folders = git_roots(workdir)
     if not folders:
         return []
+    # Git runs what these two hold, outside the sandbox too, and a commit writes neither.
+    kept = [os.path.join(folders[-1], name) for name in ("hooks", "config")]
     for worktree in linked_worktrees(workdir):
         folders += [worktree] + git_roots(worktree)
     # A quoted JSON string is a TOML string too, once it keeps its own characters.
-    rules = ",".join(json.dumps(folder, ensure_ascii=False) + '="write"'
-                     for folder in dict.fromkeys(folders))
+    access = dict.fromkeys(folders, "write") | dict.fromkeys(kept, "read")
+    rules = ",".join(f'{json.dumps(path, ensure_ascii=False)}="{word}"'
+                     for path, word in access.items())
     network = ",network={enabled=true}" if network_allowed() else ""
     return [f'default_permissions="{PROFILE}"',
             f'permissions.{PROFILE}={{extends=":workspace",filesystem={{{rules}}}{network}}}']

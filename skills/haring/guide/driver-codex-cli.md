@@ -17,7 +17,7 @@ Codex's `ultra` and `persistent` are left out: `ultra` is `max` plus agents Hari
 Codex enforces `workspace-write` for `worker` and `interrogator` and `read-only` for `qa` and `chief`, regardless of prompt.
 `--tools` narrows a run to the neutral tools `read`, `shell` and `edit`; a list must keep both `read` and `shell` because Codex cannot drop its shell.
 A narrowed `worker` without `edit` uses the read-only sandbox on fresh and resumed turns, while a `worker` with `edit` uses `workspace-write`; `interrogator` keeps `workspace-write` so `haring-ask` can write questions, and `qa` and `chief` stay read-only.
-In a git repository a `worker` with `edit` runs under the `haring-worker` permission profile that `workers/codex-cli/start` passes, because Codex keeps `.git` read-only in plain `workspace-write`; the profile adds the repository's git folders on every turn, so the worker commits.
+In a git repository a `worker` with `edit` runs under the `haring-worker` permission profile that `workers/codex-cli/start` passes, because Codex keeps `.git` read-only in plain `workspace-write`; the profile adds the repository's git folders on every turn, so the worker commits; hooks and git config stay read-only.
 Started in the main checkout, it can also edit and commit in the repository's linked worktrees that exist at launch, so create the worktree first, launch from the project and name the worktree's path in the task.
 Started inside a linked worktree, it can edit only that one, and its run folder lands there instead of under the job.
 `workers/codex-cli/start` stays outside the sandbox while `codex exec` runs inside it.

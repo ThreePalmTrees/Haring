@@ -450,10 +450,12 @@ emit({"type": "item.completed",
                 [real_codex, "sandbox", "-P", "haring-worker", "-C", top, "-c", *rules, "--",
                  "/bin/sh", "-c",
                  f"cd {side} && echo x > new.txt && git add new.txt && {commit}; echo side=$?; "
-                 f"cd {top} && {commit}; echo main=$?; touch {place}/outside; echo outside=$?"],
+                 f"cd {top} && {commit}; echo main=$?; touch {place}/outside; echo outside=$?; "
+                 f"touch {top}/.git/hooks/pre-commit || echo hook-kept; "
+                 "git config a.b c || echo config-kept"],
                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-            check("codex-sandbox-allows-the-commits-and-nothing-outside",
-                  "side=0\nmain=0\noutside=1" in tried.stdout,
+            check("codex-sandbox-allows-the-commits-but-no-hooks-config-or-outside",
+                  "side=0\nmain=0\noutside=1\nhook-kept\nconfig-kept" in tried.stdout,
                   f"rules={rules!r} out={tried.stdout!r} err={tried.stderr!r}")
         finally:
             shutil.rmtree(place, ignore_errors=True)

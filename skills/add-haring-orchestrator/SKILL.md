@@ -21,7 +21,7 @@ Read these under `$ROOT`.
 - `workers/README.md` sections 1, 3, "A worker the orchestrator starts" and 6.
 - All of `skills/haring/SKILL.md` and `skills/haring/guide/`.
   `haring-meta` prints the current `orchestrator-<name>.md` and each selected `driver-<driver>.md`.
-- `lib/haring_driver.py` for `orchestrator()`, `named_orchestrator()`, `NATIVE_DRIVERS` and driver file order in `settle_driver()`.
+- `lib/haring_driver.py` for `orchestrator()`, `named_orchestrator()`, `DRIVER_FACTS` and driver file order in `settle_driver()`.
 - `install.sh` for `--flavor`, `skill_dir()`, `flavor_worker()` and `installed-flavor`.
 - `bin/haring-root --check` for orchestrator to flavor mapping.
 - `bin/haring-meta` for `ORCHESTRATOR_SECTION` and `guide()`.
@@ -46,7 +46,7 @@ For one project only use `haring-model --project --driver <driver> --kind <kind>
 Without arguments the command lists each kind's driver.
 
 If the harness starts subagents from agent files, build that route first.
-For that route, use the worker folder name for the harness and add it to `NATIVE_DRIVERS` in `lib/haring_driver.py` so it is usable only under this orchestrator.
+For that route, use the worker folder name for the harness and add it to `DRIVER_FACTS` in `lib/haring_driver.py` with `"launch": "native"` so it is usable only under this orchestrator.
 No driver is a default: a fresh install has no driver or model set, and the client chooses one.
 This lets the harness manage its own workers.
 An optional command-line worker serves other orchestrators and cannot replace subagents.
@@ -115,7 +115,7 @@ Codex `write_stdin` returns new output only when its wait ends, so use 30-second
 `lib/haring_driver.py` has `named_orchestrator()` check `CODEX_SESSION_ID`, then `COPILOT_AGENT_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`.
 Add the new session variable to `named_orchestrator()` before `return None` because adoption needs the id (item l) and native driver usability names the orchestrator.
 `orchestrator()` returns that name or `claude`; keep it for adoption, session reporting and the orchestrator guide.
-Add the harness's native driver name to `NATIVE_DRIVERS` in `lib/haring_driver.py`.
+Add the harness's native driver to `DRIVER_FACTS` in `lib/haring_driver.py` with `"launch": "native"`.
 Use the worker folder name for the orchestrator so `bin/haring-watch` loads `workers/<that name>/adopt.py`.
 Without an id use command-line workers.
 
@@ -194,7 +194,7 @@ If per-call usage is missing, have the branch explain and exit 1 to avoid false 
 **o. Driver choices and native drivers.**
 There is no default driver and no session default: a fresh install has no driver or model set.
 `haring-agent-driver --driver <driver>` saves every role's driver, `--kind <kind> --driver <driver>` saves one, both Haring-wide.
-Add the harness's native driver to `NATIVE_DRIVERS` in `lib/haring_driver.py` so it is refused under another named orchestrator.
+Add the harness's native driver to `DRIVER_FACTS` in `lib/haring_driver.py` with `"launch": "native"` so it is refused under another named orchestrator.
 `bin/haring-meta`, `bin/haring-model`, `bin/haring-agent` and `bin/haring-agent-driver` share `settle_driver()` and `settle_model()`.
 
 **p. A sandbox around the orchestrator's shell.**
