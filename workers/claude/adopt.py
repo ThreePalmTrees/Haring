@@ -8,7 +8,7 @@ it is a non-empty string, and the saved effort policy for the kind, and prompt.m
 first user message. The projects root is ~/.claude/projects unless HARING_CLAUDE_PROJECTS
 names another folder, which is what points a check at a fixture instead.
 
-bin/haring-pulse loads this module for a Claude orchestrator alone and calls session() once,
+bin/haring-watch loads this module for a Claude orchestrator alone and calls session() once,
 before_scan() every one-second look, adopt() after every scan, and finish() for an ended
 run whose events.jsonl must be made whole before its report is written.
 """
@@ -25,7 +25,7 @@ SESSION = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
 
 
 def session():
-    """The Claude Code session this pulse belongs to, or "" when it names none."""
+    """The Claude Code session this watcher belongs to, or "" when it names none."""
     return SESSION
 
 
@@ -34,7 +34,7 @@ def before_scan(project, settled):
 
 
 def meta_files():
-    """Every subagent sidecar in this pulse's Claude Code session, oldest path first.
+    """Every subagent sidecar in this watcher's Claude Code session, oldest path first.
 
     The projects root holds one folder per project and each session folder beneath it;
     only the session named by CLAUDE_CODE_SESSION_ID is looked in, so a subagent of
@@ -84,11 +84,11 @@ def adopt(project, known):
     """Create a run for every subagent of this session that has none.
 
     A run is created at the moment the transcript's first line was written, so its
-    elapsed times are the subagent's own rather than the pulse's. The meta holds the
+    elapsed times are the subagent's own rather than the watcher's. The meta holds the
     transcript to read, the id the orchestrator needs to steer or stop it, the start the
     readers measure from, the sidecar's non-empty effort, and the saved effort policy for
     the kind or none. A subagent with no run and a transcript not yet readable is left for
-    the next look. known holds the agent ids this pulse has already seen and is added to
+    the next look. known holds the agent ids this watcher has already seen and is added to
     here; the new run folders are returned.
     """
     if not SESSION:

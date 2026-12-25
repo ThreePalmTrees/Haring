@@ -12,7 +12,7 @@ import json, os, time
 from datetime import datetime
 
 # A Claude Code session that dies mid-subagent never writes "finished": true to the
-# sidecar, so without a clock the run would read as live for ever and every pulse in the
+# sidecar, so without a clock the run would read as live for ever and every watcher in the
 # project would wait on it. The transcript is appended as the subagent works, and fifteen
 # minutes without a write is far past any single step a subagent takes.
 STALE_AFTER = 15 * 60  # seconds

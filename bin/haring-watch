@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
-"""haring-pulse — watch live runs and queues and wake the orchestrator only for what it
+"""haring-watch — watch live runs and queues and wake the orchestrator only for what it
 asked to see.
 
-    haring-pulse [project-dir] [--once] [--monitor]
+    haring-watch [project-dir] [--once] [--monitor]
 
 project-dir defaults to the current directory, resolved to its git top level the way
-haring-agent resolves a workdir. A pulse looks every second. A run without pulse_minutes
+haring-agent resolves a workdir. A watcher looks every second. A run without update_minutes
 in its meta prints only its ending, its question, an observation gap, one stuck line per
 silence spell after ten silent minutes, a native Codex worker's Message step, and the
-lines about a continued turn. This holds for every kind. A queued run without pulse_minutes
+lines about a continued turn. This holds for every kind. A queued run without update_minutes
 prints only its question and stuck line, since its queue reports failures and the end. A run whose
-meta holds pulse_minutes=<n> and pulse_from=<epoch seconds> prints an update at
-pulse_from plus n minutes, then every n minutes: the new steps since the last update, or
+meta holds update_minutes=<n> and update_from=<epoch seconds> prints an update at
+update_from plus n minutes, then every n minutes: the new steps since the last update, or
 the silence line when there are none. Its last steps print before its ending, and the
 stuck line applies to it. A queued run prints its own steps only when its own meta holds
-pulse_minutes; queue settings are not passed to runs.
+update_minutes; queue settings are not passed to runs.
 
-A queue without settings.pulse_minutes prints no counts line. Its failures, launch
+A queue without settings.update_minutes prints no counts line. Its failures, launch
 errors, pauses, stale dispatcher, questions and ending print as today. With
-settings.pulse_minutes=<n> and settings.pulse_from=<epoch seconds> its counts line prints
+settings.update_minutes=<n> and settings.update_from=<epoch seconds> its counts line prints
 every n minutes when the counts changed since the last one.
 
-A run's update schedule is kept in <run>/pulse.update, and a queue's in
-<queue>/pulse.update, so it survives a restarted pulse and restarted --once and --monitor
+A run's update schedule is kept in <run>/watch.update, and a queue's in
+<queue>/watch.update, so it survives a restarted watcher and restarted --once and --monitor
 calls, and n may exceed Monitor's 30-minute limit. When several updates were missed, one
-prints at once and the schedule continues on its grid. A change to pulse_minutes or
-pulse_from in meta is followed within a second or two.
+prints at once and the schedule continues on its grid. A change to update_minutes or
+update_from in meta is followed within a second or two.
 
 Everything that wakes the orchestrator is on stdout: endings, questions, observation gaps,
 stuck lines, scheduled updates, native Codex Message lines, continued-turn lines, queue
@@ -34,14 +34,14 @@ shows and never notifies: each step within about a second, a run of the same too
 as haring-wait folded it, a thinking or speech block cut to its last few lines, and a
 "waiting" line once a minute while a live run has not moved. The live view is off when
 stderr is the same file as stdout, for a --once poll, and for Codex and Copilot
-orchestrator sessions whose output has no panel beside it. Under 2>&1 the pulse says so
+orchestrator sessions whose output has no panel beside it. Under 2>&1 the watcher says so
 once. When the live view is on, a look that prints step rows carries one header line
-before them, such as "── Pulse received from Chief ──", naming the kinds of its runs and
+before them, such as "── Update from Chief ──", naming the kinds of its runs and
 counted inside the notification. stdout prints only these moments.
 
-While it lives, this process's pid is written to <project>/.haring/pulse and touched on
+While it lives, this process's pid is written to <project>/.haring/watcher and touched on
 every look. The file goes on every exit, but only while it still names this process. One
-pulse watches a project. A second one refuses with one stdout line naming the pid and exit
+watcher watches a project. A second one refuses with one stdout line naming the pid and exit
 1 when the file is fresh; a missing, unreadable, empty or stale file is taken over.
 
 One moment is fitted to one notification before anything is printed: endings, questions,
@@ -58,13 +58,13 @@ label is the tool's name, thinking, says or orchestrator, ask for a worker quest
 api_retry. elapsed counts from the run's start to when the event happened. A standalone
 line opens with "<tag> (<run folder name>) <elapsed>". A native Codex worker's Message
 step prints at once as "<tag> (<run folder name>) <elapsed> message <text>" for a run
-without pulse_minutes. A challenger's question is an ask line tagged with its conversation:
+without update_minutes. A challenger's question is an ask line tagged with its conversation:
 
     <conversation> ask Q<n>: <question>
 
 The live view opens every row with "<tag> ", its waiting lines with "<tag> <elapsed>", and
 ends an update with a line naming its runs. When a worker of a job asks a question, the
-last few steps of the other live runs of that job without pulse_minutes follow, at most
+last few steps of the other live runs of that job without update_minutes follow, at most
 about 500 characters each and once, from memory only; a challenger's question does not
 trigger them.
 
@@ -75,7 +75,7 @@ client now, since no watchdog or tool stops it. haring-agent stops its own runs 
 fifteen minutes of real silence. A stuck line comes after STUCK_AFTER seconds, ten
 minutes, of counted silence with only retries or nothing written, excluding sleep gaps and
 recorded observation gaps; it says what was silent and that the run is live, and
-<run>/pulse.stuck keeps a restarted pulse from repeating it until new activity clears it.
+<run>/watch.stuck keeps a restarted watcher from repeating it until new activity clears it.
 
 An ended line may be followed by one challenge line as the challenge setting and
 challenger-pass ask (see haring-agent-driver): worker-only and both ask for a run when it
@@ -86,7 +86,7 @@ haring-ask target, and it settles for the run's parent job. A queued run gets no
 challenge. Abandoned work, stopped runs, stalled runs and gone runs each get one ended
 line; a run that reports gets `ended, reported: haring-report <run>`.
 
-The pulse takes on every live run whenever it started and ends within a second or two of
+The watcher takes on every live run whenever it started and ends within a second or two of
 the last one. A command-line run watched live is held through a short heartbeat gap before
 being called gone; a report, stopped marker or stalled marker ends it at once. A subagent
 read as ended by fifteen minutes of silence, with no end in its transcript, gets no report
@@ -99,7 +99,7 @@ with a no-answer report after the settle. A late first hand-back repairs that no
 report with one line. A reported subagent continued by its orchestrator is reopened when
 its transcript grows past its events.jsonl, following the new turn from where the first
 stopped. A scheduled run prints the continued line when reopened; a default run prints only
-the idle-again line. report.json is never rewritten, and a turn that ended before the pulse
+the idle-again line. report.json is never rewritten, and a turn that ended before the watcher
 looked is only copied into the run.
 
 Adoption belongs to the running orchestrator, chosen by lib/haring_driver.py: each
@@ -107,62 +107,62 @@ orchestrator's module lives in workers/<name>/adopt.py and the shared helpers in
 lib/haring_adopt.py. An adopted subagent still going is reported like any run; one already
 ended gets a report from lib/haring_report.py and stats.txt, with events.jsonl made whole
 first. Only the chosen orchestrator's session variables count. Without a session id the
-pulse says once that it adopts nothing.
+watcher says once that it adopts nothing.
 
-With --once the pulse is a poll: it exits 0 after the first look that printed anything, or
+With --once the watcher is a poll: it exits 0 after the first look that printed anything, or
 when no worker it would take on is live. An OpenCode or Antigravity CLI orchestrator shell
-is a poll without the flag; Claude Code, Codex and Copilot sessions keep the ordinary pulse
+is a poll without the flag; Claude Code, Codex and Copilot sessions keep the ordinary watcher
 and live view. An explicit --once is a poll whatever the environment names. A poll writes
-<run>/pulse.pos for the bytes of steps it printed, <run>/pulse.ended once it printed an
+<run>/watch.pos for the bytes of steps it printed, <run>/watch.ended once it printed an
 ending, <run>/ask.pos for questions, and <run>/gaps.pos for observation gaps, so a restart
 prints only what is new. A poll ending with runs or a Claude hand-back still awaited names
-them and says to start the next poll. With --monitor the pulse checks a MONITOR_LIMIT of
+them and says to start the next poll. With --monitor the watcher checks a MONITOR_LIMIT of
 29 minutes from its start; at the deadline with runs or queue dispatchers live it writes
 the same checkpoint, removes its pid file, prints one line naming what is live and the next
-Monitor command, and exits 0. With no run live it ends as a plain pulse does. A --monitor
-pulse starts from the checkpoint a poll leaves.
+Monitor command, and exits 0. With no run live it ends as a plain watcher does. A --monitor
+watcher starts from the checkpoint a poll leaves.
 
 Queues live as <job>/queues/<id>/queue.json, read with a cursor in <queue>/events.pos in
-the continuous loop and polls. A fresh <queue>/alive keeps the pulse alive with no child.
+the continuous loop and polls. A fresh <queue>/alive keeps the watcher alive with no child.
 Each look prints whole lines for a failed, killed or launch-error item (with haring-report
 when it has a run), a pause after a launch error with its resume command, a stale
 dispatcher once per spell, and the queue ending with its counts and
 `haring-agent queue status <id>`. Under the challenge setting worker-only or both a queue
 ending also gets one queue challenge line. A queued run's questions print at once. A queue
-whose record holds settings.pulse_minutes and settings.pulse_from prints
+whose record holds settings.update_minutes and settings.update_from prints
 `queue <id>: <counts>` on that schedule when the counts changed since the last counts line,
 and no counts line without them. A queued run prints its own steps only when its own meta
-has pulse_minutes. A poll ending with only a queue dispatcher live names the next poll.
+has update_minutes. A poll ending with only a queue dispatcher live names the next poll.
 
-A native Codex worker's Message step prints at once for a run without pulse_minutes as
-`<tag> (<run folder name>) <elapsed> message <text>`. `haring-agent pulse <run> <n>|off`
-writes or removes pulse_minutes and pulse_from in a live run's meta, and the next look
+A native Codex worker's Message step prints at once for a run without update_minutes as
+`<tag> (<run folder name>) <elapsed> message <text>`. `haring-agent updates <run> <n>|off`
+writes or removes update_minutes and update_from in a live run's meta, and the next look
 follows it.
 
 Exits 0 once no worker it took on is live any more, or after about 120 seconds if no worker
 ever appears. Exits 2 for an unknown flag or a project directory that does not exist. A
-fresh haring-pulse already watching the project refuses with exit 1; one pulse per project
+fresh haring-watch already watching the project refuses with exit 1; one watcher per project
 is the design.
 """
 import sys, os, time, json, subprocess, signal, shlex, importlib.util, glob
 
-USAGE = "usage: haring-pulse [project-dir] [--once] [--monitor]"
+USAGE = "usage: haring-watch [project-dir] [--once] [--monitor]"
 HARING = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 # The event stream readers, the adoption helpers and each tool's home folder live in
 # lib/, shared with the other commands that read a run.
 sys.path.insert(0, os.path.join(HARING, "lib"))
 import haring_events, haring_live, haring_view, haring_driver, haring_adopt, haring_ignore, haring_question, haring_runs, haring_report, haring_workflow, haring_stall
-FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the pulse alive
-MONITOR_LIMIT = 29 * 60  # seconds before a --monitor pulse hands its place to the next one
+FIRST_LIVE_DEADLINE = 120  # a first worker appearing within this keeps the watcher alive
+MONITOR_LIMIT = 29 * 60  # seconds before a --monitor watcher hands its place to the next one
 WAITING_AFTER = 60   # a live view waiting line prints this long after no new step
 STUCK_AFTER = 600    # a run silent this long prints one stuck line per spell
-SECONDS_PER_MINUTE = 60  # pulse_minutes values count these
+SECONDS_PER_MINUTE = 60  # update_minutes values count these
 # Claude Code writes the sidecar's "finished": true before the last transcript line is on
 # disk; the SubagentHandback call carrying the report can follow seconds later. An ended
 # adopted run is held this long for that call before a report is written without it.
 CLAUDE_SETTLE = 15
 HEARTBEAT_GRACE = 15  # a live command-line run may miss its heartbeat this long
-PULSE_FILE = "pulse"       # <project>/.haring/pulse, the watching pulse's pid
+WATCH_FILE = "watcher"     # <project>/.haring/watcher, the pid of the running watcher
 def load_adopter(name):
     """The adoption module for orchestrator <name>, from workers/<name>/adopt.py.
 
@@ -177,7 +177,7 @@ def load_adopter(name):
     return module
 
 
-# The orchestrator running this pulse, chosen once by lib/haring_driver.py, and that orchestrator's
+# The orchestrator running this watcher, chosen once by lib/haring_driver.py, and that orchestrator's
 # adoption module. A session's variables pass to the processes it starts, so an outer
 # orchestrator's session id can sit beside the running one's; loading one module is what keeps
 # adoption, the session log and mirroring for the orchestrator that is running. The module
@@ -187,7 +187,7 @@ ADOPT = load_adopter(ORCHESTRATOR)
 ADOPTING = bool(ADOPT.session())
 
 # The live view is stderr, which the Monitor shows in the task's output but never
-# notifies. When stderr is the same file as stdout — a pulse started with 2>&1, or read
+# notifies. When stderr is the same file as stdout — a watcher started with 2>&1, or read
 # through one pty — every live line would become a wake-up, so the view is off and the
 # client is told once. A --once poll and an orchestrator whose output is read through one
 # command are off as well, without a line: the orchestrator reads that command's output, and
@@ -200,7 +200,7 @@ def update_header(tags):
     """Name the kinds whose steps this moment prints, each once, in the order they appear."""
     kinds = dict.fromkeys(tag.split("-", 1)[0] for tag in tags)
     names = ["QA" if kind == "qa" else kind.capitalize() for kind in kinds]
-    return f"── Pulse received from {', '.join(names)} ──"
+    return f"── Update from {', '.join(names)} ──"
 
 
 def live_line(text):
@@ -215,7 +215,7 @@ def live_rows_out(tag, rows):
 
 
 class Output:
-    """The lines one moment of the pulse prints, held until the moment ends.
+    """The lines one moment of the watcher prints, held until the moment ends.
 
     The lines printed before the loop join the first moment's lines, so a startup line and
     the first look together still fit one notification. Steps wait here as rows while the
@@ -248,7 +248,7 @@ output = Output()
 
 
 def die(message, code):
-    """Say why this pulse cannot go on, on stdout, and exit.
+    """Say why this watcher cannot go on, on stdout, and exit.
 
     stdout is what wakes the orchestrator, so an error and the usage are printed here; stderr
     carries the client's live view, which the monitor shows and never notifies.
@@ -284,13 +284,13 @@ while i < len(argv):
     elif project_arg is None:
         project_arg = a
     else:
-        die("haring-pulse takes at most one project directory", 2)
+        die("haring-watch takes at most one project directory", 2)
     i += 1
 
 # An OpenCode or Antigravity background shell notifies the orchestrator only when the
-# command exits. A pulse started there is therefore a poll, so the question or step it
+# command exits. A watcher started there is therefore a poll, so the question or step it
 # prints is followed by the shell's completion notification and the orchestrator can start
-# the next poll. The other orchestrators keep the ordinary pulse they start themselves.
+# the next poll. The other orchestrators keep the ordinary watcher they start themselves.
 # lib/haring_driver.py decides which harness the environment names.
 if haring_driver.session_harness()[0] in ("opencode", "antigravity-cli"):
     once = True
@@ -301,7 +301,7 @@ if not os.path.isdir(project_arg):
     die(f"not a directory: {project_arg}", 2)
 
 # The project is the git top level of the given directory when there is one, else the
-# directory itself — the same resolution haring-agent uses, so a pulse pointed at any
+# directory itself — the same resolution haring-agent uses, so a watcher pointed at any
 # subdirectory of a project finds the same .haring/runs/ a worker started there wrote to.
 top = subprocess.run(["git", "-C", os.path.abspath(project_arg), "rev-parse", "--show-toplevel"],
                      capture_output=True, text=True).stdout.strip()
@@ -311,14 +311,14 @@ project = top or os.path.abspath(project_arg)
 haring_ignore.ignore_folder(project)
 live_view = not STREAMS_MERGED and not once and ORCHESTRATOR == "claude"
 if STREAMS_MERGED and not once and ORCHESTRATOR == "claude":
-    output.line("live view off: stderr is the same file as stdout; start the pulse "
+    output.line("live view off: stderr is the same file as stdout; start the watcher "
                 "without 2>&1 to see each step in the task's output")
 if not ADOPTING:
     if ORCHESTRATOR == "antigravity-cli":
-        output.line("adopt nothing: this pulse adopts no Antigravity subagents")
+        output.line("adopt nothing: this watcher adopts no Antigravity subagents")
     else:
         output.line("adopt no CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or "
-                    "COPILOT_AGENT_SESSION_ID: this pulse adopts no Claude Code, Codex or "
+                    "COPILOT_AGENT_SESSION_ID: this watcher adopts no Claude Code, Codex or "
                     "Copilot subagents")
 
 
@@ -326,15 +326,15 @@ def elapsed(since):
     return haring_view.fmt_elapsed(time.time() - since)
 
 
-# Whether a pulse pid file names a pulse that is watching: the file was written less than
-# HEARTBEAT_LIMIT seconds ago, which is what the pulse keeps true by touching it every
-# second. A missing, unreadable, empty or stale file is no pulse, and the caller takes the
+# Whether a watcher pid file names a watcher that is watching: the file was written less than
+# HEARTBEAT_LIMIT seconds ago, which is what the watcher keeps true by touching it every
+# second. A missing, unreadable, empty or stale file is no watcher, and the caller takes the
 # file over. Age is the test rather than the pid or its command because a file's age can be
 # read from any sandbox, while a signal or ps against another shell's process is refused
-# under an orchestrator's sandbox; a pid a dead pulse once held may also be given to another
-# process. A file left behind by a pulse killed with SIGKILL goes stale within
+# under an orchestrator's sandbox; a pid a dead watcher once held may also be given to another
+# process. A file left behind by a watcher killed with SIGKILL goes stale within
 # HEARTBEAT_LIMIT seconds and is taken over.
-def live_pulse_pid(path):
+def live_watch_pid(path):
     if not haring_live.fresh(path):
         return None
     try:
@@ -344,16 +344,16 @@ def live_pulse_pid(path):
     return text if text.isdigit() else None
 
 
-# What this pulse has learned about each run folder, and the ones it is done with.
+# What this watcher has learned about each run folder, and the ones it is done with.
 # A run folder is read once: its meta is kept here, and a run that has reported, whose
 # worker is gone, or whose worker module cannot be loaded joins `settled`. A settled run
-# is never read again by this pulse — no meta parse and no worker module load — while the
+# is never read again by this watcher — no meta parse and no worker module load — while the
 # scan still lists the runs folder each look, so a folder created since the last look is
 # found within a second.
 known_runs = {}
 settled = set()
-taken = set()          # runs this pulse has taken on: seen live, or adopted
-reported_ended = set() # runs whose ending this pulse has already printed
+taken = set()          # runs this watcher has taken on: seen live, or adopted
+reported_ended = set() # runs whose ending this watcher has already printed
 unfinished = set()     # subagents read as ended by silence, watched for their real end
 resumable = {}         # reported subagent runs of this orchestrator's session -> their meta
 pending = {}           # Claude runs held for a hand-back that may still be flushing -> monotonic since
@@ -361,9 +361,9 @@ heartbeat_gaps = {}    # command-line runs held through a stale heartbeat -> mon
 PID_GRACE = 60   # seconds a fresh haring-agent meta may go without its pid= line
 known_agents = set()
 stopping = False   # set by the signal handler, so a signal's SystemExit is not swallowed
-queue_pos = {}       # queue folder -> last event seq the pulse printed
-queue_stale = set()  # queues whose stale-dispatcher line this pulse already printed
-queue_ended = set()  # queue folders whose ending this pulse already printed
+queue_pos = {}       # queue folder -> last event seq the watcher printed
+queue_stale = set()  # queues whose stale-dispatcher line this watcher already printed
+queue_ended = set()  # queue folders whose ending this watcher already printed
 queue_summary = {}   # queue folder -> last summary counts printed
 queue_summary_dirty = set()  # queue folders whose saved summary needs writing
 live_dispatchers = []  # queue folders whose dispatcher heartbeat is fresh
@@ -373,15 +373,15 @@ def warn_unloadable(run):
     """Say once that a run's worker events module cannot be loaded, naming both."""
     path = os.path.join(haring_events.worker_dir(run), "events.py")
     output.line(f"warning {os.path.basename(run)}: cannot load its worker events module "
-                f"{path}; ignoring this run for the rest of this pulse")
+                f"{path}; ignoring this run for the rest of this watcher")
 
 
 def in_heartbeat_gap(run, meta):
-    """Whether a command-line run this pulse watched live may be alive through a stale
+    """Whether a command-line run this watcher watched live may be alive through a stale
     heartbeat.
 
     The runner touches <run>/alive every second, but a loaded machine can leave a gap
-    longer than haring_live's freshness limit. A run this pulse already saw live, has a
+    longer than haring_live's freshness limit. A run this watcher already saw live, has a
     pid, has no report and no explicit stop or stall marker is held for HEARTBEAT_GRACE
     seconds from the first stale look. A run whose ending an earlier poll already printed
     is not held again: the ordinary stale-heartbeat path settles it. A heartbeat that
@@ -403,12 +403,12 @@ def scan_runs():
     """The one look at the runs folder each second, shared by the readers below.
 
     Returns (live, ended, reported): every run whose worker is still going, every run
-    whose worker is gone and which has no report, and every run this pulse took on whose
+    whose worker is gone and which has no report, and every run this watcher took on whose
     report has landed since the look before. The report check comes before run_alive, so
     a run that has already reported never loads its worker module. A reported run is
-    handed back only after this pulse took it on; an old run that finished before this
-    pulse began is settled in silence. A run whose worker module cannot be loaded is
-    warned about once and then ignored, so one unreadable run cannot end the pulse and
+    handed back only after this watcher took it on; an old run that finished before this
+    watcher began is settled in silence. A run whose worker module cannot be loaded is
+    warned about once and then ignored, so one unreadable run cannot end the watcher and
     hide the other runs.
     """
     live, ended, reported = [], [], []
@@ -463,7 +463,7 @@ def scan_runs():
             going = haring_events.run_alive(run, meta)
         except SystemExit:
             if stopping:
-                raise   # the signal handler's exit belongs to the pulse, not this run
+                raise   # the signal handler's exit belongs to the watcher, not this run
             warn_unloadable(run)
             settled.add(run)
             continue
@@ -497,8 +497,8 @@ def adopt_subagents():
     """Adopt the running orchestrator's new subagents as runs.
 
     The module returns the run folders it created. A subagent that had already finished
-    when it was adopted is a record, not a worker this pulse follows: it gets its report,
-    but no ended line, and it does not count as a worker seen, so a pulse started in a
+    when it was adopted is a record, not a worker this watcher follows: it gets its report,
+    but no ended line, and it does not count as a worker seen, so a watcher started in a
     session with earlier subagents keeps waiting for the one about to start.
     """
     if not ADOPTING:
@@ -526,7 +526,7 @@ def look_continued():
     one line says so, because the fallback was written before that hand-back landed.
 
     Returns the runs reopened on this look, as scan_runs hands runs back: they are live
-    from the next scan, and until then they keep the pulse from ending.
+    from the next scan, and until then they keep the watcher from ending.
     """
     reopened = []
     for run, meta in list(resumable.items()):
@@ -570,7 +570,7 @@ def look_continued():
         except OSError:
             pass
         taken.add(run)
-        if pulse_active(run):
+        if updates_on(run):
             output.line(f"{head(run, meta)} continued: following its new turn; "
                         f"haring-report keeps the first turn's answer")
         reopened.append((run, meta, os.path.join(run, "meta")))
@@ -587,7 +587,7 @@ def end_continued(run, meta, meta_path):
     """
     feed = take_feed(run, meta)
     feed.drain()
-    if pulse_active(run):
+    if updates_on(run):
         lines = feed.take()
         tag, name, rows = stream_rows(run, meta, lines)
         if rows:
@@ -643,10 +643,10 @@ def finish_subagents(ended):
     the finished run. A run whose transcript is unavailable is set aside with the other
     ended runs rather than looked at again.
 
-    A Claude run this pulse took on is held for CLAUDE_SETTLE when its sidecar says
+    A Claude run this watcher took on is held for CLAUDE_SETTLE when its sidecar says
     finished but its transcript does not yet hold the SubagentHandback call. The sidecar
     can run ahead of the transcript's last line, and a report written from that partial
-    copy would say the run gave no answer and end the pulse before the hand-back lands.
+    copy would say the run gave no answer and end the watcher before the hand-back lands.
     The run stays out of `settled` while it is held, so every look copies it again and
     writes the report once the hand-back is there. A run with none after the settle gets
     the no-answer report.
@@ -668,7 +668,7 @@ def finish_subagents(ended):
         # may still be working: one long tool call writes nothing until it returns. A
         # report written now would say it gave no answer, and its ended line would read
         # as done. It gets a marker and no report instead; when it does finish, the next
-        # pulse to look finds it ended with its end written and reports it then.
+        # watcher to look finds it ended with its end written and reports it then.
         done = getattr(events, "completed", None)
         if done and not done(run, meta):
             if not os.path.exists(os.path.join(run, UNFINISHED)):
@@ -677,14 +677,14 @@ def finish_subagents(ended):
                         f.write(f"at={int(time.time())}\n")
                 except OSError:
                     pass
-            # Looked at again on every look, so its end is reported while this pulse lives.
+            # Looked at again on every look, so its end is reported while this watcher lives.
             settled.discard(run)
             known_runs.pop(run, None)
             pending.pop(run, None)
             unfinished.add(run)
             continue
         # Claude Code's sidecar can say finished before the transcript's final hand-back
-        # is written. A run this pulse watched live is held for that line; one adopted
+        # is written. A run this watcher watched live is held for that line; one adopted
         # after it ended is a record and gets its report as it stands.
         if worker == "claude" and run in taken:
             handback = getattr(events, "handed_back", None)
@@ -703,7 +703,7 @@ def finish_subagents(ended):
         haring_report.write_subagent_report(run, meta, HARING)
 
 
-# One feed per run, kept for the life of this pulse: it remembers where the reader
+# One feed per run, kept for the life of this watcher: it remembers where the reader
 # stopped in the run's stream, holds the entries not yet sent to the orchestrator, and writes
 # each new step to the client's live view before the look that carries it. The first look
 # reads the stream from where the run began: the start its meta records, or the meta
@@ -711,19 +711,19 @@ def finish_subagents(ended):
 feeds = {}
 
 
-POLL_POS = "pulse.pos"      # <run>/pulse.pos, the poll's printed position
-POLL_ENDED = "pulse.ended"  # <run>/pulse.ended, the poll's printed ending
+POLL_POS = "watch.pos"      # <run>/watch.pos, the poll's printed position
+POLL_ENDED = "watch.ended"  # <run>/watch.ended, the poll's printed ending
 UNFINISHED = "unfinished"   # <run>/unfinished, a subagent read as ended with no end of its own
 CONTINUED = "continued"     # <run>/continued, a reported subagent given another turn
 POLL_ASKS = "ask.pos"       # <run>/ask.pos, the poll's ask.jsonl position
-POLL_GAPS = "gaps.pos"      # <run>/gaps.pos, the pulse's gaps position
+POLL_GAPS = "gaps.pos"      # <run>/gaps.pos, the watcher's gaps position
 GAPS = "gaps"               # <run>/gaps, observation gaps recorded by the watchdog
-QUEUE_POS = "events.pos"    # <queue>/events.pos, the pulse's queue event sequence cursor
+QUEUE_POS = "events.pos"    # <queue>/events.pos, the watcher's queue event sequence cursor
 QUEUE_SUMMARY = "events.summary"  # <queue>/events.summary, the last printed summary counts
-QUEUE_ENDED = "pulse.ended" # <queue>/pulse.ended, the printed queue ending marker
-QUEUE_STALE = "pulse.stale" # <queue>/pulse.stale, the printed stale-dispatcher marker
-STUCK_MARKER = "pulse.stuck"  # <run>/pulse.stuck, the printed stuck line marker
-UPDATE_MARKER = "pulse.update"  # <run>/ or <queue>/pulse.update, the last printed schedule slot
+QUEUE_ENDED = "watch.ended" # <queue>/watch.ended, the printed queue ending marker
+QUEUE_STALE = "watch.stale" # <queue>/watch.stale, the printed stale-dispatcher marker
+STUCK_MARKER = "watch.stuck"  # <run>/watch.stuck, the printed stuck line marker
+UPDATE_MARKER = "watch.update"  # <run>/ or <queue>/watch.update, the last printed schedule slot
 RECENT_STEPS = 3      # last steps kept in memory for a question follow-up
 WAITING_STEP_CHARS = 160  # longest one remembered step row; three fit about 500 chars
 recent_steps = {}     # run folder -> its last formatted step rows, memory only
@@ -731,27 +731,27 @@ stuck_runs = {}       # run folder -> counted silence and retry state
 live_snapshot = []    # live runs on the last scan, for waiting steps after a question
 
 
-def pulse_schedule(run):
-    """(pulse_minutes, pulse_from) from a run's fresh meta, or None when it is off.
+def update_schedule(run):
+    """(update_minutes, update_from) from a run's fresh meta, or None when it is off.
 
-    The meta is read on every look so a change by haring-agent pulse while the run is
-    live takes effect on the next look rather than at the next pulse.
+    The meta is read on every look so a change by haring-agent updates while the run is
+    live takes effect on the next look rather than at the next watcher.
     """
     try:
         with open(os.path.join(run, "meta")) as f:
             fields = dict(l.strip().split("=", 1) for l in f if "=" in l)
     except OSError:
         return None
-    minutes = parse_whole(fields.get("pulse_minutes"), 1)
-    origin = parse_whole(fields.get("pulse_from"), 0)
+    minutes = parse_whole(fields.get("update_minutes"), 1)
+    origin = parse_whole(fields.get("update_from"), 0)
     if minutes is None or origin is None:
         return None
     return minutes, origin
 
 
-def pulse_active(run):
+def updates_on(run):
     """Whether this run currently asks for scheduled updates."""
-    return pulse_schedule(run) is not None
+    return update_schedule(run) is not None
 
 
 def schedule_marker(folder):
@@ -813,10 +813,10 @@ def saved_update_pos(run):
 
 
 def queue_schedule(record):
-    """(pulse_minutes, pulse_from) from a queue record's fresh settings, or None."""
+    """(update_minutes, update_from) from a queue record's fresh settings, or None."""
     settings = record.get("settings") or {}
-    minutes = parse_whole(settings.get("pulse_minutes"), 1)
-    origin = parse_whole(settings.get("pulse_from"), 0)
+    minutes = parse_whole(settings.get("update_minutes"), 1)
+    origin = parse_whole(settings.get("update_from"), 0)
     if minutes is None or origin is None:
         return None
     return minutes, origin
@@ -835,7 +835,7 @@ def new_reader(run):
             saved = 0
         if saved > 0:
             reader.pos = saved
-    if pulse_active(run):
+    if updates_on(run):
         reader.pos = max(reader.pos, saved_update_pos(run))
     # A continued turn starts where the run stood when it was continued, so the turn the
     # report already covers is not printed again.
@@ -846,7 +846,7 @@ def new_reader(run):
 
 
 def saved_ask_pos(run):
-    """The ask.jsonl position an earlier checkpointing pulse left in this run."""
+    """The ask.jsonl position an earlier checkpointing watcher left in this run."""
     try:
         with open(os.path.join(run, POLL_ASKS)) as f:
             return max(int(f.read().strip()), 0)
@@ -855,7 +855,7 @@ def saved_ask_pos(run):
 
 
 def saved_gaps_pos(run):
-    """The gaps position an earlier checkpointing pulse left in this run."""
+    """The gaps position an earlier checkpointing watcher left in this run."""
     try:
         with open(os.path.join(run, POLL_GAPS)) as f:
             return max(int(f.read().strip()), 0)
@@ -869,10 +869,10 @@ def save_positions():
     A poll drains each feed on every one-second look and prints only on a scheduled update
     or ending, so the reader's position can be past entries the poll never printed. The
     position saved is the one the last take printed; a poll that exits with entries still
-    held leaves them for the next poll. A --monitor pulse also gives every run it took on a
-    pulse.pos, so a run that ended before it had a feed is still known as taken by the next
-    pulse. The ask and gaps positions are kept the same way, so a question or observation
-    gap printed by one pulse is not printed by the next.
+    held leaves them for the next poll. A --monitor watcher also gives every run it took on a
+    watch.pos, so a run that ended before it had a feed is still known as taken by the next
+    watcher. The ask and gaps positions are kept the same way, so a question or observation
+    gap printed by one watcher is not printed by the next.
     """
     save_queue_positions()
     save_queue_summaries()
@@ -909,11 +909,11 @@ def save_positions():
 
 
 def seed_polls():
-    """Under --once or --monitor, read the state an earlier pulse left in each run folder.
+    """Under --once or --monitor, read the state an earlier watcher left in each run folder.
 
-    Each pulse is a new process, so a run an earlier pulse took on is known here only by
-    the pulse.pos it left, and an ending it printed is known by pulse.ended. Seeding
-    both is what follows a run across pulses: a run that ended between two pulses still
+    Each watcher is a new process, so a run an earlier watcher took on is known here only by
+    the watch.pos it left, and an ending it printed is known by watch.ended. Seeding
+    both is what follows a run across watchers: a run that ended between two watchers still
     gets its one ended line, and never a second.
     """
     if not checkpointing:
@@ -954,7 +954,7 @@ class Feed:
         if lines and live_view:
             live_rows_out(self.tag,
                           haring_view.live_rows(self.start, lines, time.time()))
-        if not pulse_active(self.run):
+        if not updates_on(self.run):
             surface_messages(self.run, self.meta, lines)
             remember_steps(self.run, self.meta, lines)
             self.pending = []
@@ -1001,12 +1001,12 @@ def end_poll(live, awaiting=(), dispatchers=()):
         tags = ", ".join(f"{tag_of(run, meta)} ({os.path.basename(run)})"
                          for run, meta, _ in live)
         output.line(f"poll ends with {len(live)} still live ({tags}): start "
-                    f"haring-pulse --once {project} again now; nothing more about them "
+                    f"haring-watch --once {project} again now; nothing more about them "
                     f"reaches you until you do")
     elif awaiting:
         tags = ", ".join(f"{tag_of(run)} ({os.path.basename(run)})" for run in awaiting)
         output.line(f"poll ends with {len(awaiting)} awaiting a Claude hand-back "
-                    f"({tags}): start haring-pulse --once {project} again now to report "
+                    f"({tags}): start haring-watch --once {project} again now to report "
                     f"it; it is not a live worker")
     elif dispatchers:
         names = []
@@ -1015,7 +1015,7 @@ def end_poll(live, awaiting=(), dispatchers=()):
             names.append(queue_name(record, queue_dir) if record else os.path.basename(queue_dir))
         tags = ", ".join(names)
         output.line(f"poll ends with {len(dispatchers)} queue dispatcher(s) live ({tags}): "
-                    f"start haring-pulse --once {project} again now; nothing more about the "
+                    f"start haring-watch --once {project} again now; nothing more about the "
                     f"queue reaches you until you do")
     sys.exit(0)
 
@@ -1026,7 +1026,7 @@ def subagent(meta):
 
 
 def take_feed(run, meta):
-    """This pulse's feed for a run, made at its first look."""
+    """This watcher's feed for a run, made at its first look."""
     feed = feeds.get(run)
     if feed is None:
         feed = Feed(run, meta)
@@ -1059,7 +1059,7 @@ def stream_rows(run, meta, lines):
         haring_events.run_started(run, meta), lines, time.time())
 
 
-run_tags = {}   # run folder -> its tag, computed once and kept for the life of this pulse
+run_tags = {}   # run folder -> its tag, computed once and kept for the life of this watcher
 
 
 def tag_of(run, meta=None):
@@ -1067,7 +1067,7 @@ def tag_of(run, meta=None):
 
     The ordinal counts the runs in this run's agents/ folder whose meta gives the same
     kind, model and effort, ordered by folder name and ended runs included. That is read
-    from disk on the first ask and cached for the life of this pulse, so every poll sees
+    from disk on the first ask and cached for the life of this watcher, so every poll sees
     the same number even after a run ends.
     """
     if run in run_tags:
@@ -1164,7 +1164,7 @@ def append_waiting_steps(asker_run):
     for run, meta, _ in list(live_snapshot):
         if run == asker_run or haring_runs.job_of_run(run) != job:
             continue
-        if pulse_active(run):
+        if updates_on(run):
             continue
         rows = recent_steps.get(run)
         if not rows:
@@ -1398,7 +1398,7 @@ def queue_name(record, queue_dir):
 
 
 def saved_queue_pos(queue_dir):
-    """The event sequence an earlier pulse printed for this queue."""
+    """The event sequence an earlier watcher printed for this queue."""
     try:
         with open(os.path.join(queue_dir, QUEUE_POS)) as f:
             return max(int(f.read().strip()), 0)
@@ -1417,7 +1417,7 @@ def save_queue_positions():
 
 
 def saved_queue_summary(queue_dir):
-    """The last summary counts an earlier pulse printed for this queue."""
+    """The last summary counts an earlier watcher printed for this queue."""
     try:
         with open(os.path.join(queue_dir, QUEUE_SUMMARY)) as f:
             return f.read().strip()
@@ -1497,7 +1497,7 @@ def queue_challenge_line(queue_id, record):
     status = f"haring-agent queue status {queue_id}"
     return (f"queue {queue_id} challenge {word}: review the finished queue with {status} "
             f"and challenge its runs with haring-ask --to <run>; brief with "
-            f"haring-meta --brief --target <run>; start haring-pulse again first if this "
+            f"haring-meta --brief --target <run>; start haring-watch again first if this "
             f"one has ended, since their questions reach you through it")
 
 
@@ -1761,9 +1761,9 @@ def follow_up(run, meta):
     if choice == "on-demand":
         return
     brief = f"brief with haring-meta --brief --target {os.path.basename(run)}"
-    # Their questions to the orchestrator come only through a pulse, and this one ends with
+    # Their questions to the orchestrator come only through a watcher, and this one ends with
     # the last live run, which may be this one.
-    watch = "start haring-pulse again first if this one has ended, since their questions reach you through it"
+    watch = "start haring-watch again first if this one has ended, since their questions reach you through it"
     ok, why = haring_question.questionable(run, meta)
     if not ok:
         if choice == "orchestrator-decides":
@@ -1782,7 +1782,7 @@ def follow_up(run, meta):
 
 def queued_silent(run, meta):
     """Whether a queued run's ending and observation gaps stay off stdout."""
-    return is_queued_meta(meta) and not pulse_active(run)
+    return is_queued_meta(meta) and not updates_on(run)
 
 
 def report_ended(runs):
@@ -1810,14 +1810,14 @@ def report_ended(runs):
             continue
         if run not in taken or run in reported_ended:
             continue
-        # A pulse that printed this ending is gone, so its memory of doing it is the
+        # A watcher that printed this ending is gone, so its memory of doing it is the
         # marker it left in the run folder.
         if checkpointing and os.path.exists(os.path.join(run, POLL_ENDED)):
             reported_ended.add(run)
             continue
         feed = take_feed(run, meta)
         feed.drain()
-        if pulse_active(run):
+        if updates_on(run):
             lines = feed.take()
             tag, name, rows = stream_rows(run, meta, lines)
             if rows:
@@ -1844,11 +1844,11 @@ def report_ended(runs):
     return said
 
 
-# How far into each live run's ask.jsonl this pulse has read. A question is surfaced
+# How far into each live run's ask.jsonl this watcher has read. A question is surfaced
 # from the one-second look, not held for a scheduled update, and the offset is what keeps
 # a question that lands while a look is being printed from being printed twice: it is
 # consumed once, wherever the look that catches it falls. Under --once or --monitor the
-# offset starts at the one the pulse before saved, so each question is printed once.
+# offset starts at the one the watcher before saved, so each question is printed once.
 ask_pos = {}
 
 
@@ -1894,7 +1894,7 @@ def surface_asks(runs):
     return said
 
 
-# How far into each live run's gaps this pulse has read, kept the same way as ask_pos.
+# How far into each live run's gaps this watcher has read, kept the same way as ask_pos.
 gaps_pos = {}
 
 
@@ -1903,7 +1903,7 @@ def surface_gaps(runs):
 
     True when a gap line was added, so the caller counts the moment as printed. A line
     still being written is left for the next look, whole. Under --once or --monitor the
-    offset starts at the one the pulse before saved, so each gap prints once.
+    offset starts at the one the watcher before saved, so each gap prints once.
     """
     said = False
     for run, meta, meta_path in runs:
@@ -1932,7 +1932,7 @@ def surface_gaps(runs):
 
 
 def surface_questions():
-    """Add each question a challenger has put to the orchestrator and the pulse has not
+    """Add each question a challenger has put to the orchestrator and the watcher has not
     printed yet, at once, like a worker's ask.
 
     The challenger waits inside haring-ask for the answer, so a question is never held for
@@ -1959,42 +1959,42 @@ def surface_questions():
 # watching: while it is fresh, a run may start, and once it goes stale, none may. The
 # heartbeat loop below touches it every second. It goes down after every check above has
 # passed, so a call refused for a bad flag or a missing project leaves no file behind. A
-# second pulse refused here leaves it standing too: the refusal happens before anything is
-# written, so the first pulse's claim on the file is exactly what the second one read.
+# second watcher refused here leaves it standing too: the refusal happens before anything is
+# written, so the first watcher's claim on the file is exactly what the second one read.
 # The removal sits in a finally, so every exit in the loop below lands there; the handler
-# turns a kill into an exit so a killed pulse reaches it as well, since the default action
+# turns a kill into an exit so a killed watcher reaches it as well, since the default action
 # for SIGTERM stops the process without unwinding. The removal reads the file first, so it
 # takes down only a file that names this process. SIGKILL is the one death nothing can be
 # done on the way out of, which is why the reader of this file tests its age: a file
-# nothing has touched for HEARTBEAT_LIMIT seconds is no pulse.
+# nothing has touched for HEARTBEAT_LIMIT seconds is no watcher.
 os.makedirs(os.path.join(project, ".haring"), exist_ok=True)
-pulse_file = os.path.join(project, ".haring", PULSE_FILE)
-holder = live_pulse_pid(pulse_file)
+watch_file = os.path.join(project, ".haring", WATCH_FILE)
+holder = live_watch_pid(watch_file)
 if holder:
-    die(f"a haring-pulse (pid {holder}) is already watching this project", 1)
-with open(pulse_file, "w") as f:
+    die(f"a haring-watch (pid {holder}) is already watching this project", 1)
+with open(watch_file, "w") as f:
     f.write(f"{os.getpid()}\n")
 
 
 def beat():
-    """Keep the pid file fresh: the pulse is watching for as long as it is touched."""
+    """Keep the pid file fresh: the watcher is watching for as long as it is touched."""
     try:
-        os.utime(pulse_file, None)
+        os.utime(watch_file, None)
     except OSError:
         pass
 
 
-def take_pulse_down():
+def take_watch_down():
     """Remove the pid file, but only while the file names this process."""
     try:
-        with open(pulse_file) as f:
+        with open(watch_file) as f:
             text = f.read().strip()
     except OSError:
         text = ""
     if text and text != str(os.getpid()):
-        return   # another pulse holds the file now, and needs it standing
+        return   # another watcher holds the file now, and needs it standing
     try:
-        os.remove(pulse_file)
+        os.remove(watch_file)
     except OSError:
         pass
 
@@ -2025,14 +2025,14 @@ def stop_monitor(runs, dispatchers=()):
     """Write the checkpoint, remove the pid file, name what is live and exit 0."""
     output.flush()
     save_positions()
-    take_pulse_down()
+    take_watch_down()
     if runs:
-        output.line(f"pulse stopping before Monitor's 30-minute limit with {len(runs)} runs live: "
-                    f"start it again with Monitor: cd {shlex.quote(project)} && haring-pulse --monitor")
+        output.line(f"watcher stopping before Monitor's 30-minute limit with {len(runs)} runs live: "
+                    f"start it again with Monitor: cd {shlex.quote(project)} && haring-watch --monitor")
     else:
-        output.line(f"pulse stopping before Monitor's 30-minute limit with {len(dispatchers)} "
+        output.line(f"watcher stopping before Monitor's 30-minute limit with {len(dispatchers)} "
                     f"queue dispatchers live: start it again with Monitor: cd "
-                    f"{shlex.quote(project)} && haring-pulse --monitor")
+                    f"{shlex.quote(project)} && haring-watch --monitor")
     sys.exit(0)
 
 
@@ -2061,7 +2061,7 @@ def scheduled_updates(runs):
     said = False
     now = time.time()
     for run, meta, meta_path in runs:
-        schedule = pulse_schedule(run)
+        schedule = update_schedule(run)
         if schedule is None:
             continue
         minutes, origin = schedule
@@ -2089,7 +2089,7 @@ try:
     seed_polls()
     while True:
         live, reopened, ended_said, queue_said, stuck_said = look()
-        said = (any(pulse_active(item[0]) for item in reopened) or ended_said
+        said = (any(updates_on(item[0]) for item in reopened) or ended_said
                 or queue_said or stuck_said)
         if live or reopened or ended_said or queue_said or stuck_said or live_dispatchers:
             ever_live = True
@@ -2129,4 +2129,4 @@ try:
 finally:
     output.flush()
     save_positions()
-    take_pulse_down()
+    take_watch_down()

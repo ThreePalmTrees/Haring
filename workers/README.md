@@ -62,7 +62,7 @@ The core uses these files.
 - `api.py` is a helper module used by the OpenCode `steer`, `stop` and `variants`.
   The core never reads it.
 - `adopt.py` is the module for a worker whose harness is also an orchestrator here.
-  The pulse loads `workers/<orchestrator>/adopt.py` for the running orchestrator alone.
+  The watcher loads `workers/<orchestrator>/adopt.py` for the running orchestrator alone.
   It defines `session()`, `before_scan(project, settled)`, `adopt(project, known)` and `finish(run, meta)`, described in "A worker the orchestrator starts".
   `workers/antigravity-cli/adopt.py` returns `""` from `session()` and adopts nothing because Antigravity has no native Haring subagent driver.
   A worker that is never the orchestrator has none.
@@ -93,7 +93,7 @@ The orchestrator starts it natively with Claude Code's Agent tool, and haring re
 - `workers/claude/agents/worker.md`, `qa.md` and `challenger.md` are the Claude Code agents, one for each kind.
 - It has no `steer` or `stop`.
   The orchestrator starts a direct subagent with the Agent tool, steers it with SendMessage and stops it with TaskStop; `haring-agent` launches `start` only for a queued item or a continuation of a headless run.
-  `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
+  `haring-watch` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
 The Codex example has this shape.
 The orchestrator starts it with Codex CLI's `spawn_agent`, and haring reads the rollout file the subagent writes.
@@ -105,7 +105,7 @@ The orchestrator starts it with Codex CLI's `spawn_agent`, and haring reads the 
 - `workers/codex/agents/worker.md`, `qa.md` and `challenger.md` are the Codex agents, one for each kind.
 - It has no `start`, `steer` or `stop`.
   The orchestrator starts the subagent with `spawn_agent`, steers it with `send_message`, continues it with `followup_task` and stops its current turn with `interrupt_agent`.
-  `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
+  `haring-watch` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
 The Copilot CLI example has this shape.
 The orchestrator starts it natively with Copilot CLI's `task` tool, and haring reads the lines the subagent writes into the orchestrator's session log. Haring also launches it headlessly for the cases the last bullet lists.
@@ -116,7 +116,7 @@ The orchestrator starts it natively with Copilot CLI's `task` tool, and haring r
 - `workers/copilot-cli/agents/worker.md`, `qa.md` and `challenger.md` are the Copilot agents, one for each kind.
 - It has no `steer` or `stop`.
   The orchestrator starts a direct subagent with the `task` tool and steers it with `write_agent`; no Copilot tool stops a running subagent, so `haring-kill` and `haring-say` exit 1 and name the agent id.
-  `haring-pulse` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
+  `haring-watch` adopts the subagent as a run, and the run has no pid, so its liveness comes from the module's `alive()` function.
 
 `lib/haring_driver.py` states three facts for each driver in its table: how it launches (`native`, `headless` or `both`), whether it takes a per-launch effort policy (`orchestrator-decides`), and whether its live session can receive an answer while running. The core reads those facts instead of inferring them from files or names.
 
@@ -126,7 +126,7 @@ The core decides these from the worker folder's programs and from the run's even
 No file in the worker folder configures them.
 
 `thinking`: a reader claims the worker is thinking only when the stream has carried a thought — a `thinking` entry, or a reasoning-token count above 0.
-`haring-pulse` prints its thinking line on that evidence alone.
+`haring-watch` prints its thinking line on that evidence alone.
 A worker whose stream has not carried a thought yet gets the plain "nothing new" line instead, with no claim about thinking.
 
 `fork`: a continued run always asks the worker's `start` program to fork, passing `--fork`.
@@ -213,7 +213,7 @@ Such a worker's `summary(events, base=None)` also takes `base`, the thread's tok
 For a known kind without `--no-answer`, when the final message and the error text are both empty, `haring_report.py` exits with status 2 and writes no report.
 The no-schema mode — a schema file of `-`, or no schema argument — writes the final text as a success with no `structured_output`; a run with no answer gets one error report with an empty result.
 `--no-answer` writes that error report instead of exiting 2.
-`haring-pulse` uses the no-schema mode for an adopted subagent of an unknown kind, and `--no-answer` for an adopted run that ended with no answer.
+`haring-watch` uses the no-schema mode for an adopted subagent of an unknown kind, and `--no-answer` for an adopted run that ended with no answer.
 `--data` (opencode only) gives a run its own `<run>/schema.json` with the kind's schema plus a required top-level `data` object, used for the first message and every report check and retry.
 
 ### alive(run, meta)
@@ -232,9 +232,9 @@ When `meta` has no pid it calls the module's `alive(run, meta)`.
 ### started=
 
 A run that haring starts as a process has no `started=` line in `meta`; its meta file's own time is its start.
-`haring-pulse` writes `started=` when it adopts a subagent whose transcript began earlier than the run folder.
+`haring-watch` writes `started=` when it adopts a subagent whose transcript began earlier than the run folder.
 `run_started` in `lib/haring_events.py` reads that value when it is there, and falls back to the meta file's time when it is not.
-`haring-transcript`, `haring-pulse`, `haring-stats-page` and the duration in `report.json` measure from `run_started`.
+`haring-transcript`, `haring-watch`, `haring-stats-page` and the duration in `report.json` measure from `run_started`.
 
 ### Real examples
 
@@ -401,7 +401,7 @@ Exit 2 means the call was wrong, with a usage line on standard error.
 `haring-kill` writes the run's stop request and calls `stop` for a clean interrupt.
 The run's runner calls `stop` too when it sees the request, then ends the run's process group.
 The stall watchdog inside the run calls `stop` when the event stream has been silent for the stall limit of observed time.
-The watchdog counts only observed silence: an interval over 60 seconds between checks appends a `from=... to=...` line to `<run>/gaps` and is not counted, and `haring-pulse` prints each gap.
+The watchdog counts only observed silence: an interval over 60 seconds between checks appends a `from=... to=...` line to `<run>/gaps` and is not counted, and `haring-watch` prints each gap.
 The watchdog ignores both output and exit code.
 The request is a file, so `haring-kill` itself sends no signal; the runner is the one exception and ends the worker it started.
 
@@ -422,34 +422,34 @@ They exit 1 with one line, the same for every worker: this worker has no steer (
 When the run's `meta` has an `agent_id`, the same line ends with that id in parentheses.
 
 An adopted run belongs to the orchestrator that is running.
-`bin/haring-pulse` reads `orchestrator()` in `lib/haring_driver.py` once and loads only `workers/<orchestrator>/adopt.py`.
-The other orchestrators' session variables are ignored, so a Claude variable beside a Codex one does not make one pulse adopt both.
-`checks/pulse-adopt` runs one fixture per orchestrator, an Antigravity case that adopts nothing, and mixed cases.
+`bin/haring-watch` reads `orchestrator()` in `lib/haring_driver.py` once and loads only `workers/<orchestrator>/adopt.py`.
+The other orchestrators' session variables are ignored, so a Claude variable beside a Codex one does not make one watcher adopt both.
+`checks/watch-adopt` runs one fixture per orchestrator, an Antigravity case that adopts nothing, and mixed cases.
 
-A worker whose harness is an orchestrator provides `adopt.py` with four functions, and two optional ones the pulse calls when they exist.
-`session()` takes no arguments and returns the orchestrator's session id from the environment, or `""` when it names none; with `""` the pulse adopts nothing and says so once.
-`before_scan(project, settled)` runs before each scan; `settled` is the set of run folders the pulse has finished with, and the Copilot module uses the call to read new log lines and mirror live runs.
-`adopt(project, known)` runs after every scan; `known` is the set of agent ids the pulse has seen, and it returns the run folders it created.
+A worker whose harness is an orchestrator provides `adopt.py` with four functions, and two optional ones the watcher calls when they exist.
+`session()` takes no arguments and returns the orchestrator's session id from the environment, or `""` when it names none; with `""` the watcher adopts nothing and says so once.
+`before_scan(project, settled)` runs before each scan; `settled` is the set of run folders the watcher has finished with, and the Copilot module uses the call to read new log lines and mirror live runs.
+`adopt(project, known)` runs after every scan; `known` is the set of agent ids the watcher has seen, and it returns the run folders it created.
 `finish(run, meta)` runs for an ended adopted run before its report is written: it makes `events.jsonl` whole, by copying a separate transcript or appending the last log lines, and returns True when the run is ready.
 `grown(run, meta)` runs for a reported adopted run and returns True when the subagent's transcript holds more than the run's `events.jsonl`, which means the orchestrator continued it.
-`reopen(run, meta)` runs for a grown run that is still alive and links the run to its transcript again, so the pulse follows the continued turn as it is written.
+`reopen(run, meta)` runs for a grown run that is still alive and links the run to its transcript again, so the watcher follows the continued turn as it is written.
 A run whose `worker=` names an orchestrator that is not the running one is made whole by `whole_events()` in `lib/haring_adopt.py` instead.
 The rest of the shared code is in `lib/haring_adopt.py`: timestamps, message text, the kind name, landing and run-folder creation.
 
-Under a Claude Code orchestrator, the pulse records the subagents of its own session as runs.
+Under a Claude Code orchestrator, the watcher records the subagents of its own session as runs.
 It looks only in the session named by `CLAUDE_CODE_SESSION_ID`, under the folder named by `HARING_CLAUDE_PROJECTS` or, when that is unset, `~/.claude/projects`.
 
-The pulse scans the runs folder once each pass and keeps what it learned about a run.
-A run that has reported, whose worker is gone, or whose worker module cannot be loaded is not read again by that pulse: no meta is parsed and no worker module is loaded.
-A run whose module cannot be loaded gets one warning naming the run and the file, and the pulse keeps reporting the other runs.
+The watcher scans the runs folder once each pass and keeps what it learned about a run.
+A run that has reported, whose worker is gone, or whose worker module cannot be loaded is not read again by that watcher: no meta is parsed and no worker module is loaded.
+A run whose module cannot be loaded gets one warning naming the run and the file, and the watcher keeps reporting the other runs.
 
-For each subagent the pulse creates `<project>/.haring/runs/<job>/agents/<stamp>-<kind>-<agent id>/`, under the job selected when the subagent started.
+For each subagent the watcher creates `<project>/.haring/runs/<job>/agents/<stamp>-<kind>-<agent id>/`, under the job selected when the subagent started.
 Its `meta` holds `kind`, `workdir`, `model`, `worker=claude`, `parent_run_id`, `agent_id`, `agent_type`, `transcript` and `started`.
 Its `prompt.md` holds the first user message.
 Its `events.jsonl` is a link to the transcript.
 A subagent still going is reported like any other live run.
 
-When the subagent has ended, the pulse replaces the link with a copy of the transcript, writes `report.json`, and writes `stats.txt` with `haring-stats`.
+When the subagent has ended, the watcher replaces the link with a copy of the transcript, writes `report.json`, and writes `stats.txt` with `haring-stats`.
 A known kind is checked against `kinds/<kind>/schema.json`; a report that does not match is kept as the raw final text with `--final`.
 An unknown kind gets a report with the raw final text and no schema.
 A run that ended with no answer gets one error report saying so.
@@ -472,22 +472,22 @@ Its liveness comes from `workers/copilot-cli/events.py` `alive()`, which reads t
 
 Under an Antigravity CLI orchestrator, `workers/antigravity-cli/adopt.py` returns `""` from `session()` and adopts nothing; every kind runs through `haring-agent`.
 
-A pulse started with `--once` is a poll.
-It exits 0 after the first pass that printed anything, and otherwise exits as a plain pulse does: when the workers it took on have ended, or about two minutes after starting if none appeared.
-It writes each live run's reader byte position to `<run>/pulse.pos` on exit, and a later `--once` starts its reader there, so a restarted poll prints only what is new.
+A watcher started with `--once` is a poll.
+It exits 0 after the first pass that printed anything, and otherwise exits as a plain watcher does: when the workers it took on have ended, or about two minutes after starting if none appeared.
+It writes each live run's reader byte position to `<run>/watch.pos` on exit, and a later `--once` starts its reader there, so a restarted poll prints only what is new.
 It keeps the ask position in `<run>/ask.pos` so a question is printed by one poll.
-A question written in the run's last second is read before the run's ended line, so it is printed once and not lost; `checks/pulse-asks` holds that case and a question written while the run is live.
+A question written in the run's last second is read before the run's ended line, so it is printed once and not lost; `checks/watch-asks` holds that case and a question written while the run is live.
 An orchestrator-target question is surfaced on a look that sees no run at all, because it belongs to a conversation folder rather than to a run.
-A pulse started in an OpenCode or Antigravity CLI orchestrator shell, named by `OPENCODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`, is a poll without the flag, since an OpenCode or Antigravity background shell notifies only when its command exits; the orchestrator starts the next poll after reading the one that just ended.
+A watcher started in an OpenCode or Antigravity CLI orchestrator shell, named by `OPENCODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`, is a poll without the flag, since an OpenCode or Antigravity background shell notifies only when its command exits; the orchestrator starts the next poll after reading the one that just ended.
 An explicit `--once` is a poll whatever the environment names, including when another orchestrator's session variable is inherited beside `OPENCODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`.
-A Claude Code, Codex or Copilot session keeps the ordinary pulse and its output modes.
+A Claude Code, Codex or Copilot session keeps the ordinary watcher and its output modes.
 A poll that ends for an orchestrator question while a Claude hand-back is still pending names that held run and asks for the next poll, without calling it a live worker.
-Without `--once` the pulse keeps its output and exit as before.
+Without `--once` the watcher keeps its output and exit as before.
 
-A command-line run this pulse watched live is held through a heartbeat gap of up to `HEARTBEAT_GRACE` seconds before it is called gone.
-A heartbeat that comes back on a later look puts the run back among the live ones under the reader it already had, so its steps continue in the same pulse.
+A command-line run this watcher watched live is held through a heartbeat gap of up to `HEARTBEAT_GRACE` seconds before it is called gone.
+A heartbeat that comes back on a later look puts the run back among the live ones under the reader it already had, so its steps continue in the same watcher.
 A report, a `stopped` marker or a `stalled` marker ends it by the ordinary path at once, and a run an earlier poll already ended is not held again; the latest still-fresh heartbeat governs that ordinary path.
-`checks/pulse-asks` holds both a recovered gap and a genuinely dead run.
+`checks/watch-asks` holds both a recovered gap and a genuinely dead run.
 
 ### agents-config
 
@@ -523,7 +523,7 @@ The core prints:
 
     haring: no events module for worker '<name>': <path> is missing
 
-The affected commands are `haring-pulse`, `haring-transcript`, `haring-report`, `haring-kill` and `haring-say`.
+The affected commands are `haring-watch`, `haring-transcript`, `haring-report`, `haring-kill` and `haring-say`.
 `haring-stats` loads the module only for a run with no pid and no report, because a pid-less live run is the one its worker has to answer for; a run with a pid is read without the module and still reports what it can.
 A missing module stops `haring-kill` before it signals anything.
 On a run, a worker with no `events.py` makes `lib/haring_report.py` exit 1, which the launcher reads as a bad report and retries twice before `--final`.
@@ -626,7 +626,7 @@ It keeps every question and answer verbatim in `transcript.jsonl` and `transcrip
   The fork's id is the conversation's `respondent_session=`, and later questions continue it, so the run's own session is never changed.
   A copilot-cli, Claude or Codex run has no session it can fork from outside the orchestrator's session, so it is questioned from a replay of its `events.jsonl` in a fresh session with no tools: Copilot CLI, `claude -p`, or a read-only `codex exec`, with Claude and Codex replaying from a folder outside the project.
 - The orchestrator is questioned through files, as the file boundary requires.
-  `haring-ask` writes `pending`; `haring-pulse` prints it as `<conversation> ask Q<n>: <question>` and writes `shown`, so it is printed once even across `--once` polls; `haring-say <conversation> "<answer>"` writes `answer`; `haring-ask` reads it, appends the pair to the transcript and removes both files.
+  `haring-ask` writes `pending`; `haring-watch` prints it as `<conversation> ask Q<n>: <question>` and writes `shown`, so it is printed once even across `--once` polls; `haring-say <conversation> "<answer>"` writes `answer`; `haring-ask` reads it, appends the pair to the transcript and removes both files.
   A question waits five minutes by default, then exits 3, and `--wait` keeps waiting for the same one.
 
 One challenger run questions one target; a `haring-agent` run asking a second is refused.

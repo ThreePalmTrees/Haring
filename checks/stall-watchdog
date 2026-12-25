@@ -245,7 +245,7 @@ try:
     })
     launched = subprocess.run(
         [os.path.join(fallback_haring, "bin", "haring-agent"), "worker",
-         fallback_project, task, "--no-pulse"],
+         fallback_project, task, "--no-watch"],
         cwd=fallback_project, env=env, capture_output=True, text=True)
     fallback_run = launched.stdout.strip() if launched.returncode == 0 else ""
     fallback_pid = None

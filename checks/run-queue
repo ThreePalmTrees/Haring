@@ -221,8 +221,8 @@ def touch(path):
     os.utime(path, None)
 
 
-def fresh_pulse(project):
-    touch(os.path.join(project, ".haring", "pulse"))
+def fresh_watcher(project):
+    touch(os.path.join(project, ".haring", "watcher"))
 
 
 def wait_until(predicate, timeout=10.0, interval=0.05):
@@ -269,7 +269,7 @@ def count_queues(project):
 def start_queue(project, tasks, kind="worker", extra=(), nested=None, module=False,
                 env_extra=None, fresh=True):
     if fresh:
-        fresh_pulse(project)
+        fresh_watcher(project)
     runner = run_module if module else run_agent
     r = runner(["start", kind, project, *[str(task) for task in tasks], *extra],
                project, nested=nested, extra=env_extra)
@@ -457,37 +457,37 @@ def make_run_folder(project, job_name, run_name, alive=False, report=False,
     return run
 
 
-def pulse_env(extra=None):
-    """Environment for haring-pulse fixtures, with every session root in scratch."""
+def watch_env(extra=None):
+    """Environment for haring-watch fixtures, with every session root in scratch."""
     env = env_for(None, session=None)
-    env["HARING_CLAUDE_PROJECTS"] = os.path.join(scratch, "pulse-claude-projects")
-    env["HARING_CODEX_SESSIONS"] = os.path.join(scratch, "pulse-codex-sessions")
-    env["HARING_COPILOT_STATE"] = os.path.join(scratch, "pulse-copilot-state")
+    env["HARING_CLAUDE_PROJECTS"] = os.path.join(scratch, "watch-claude-projects")
+    env["HARING_CODEX_SESSIONS"] = os.path.join(scratch, "watch-codex-sessions")
+    env["HARING_COPILOT_STATE"] = os.path.join(scratch, "watch-copilot-state")
     if extra:
         env.update(extra)
     return env
 
 
-def run_pulse(project, args=(), timeout=20, env_extra=None):
-    """Run one haring-pulse poll or plain pulse against a fixture project."""
+def run_watcher(project, args=(), timeout=20, env_extra=None):
+    """Run one haring-watch poll or plain watcher against a fixture project."""
     return subprocess.run(
-        [os.path.join(tree, "bin", "haring-pulse"), project, *args],
-        cwd=project, env=pulse_env(env_extra), capture_output=True, text=True,
+        [os.path.join(tree, "bin", "haring-watch"), project, *args],
+        cwd=project, env=watch_env(env_extra), capture_output=True, text=True,
         timeout=timeout)
 
 
-def start_pulse(project, out_path, err_path, args=(), env_extra=None):
-    """Start a continuous pulse with stdout and stderr in files."""
+def start_watcher(project, out_path, err_path, args=(), env_extra=None):
+    """Start a continuous watcher with stdout and stderr in files."""
     out_handle = open(out_path, "w")
     err_handle = open(err_path, "w")
     proc = subprocess.Popen(
-        [os.path.join(tree, "bin", "haring-pulse"), project, *args],
-        cwd=project, env=pulse_env(env_extra), stdout=out_handle, stderr=err_handle)
+        [os.path.join(tree, "bin", "haring-watch"), project, *args],
+        cwd=project, env=watch_env(env_extra), stdout=out_handle, stderr=err_handle)
     return proc, out_handle, err_handle
 
 
-def stop_pulse(proc, out_handle, err_handle):
-    """Terminate a continuous pulse and wait for its final checkpoint."""
+def stop_watcher(proc, out_handle, err_handle):
+    """Terminate a continuous watcher and wait for its final checkpoint."""
     if proc.poll() is None:
         proc.terminate()
     try:
@@ -562,9 +562,9 @@ try:
           and rec.get("settings", {}).get("model") == "fake-model"
           and rec.get("settings", {}).get("effort") == "high"
           and rec.get("settings", {}).get("effort_policy") == "high"
-          and "pulse" not in rec.get("settings", {})
-          and "pulse_minutes" not in rec.get("settings", {})
-          and "pulse_from" not in rec.get("settings", {})
+          and "watcher" not in rec.get("settings", {})
+          and "update_minutes" not in rec.get("settings", {})
+          and "update_from" not in rec.get("settings", {})
           and rec.get("parallel") == 2 and rec.get("project_cap") == 2
           and closed and rec.get("state") == "closed"
           and att.get("state") == "done" and att.get("run")
@@ -793,7 +793,7 @@ try:
               and r_cap_ok.returncode == 0
               and rec_cap_ok["items"][0]["attempts"][0].get("state") == "running")
     proj_retry = make_project("retry75", cap=1)
-    fresh_pulse(proj_retry)
+    fresh_watcher(proj_retry)
     retry_lock = os.path.join(proj_retry, ".haring", "admission.lock")
     open(retry_lock, "a").close()
     retry_fd = os.open(retry_lock, os.O_RDWR)
@@ -818,7 +818,7 @@ try:
 
     # 4. A launch error pauses the queue; resume requeues the item and completes it.
     proj = make_project("launch-error", cap=2)
-    fresh_pulse(proj)
+    fresh_watcher(proj)
     adm = os.path.join(proj, ".haring", "admission.lock")
     open(adm, "a").close()
     adm_fd = os.open(adm, os.O_RDWR)
@@ -838,7 +838,7 @@ try:
     error_events = [event for event in rec_err.get("events", [])
                     if event.get("type") == "attempt_state" and event.get("state") == "launch_error"]
     os.chmod(fake_start, 0o755)
-    fresh_pulse(proj)
+    fresh_watcher(proj)
     r_resume = run_agent(["resume", q_err], proj) if q_err else None
     resumed_done = bool(q_err) and wait_until(lambda: queue_record(q_err).get("state") == "closed", timeout=10)
     rec_err_done = queue_record(q_err) if q_err else {}
@@ -943,7 +943,7 @@ try:
     # 6. Meta keys, clean worker environment and pinned model after the saved model changes.
     proj = make_project("meta-pin", cap=1)
     dummy = dummy_live_run(proj, "hold-meta")
-    fresh_pulse(proj)
+    fresh_watcher(proj)
     rr, q_meta = start_queue(proj, [make_task("meta.md", "report")], fresh=False)
     wait_until(lambda: bool(q_meta) and os.path.exists(os.path.join(q_meta, "progress")), timeout=4)
     time.sleep(0.5)
@@ -1042,7 +1042,7 @@ try:
     # 9. A paused idle dispatcher exits and resume starts a fresh one.
     proj = make_project("pause-idle", cap=1)
     dummy = dummy_live_run(proj, "hold-pause")
-    fresh_pulse(proj)
+    fresh_watcher(proj)
     rr, q_pause = start_queue(proj, [make_task("pause-idle.md", "report")], fresh=False)
     alive_pause = bool(q_pause) and wait_until(lambda: os.path.exists(os.path.join(q_pause, "alive")), timeout=4)
     time.sleep(0.4)
@@ -1051,7 +1051,7 @@ try:
     paused_exit = bool(q_pause) and wait_until(lambda: dispatcher_lock_free(q_pause), timeout=5)
     after_pause = queue_record(q_pause) if q_pause else {}
     remove_dummy_run(dummy)
-    fresh_pulse(proj)
+    fresh_watcher(proj)
     r_resume = run_agent(["resume", q_pause], proj) if q_pause else None
     resumed_closed = bool(q_pause) and wait_until(lambda: queue_record(q_pause).get("state") == "closed", timeout=10)
     after_resume = queue_record(q_pause) if q_pause else {}
@@ -1123,7 +1123,7 @@ try:
     rec_cont = queue_record(q_cont)
     first_attempt = rec_cont.get("items", [{}])[0].get("attempts", [{}])[0]
     second_task = make_task("continue-second.md", "report", "continued task\n")
-    fresh_pulse(proj)
+    fresh_watcher(proj)
     r_cont = run_module(["continue", q_cont, "item-1", second_task], proj)
     cont_done = wait_until(lambda: queue_record(q_cont).get("state") == "closed", timeout=10)
     rec_cont2 = queue_record(q_cont)
@@ -1174,9 +1174,9 @@ try:
                 "task_content": "old task\n"}],
         job_name="paused-job", parallel=2, project_cap=2)
     new_paused_task = make_task("continue-paused-new.md", "report", "paused correction\n")
-    pulse_path = os.path.join(proj, ".haring", "pulse")
-    if os.path.exists(pulse_path):
-        os.unlink(pulse_path)
+    watch_path = os.path.join(proj, ".haring", "watcher")
+    if os.path.exists(watch_path):
+        os.unlink(watch_path)
     paused_runs_before = len(glob.glob(os.path.join(job, "agents", "*/meta")))
     r_cont_paused = run_module(["continue", q_cont_paused, "item-1", new_paused_task], proj)
     rec_paused_cont = queue_record(q_cont_paused)
@@ -1190,22 +1190,22 @@ try:
                       and paused_attempts[1].get("correction") is True
                       and paused_attempts[1].get("continue_from") == prev_run
                       and len(glob.glob(os.path.join(job, "agents", "*/meta"))) == paused_runs_before)
-    r_resume_no_pulse = run_module(["resume", q_cont_paused], proj)
-    fresh_pulse(proj)
+    r_resume_no_watch = run_module(["resume", q_cont_paused], proj)
+    fresh_watcher(proj)
     r_resume_cont = run_module(["resume", q_cont_paused], proj)
     paused_done = wait_until(lambda: queue_record(q_cont_paused).get("state") == "closed", timeout=10)
     rec_paused_done = queue_record(q_cont_paused)
     paused_done_attempts = rec_paused_done.get("items", [{}])[0].get("attempts", [])
-    check("continue-on-paused-queue-stays-paused-and-resume-checks-pulse",
-          paused_waiting and r_resume_no_pulse.returncode == 2
-          and "pulse" in r_resume_no_pulse.stderr.lower()
+    check("continue-on-paused-queue-stays-paused-and-resume-checks-watcher",
+          paused_waiting and r_resume_no_watch.returncode == 2
+          and "watcher" in r_resume_no_watch.stderr.lower()
           and r_resume_cont.returncode == 0 and paused_done
           and len(paused_done_attempts) == 2
           and paused_done_attempts[1].get("state") == "done"
           and paused_done_attempts[1].get("continue_from") == prev_run
           and rec_paused_done.get("state") == "closed",
           f"continue={r_cont_paused.returncode}:{r_cont_paused.stderr!r} rec={rec_paused_cont!r} "
-          f"resume-no-pulse={r_resume_no_pulse.returncode}:{r_resume_no_pulse.stderr!r} "
+          f"resume-no-watch={r_resume_no_watch.returncode}:{r_resume_no_watch.stderr!r} "
           f"resume={r_resume_cont.returncode}:{r_resume_cont.stderr!r} done={paused_done} "
           f"attempts={paused_done_attempts!r} rec={rec_paused_done!r}")
 
@@ -1291,7 +1291,7 @@ try:
 
     # 12. Controls, status and lookup use deterministic fixtures.
     proj = make_project("controls", cap=2)
-    fresh_pulse(proj)
+    fresh_watcher(proj)
     q_ctrl = fixture_queue(proj, "ctrl", state="paused", items=[
         {"id": "item-1", "state": "waiting", "attempts": [], "task_content": "one\n"},
         {"id": "item-2", "state": "waiting", "attempts": [], "task_content": "two\n"}])
@@ -1466,28 +1466,28 @@ try:
           and "workers      2 launched" in r_session.stdout.splitlines(),
           f"rc={r_session.returncode} out={r_session.stdout!r} err={r_session.stderr!r}")
 
-    # 13. Pulse queue lines, full event alerts, endings, challenge and poll cursor.
-    proj = make_project("pulse-events", cap=1)
+    # 13. Watcher queue lines, full event alerts, endings, challenge and poll cursor.
+    proj = make_project("watch-events", cap=1)
     with open(os.path.join(proj, ".haring", "drivers"), "w") as f:
         f.write("challenge both\n")
 
-    def pulse_queue_settings():
+    def watch_queue_settings():
         return {"driver": "fake", "model": "fake-model", "effort": "high",
                 "effort_policy": "high", "tools": "", "data": False,
-                "untrusted_instructions": False, "pulse_minutes": 2,
-                "pulse_from": int(time.time()) - 121}
+                "untrusted_instructions": False, "update_minutes": 2,
+                "update_from": int(time.time()) - 121}
 
     q_counts = fixture_queue(
-        proj, "counts-q", state="running", job_name="pulse-job",
-        settings=pulse_queue_settings(),
+        proj, "counts-q", state="running", job_name="watch-job",
+        settings=watch_queue_settings(),
         items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"},
                {"id": "item-2", "state": "failed", "attempts": [], "task_content": "x\n"},
                {"id": "item-3", "state": "running", "attempts": [], "task_content": "x\n"},
                {"id": "item-4", "state": "waiting", "attempts": [], "task_content": "x\n"}])
     keep_alive(os.path.join(q_counts, "alive"))
     q_alert = fixture_queue(
-        proj, "alert-q", state="running", job_name="pulse-job",
-        settings=pulse_queue_settings(),
+        proj, "alert-q", state="running", job_name="watch-job",
+        settings=watch_queue_settings(),
         events=[queue_event(1, "attempt_state", "item-1 failed", item="item-1",
                             attempt=1, state="failed", result="crashed",
                             run="/tmp/queue-fail-run"),
@@ -1504,23 +1504,23 @@ try:
                {"id": "item-3", "state": "launch_error", "attempts": [], "task_content": "x\n"}])
     keep_alive(os.path.join(q_alert, "alive"))
     q_stale = fixture_queue(
-        proj, "stale-q", state="running", job_name="pulse-job",
+        proj, "stale-q", state="running", job_name="watch-job",
         items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
     old_stamp = time.time() - 100
     os.utime(os.path.join(q_stale, "queue.json"), (old_stamp, old_stamp))
     q_fresh = fixture_queue(
-        proj, "fresh-q", state="running", job_name="pulse-job",
-        settings=pulse_queue_settings(),
+        proj, "fresh-q", state="running", job_name="watch-job",
+        settings=watch_queue_settings(),
         items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
     q_ended = fixture_queue(
-        proj, "ended-q", state="closed", job_name="pulse-job",
+        proj, "ended-q", state="closed", job_name="watch-job",
         events=[queue_event(1, "closed", "queue drained and closed")],
         items=[{"id": "item-1", "state": "done", "attempts": [], "task_content": "x\n"},
                {"id": "item-2", "state": "failed", "attempts": [], "task_content": "x\n"}])
-    r_pulse1 = run_pulse(proj, ["--once"])
-    lines1 = r_pulse1.stdout.splitlines()
-    check("pulse-prints-queue-summaries-events-endings-and-challenge-once",
-          r_pulse1.returncode == 0
+    r_watcher1 = run_watcher(proj, ["--once"])
+    lines1 = r_watcher1.stdout.splitlines()
+    check("watch-prints-queue-summaries-events-endings-and-challenge-once",
+          r_watcher1.returncode == 0
           and "queue counts-q: 1 done, 1 failed, 1 running, 1 waiting" in lines1
           and "queue alert-q: 1 failed, 1 killed, 1 launch_error" in lines1
           and "queue alert-q: item item-1 attempt 1 failed: crashed; haring-report queue-fail-run" in lines1
@@ -1537,19 +1537,19 @@ try:
           and not any(line.startswith("queue ended-q:") for line in lines1)
           and int(open(os.path.join(q_alert, "events.pos")).read().strip()) == 4
           and int(open(os.path.join(q_ended, "events.pos")).read().strip()) == 1,
-          f"rc={r_pulse1.returncode} out={r_pulse1.stdout!r} err={r_pulse1.stderr!r}")
-    check("pulse-fresh-queue-record-does-not-print-stale",
+          f"rc={r_watcher1.returncode} out={r_watcher1.stdout!r} err={r_watcher1.stderr!r}")
+    check("watch-fresh-queue-record-does-not-print-stale",
           "queue fresh-q: 1 waiting" in lines1
           and not any("queue fresh-q: dispatcher is not running" in line for line in lines1),
           f"fresh lines={[line for line in lines1 if line.startswith('queue fresh-q')]!r}")
-    out_poll2 = os.path.join(scratch, "pulse-poll2.out")
-    err_poll2 = os.path.join(scratch, "pulse-poll2.err")
-    proc_poll2, out_h_p2, err_h_p2 = start_pulse(
+    out_poll2 = os.path.join(scratch, "watch-poll2.out")
+    err_poll2 = os.path.join(scratch, "watch-poll2.err")
+    proc_poll2, out_h_p2, err_h_p2 = start_watcher(
         proj, out_poll2, err_poll2, args=("--once",))
     wait_until(lambda: os.path.exists(out_poll2) and os.path.getsize(out_poll2) > 0, timeout=3)
     time.sleep(1.5)
     poll2_alive = proc_poll2.poll() is None
-    stop_pulse(proc_poll2, out_h_p2, err_h_p2)
+    stop_watcher(proc_poll2, out_h_p2, err_h_p2)
     poll2_text = open(out_poll2).read()
     poll2_lines = poll2_text.splitlines()
     old_alerts_repeated = [line for line in poll2_lines
@@ -1559,51 +1559,51 @@ try:
                                    "dispatcher is not running", "ended:", "challenge"))]
     rec_counts = queue_record(q_counts)
     rec_counts["items"][3]["state"] = "done"
-    rec_counts["settings"]["pulse_from"] = int(time.time()) - 121
+    rec_counts["settings"]["update_from"] = int(time.time()) - 121
     write_record(q_counts, rec_counts)
-    r_pulse3 = run_pulse(proj, ["--once"])
-    lines3 = r_pulse3.stdout.splitlines()
-    check("pulse-poll-waits-unchanged-and-prints-new-summary-on-change",
+    r_watcher3 = run_watcher(proj, ["--once"])
+    lines3 = r_watcher3.stdout.splitlines()
+    check("watch-poll-waits-unchanged-and-prints-new-summary-on-change",
           poll2_alive and not old_alerts_repeated
           and not any(line.startswith("queue ") for line in poll2_lines)
-          and r_pulse3.returncode == 0
+          and r_watcher3.returncode == 0
           and "queue counts-q: 2 done, 1 failed, 1 running" in lines3
           and int(open(os.path.join(q_counts, "events.pos")).read().strip()) == 0,
           f"unchanged alive={poll2_alive} out={poll2_text!r} repeated={old_alerts_repeated!r}; "
-          f"changed rc={r_pulse3.returncode} out={r_pulse3.stdout!r} err={r_pulse3.stderr!r}")
+          f"changed rc={r_watcher3.returncode} out={r_watcher3.stdout!r} err={r_watcher3.stderr!r}")
     rec_alert = queue_record(q_alert)
     rec_alert["events"].append(queue_event(
         5, "attempt_state", "item-9 failed", item="item-9", attempt=4,
         state="failed", result="stalled", run="/tmp/queue-new-run"))
     write_record(q_alert, rec_alert)
-    r_pulse4 = run_pulse(proj, ["--once"])
-    lines4 = r_pulse4.stdout.splitlines()
-    check("pulse-poll-cursor-survives-restart-and-reads-only-new-events",
-          r_pulse4.returncode == 0
+    r_watcher4 = run_watcher(proj, ["--once"])
+    lines4 = r_watcher4.stdout.splitlines()
+    check("watch-poll-cursor-survives-restart-and-reads-only-new-events",
+          r_watcher4.returncode == 0
           and "queue alert-q: item item-9 attempt 4 failed: stalled; haring-report queue-new-run" in lines4
           and not any("attempt 1 failed" in line for line in lines4)
           and "queue counts-q: 2 done, 1 failed, 1 running" not in lines4
           and int(open(os.path.join(q_alert, "events.pos")).read().strip()) == 5,
-          f"poll4 rc={r_pulse4.returncode} out={r_pulse4.stdout!r} err={r_pulse4.stderr!r}")
+          f"poll4 rc={r_watcher4.returncode} out={r_watcher4.stdout!r} err={r_watcher4.stderr!r}")
 
-    # 14. Continuous cursor restart, live dispatcher keeping the pulse alive and one stale line.
-    proj = make_project("pulse-continuous", cap=1)
+    # 14. Continuous cursor restart, live dispatcher keeping the watcher alive and one stale line.
+    proj = make_project("watch-continuous", cap=1)
     q_live = fixture_queue(
-        proj, "live-q", state="running", job_name="pulse-cont-job",
-        settings=pulse_queue_settings(),
+        proj, "live-q", state="running", job_name="watch-cont-job",
+        settings=watch_queue_settings(),
         events=[queue_event(1, "attempt_state", "item-1 failed", item="item-1",
                             attempt=1, state="failed", result="stalled",
                             run="/tmp/live-run")],
         items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
     keep_alive(os.path.join(q_live, "alive"))
     q_stale2 = fixture_queue(
-        proj, "stale-cont", state="running", job_name="pulse-cont-job",
+        proj, "stale-cont", state="running", job_name="watch-cont-job",
         items=[{"id": "item-1", "state": "waiting", "attempts": [], "task_content": "x\n"}])
     old_stamp = time.time() - 100
     os.utime(os.path.join(q_stale2, "queue.json"), (old_stamp, old_stamp))
-    out_cont1 = os.path.join(scratch, "pulse-cont1.out")
-    err_cont1 = os.path.join(scratch, "pulse-cont1.err")
-    proc_cont1, out_h1, err_h1 = start_pulse(proj, out_cont1, err_cont1)
+    out_cont1 = os.path.join(scratch, "watch-cont1.out")
+    err_cont1 = os.path.join(scratch, "watch-cont1.err")
+    proc_cont1, out_h1, err_h1 = start_watcher(proj, out_cont1, err_cont1)
     live_alert = "queue live-q: item item-1 attempt 1 failed: stalled; haring-report live-run"
     saw_cont1 = wait_until(
         lambda: os.path.exists(out_cont1)
@@ -1612,23 +1612,23 @@ try:
         timeout=6)
     time.sleep(2.0)
     alive_cont1 = proc_cont1.poll() is None
-    stop_pulse(proc_cont1, out_h1, err_h1)
+    stop_watcher(proc_cont1, out_h1, err_h1)
     cont_text1 = open(out_cont1).read()
     rec_live = queue_record(q_live)
     rec_live["items"][0]["state"] = "done"
-    rec_live["settings"]["pulse_from"] = int(time.time()) - 121
+    rec_live["settings"]["update_from"] = int(time.time()) - 121
     write_record(q_live, rec_live)
-    out_cont2 = os.path.join(scratch, "pulse-cont2.out")
-    err_cont2 = os.path.join(scratch, "pulse-cont2.err")
-    proc_cont2, out_h2, err_h2 = start_pulse(proj, out_cont2, err_cont2)
+    out_cont2 = os.path.join(scratch, "watch-cont2.out")
+    err_cont2 = os.path.join(scratch, "watch-cont2.err")
+    proc_cont2, out_h2, err_h2 = start_watcher(proj, out_cont2, err_cont2)
     saw_cont2 = wait_until(
         lambda: os.path.exists(out_cont2)
         and "queue live-q: 1 done" in open(out_cont2).read(), timeout=6)
     time.sleep(1.5)
     alive_cont2 = proc_cont2.poll() is None
-    stop_pulse(proc_cont2, out_h2, err_h2)
+    stop_watcher(proc_cont2, out_h2, err_h2)
     cont_text2 = open(out_cont2).read()
-    check("pulse-continuous-cursor-restart-and-live-dispatcher-keeps-alive",
+    check("watch-continuous-cursor-restart-and-live-dispatcher-keeps-alive",
           saw_cont1 and alive_cont1 and saw_cont2 and alive_cont2
           and cont_text1.count(live_alert) == 1
           and cont_text1.count("queue stale-cont: dispatcher is not running") == 1
@@ -1641,12 +1641,12 @@ try:
           f"out1={cont_text1!r} out2={cont_text2!r}")
 
     # 15. Queued run default: steps stay on stderr, its question prints, no ending, challenge
-    #     or queue counts; own pulse_minutes prints steps and the ending.
-    proj = make_project("pulse-queued-run", cap=1)
-    job = os.path.join(proj, ".haring", "runs", "queued-pulse-job")
+    #     or queue counts; own update_minutes prints steps and the ending.
+    proj = make_project("watch-queued-run", cap=1)
+    job = os.path.join(proj, ".haring", "runs", "queued-watch-job")
     os.makedirs(os.path.join(job, "agents"), exist_ok=True)
     with open(os.path.join(job, "orchestrator"), "w") as f:
-        f.write("id=queued-pulse-job\nlabel=queued-pulse-job\nharness=claude\nsession=\ncreated=0\n")
+        f.write("id=queued-watch-job\nlabel=queued-watch-job\nharness=claude\nsession=\ncreated=0\n")
     qrun = os.path.join(job, "agents", "2026-01-01-000000-worker-qrun")
     os.makedirs(qrun)
     with open(os.path.join(qrun, "meta"), "w") as f:
@@ -1662,15 +1662,15 @@ try:
     with open(os.path.join(qrun, "ask.jsonl"), "w") as f:
         f.write(json.dumps({"content": "queued question marker"}) + "\n")
     keep_alive(os.path.join(qrun, "alive"))
-    q_pulse = fixture_queue(
-        proj, "queued-q", state="running", job_name="queued-pulse-job",
+    q_watcher = fixture_queue(
+        proj, "queued-q", state="running", job_name="queued-watch-job",
         items=[{"id": "item-1", "state": "running",
                 "attempts": [make_attempt(1, "running", run=qrun)],
                 "task_content": "QUEUE_TEST=hang\n"}])
-    keep_alive(os.path.join(q_pulse, "alive"))
-    out_q = os.path.join(scratch, "pulse-queued.out")
-    err_q = os.path.join(scratch, "pulse-queued.err")
-    proc_q, out_hq, err_hq = start_pulse(proj, out_q, err_q)
+    keep_alive(os.path.join(q_watcher, "alive"))
+    out_q = os.path.join(scratch, "watch-queued.out")
+    err_q = os.path.join(scratch, "watch-queued.err")
+    proc_q, out_hq, err_hq = start_watcher(proj, out_q, err_q)
     saw_step_err = wait_until(
         lambda: os.path.exists(err_q) and "queued-step-marker" in open(err_q).read(),
         timeout=6)
@@ -1681,12 +1681,12 @@ try:
         json.dump({"is_error": False, "structured_output": {"ok": True},
                    "result": "done", "session_id": "ses_queue"}, f)
     time.sleep(2.5)
-    stop_pulse(proc_q, out_hq, err_hq)
+    stop_watcher(proc_q, out_hq, err_hq)
     queued_out = open(out_q).read()
     queued_err = open(err_q).read()
     no_counts = not any(line.startswith("queue queued-q:") and " item " not in line
                         for line in queued_out.splitlines())
-    check("pulse-queued-run-default-prints-question-only-no-ending-or-challenge",
+    check("watch-queued-run-default-prints-question-only-no-ending-or-challenge",
           saw_step_err and saw_question_out
           and "ended," not in queued_out
           and "queued-step-marker" in queued_err
@@ -1698,17 +1698,17 @@ try:
           f"no_counts={no_counts} "
           f"out={queued_out!r} err={queued_err!r}")
 
-    proj2 = make_project("pulse-queued-run-own-schedule", cap=1)
-    job2 = os.path.join(proj2, ".haring", "runs", "queued-pulse-job2")
+    proj2 = make_project("watch-queued-run-own-schedule", cap=1)
+    job2 = os.path.join(proj2, ".haring", "runs", "queued-watch-job2")
     os.makedirs(os.path.join(job2, "agents"), exist_ok=True)
     with open(os.path.join(job2, "orchestrator"), "w") as f:
-        f.write("id=queued-pulse-job2\nlabel=queued-pulse-job2\nharness=claude\nsession=\ncreated=0\n")
+        f.write("id=queued-watch-job2\nlabel=queued-watch-job2\nharness=claude\nsession=\ncreated=0\n")
     qrun2 = os.path.join(job2, "agents", "2026-01-01-000000-worker-qrun2")
     os.makedirs(qrun2)
     with open(os.path.join(qrun2, "meta"), "w") as f:
         f.write("kind=worker\nworker=opencode\nmodel=test-model\neffort=high\n"
                 f"pid=999112\nqueue=queued-q2\nstarted={int(time.time())}\n"
-                f"pulse_minutes=2\npulse_from={int(time.time()) - 121}\n")
+                f"update_minutes=2\nupdate_from={int(time.time()) - 121}\n")
     event_line2 = {"type": "tool_use", "sessionID": "ses_queue",
                    "timestamp": int(time.time() * 1000),
                    "part": {"id": "part-step-2", "tool": "shell",
@@ -1717,15 +1717,15 @@ try:
     with open(os.path.join(qrun2, "events.jsonl"), "w") as f:
         f.write(json.dumps(event_line2) + "\n")
     keep_alive(os.path.join(qrun2, "alive"))
-    q_pulse2 = fixture_queue(
-        proj2, "queued-q2", state="running", job_name="queued-pulse-job2",
+    q_watcher2 = fixture_queue(
+        proj2, "queued-q2", state="running", job_name="queued-watch-job2",
         items=[{"id": "item-1", "state": "running",
                 "attempts": [make_attempt(1, "running", run=qrun2)],
                 "task_content": "QUEUE_TEST=hang\n"}])
-    keep_alive(os.path.join(q_pulse2, "alive"))
-    out_q2 = os.path.join(scratch, "pulse-queued2.out")
-    err_q2 = os.path.join(scratch, "pulse-queued2.err")
-    proc_q2, out_hq2, err_hq2 = start_pulse(proj2, out_q2, err_q2)
+    keep_alive(os.path.join(q_watcher2, "alive"))
+    out_q2 = os.path.join(scratch, "watch-queued2.out")
+    err_q2 = os.path.join(scratch, "watch-queued2.err")
+    proc_q2, out_hq2, err_hq2 = start_watcher(proj2, out_q2, err_q2)
     saw_scheduled_step = wait_until(
         lambda: os.path.exists(out_q2) and "queued-scheduled-marker" in open(out_q2).read(),
         timeout=6)
@@ -1735,16 +1735,16 @@ try:
     saw_scheduled_end = wait_until(
         lambda: os.path.exists(out_q2) and "worker-qrun2)" in open(out_q2).read()
         and "ended, reported" in open(out_q2).read(), timeout=6)
-    stop_pulse(proc_q2, out_hq2, err_hq2)
+    stop_watcher(proc_q2, out_hq2, err_hq2)
     queued_out2 = open(out_q2).read()
-    check("pulse-queued-run-own-schedule-prints-steps",
+    check("watch-queued-run-own-schedule-prints-steps",
           saw_scheduled_step and saw_scheduled_end
           and "queued-scheduled-marker" in queued_out2
           and "challenge" not in queued_out2,
           f"step={saw_scheduled_step} end={saw_scheduled_end} "
           f"out={queued_out2!r} err={open(err_q2).read()!r}")
 
-    # 16. QA fixes: stale progress, fresh pulse, retry
+    # 16. QA fixes: stale progress, fresh watcher, retry
     # continuation, add states, double continue, stop during starting and pause event.
     proj = make_project("qa-stale-progress", cap=1)
     q_sp = fixture_queue(
@@ -1770,8 +1770,8 @@ try:
           f"closed={sp_closed} exited={sp_exited} rc={proc_sp.returncode} "
           f"progress_fresh={sp_progress} rec={queue_record(q_sp)!r}")
 
-    proj = make_project("qa-fresh-pulse", cap=1)
-    pulse_file = os.path.join(proj, ".haring", "pulse")
+    proj = make_project("qa-fresh-watcher", cap=1)
+    watch_file = os.path.join(proj, ".haring", "watcher")
     r_fp_start = run_agent(["start", "worker", proj,
                             str(make_task("qa-fp-start.md", "report"))], proj)
     q_fp_resume = fixture_queue(proj, "fp-resume", state="paused", items=[],
@@ -1785,12 +1785,12 @@ try:
                 "task_content": "QUEUE_TEST=report\n"}])
     r_fp_continue = run_module(["continue", q_fp_continue, "item-1",
                                 str(make_task("qa-fp-continue.md", "report"))], proj)
-    check("qa-commands-starting-dispatcher-require-fresh-pulse",
-          not os.path.exists(pulse_file)
-          and r_fp_start.returncode == 2 and "pulse" in r_fp_start.stderr.lower()
-          and r_fp_resume.returncode == 2 and "pulse" in r_fp_resume.stderr.lower()
+    check("qa-commands-starting-dispatcher-require-fresh-watcher",
+          not os.path.exists(watch_file)
+          and r_fp_start.returncode == 2 and "watcher" in r_fp_start.stderr.lower()
+          and r_fp_resume.returncode == 2 and "watcher" in r_fp_resume.stderr.lower()
           and queue_record(q_fp_resume).get("state") == "paused"
-          and r_fp_continue.returncode == 2 and "pulse" in r_fp_continue.stderr.lower()
+          and r_fp_continue.returncode == 2 and "watcher" in r_fp_continue.stderr.lower()
           and len(queue_record(q_fp_continue)["items"][0]["attempts"]) == 1,
           f"start={r_fp_start.returncode}:{r_fp_start.stderr!r} "
           f"resume={r_fp_resume.returncode}:{r_fp_resume.stderr!r} "
@@ -1805,7 +1805,7 @@ try:
                              make_attempt(2, "launch_error", correction=True,
                                           continue_from=prev_rc, launch_error="busy")],
                 "task_content": "QUEUE_TEST=report\ncontinued\n"}])
-    fresh_pulse(proj)
+    fresh_watcher(proj)
     r_rc = run_module(["resume", q_rc], proj)
     rc_closed = wait_until(lambda: queue_record(q_rc).get("state") == "closed", timeout=8)
     rec_rc = queue_record(q_rc)
@@ -1857,7 +1857,7 @@ try:
                         str(make_task("qa-dc2.md", "report"))], proj)
     rec_dc = queue_record(q_dc)
     dc_attempts = rec_dc["items"][0].get("attempts", [])
-    fresh_pulse(proj)
+    fresh_watcher(proj)
     r_dc_resume = run_module(["resume", q_dc], proj)
     dc_done = wait_until(lambda: queue_record(q_dc).get("state") == "closed", timeout=8)
     rec_dc_done = queue_record(q_dc)
@@ -1964,54 +1964,54 @@ try:
                 except subprocess.TimeoutExpired:
                     spawned.kill()
 
-    proj = make_project("qa-pulse-pause-event", cap=1)
-    q_pause_pulse = fixture_queue(
-        proj, "pause-event-q", state="running", job_name="qa-pulse-pause-job",
+    proj = make_project("qa-watch-pause-event", cap=1)
+    q_pause_watcher = fixture_queue(
+        proj, "pause-event-q", state="running", job_name="qa-watch-pause-job",
         events=[queue_event(1, "attempt_state", "item-1 launch_error", item="item-1",
                             attempt=1, state="launch_error", error="no start program"),
                 queue_event(2, "paused", "queue paused after launch error: no start program",
                             reason="no start program")],
         items=[{"id": "item-1", "state": "launch_error", "attempts": [],
                 "task_content": "x\n"}])
-    keep_alive(os.path.join(q_pause_pulse, "alive"))
-    r_pause_pulse = run_pulse(proj, ["--once"])
-    pause_lines = [line for line in r_pause_pulse.stdout.splitlines()
+    keep_alive(os.path.join(q_pause_watcher, "alive"))
+    r_pause_watcher = run_watcher(proj, ["--once"])
+    pause_lines = [line for line in r_pause_watcher.stdout.splitlines()
                    if "paused after launch error: no start program" in line
                    and "haring-agent queue resume pause-event-q" in line]
-    check("qa-pulse-prints-launch-error-pause-from-paused-event-even-when-resumed",
-          r_pause_pulse.returncode == 0 and len(pause_lines) == 1
-          and queue_record(q_pause_pulse).get("state") == "running",
-          f"rc={r_pause_pulse.returncode} out={r_pause_pulse.stdout!r} "
-          f"err={r_pause_pulse.stderr!r} state={queue_record(q_pause_pulse).get('state')!r}")
+    check("qa-watch-prints-launch-error-pause-from-paused-event-even-when-resumed",
+          r_pause_watcher.returncode == 0 and len(pause_lines) == 1
+          and queue_record(q_pause_watcher).get("state") == "running",
+          f"rc={r_pause_watcher.returncode} out={r_pause_watcher.stdout!r} "
+          f"err={r_pause_watcher.stderr!r} state={queue_record(q_pause_watcher).get('state')!r}")
 
-    # Fixture start checks still refuse bad inputs, require a pulse and a headless driver,
+    # Fixture start checks still refuse bad inputs, require a watcher and a headless driver,
     # lower the cap and pin qa policy.
     proj_check = make_project("start-checks", cap=2)
     before = count_queues(proj_check)
-    pulse_path = os.path.join(proj_check, ".haring", "pulse")
-    r_pulse = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
-    fresh_pulse(proj_check)
+    watch_path = os.path.join(proj_check, ".haring", "watcher")
+    r_watcher = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
+    fresh_watcher(proj_check)
     r_kind = run_agent(["start", "challenger", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
     r_effort = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report")),
                           "--effort", "bogus"], proj_check)
     r_over = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report")),
                         "--parallel", "3"], proj_check)
     fixture_models("")
-    fresh_pulse(proj_check)
+    fresh_watcher(proj_check)
     r_model = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
     fixture_models(DEFAULT_MODELS + "codex worker codex-model\n")
     project_drivers = os.path.join(proj_check, ".haring", "drivers")
     with open(project_drivers, "w") as f:
         f.write("worker codex\nmax-parallel 2\n")
-    fresh_pulse(proj_check)
+    fresh_watcher(proj_check)
     r_headless = run_agent(["start", "worker", proj_check, str(make_task("checks-task.md", "report"))], proj_check)
     with open(project_drivers, "w") as f:
         f.write("max-parallel 2\n")
     fixture_models("fake worker fake-model high\nfake qa fake-model orchestrator-decides\n")
-    fresh_pulse(proj_check)
+    fresh_watcher(proj_check)
     r_qa_missing = run_agent(["start", "qa", proj_check, str(make_task("checks-qa.md", "report"))], proj_check)
     dummy_qa = dummy_live_run(proj_check, "hold-qa")
-    fresh_pulse(proj_check)
+    fresh_watcher(proj_check)
     r_qa = run_agent(["start", "qa", proj_check, str(make_task("checks-qa.md", "report")),
                       "--effort", "low"], proj_check)
     q_qa = r_qa.stdout.strip().splitlines()[0] if r_qa.returncode == 0 and r_qa.stdout.strip() else ""
@@ -2019,8 +2019,8 @@ try:
     qa_closed = bool(q_qa) and wait_until(lambda: queue_record(q_qa).get("state") == "closed", timeout=8)
     qa_rec = queue_record(q_qa) if q_qa else {}
     fixture_models(DEFAULT_MODELS)
-    check("start-checks-refuse-bad-inputs-and-require-headless-driver-and-pulse",
-          r_pulse.returncode == 2 and "pulse" in r_pulse.stderr.lower()
+    check("start-checks-refuse-bad-inputs-and-require-headless-driver-and-watcher",
+          r_watcher.returncode == 2 and "watcher" in r_watcher.stderr.lower()
           and r_kind.returncode == 2 and "worker and qa" in r_kind.stderr
           and r_effort.returncode == 2 and "effort" in r_effort.stderr.lower()
           and r_over.returncode == 2 and "cap" in r_over.stderr.lower()
@@ -2032,7 +2032,7 @@ try:
           and qa_rec.get("settings", {}).get("effort") == "low"
           and qa_rec.get("settings", {}).get("effort_policy") == "orchestrator-decides"
           and qa_closed,
-          f"pulse={r_pulse.returncode}:{r_pulse.stderr!r} kind={r_kind.returncode}:{r_kind.stderr!r} "
+          f"watcher={r_watcher.returncode}:{r_watcher.stderr!r} kind={r_kind.returncode}:{r_kind.stderr!r} "
           f"effort={r_effort.returncode}:{r_effort.stderr!r} over={r_over.returncode}:{r_over.stderr!r} "
           f"model={r_model.returncode}:{r_model.stderr!r} headless={r_headless.returncode}:{r_headless.stderr!r} "
           f"count={count_queues(proj_check)}/{before + 1} qa-missing={r_qa_missing.returncode}:"
@@ -2040,7 +2040,7 @@ try:
     # Option checks: tools on start and add pin the list, refuse unknown names, and
     # refuse a driver without tools; data and untrusted-instructions are pinned.
     project = make_project("queue-options", cap=2)
-    fresh_pulse(project)
+    fresh_watcher(project)
     before_opts = count_queues(project)
     task_opts = make_task("options.md", "report", "optioned\n")
     r_opts = run_agent(["start", "worker", project, str(task_opts),
@@ -2059,7 +2059,7 @@ try:
                 opts_meta[key] = value.strip("'")
     saved_models_opts = open(os.path.join(tree, "models")).read()
     fixture_models(saved_models_opts + "opencode worker fake-model high\n")
-    fresh_pulse(project)
+    fresh_watcher(project)
     task_data = make_task("options-data.md", "report", "data optioned\n")
     r_data = run_agent(["start", "worker", project, str(task_data),
                         "--driver", "opencode", "--data",
@@ -2070,7 +2070,7 @@ try:
         run_module(["stop", q_data, "--kill"], project)
         wait_until(lambda: dispatcher_lock_free(q_data), timeout=6)
     fixture_models(saved_models_opts)
-    fresh_pulse(project)
+    fresh_watcher(project)
     r_opts_bad = run_agent(["start", "worker", project, str(make_task("options-bad.md", "report")),
                             "--tools", "read,write"], project)
     opts_bad_ok = (r_opts_bad.returncode == 2 and "unknown tool" in r_opts_bad.stderr
@@ -2117,7 +2117,7 @@ try:
 
     # Removed commands are unknown, with the same usage and exit 2 as any unknown name.
     project = make_project("unknown-commands", cap=1)
-    fresh_pulse(project)
+    fresh_watcher(project)
     r_unknown = run_module(["not-a-command"], project)
     removed_commands = ["result", "challenge", "challenge-admit", "challenge-verify",
                         "say", "pass-on", "claim", "close", "wait"]

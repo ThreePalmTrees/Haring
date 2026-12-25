@@ -3,7 +3,7 @@
 
     haring-ask "<question>"
 
-The question is appended to ask.jsonl in this run's folder, and haring-pulse prints it
+The question is appended to ask.jsonl in this run's folder, and haring-watch prints it
 to the orchestrator the moment it lands. The answer comes back the way every word reaches a
 worker already: haring-say posts it into this worker's live session, and the worker
 takes it at its next step. So this waits for nothing — a worker's turn
@@ -27,7 +27,7 @@ A challenger has four more forms, and they wait for the answer:
 --to starts a conversation with a finished worker run, whose session is forked with no
 tools to answer — or, for a copilot-cli, Claude or Codex run, a fresh session with no
 tools that answers from a replay of the run's recorded events — or with the orchestrator, who
-sees the question as an ask line from haring-pulse and answers with haring-say
+sees the question as an ask line from haring-watch and answers with haring-say
 <conversation> "<answer>".
 Waiting is what lets any driver hold a conversation, a subagent included, since a subagent
 cannot be steered.

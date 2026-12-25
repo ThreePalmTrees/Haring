@@ -63,7 +63,7 @@ Name the kind on every `haring-agent` continuation, because it sets the run's li
 For a wrong task, stop the run with `haring-kill` and start fresh with the report's findings in the prompt.
 A finished worker answers a challenger through a fork opened with a tool-less agent; cleanup deletes only the fork's files and checks the fork id differs from the worker's own session.
 
-For slow runs, read `PROGRESS.md` first, then the live `events.jsonl` stream the pulse reads.
+For slow runs, read `PROGRESS.md` first, then the live `events.jsonl` stream the watcher reads.
 
 - Repeated identical calls mean a loop.
   Stop with `haring-kill` and restate the task in a fresh run, naming the loop.

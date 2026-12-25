@@ -13,7 +13,7 @@ events.jsonl is a real file holding only that agent's lines, appended in log ord
 log grows. An ended Copilot run is finished with a report from lib/haring_report.py and
 stats.txt, with no copy of the transcript.
 
-bin/haring-pulse loads this module for a Copilot orchestrator alone and calls session() once,
+bin/haring-watch loads this module for a Copilot orchestrator alone and calls session() once,
 before_scan() every one-second look, adopt() after every scan, and finish() for an ended
 run whose events.jsonl must be made whole before its report is written.
 """
@@ -28,12 +28,12 @@ LOG = os.path.join(STATE, SESSION, "events.jsonl") if SESSION else ""
 
 
 def session():
-    """The Copilot CLI session this pulse belongs to, or "" when it names none."""
+    """The Copilot CLI session this watcher belongs to, or "" when it names none."""
     return SESSION
 
 
 class Log:
-    """What this pulse has learned from the orchestrator's Copilot session log.
+    """What this watcher has learned from the orchestrator's Copilot session log.
 
     The log grows for the whole session, so it is read by byte offset: each look reads
     only the complete lines added since the one before, and a line still being written
@@ -113,9 +113,9 @@ def agent_line_count(path):
 def mirror_run(run, meta):
     """Append this agent's log lines that the run's events.jsonl does not hold yet.
 
-    The file only grows, because the pulse reads it by byte position. Counting its
-    lines on the first look at a run is how a pulse that arrives after an earlier one
-    skips what that pulse wrote; what the skip leaves is all the run still needs, so it
+    The file only grows, because the watcher reads it by byte position. Counting its
+    lines on the first look at a run is how a watcher that arrives after an earlier one
+    skips what that watcher wrote; what the skip leaves is all the run still needs, so it
     is kept as pending and a later look in this process appends it once.
     """
     agent_id = str(meta.get("agent_id") or "").strip().strip("'")
@@ -143,7 +143,7 @@ def mirror_run(run, meta):
 def before_scan(project, settled):
     """Read the log's new lines and mirror every live Copilot run.
 
-    The mirror runs before the scan decides what is alive, and skips a run this pulse has
+    The mirror runs before the scan decides what is alive, and skips a run this watcher has
     already settled and one whose report has landed, unless the orchestrator has continued it:
     a reported run holding a `continued` marker is mirrored like a live one.
     """
@@ -170,9 +170,9 @@ def adopt(project, known):
     The log is the orchestrator's own, and a subagent becomes a run only once its
     subagent.started and user.message lines are both there. The run starts at the
     started event's time, and events.jsonl is a real file holding only that agent's
-    lines, so the pulse can append to it and the run keeps its own evidence. What the
+    lines, so the watcher can append to it and the run keeps its own evidence. What the
     log says is already kept by log, so this needs no read of its own. known holds the
-    agent ids this pulse has already seen and is added to here; the run folders it
+    agent ids this watcher has already seen and is added to here; the run folders it
     created are returned.
     """
     if not SESSION:

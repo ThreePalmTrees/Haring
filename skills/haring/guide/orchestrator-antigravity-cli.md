@@ -9,22 +9,22 @@ Start Antigravity CLI from a plain terminal, because a session started inside an
 ## Watching a run by polling
 
 An Antigravity background shell notifies you only when its command exits, never on each output line.
-Before the first worker, start `haring-pulse --once <project>` as a background command.
+Before the first worker, start `haring-watch --once <project>` as a background command.
 Read each completed poll and start another while a worker runs or a held hand-back needs its report.
 Start a poll before every launch too or `haring-agent` refuses.
 A question for you ends the poll and appears on stdout.
 The next poll resumes without repeats.
 Always specify `--once` because `ANTIGRAVITY_CONVERSATION_ID` implies polling only without another orchestrator's session variable.
-Read the pulse output as your progress report and give the client one short sentence per update naming what the worker is doing.
+Read the watcher output as your progress report and give the client one short sentence per update naming what the worker is doing.
 A run sends no updates by default, so the client sees nothing of it until it ends, asks, records a sleep gap or is stuck after 10 minutes without writing.
 Never paste the stream.
-Never run a continuous pulse, pipe the poll or start another watcher.
+Never run a continuous watcher, pipe the poll or start another watcher.
 Leave nothing running when the job ends.
 
 When a background command ends, read its completion once and check the background command list before any new start.
 Stop only commands you started for this job and only once their work ends.
 
-The skill's PreToolUse hook and pulse guard apply to Claude Code, not to this orchestrator.
+The skill's PreToolUse hook and watch guard apply to Claude Code, not to this orchestrator.
 Use only the polling procedure above.
 
 Each driver has a folder under `workers/`.
@@ -67,39 +67,39 @@ For QA on `antigravity-cli`, follow "The antigravity-cli driver" in the guide.
   Under Antigravity CLI it reads the root conversation transcript and reports the model, token counts and no cost.
   Only the running session is available, so `-l` and `-n` above 1 are refused.
 
-`haring-pulse [dir] [--once]` controls reporting.
-Under Antigravity CLI a pulse is a poll, so exit after each printed pass and start another while work is live.
+`haring-watch [dir] [--once]` controls reporting.
+Under Antigravity CLI a watcher is a poll, so exit after each printed pass and start another while work is live.
 Each update covers the runs due for it, including new ones, and excludes your own shell commands.
 Endings, questions, sleep gaps and stuck lines print first in full.
 Next come the newest steps that fit since launch or the last update.
 They show thoughts, speech and calls with arguments in order, without tool output.
-If steps were omitted, the pulse names the run and missing character count.
+If steps were omitted, the watcher names the run and missing character count.
 Read `haring-transcript <run>` for the rest.
 Give the client one short sentence per update naming what the worker is doing.
 A run sends no updates by default, so the client sees nothing of it until it ends, asks, records a sleep gap or is stuck after 10 minutes without writing.
 A run that goes the wrong way while still writing is noticed only at its end.
 Ask for updates only when seeing the route early would change what you do, for example for a risky or unclear change; otherwise launch without them.
-`--pulse-minutes <n>` sets updates every n minutes, the first after n minutes too, and a continue does not inherit it.
-`haring-agent pulse <run-folder> <n>|off` changes a live run, and it is the only way to give updates to native subagents.
+`--update-minutes <n>` sets updates every n minutes, the first after n minutes too, and a continue does not inherit it.
+`haring-agent updates <run-folder> <n>|off` changes a live run, and it is the only way to give updates to native subagents.
 Never paste the stream.
 
 `haring-agent` stops runs after 15 silent minutes.
 
-The pulse checks between updates and exits within a second or two of the last worker or after about two minutes if none starts.
+The watcher checks between updates and exits within a second or two of the last worker or after about two minutes if none starts.
 `ended, reported: haring-report <run>` names the report.
-Pulse lines for queues name the queue.
+Watcher lines for queues name the queue.
 A summary line looks like `queue <id>: 31 done, 2 failed, 4 running, 50 waiting` and prints only when that queue's counts change.
-The pulse prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.
+The watcher prints in full a failed, killed or launch-error item, a pause after a launch error with its reason and resume command, a dispatcher that is not running with the resume command, and a queue ending with its status command.
 With the challenge setting `worker-only` or `both` a finished queue also gets one challenge line naming its status command.
-Queued runs print no steps, sleep gaps or ended lines unless you ask for updates from that run with `haring-agent pulse`; their questions print at once.
+Queued runs print no steps, sleep gaps or ended lines unless you ask for updates from that run with `haring-agent updates`; their questions print at once.
 For stopped, stalled or missing runs, read the indicated `PROGRESS.md` before relying on the work.
-On nonzero exit read the pulse's stdout for the error and usage.
-Never replace the pulse with a report watcher because the client loses sight of progress.
-Once the pulse watches a run, never check it by hand.
-Repeated checks show only elapsed time and a second pulse refuses to start.
+On nonzero exit read the watcher's stdout for the error and usage.
+Never replace the watcher with your own check for the report because the client loses sight of progress.
+Once the watcher watches a run, never check it by hand.
+Repeated checks show only elapsed time and a second watcher refuses to start.
 
 Stop `haring-agent` runs with `haring-kill <run-folder>`.
-Ending the pulse only hides progress and signalling the launcher leaves the session running.
+Ending the watcher only hides progress and signalling the launcher leaves the session running.
 `haring-kill` reports what it stopped and writes `stopped` in the run folder.
 The file works even where sandboxes block signals.
 It distinguishes a deliberate stop from a crash when both leave empty reports.
@@ -117,9 +117,9 @@ Follow "A steering message names what is still unfinished" for `haring-say` and 
 When correcting one item after a report, say nothing remains in progress.
 Name the item and one command proving the fix and say nothing else reopens.
 A precise correction saves repeating the whole check and commit.
-The pulse shows a worker's or challenger's question on an `ask` line at once.
+The watcher shows a worker's or challenger's question on an `ask` line at once.
 
-For slow runs, read `PROGRESS.md` if present, then the live `events.jsonl` stream the pulse reads.
+For slow runs, read `PROGRESS.md` if present, then the live `events.jsonl` stream the watcher reads.
 
 - Unrelated reads suggest an unclear or oversized task.
 - Let a large task making steady progress finish and split it next time.

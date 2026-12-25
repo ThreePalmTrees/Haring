@@ -5,7 +5,7 @@
     python3 lib/haring_live.py fresh <path>
 
 A file is fresh when it exists and its modification time is less than HEARTBEAT_LIMIT
-seconds ago. That is the whole of haring's liveness test: a pulse and a run each keep a
+seconds ago. That is the whole of haring's liveness test: a watcher and a run each keep a
 file touched while they live, and anything asking whether one is alive reads the age of
 that file instead of signalling a pid or asking ps. A file's age can be read from any
 sandbox, while a signal to a process another shell call started is refused by some.
@@ -33,7 +33,7 @@ def fresh(path, limit=HEARTBEAT_LIMIT):
 def request_stop(run):
     """Ask a run's runner to end it by writing <run>/stopped.
 
-    The marker carries at= and user=, the two lines haring-pulse reads to report a stop
+    The marker carries at= and user=, the two lines haring-watch reads to report a stop
     on purpose. It is created exclusively, so a request against a run already asked to
     stop writes nothing and leaves the first time and user standing.
     """

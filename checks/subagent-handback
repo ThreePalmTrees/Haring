@@ -5,7 +5,7 @@
 #     checks/subagent-handback
 #
 # Three cases, one line each — ok, or FAIL and why:
-#   1. delayed: one haring-pulse in a Claude Code session against two adopted worker
+#   1. delayed: one haring-watch in a Claude Code session against two adopted worker
 #      subagents whose sidecars say finished while their transcripts hold no hand-back.
 #      No ended line may be printed for them yet. A valid SubagentHandback is then written
 #      for one; its report has that hand-back, its ended line says reported once, and its
@@ -25,7 +25,7 @@ case $# in
 esac
 
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd) || exit 2
-pulse=$root/bin/haring-pulse
+watcher=$root/bin/haring-watch
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/haring-subagent-handback.XXXXXX") || exit 2
 pids=
 failed=0
@@ -37,7 +37,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-pulse_env() {
+watch_env() {
   env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" \
       HARING_CODEX_SESSIONS="$scratch/codex-sessions" \
       HARING_COPILOT_STATE="$scratch/copilot-state" \
@@ -77,7 +77,7 @@ for agent in ("race", "silent"):
         json.dump({"agentType": "haring-worker"}, f)
 PY
 
-pulse_env "$pulse" "$project" >"$scratch/pulse.out" 2>/dev/null &
+watch_env "$watcher" "$project" >"$scratch/watcher.out" 2>/dev/null &
 pid=$!
 pids="$pids $pid"
 
@@ -92,7 +92,7 @@ while [ "$n" -lt 150 ]; do
   n=$((n + 1))
 done
 if [ -z "$run_race" ] || [ -z "$run_silent" ]; then
-  echo "FAIL delayed: the pulse adopted no run for one of the subagents"
+  echo "FAIL delayed: the watcher adopted no run for one of the subagents"
   exit 1
 fi
 
@@ -102,8 +102,8 @@ printf '%s' '{"agentType": "haring-worker", "finished": true}' \
   > "$agents/agent-silent.meta.json"
 sleep 2
 
-if grep -q "ended," "$scratch/pulse.out"; then
-  echo "FAIL delayed: a run ended before the hand-back was written: $(cat "$scratch/pulse.out")"
+if grep -q "ended," "$scratch/watcher.out"; then
+  echo "FAIL delayed: a run ended before the hand-back was written: $(cat "$scratch/watcher.out")"
   failed=1
 else
   python3 - "$agents/agent-race.jsonl" <<'PY'
@@ -135,11 +135,11 @@ PY
   wait "$pid" 2>/dev/null
   pids=
 
-  race_ended=$(grep -Ec "^worker-check-model(#[0-9]+)? \([^)]*-worker-race\) [^ ]+ ended," "$scratch/pulse.out")
-  silent_ended=$(grep -Ec "^worker-check-model(#[0-9]+)? \([^)]*-worker-silent\) [^ ]+ ended," "$scratch/pulse.out")
+  race_ended=$(grep -Ec "^worker-check-model(#[0-9]+)? \([^)]*-worker-race\) [^ ]+ ended," "$scratch/watcher.out")
+  silent_ended=$(grep -Ec "^worker-check-model(#[0-9]+)? \([^)]*-worker-silent\) [^ ]+ ended," "$scratch/watcher.out")
   if [ "$race_ended" -ne 1 ] ||
-     ! grep -q "worker-race.*ended, reported: haring-report" "$scratch/pulse.out"; then
-    echo "FAIL delayed: race ended line count $race_ended; the pulse printed: $(cat "$scratch/pulse.out")"
+     ! grep -q "worker-race.*ended, reported: haring-report" "$scratch/watcher.out"; then
+    echo "FAIL delayed: race ended line count $race_ended; the watcher printed: $(cat "$scratch/watcher.out")"
     failed=1
   elif ! python3 - "$run_race" <<'PY'
 import json, sys
@@ -159,8 +159,8 @@ PY
 
   if [ "$silent_ended" -ne 1 ] ||
      ! grep -q "worker-silent.*does not fit its schema.*the run ended with no answer" \
-       "$scratch/pulse.out"; then
-    echo "FAIL no-answer: silent ended line count $silent_ended; the pulse printed: $(cat "$scratch/pulse.out")"
+       "$scratch/watcher.out"; then
+    echo "FAIL no-answer: silent ended line count $silent_ended; the watcher printed: $(cat "$scratch/watcher.out")"
     failed=1
   elif ! python3 - "$run_silent" <<'PY'
 import json, sys
@@ -235,7 +235,7 @@ with open(base + ".jsonl", "a") as f:
 PY
 repair_run=$(echo "$project"/.haring/runs/*/agents/*-worker-repair)
 
-pulse_env "$pulse" "$project" >"$scratch/repair.out" 2>/dev/null &
+watch_env "$watcher" "$project" >"$scratch/repair.out" 2>/dev/null &
 pid=$!
 pids="$pids $pid"
 if wait_for "$scratch/repair.out" "report repaired" 10; then
@@ -260,7 +260,7 @@ PY
     echo "ok repaired: a no-answer report is rewritten once from its first hand-back"
   fi
 else
-  echo "FAIL repaired: no repair line; the pulse printed: $(cat "$scratch/repair.out")"
+  echo "FAIL repaired: no repair line; the watcher printed: $(cat "$scratch/repair.out")"
   failed=1
 fi
 

@@ -6,7 +6,7 @@ hooks:
     - matcher: "Bash|Monitor"
       hooks:
         - type: command
-          command: 'python3 "$(haring-root)/skills/haring/hooks/pulse-guard.py"'
+          command: 'python3 "$(haring-root)/skills/haring/hooks/watch-guard.py"'
     - matcher: "Agent"
       hooks:
         - type: command
@@ -43,17 +43,17 @@ Save the driver with `haring-agent-driver --kind <kind> --driver <driver>`, the 
 Run `haring-meta` again after saving the answers.
 Under Claude Code, tell the client that newly installed native agents appear only in a new session, and that the job resumes there with `haring-agent --job <folder name>`.
 
-## The pulse, and leaving nothing running
+## The watcher, and leaving nothing running
 
-Before the first worker, start the pulse with the command in your orchestrator guide.
+Before the first worker, start the watcher with the command in your orchestrator guide.
 Use it as your only watcher.
 Never pipe it, run it continuously in an ordinary background shell or watch another task separately.
 It exits with the last run it watched, even mid-job.
 Restart it before the next launch.
-Leave nothing running when the job and pulse end.
+Leave nothing running when the job and watcher end.
 
 **OpenCode and Antigravity CLI** background shells notify you only on exit.
-There, run `haring-pulse --once <project>` in a background shell as the sole exception.
+There, run `haring-watch --once <project>` in a background shell as the sole exception.
 Read each completed poll and start another while a worker runs or a held hand-back needs its report.
 Start a poll before every launch too or `haring-agent` refuses.
 A question for you ends the poll and appears on stdout.
@@ -177,7 +177,7 @@ Before your first edit, record `--phase implementation` with `planning.taskCreat
 
 ### Implementation
 
-The plan challenger's pulse ends, so start the pulse before the first worker.
+The plan challenger's watcher ends, so start the watcher before the first worker.
 Give a worker one task, or apply the planned change yourself on the route chosen in Planning.
 Follow "Reading what comes back" and review the diff where the report points.
 Group findings under "Make the correction you have already been handed" after review.
@@ -217,7 +217,7 @@ When a "for profile <profile>" change went to a copy, "reset profile <profile> <
 Tell the client every line `haring-model` prints about replaced roles, project overrides, dropped rows and the backup file.
 "Rename profile <old> to <new>" runs `haring-model --rename "<old>" --to "<new>"`.
 "Remove profile <profile>" runs `haring-model --remove "<profile>"`.
-"Give me updates from <worker> every <n> minutes" launches with `--pulse-minutes <n>`, or runs `haring-agent pulse <run-folder> <n>` on a live run; "stop the updates" runs `haring-agent pulse <run-folder> off`.
+"Give me updates from <worker> every <n> minutes" launches with `--update-minutes <n>`, or runs `haring-agent updates <run-folder> <n>` on a live run; "stop the updates" runs `haring-agent updates <run-folder> off`.
 When the active profile changes, tell the client "The default profile for Haring is now set to <name>."
 After every Haring-wide change, tell the client "The default <setting> for Haring is now set to <value>."
 
@@ -404,18 +404,18 @@ Do not use a queue for tasks where each answer should shape the next.
 A queue runs up to the project cap; use `--parallel 1` for items that touch the same files.
 A queue takes the `worker` and `qa` kinds only, on a driver with a start program: `opencode`, `codex-cli`, `antigravity-cli`, and `claude` and `copilot-cli` for headless runs; `codex` is refused.
 
-- `haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--pulse-minutes <n>] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
+- `haring-agent queue start <kind> <workdir> <task-file>... [--driver <name>] [--model M] [--effort L] [--tools T] [--data] [--untrusted-instructions] [--update-minutes <n>] [--parallel N] [--continuations FILE]` creates a queue and prints its folder.
 - `haring-agent queue add <queue> <task-file>... [--at <pos>] [--tools T]` adds task files as new waiting items.
 - `haring-agent queue remove <queue> <item>` removes one waiting item.
 - `haring-agent queue move <queue> <item> --to <pos>` moves one waiting item.
 - `haring-agent queue pause <queue>` pauses new launches.
-- `haring-agent queue resume <queue>` resumes a paused queue after a fresh pulse.
+- `haring-agent queue resume <queue>` resumes a paused queue after a fresh watcher.
 - `haring-agent queue stop <queue>` stops new launches and marks waiting items never started.
 - `haring-agent queue stop <queue> --kill` also requests stops on running children.
 - `haring-agent queue stop-item <queue> <item>` requests a stop on one item's running child.
 - `haring-agent queue continue <queue> <item> <task-file>` adds an attempt that continues the item's last run with a new task file.
 - `haring-agent queue status <queue> [--json]` prints every item with its state, attempts and run folders.
-A queue start takes `--pulse-minutes <n>`; the queue prints its counts line every n minutes when the counts changed, and the number is not passed to its runs.
+A queue start takes `--update-minutes <n>`; the queue prints its counts line every n minutes when the counts changed, and the number is not passed to its runs.
 Without it the queue prints no counts line; its failures, questions, pauses and ending print at once.
 
 Read every report in one script over `haring-agent queue status <id> --json`.
@@ -433,7 +433,7 @@ A later session can stop it with `haring-agent queue stop <id> --kill`.
 Continue by default to avoid repeating context.
 Continuing once took 180 fresh input tokens against 12,527 for a new worker.
 Start fresh when the subject changes, you want a wrong approach forgotten or a long context loses detail.
-Before continuing a reported subagent, start the pulse if needed.
+Before continuing a reported subagent, start the watcher if needed.
 It follows the continuation like a new run and the report keeps the first answer.
 
 ### Do the thinking before you hand the work out
@@ -559,9 +559,9 @@ Automatic challenges follow the `Challenge:` line in `haring-meta`.
 Its `challenger-pass` setting says whether a challenger runs at its place in the flowchart: `always` runs it there, `orchestrator-decides` lets the orchestrator decide there, and `on-demand` skips it there unless the client asks.
 Its challenge target still says whom to question:
 - `orchestrator-only` (default) means the orchestrator's plan during planning is questioned, with no worker-run prompt.
-  Start one challenger yourself on the draft plan without a pulse prompt.
+  Start one challenger yourself on the draft plan without a watcher prompt.
 - `worker-only` means each finished worker run is questioned when possible.
-  Under `always`, the next pulse line says `challenge now` with `haring-ask --to <run>`, or `challenge skipped` for an unavailable target.
+  Under `always`, the next watcher line says `challenge now` with `haring-ask --to <run>`, or `challenge skipped` for an unavailable target.
   Under `orchestrator-decides`, it says `challenge optional` with the same target.
   Under `on-demand`, it prints nothing.
   Never substitute the orchestrator.
@@ -574,7 +574,7 @@ A Haring-wide change is saved with `haring-agent-driver --challenger-pass <value
 
 Never run challengers together or challenge the orchestrator after an ordinary worker run.
 No challenges follow QA or challengers.
-Restart the pulse first if needed because only it delivers questions to you.
+Restart the watcher first if needed because only it delivers questions to you.
 Read the challenger's transcript, whose path `haring-report <challenger run>` prints, alongside the worker's report before deciding.
 Any due QA follows.
 A challenger's questions arrive at once.
@@ -595,7 +595,7 @@ Its only channel, `haring-ask --to`, waits for each answer.
   A copilot-cli, Claude or Codex worker uses a fresh session replaying recorded events, with no tools (Codex: a read-only sandbox).
   Take no part and never relay questions even if you can continue the original run.
   Otherwise you see both sides and the worker retains the questions.
-- For you, the pulse prints `<conversation> ask Q<n>: <question>`.
+- For you, the watcher prints `<conversation> ask Q<n>: <question>`.
   A question is curiosity, not a finding.
   Reply immediately and faithfully with `haring-say <conversation> "<answer>"` in at most three sentences from existing knowledge and what was decided.
   You can concede a fact or say `I do not know`, but never announce or make a plan change while the challenger runs.
@@ -615,7 +615,7 @@ Do not include the README or other project documents; when one matters to the ch
 When the job has a ticket, name it in the challenger task and tell the challenger to read it from the board with its comments and any ticket they mention, because the board holds the current text and the thread around it.
 If you cannot tell that the challenger can reach the board, also read the ticket just before the brief, write its description and every comment verbatim to a file in the job folder under `.haring/runs/`, and `--include` that file.
 Before each brief, compare every summary of yours in the conversation file and the other included files with the ticket's current text and the client's later messages, and correct or delete any summary that disagrees.
-Name the project on the first task line so the pulse finds conversations there.
+Name the project on the first task line so the watcher finds conversations there.
 Never withhold material to test the challenger.
 Only the target's thinking and tool calls stay private.
 
@@ -676,7 +676,7 @@ Check the `Chief:` line and chief model in `haring-meta`.
 If the chief role is not set, ask the client for its driver and model as in "First-use setup" and skip consultation.
 A chief runs on a saved model for its driver with `haring-model --kind chief --model <model>`, or on opencode, codex-cli or antigravity-cli on a one-launch `--model` the client names.
 `haring-agent-driver` sets the driver, and `haring-agent --pass chief=<value>` sets a job-only choice.
-Restart the pulse if needed.
+Restart the watcher if needed.
 On opencode, codex-cli or antigravity-cli use `haring-agent chief <project> <task-file>`, refused with exit 2 without a saved model or `--model`.
 On claude, codex or copilot-cli follow the driver guide and give `haring-chief` the task pointer.
 That subagent is installed only with a saved model.
@@ -697,9 +697,9 @@ Challenge a changed plan as in "Challenge a decision".
 ## Starting and watching a worker
 
 ```
-haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools <list>] [--pulse-minutes <n>]
-haring-agent continue <kind> <previous-run-folder> <prompt-file> [--pulse-minutes <n>]
-haring-agent pulse <run-folder> <n>|off
+haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools <list>] [--update-minutes <n>]
+haring-agent continue <kind> <previous-run-folder> <prompt-file> [--update-minutes <n>]
+haring-agent updates <run-folder> <n>|off
 ```
 
 Use `--driver <name>` to choose a driver for one fresh run; it does not change saved settings and is refused on a continue.
@@ -718,22 +718,22 @@ A continue keeps the run's tools, and `--tools` on a continue is refused.
 The `opencode`, `antigravity-cli` and `codex-cli` drivers support `--tools`, and `claude` and `copilot-cli` support it for headless runs; `codex` refuses it.
 `haring-agent --untrusted-instructions` is an opt-in opencode-only launch flag that refuses a workdir whose tree or ancestor folders up to `$HOME` hold an `AGENTS.md` or OpenCode config; default launches read instructions, and `--tools` does not remove them.
 `haring-agent --data` (opencode only) adds a required top-level `data` object to the report schema, checked and retried like the rest of the report; `haring-report` prints it whole (machine location `structured_output.data`).
-Every launch and continue, of any kind, accepts `--pulse-minutes <n>` for one whole number of minutes, n at least 1; a continue does not inherit it.
+Every launch and continue, of any kind, accepts `--update-minutes <n>` for one whole number of minutes, n at least 1; a continue does not inherit it.
 A run sends no regular updates by default.
 It is silent until it ends, asks, records a sleep gap or is stuck after 10 minutes without writing.
 A run that goes the wrong way while still writing is noticed only at its end.
 Ask for updates only when seeing the route early would change what you do, for example for a risky or unclear change; otherwise launch without them.
 The first update comes after n minutes and then every n minutes.
-A run with updates records `pulse_minutes=<n>` and `pulse_from=<epoch seconds>` in its `meta`, the launch time or the time of the last change; without them it sends no regular updates.
-`haring-agent pulse <run-folder> <n>|off` changes one live run, and it is the only way to give updates to native subagents.
+A run with updates records `update_minutes=<n>` and `update_from=<epoch seconds>` in its `meta`, the launch time or the time of the last change; without them it sends no regular updates.
+`haring-agent updates <run-folder> <n>|off` changes one live run, and it is the only way to give updates to native subagents.
 A native Codex worker's `Message` step prints at once as an attention line; native Claude and Copilot workers have no way to ask while running, so their question comes with their ending.
-A stuck line comes after 10 minutes without written activity, not counting sleep gaps; it describes the silence or endpoint retries, never says the worker failed, prints once per spell across pulse restarts, and clears on new activity.
+A stuck line comes after 10 minutes without written activity, not counting sleep gaps; it describes the silence or endpoint retries, never says the worker failed, prints once per spell across watcher restarts, and clears on new activity.
 Each single launch reports its own ending; a batch that should wake the orchestrator once goes in a queue.
 A poll that ends while only a queue is still running also says how to start the next poll.
 
 The command returns immediately with only the run folder on stdout.
-A separate session keeps running and reports even if you leave or stop the pulse.
-Restart the pulse and read `haring-report <run-folder>`.
+A separate session keeps running and reports even if you leave or stop the watcher.
+Restart the watcher and read `haring-report <run-folder>`.
 
 Start and continue native subagents with Claude Code's Agent tool, Codex's `spawn_agent` or Copilot CLI's task tool.
 `haring-agent` cannot count them.
@@ -742,7 +742,7 @@ Include any requested `max-parallel` or `MAX_PARALLEL_WORKERS` override.
 Challengers do not count against the cap.
 
 **Do not add timers of your own to a run you are watching.**
-The pulse already reports endings, questions and updates when asked, so you can act early.
+The watcher already reports endings, questions and updates when asked, so you can act early.
 Extra timers create tasks the client sees.
 
 Each command for a run accepts its folder or bare name under the current project's runs.
@@ -863,7 +863,7 @@ Correct faulty reasoning even behind a right answer because the worker will reus
 ### The progress file is the worker's account, not the state of the run
 
 `PROGRESS.md` can lag by minutes.
-Before reporting a run over, check `haring-stats` (exit 3 and `still running`) or `haring-pulse` (live status then an ended line).
+Before reporting a run over, check `haring-stats` (exit 3 and `still running`) or `haring-watch` (live status then an ended line).
 
 ### A run that returns no report is a failure, whatever else it looks like
 

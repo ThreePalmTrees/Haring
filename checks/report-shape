@@ -7,7 +7,7 @@
 #
 # Three cases, one line each — ok, or FAIL and why:
 #   1. agent-label: workers/copilot-cli/agents-config install, in a temporary copy with a saved challenger model and into a temporary Copilot home, writes haring-challenger.agent.md with the line saying the schema below is not the report right before the schema block, and a closing line saying "never the schema itself".
-#   2. schema-echo: haring-pulse in a Claude Code session, against a challenger
+#   2. schema-echo: haring-watch in a Claude Code session, against a challenger
 #      subagent whose final message is the challenger schema itself, prints an ended
 #      line saying its report does not fit its schema and naming haring-transcript, not a
 #      plain "ended, reported".
@@ -84,16 +84,16 @@ PY
 env HARING_CLAUDE_PROJECTS="$scratch/claude-projects" CLAUDE_CODE_SESSION_ID=session \
     CODEX_SESSION_ID= COPILOT_AGENT_SESSION_ID= OPENCODE_SESSION_ID= \
     ANTIGRAVITY_CONVERSATION_ID= ANTIGRAVITY_ROOT_CONVERSATION_ID= \
-    "$root/bin/haring-pulse" "$project" > "$scratch/pulse.out" 2>/dev/null &
+    "$root/bin/haring-watch" "$project" > "$scratch/watcher.out" 2>/dev/null &
 pid=$!
 sleep 3
 printf '%s' '{"agentType": "haring-challenger", "finished": true}' > "$agents/agent-echo.meta.json"
 n=0; while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 20 ]; do sleep 1; n=$((n + 1)); done
-if grep -q "challenger-echo.*does not fit its schema.*haring-transcript" "$scratch/pulse.out" &&
-   ! grep -q "ended, reported: haring-report" "$scratch/pulse.out"; then
+if grep -q "challenger-echo.*does not fit its schema.*haring-transcript" "$scratch/watcher.out" &&
+   ! grep -q "ended, reported: haring-report" "$scratch/watcher.out"; then
   echo "ok schema-echo: the ended line says the report does not fit and names the transcript"
 else
-  echo "FAIL schema-echo: the pulse printed: $(cat "$scratch/pulse.out")"
+  echo "FAIL schema-echo: the watcher printed: $(cat "$scratch/watcher.out")"
   failed=1
 fi
 

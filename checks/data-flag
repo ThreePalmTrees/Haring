@@ -130,7 +130,7 @@ def launch(project, args, message_path, extra_env=None):
     env["STUB_MESSAGE"] = message_path
     if extra_env:
         env.update(extra_env)
-    result = subprocess.run([AGENT, *args, "--no-pulse"], cwd=project, env=env,
+    result = subprocess.run([AGENT, *args, "--no-watch"], cwd=project, env=env,
                             capture_output=True, text=True)
     run = result.stdout.strip() if result.returncode == 0 else ""
     if run:
@@ -403,7 +403,7 @@ try:
         f.write("worker codex-cli\n")
     before = count_runs(codex_project)
     codex_fresh = subprocess.run(
-        [AGENT, "worker", codex_project, TASK, "--data", "--no-pulse"],
+        [AGENT, "worker", codex_project, TASK, "--data", "--no-watch"],
         cwd=codex_project, env=base_env, capture_output=True, text=True)
     after = count_runs(codex_project)
     check("codex-cli-fresh-data-refused",
@@ -420,7 +420,7 @@ try:
         json.dump({"session_id": "ses_codex_prev"}, f)
     before = count_runs(codex_project)
     codex_continue = subprocess.run(
-        [AGENT, "continue", "worker", codex_prev, TASK, "--data", "--no-pulse"],
+        [AGENT, "continue", "worker", codex_prev, TASK, "--data", "--no-watch"],
         cwd=codex_project, env=base_env, capture_output=True, text=True)
     after = count_runs(codex_project)
     check("codex-cli-continue-data-refused",
@@ -431,10 +431,10 @@ try:
 
     before = count_runs(codex_project)
     codex_untrusted_fresh = subprocess.run(
-        [AGENT, "worker", codex_project, TASK, "--untrusted-instructions", "--no-pulse"],
+        [AGENT, "worker", codex_project, TASK, "--untrusted-instructions", "--no-watch"],
         cwd=codex_project, env=base_env, capture_output=True, text=True)
     codex_untrusted_continue = subprocess.run(
-        [AGENT, "continue", "worker", codex_prev, TASK, "--untrusted-instructions", "--no-pulse"],
+        [AGENT, "continue", "worker", codex_prev, TASK, "--untrusted-instructions", "--no-watch"],
         cwd=codex_project, env=base_env, capture_output=True, text=True)
     after = count_runs(codex_project)
     codex_untrusted_error = "haring-agent: --untrusted-instructions needs the opencode driver."

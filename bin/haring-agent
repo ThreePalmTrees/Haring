@@ -1,28 +1,28 @@
 #!/bin/sh
 # haring-agent — start one worker, or continue one you already started.
-# Always in the background; prints the run folder, and on standard error the pulse
+# Always in the background; prints the run folder, and on standard error the watcher
 # that follows it.
 #
 #   haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L]
-#                [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse]
-#                [--pulse-minutes <n>]
-#   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse]
-#                [--pulse-minutes <n>]
-#   haring-agent pulse <run-folder> <n>|off
+#                [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-watch]
+#                [--update-minutes <n>]
+#   haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-watch]
+#                [--update-minutes <n>]
+#   haring-agent updates <run-folder> <n>|off
 #   haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]
 #   haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]
 #   haring-agent --pass <kind>=<always|orchestrator-decides|on-demand> [--pass ...] [--step ...] [--phase <phase>] [project]
 #
 # --job selects the orchestrator run this session's new agent runs go under, and prints the
 # folder. It starts nothing, takes no launch lock, counts against no limit and needs no
-# pulse. A new label creates an orchestrator run, a label this session selected before comes
+# watcher. A new label creates an orchestrator run, a label this session selected before comes
 # back, an existing orchestrator-run id is selected as it stands, and none clears the
 # selection so new runs go under the session fallback.
 # With --step, --phase or --pass, --job validates the whole write before selecting the job, then prints the selection line followed by the workflow summary.
 # --job none cannot be combined with --step, --phase or --pass.
 #
 # --step, --phase and --pass write the job's workflow record, and print the state after the write.
-# They start nothing and need no pulse.
+# They start nothing and need no watcher.
 # The job is this session's current orchestrator run; with no session in the environment the write is refused, since it would land in a throwaway run.
 # A bare <section.step>=<status> with no / before its = is a step too, as if --step preceded it; any other bare argument is the project.
 # Statuses are pending, in_progress, completed and skipped; phases are planning, implementation, validation and completed.
@@ -60,14 +60,14 @@
 # already permit. A continue of a narrowed run keeps the same tools, and its start program
 # builds the named kind's rules for them on the fork; passing --tools on a continue is
 # refused.
-# --no-pulse starts a run without a live haring-pulse watching the project, which
+# --no-watch starts a run without a live haring-watch watching the project, which
 # otherwise is refused. It is consumed here and never reaches the worker.
-# --pulse-minutes <n>, on a launch or continue of any kind, turns on regular updates from
-# haring-pulse every n minutes; n is a whole number of 1 or more. The run's meta records
-# pulse_minutes=<n> and pulse_from=<epoch seconds, whole>, the launch time or the time of
+# --update-minutes <n>, on a launch or continue of any kind, turns on regular updates from
+# haring-watch every n minutes; n is a whole number of 1 or more. The run's meta records
+# update_minutes=<n> and update_from=<epoch seconds, whole>, the launch time or the time of
 # the last change. A continue does not inherit them, and without the flag the run has no
-# update schedule. haring-agent pulse <run-folder> <n>|off changes one live run's schedule
-# of any kind in its meta; off removes both lines. The running haring-pulse sees it within
+# update schedule. haring-agent updates <run-folder> <n>|off changes one live run's schedule
+# of any kind in its meta; off removes both lines. The running haring-watch sees it within
 # a second or two.
 # --data gives the run its own <run>/schema.json with the kind's schema plus a required top-level data object of type object; the first message and every report check use that file.
 # --data needs the opencode driver, and meta records data=1.
@@ -134,7 +134,7 @@ fi
 # --job alone selects the orchestrator run; with --step, --phase or --pass it validates the
 # whole workflow write before selecting the job and then applies the writes to that job's
 # folder. Both must reach no launch step below, so they sit here after the nesting guard
-# and before the launch arguments are parsed: no lock, no limit, no pulse, nothing started.
+# and before the launch arguments are parsed: no lock, no limit, no watcher, nothing started.
 job_usage() {
   echo "usage: haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   exit 2
@@ -198,7 +198,7 @@ if [ "${1-}" = "--job" ]; then
 fi
 
 # --step and --phase only write the job's workflow record; they must reach no launch step
-# below either. They sit here for the same reason as --job: no lock, no limit, no pulse
+# below either. They sit here for the same reason as --job: no lock, no limit, no watcher
 # and nothing started. lib/haring_workflow.py resolves this session's current orchestrator run
 # and refuses when the environment names no session.
 step_usage() {
@@ -244,7 +244,7 @@ if [ "${1-}" = "queue" ]; then
 fi
 
 # Change one live run's update schedule in its meta, preserving every other line.
-if [ "${1-}" = "pulse" ]; then
+if [ "${1-}" = "updates" ]; then
   shift
   python3 - "$HARING/lib" "$@" <<'PY'
 import os, sys, tempfile, time
@@ -253,7 +253,7 @@ import haring_events, haring_runs
 
 choice = sys.argv[3] if len(sys.argv) == 4 else ""
 if not (choice == "off" or (choice.isascii() and choice.isdigit() and int(choice) >= 1)):
-    print("usage: haring-agent pulse <run-folder> <n>|off", file=sys.stderr)
+    print("usage: haring-agent updates <run-folder> <n>|off", file=sys.stderr)
     sys.exit(2)
 try:
     run = haring_runs.resolve_run(sys.argv[2])
@@ -284,15 +284,15 @@ out = []
 if choice == "off":
     for line in lines:
         key, sep, _ = line.rstrip("\n").partition("=")
-        if sep and key in ("pulse_minutes", "pulse_from"):
+        if sep and key in ("update_minutes", "update_from"):
             continue
         out.append(line if line.endswith("\n") else line + "\n")
 else:
-    new_lines = [f"pulse_minutes={choice}\n", f"pulse_from={int(time.time())}\n"]
+    new_lines = [f"update_minutes={choice}\n", f"update_from={int(time.time())}\n"]
     replaced = False
     for line in lines:
         key, sep, _ = line.rstrip("\n").partition("=")
-        if sep and key in ("pulse_minutes", "pulse_from"):
+        if sep and key in ("update_minutes", "update_from"):
             if not replaced:
                 out.extend(new_lines)
                 replaced = True
@@ -367,9 +367,9 @@ if [ -n "${MAX_PARALLEL_WORKERS+x}" ]; then
 fi
 
 usage() {
-  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-pulse] [--pulse-minutes <n>]" >&2
-  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-pulse] [--pulse-minutes <n>]" >&2
-  echo "       haring-agent pulse <run-folder> <n>|off" >&2
+  echo "usage: haring-agent <kind> <workdir> <prompt-file> [--driver <name>] [--model M] [--effort L] [--tools read,glob,grep,shell,edit] [--data] [--untrusted-instructions] [--no-watch] [--update-minutes <n>]" >&2
+  echo "       haring-agent continue <kind> <previous-run-folder> <prompt-file> [--data] [--untrusted-instructions] [--no-watch] [--update-minutes <n>]" >&2
+  echo "       haring-agent updates <run-folder> <n>|off" >&2
   echo "       haring-agent --job <label|orchestrator-run id|none> [--step ...] [--phase ...] [--pass ...] [project]" >&2
   echo "       haring-agent --step <section.step>=<status> [--step ...] [--phase <phase>] [--pass <kind>=<choice> ...] [project]" >&2
   echo "       haring-agent --pass <qa|challenger|chief>=<always|orchestrator-decides|on-demand> [--pass ...] [project]" >&2
@@ -473,11 +473,11 @@ fi
 
 [ -f "$promptfile" ] || { echo "no such prompt file: $promptfile" >&2; exit 2; }
 
-no_pulse=""
-pulse_minutes=""
-pulse_minutes_set=0
-bad_pulse_minutes() {
-  echo "haring-agent: --pulse-minutes needs a whole number of minutes, 1 or more" >&2
+no_watch=""
+update_minutes=""
+update_minutes_set=0
+bad_update_minutes() {
+  echo "haring-agent: --update-minutes needs a whole number of minutes, 1 or more" >&2
   exit 2
 }
 while [ $# -gt 0 ]; do
@@ -498,12 +498,12 @@ while [ $# -gt 0 ]; do
     --tools) [ $# -ge 2 ] || usage; tools=$2; tools_set=1; shift 2 ;;
     --data) data=1; shift ;;
     --untrusted-instructions) untrusted_instructions=1; shift ;;
-    --no-pulse) no_pulse=1; shift ;;
-    --pulse-minutes)
-      [ $# -ge 2 ] && [ -n "$2" ] || bad_pulse_minutes
-      case "$2" in ''|*[!0-9]*) bad_pulse_minutes ;; esac
-      case "$2" in *[1-9]*) ;; *) bad_pulse_minutes ;; esac
-      pulse_minutes=$2; pulse_minutes_set=1; shift 2 ;;
+    --no-watch) no_watch=1; shift ;;
+    --update-minutes)
+      [ $# -ge 2 ] && [ -n "$2" ] || bad_update_minutes
+      case "$2" in ''|*[!0-9]*) bad_update_minutes ;; esac
+      case "$2" in *[1-9]*) ;; *) bad_update_minutes ;; esac
+      update_minutes=$2; update_minutes_set=1; shift 2 ;;
     *) echo "haring-agent: unknown argument: $1" >&2; usage ;;
   esac
 done
@@ -908,29 +908,29 @@ if [ -n "$tools_arg" ] && { [ "$worker" = codex-cli ] || [ "$worker" = claude ] 
 fi
 "$HARING/workers/$worker/agents-config" check "$kind" || exit 1
 
-# A run nobody is watching is a run the orchestrator hears nothing about: haring-pulse prints
+# A run nobody is watching is a run the orchestrator hears nothing about: haring-watch prints
 # one line per live worker, and starting it is the rule the orchestrator was told to follow
-# and forgot, six runs running, one of them over half an hour in silence. So the pulse is
-# required here rather than remembered, before anything is created. The pulse writes its
-# own pid into <project>/.haring/pulse and touches it every second while it lives, so the
-# test is whether that file is fresh. A file left by a pulse killed hard goes stale within
-# HEARTBEAT_LIMIT seconds and is not a pulse, and the refusal says so rather than taking
-# the file as the guarantee. --no-pulse lifts the check for one launch; it is consumed
+# and forgot, six runs running, one of them over half an hour in silence. So the watcher is
+# required here rather than remembered, before anything is created. The watcher writes its
+# own pid into <project>/.haring/watcher and touches it every second while it lives, so the
+# test is whether that file is fresh. A file left by a watcher killed hard goes stale within
+# HEARTBEAT_LIMIT seconds and is not a watcher, and the refusal says so rather than taking
+# the file as the guarantee. --no-watch lifts the check for one launch; it is consumed
 # here and never reaches the worker or its environment.
-if [ -z "$no_pulse" ] && [ -z "${HARING_QUEUE_ITEM-}" ]; then
-  pulse_file="$project/.haring/pulse"
+if [ -z "$no_watch" ] && [ -z "${HARING_QUEUE_ITEM-}" ]; then
+  watch_file="$project/.haring/watcher"
   why=""
-  if ! python3 "$HARING/lib/haring_live.py" fresh "$pulse_file"; then
-    why="no haring-pulse is watching this project: $pulse_file is missing or no pulse has touched it recently"
+  if ! python3 "$HARING/lib/haring_live.py" fresh "$watch_file"; then
+    why="no haring-watch is watching this project: $watch_file is missing or no watcher has touched it recently"
   fi
   if [ -n "$why" ]; then
-    echo "haring-agent: refused — nobody is watching this run. haring-pulse prints one" >&2
+    echo "haring-agent: refused — nobody is watching this run. haring-watch prints one" >&2
     echo "  line per live worker, and a run started without one runs in silence until" >&2
     echo "  someone asks what is happening." >&2
     echo "  $why" >&2
-    echo "  The pulse exits when the last run it watched ends, even in the middle of a job;" >&2
+    echo "  The watcher exits when the last run it watched ends, even in the middle of a job;" >&2
     echo "  start it again before this launch." >&2
-    echo "  Watch it as it goes: haring-pulse $project" >&2
+    echo "  Watch it as it goes: haring-watch $project" >&2
     exit 2
   fi
 fi
@@ -953,7 +953,7 @@ fi
 
 # At most MAX_PARALLEL_WORKERS runs at once in a project. Orchestrators broke the written limit,
 # so it lives here, next to the nesting guard above, where a rule becomes something that
-# answers back. Live is decided exactly as haring-pulse decides it: a run whose alive
+# answers back. Live is decided exactly as haring-watch decides it: a run whose alive
 # file is fresh and whose report.json is still empty. The pid in meta is information about
 # the process and is not a test, because a signal to a process another shell call started
 # is refused under an orchestrator's sandbox; a run that never wrote an alive file reads as not
@@ -1138,8 +1138,8 @@ fi
 # is resumed under a new session id, and the id its fork picks is the stream's to name.
 # A start program that cannot fork resumes the same session instead. The meta records
 # effort_policy on every run, and effort only when there is a concrete level.
-pulse_from=""
-[ "$pulse_minutes_set" -eq 0 ] || pulse_from=$(date +%s)
+update_from=""
+[ "$update_minutes_set" -eq 0 ] || update_from=$(date +%s)
 {
   echo "kind=$kind"
   echo "workdir='$workdir'"
@@ -1147,8 +1147,8 @@ pulse_from=""
   echo "worker=$worker"
   echo "parent_run_id=$parent_id"
   echo "launch=headless"
-  [ "$pulse_minutes_set" -eq 0 ] || echo "pulse_minutes=$pulse_minutes"
-  [ "$pulse_minutes_set" -eq 0 ] || echo "pulse_from=$pulse_from"
+  [ "$update_minutes_set" -eq 0 ] || echo "update_minutes=$update_minutes"
+  [ "$update_minutes_set" -eq 0 ] || echo "update_from=$update_from"
   [ -z "$tools" ] || echo "tools=$tools"
   [ -z "$effort" ] || echo "effort=$effort"
   echo "effort_policy=$effort_policy"
@@ -1334,9 +1334,9 @@ export HARING_NESTED="$run"
 #
 # stdout is the event stream: --format json writes one event per finished part, and
 # events.jsonl is the record haring owns. --thinking puts the worker's reasoning in it
-# too, which is what haring-pulse shows of a run's thinking. report.json is rebuilt
+# too, which is what haring-watch shows of a run's thinking. report.json is rebuilt
 # from it by lib/haring_report.py into the shape the readers already read. It is emptied
-# first: an empty report.json is what haring-pulse treats as "not landed yet", and what
+# first: an empty report.json is what haring-watch treats as "not landed yet", and what
 # a killed worker leaves behind.
 #
 # A final message that is not a report matching the schema is sent back to the same
@@ -1502,10 +1502,10 @@ if [ -n "$queue_id" ]; then
   fi
 fi
 
-# Nothing else names the pulse, and three runs in a row went unwatched for it. The
+# Nothing else names the watcher, and three runs in a row went unwatched for it. The
 # moment an orchestrator would start one is this one: it is reading this launch's output, and
-# the pulse it starts here covers the run it is about to read.
-# A launch that passed the pulse check above already has one watching, so only one
-# started under --no-pulse is told to start it.
-[ -z "$no_pulse" ] || echo "haring: watch it as it goes — haring-pulse $project" >&2
+# the watcher it starts here covers the run it is about to read.
+# A launch that passed the watcher check above already has one watching, so only one
+# started under --no-watch is told to start it.
+[ -z "$no_watch" ] || echo "haring: watch it as it goes — haring-watch $project" >&2
 echo "$run"

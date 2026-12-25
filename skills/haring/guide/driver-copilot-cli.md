@@ -2,7 +2,7 @@
 
 Continue a claim check for directly related changes to retain even unreported findings.
 Use `write_agent` during the run or after its report.
-For a new turn after reporting, start `haring-pulse --once` first.
+For a new turn after reporting, start `haring-watch --once` first.
 It follows the turn until idle.
 Read the new answer with `read_agent` because `report.json` keeps the first.
 

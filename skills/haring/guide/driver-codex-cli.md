@@ -28,7 +28,7 @@ The chief gets no `PROGRESS.md` or instruction to write one, and a worker narrow
 
 `codex exec` reads stdin once and has no session server.
 `workers/codex-cli/steer` and `haring-say` therefore exit 1.
-The pulse shows `haring-ask` questions from `ask.jsonl`.
+The watcher shows `haring-ask` questions from `ask.jsonl`.
 Treat a question as the end of the run because replies cannot reach the worker.
 To correct work, use `haring-kill` and start fresh with the report's findings in the prompt.
 `workers/codex-cli/stop` has no session to interrupt, so the runner ends its process.

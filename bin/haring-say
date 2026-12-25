@@ -15,7 +15,7 @@ said.jsonl in the run folder, which haring-transcript joins with the stream. The
 code lives in lib/haring_say.py.
 
 The second form answers the question a challenger asked the orchestrator with
-haring-ask --to orchestrator: the conversation is the name the pulse's ask line carries, a folder
+haring-ask --to orchestrator: the conversation is the name the watcher's ask line carries, a folder
 under .haring/questions/. The challenger is waiting on that answer and takes it at once.
 
 Exits 2 when called wrongly: no argument, a missing or empty message, or a path that
@@ -94,5 +94,5 @@ except haring_say.SayError as exc:
 kind = meta.get("kind", "?")
 print(f"delivered to the {kind} run {os.path.basename(run)}.", file=sys.stderr)
 print(f"  It takes this at its next step and answers it before its run ends; watch", file=sys.stderr)
-print(f"  with haring-pulse.", file=sys.stderr)
+print(f"  with haring-watch.", file=sys.stderr)
 sys.exit(0)

@@ -11,7 +11,7 @@ OpenCode takes low, high and max as model variants.
 A level is checked against the model's own levels, read from the OpenCode server through `workers/opencode/variants`.
 When the server cannot answer, `workers/opencode/efforts` is used with a warning.
 
-For QA run `haring-agent qa <workdir> <prompt-file>` and follow the pulse as usual.
+For QA run `haring-agent qa <workdir> <prompt-file>` and follow the watcher as usual.
 Name the kind on every `haring-agent` continuation, because it sets the run's limits even if it changes; a narrowed run keeps its own tool list.
 The new run folder keeps its own fork so you can continue the original again.
 Without fork support both runs share the resumed session's transcript.
@@ -54,7 +54,7 @@ A killed run retains its questions, progress and events.
 `haring-kill` leaves `stopped` to distinguish a deliberate stop from a crash.
 `haring-agent --data` (opencode only) gives the run its own `schema.json` with the kind's schema plus a required top-level `data` object, checked and retried like the report; `haring-report` prints it whole (machine location `structured_output.data`).
 
-For a slow run, read `PROGRESS.md` first, then the live `events.jsonl` stream the pulse reads.
+For a slow run, read `PROGRESS.md` first, then the live `events.jsonl` stream the watcher reads.
 API retries appear as `api_retry` lines, and calls appear only on completion, so silence often means a long command.
 
 - Repeated identical calls mean a loop.
@@ -67,4 +67,4 @@ API retries appear as `api_retry` lines, and calls appear only on completion, so
 - When the process ends, read the report.
 
 The runner starts `/usr/bin/caffeinate -i` while a run is live to stop idle sleep; closing the lid on battery still sleeps, so keep the lid open or the charger in for long jobs.
-A gap over 60 seconds between the watchdog's 15-second checks is recorded in `<run>/gaps` and not counted as silence; `haring-pulse` prints a line saying the run was not observed from X to Y (the machine was probably asleep).
+A gap over 60 seconds between the watchdog's 15-second checks is recorded in `<run>/gaps` and not counted as silence; `haring-watch` prints a line saying the run was not observed from X to Y (the machine was probably asleep).

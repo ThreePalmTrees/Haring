@@ -12,7 +12,7 @@ reaches it from any sandbox, where a signal or ps against another shell call's p
 refused.
 
 haring-kill also asks the worker's stop program itself for a clean interrupt and waits up
-to fifteen seconds for the run's alive file to go stale. The marker is what haring-pulse
+to fifteen seconds for the run's alive file to go stale. The marker is what haring-watch
 reads to report a stop on purpose instead of a worker that vanished, which is otherwise
 indistinguishable from a crash.
 
@@ -97,7 +97,7 @@ if not has_stop and not str(meta.get("pid") or "").isdigit():
     die("this worker has no stop program; the orchestrator stops it with its own tools"
         + (f" (agent {agent})" if agent else ""), 1)
 
-# Liveness is the run's alive file, the same test haring-pulse uses: a run whose runner
+# Liveness is the run's alive file, the same test haring-watch uses: a run whose runner
 # has stopped touching the file has nothing to stop. Each of the two reasons says itself,
 # as before.
 if not haring_events.run_alive(run, meta):

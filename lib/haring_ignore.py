@@ -3,7 +3,7 @@
 haring writes under .haring/ in a project, and that folder ignores itself with a
 .gitignore holding one line, "*". The file belongs to haring's folder, not the project,
 so the project's own .gitignore is never read or written. bin/haring-agent and
-bin/haring-agent-driver run this file, and bin/haring-pulse imports it, so every path
+bin/haring-agent-driver run this file, and bin/haring-watch imports it, so every path
 that writes into the folder leaves it ignored.
 """
 import os, sys

@@ -65,18 +65,18 @@ def live_worker(run):
     return meta if haring_events.run_alive(run, meta) else None
 
 
-# The pulse is the one watcher a still-running answer can name without guessing: it
-# touches its pid file <project>/.haring/pulse every second, and .haring sits two levels
+# The watcher is the one thing a still-running answer can name without guessing: it
+# touches its pid file <project>/.haring/watcher every second, and .haring sits two levels
 # above the run folder, so the same call resolves the same project from any working
-# directory. The file's age is the test — a fresh file means a pulse is watching from any
+# directory. The file's age is the test — a fresh file means a watcher is watching from any
 # sandbox, while a signal or ps against another shell's process may be refused there. A
 # missing or stale file is omitted rather than guessed at.
-def watching_pulse(run):
-    pulse_file = os.path.join(haring_runs.project_of_run(run), ".haring", "pulse")
-    if not haring_live.fresh(pulse_file):
+def live_watcher(run):
+    watch_file = os.path.join(haring_runs.project_of_run(run), ".haring", "watcher")
+    if not haring_live.fresh(watch_file):
         return None
     try:
-        text = open(pulse_file).read().strip()
+        text = open(watch_file).read().strip()
     except OSError:
         return None
     return text if text.isdigit() else None
@@ -102,10 +102,10 @@ if not landed:
               "the news, when it comes, is the report replacing this line or word that the "
               "worker is gone without one. This command answers once and waits for nothing "
               "— the waiting belongs to whatever you armed to wait.", file=sys.stderr)
-        watcher = watching_pulse(run)
+        watcher = live_watcher(run)
         if watcher:
-            print(f"haring-pulse pid {watcher} is watching this project's runs, "
-                  f"this one included from its next pass; what the pulse prints, "
+            print(f"haring-watch pid {watcher} is watching this project's runs, "
+                  f"this one included from its next pass; what the watcher prints, "
                   f"re-asking this command will not add.", file=sys.stderr)
         sys.exit(3)
     if not os.path.exists(path):

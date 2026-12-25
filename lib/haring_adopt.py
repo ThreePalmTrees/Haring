@@ -1,6 +1,6 @@
 """What the orchestrator adoption modules share: timestamps, message text, kind, run folders.
 
-Each orchestrator's subagent adoption lives in workers/<orchestrator>/adopt.py, and bin/haring-pulse
+Each orchestrator's subagent adoption lives in workers/<orchestrator>/adopt.py, and bin/haring-watch
 loads the one for the orchestrator that is running. The code those modules share lives here:
 turning a transcript timestamp into epoch seconds, reading the text of a message content,
 naming an agent's haring kind, creating a run folder, and making an ended run's
@@ -136,7 +136,7 @@ def copy_grown(run, meta):
 
 
 def relink(run, meta):
-    """Point a reported run's events.jsonl at its transcript again, so the pulse reads a
+    """Point a reported run's events.jsonl at its transcript again, so the watcher reads a
     continued turn as it is written. True when the link was made."""
     transcript = str(meta.get("transcript") or "").strip().strip("'")
     events = os.path.join(run, "events.jsonl")

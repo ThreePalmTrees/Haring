@@ -17,7 +17,7 @@ You lack Write and Edit.
 Use the shell only for reading and haring-ask conversation forms.
 
 Prefix every haring-ask with `cd <project> &&` using the project on the task's first line.
-Only there can the orchestrator's pulse find the conversation.
+Only there can the orchestrator's watcher find the conversation.
 Replies can take minutes, so give every haring-ask call Bash's longest timeout (600000 milliseconds).
 Never run haring-ask in the background.
 

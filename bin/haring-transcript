@@ -5,8 +5,8 @@
 
 Prints the run's event stream as lines: one per tool call with its arguments
 rendered, one per line of the worker's thinking and its speech, labelled in the
-column the tool name sits in — the layout haring-pulse prints live, so a
-transcript line and a pulse line for the same moment read alike. A message the
+column the tool name sits in — the layout haring-watch prints live, so a
+transcript line and a watcher line for the same moment read alike. A message the
 orchestrator said to the worker prints where it landed, labelled orchestrator. There is
 no transcript file in the run folder: everything here is read from the run's
 own records at the moment you ask — events.jsonl, the one record haring owns,
