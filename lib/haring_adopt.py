@@ -108,26 +108,27 @@ def other_project(project, agent_id, known, prompt="", cwd=None):
     again, so the subagent is ours after all if that watcher goes before recording it.
     """
     ours = os.path.realpath(project)
-    # Our own path is searched for whole first, since it may hold a space.
-    # A longer sibling name, /p/shop-api for /p/shop, is not our path.
-    named = [match.start() for name in {ours, os.path.abspath(project)}
-             for match in [re.search(rf"(?<![\w.-]){re.escape(name)}"
-                                     rf"(?=$|[/{PATH_ENDS}]|[.!?](?:\s|$))", prompt)] if match]
-    paths = re.findall(rf"/[^{PATH_ENDS}]+", prompt[:min(named)] if named else prompt)
-    if named:
-        paths.append(ours)
-    for path in paths + ([cwd] if cwd else []):
-        found = haring_project(path.rstrip(".!?"))
-        if found == ours:
-            return None
-        if not found:
-            continue
-        if glob.glob(os.path.join(glob.escape(haring_runs.runs_root(found)), "*", "agents",
+    named = {}   # where the prompt names a project -> that project
+    for match in re.finditer(rf"/[^{PATH_ENDS}]+", prompt):
+        named[match.start()] = haring_project(match.group().rstrip(".!?"))
+    # Our own path is searched for whole too, since it may hold a space. A longer sibling
+    # name, /p/shop-api for /p/shop, is not our path.
+    for name in {ours, os.path.abspath(project)}:
+        for match in re.finditer(rf"(?<![\w.-]){re.escape(name)}"
+                                 rf"(?=$|[/{PATH_ENDS}]|[.!?](?:\s|$))", prompt):
+            named[match.start()] = named.get(match.start()) or ours
+    found = [named[at] for at in sorted(named)] + ([haring_project(cwd)] if cwd else [])
+    others = [other for other in found if other and other != ours]
+    for other in others:
+        if glob.glob(os.path.join(glob.escape(haring_runs.runs_root(other)), "*", "agents",
                                   f"*-{glob.escape(agent_id)}")):
             known.add(agent_id)
-            return found
-        if watched_by_session(found):
-            return found
+            return other
+    for other in found:
+        if other == ours:
+            return None
+        if other and watched_by_session(other):
+            return other
     return None
 
 

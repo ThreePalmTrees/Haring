@@ -13,6 +13,8 @@ subagents all started in the first project's folder. One line per case, ok or FA
   job takes nothing, so the subagent is recorded where this session's watcher runs;
 - gone-watcher: a subagent left to another watcher is recorded here when that one goes
   without recording it;
+- already-held: the named project's own watcher, started after that, takes neither over;
+- nested: a project inside another records the subagent whose prompt names it, alone;
 - prefix: of two projects whose paths start alike, only the one the prompt names records it;
 - lines: each watcher's lines open with its project's name and name the run by full path,
   and that path works in haring-report from the other project;
@@ -49,7 +51,7 @@ def project_at(name, session=SESSION):
     path = os.path.join(scratch, name)
     os.makedirs(path)
     subprocess.run(["git", "init", "-q", path], check=True)
-    job(path, "job-" + name, session)
+    job(path, "job-" + os.path.basename(name), session)
     return path
 
 
@@ -189,14 +191,23 @@ try:
           f"left alone at first {left}, blog {held(blog)}")
     late.terminate()
     late.wait(timeout=10)
+    again, _ = watch(other)
+    time.sleep(2.5)
+    check("already-held", not {"o1", "g1"} & set(held(other)), f"other {held(other)}")
+    again.terminate()
+    again.wait(timeout=10)
 
     api = project_at("shop-api")
-    pair = [watch(shop)[0], watch(api)[0]]
+    inner = project_at(os.path.join("shop", "packages", "inner"))
+    pair = [watch(shop)[0], watch(api)[0], watch(inner)[0]]
     subagent("p1", f"Project: {api}\nDo it.", shop)
-    wait(lambda: "p1" in held(api))
+    subagent("i1", f"Project: {inner}\nDo it.", shop)
+    wait(lambda: "p1" in held(api) and "i1" in held(inner))
     time.sleep(2.5)
     check("prefix", "p1" in held(api) and "p1" not in held(shop),
           f"shop {held(shop)}, shop-api {held(api)}")
+    check("nested", "i1" in held(inner) and "i1" not in held(shop),
+          f"shop {held(shop)}, inner {held(inner)}")
     for proc in pair:
         proc.terminate()
         proc.wait(timeout=10)
