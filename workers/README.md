@@ -89,7 +89,13 @@ The OpenCode example has this shape.
 The Claude Code example has this shape.
 The orchestrator starts it natively with Claude Code's Agent tool, and haring reads the transcript the subagent writes. `haring-agent` also launches it headlessly, under any orchestrator.
 
-- `workers/claude/start`, `tools` and `tools.py` run the headless shape: `claude -p --output-format stream-json --verbose` with the message on stdin, per-kind `--tools` and `--allowedTools` (worker gets Read,Glob,Grep,Bash,Edit,Write; other kinds no Edit or Write, and the chief no Bash), shared private `--disallowedTools` Read, Edit and Bash rules, fresh `--session-id`, continuation `--resume --fork-session`, retry `--resume`, the user's global CLAUDE.md through `--append-system-prompt-file`, and a child environment with only the calling Claude session's markers removed. A narrowed list applies on every turn.
+- `workers/claude/start`, `tools` and `tools.py` run the headless shape with `claude -p --output-format stream-json --verbose` and the message on stdin.
+  A run gets the project's instructions from the working folder and its parents, the user's global CLAUDE.md, and the project's deny and ask rules, through `--add-dir`, `--append-system-prompt`, `--append-system-prompt-file` and `--settings`.
+  It does not get settings files, hooks (including ones that block something), settings env, saved memories, MCP servers or skills.
+  Worker gets Read,Glob,Grep,Bash,Edit,Write; other kinds get no Edit or Write, and the chief gets no Bash.
+  Every turn carries per-kind `--tools` and `--allowedTools`, shared private `--disallowedTools` Read, Edit and Bash rules, fresh `--session-id`, continuation `--resume --fork-session`, retry `--resume`, and a child environment without the calling Claude session's markers and with saved memories turned off.
+  A narrowed list applies on every turn.
+  `checks/claude-headless --real <model>` runs a real Claude check of this clean start.
 - `workers/claude/events.py` reads both a subagent transcript and the headless stream: its user and assistant turns, `session_id`, and token totals from assistant and result events.
 - `workers/claude/agents-config` installs `agents/<kind>.md` into `~/.claude/agents` as a generated copy named `haring-<kind>.md` when the role's claude model is saved; `check` needs claude on PATH and the source kind file.
 - `workers/claude/agents/worker.md`, `qa.md` and `interrogator.md` are the Claude Code agents, one for each kind.
