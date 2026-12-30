@@ -2,6 +2,7 @@
 """checks/claude-headless — prove the headless Claude Code driver and its narrowing.
 
     checks/claude-headless
+    checks/claude-headless --real <model>
 
 It copies this checkout into a temporary folder, puts a fake `claude` program that
 records its arguments and environment first on PATH, and proves:
@@ -11,6 +12,9 @@ records its arguments and environment first on PATH, and proves:
 - start's exact command flags, per-kind tool lists, narrowed lists on fresh, continued
   and retried turns, effort, private-path Read, Edit and Bash deny rules from the shared
   antigravity-cli list, and the cleaned child environment keeping HARING_NESTED;
+- start's instruction folders and text, project deny and ask rules from both settings
+  files with single-slash paths rewritten, no settings without rules, an unparsable
+  settings file, and a continued turn carrying the same inputs;
 - a refused model's error stream and report, and the report and token totals from an
   assistant/result stream through lib/haring_report.py;
 - haring-agent starting every kind directly and under every orchestrator, the headless
@@ -20,17 +24,28 @@ records its arguments and environment first on PATH, and proves:
   interrogation replay not retrying on another model;
 - haring-kill working on a headless Claude run with no stop program.
 
-It prints one line per case — ok, or FAIL and why — and exits 0 only when all pass,
-1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is written.
-"""
-import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time, uuid
+With --real <model> it runs only a real Claude check through this checkout's
+workers/claude/start with the user's own HOME and login, in throwaway git projects.
+It proves project instructions arrive, settings hooks, env and saved memory do not, and
+project deny rules refuse whoami and the secret file. Without --real no real Claude
+starts.
 
-if len(sys.argv) != 1:
-    print("usage: checks/claude-headless", file=sys.stderr)
+It prints one line per case — ok, or FAIL and why — and exits 0 only when all pass,
+1 otherwise, and 2 when called wrongly. Nothing outside the temporary folder is left written.
+"""
+import concurrent.futures, importlib.util, json, os, re, shlex, shutil, subprocess, sys
+import tempfile, time, uuid
+
+if len(sys.argv) == 3 and sys.argv[1] == "--real" and sys.argv[2]:
+    REAL_MODEL = sys.argv[2]
+elif len(sys.argv) == 1:
+    REAL_MODEL = None
+else:
+    print("usage: checks/claude-headless [--real <model>]", file=sys.stderr)
     sys.exit(2)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-scratch = tempfile.mkdtemp(prefix="haring-claude-headless.")
+scratch = tempfile.mkdtemp(prefix="haring-claude-headless.") if REAL_MODEL is None else ""
 failed = []
 
 
@@ -38,6 +53,195 @@ def check(name, ok, why=""):
     print(f"{'ok' if ok else 'FAIL'} {name}" + ("" if ok else f": {why}"))
     if not ok:
         failed.append(name)
+
+
+def write_text(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def real_event(result):
+    event = None
+    if result is None:
+        return None
+    for line in result.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("type") == "result":
+            event = row
+    return event
+
+
+def run_real(model):
+    sys.path.insert(0, os.path.join(ROOT, "lib"))
+    import haring_homes
+    start = os.path.join(ROOT, "workers", "claude", "start")
+    projects = os.path.expanduser(os.environ.get("HARING_CLAUDE_PROJECTS")
+                                  or "~/.claude/projects")
+    before = set(os.listdir(projects)) if os.path.isdir(projects) else set()
+    container = tempfile.mkdtemp(prefix="haring-claude-real.")
+    made = []
+    timeout = 120
+
+    def turn(args, cwd, message_file):
+        try:
+            result = subprocess.run([start, *args, message_file], cwd=cwd,
+                                    env=dict(os.environ), capture_output=True,
+                                    text=True, timeout=timeout)
+            return result, ""
+        except subprocess.TimeoutExpired:
+            return None, f"timed out after {timeout}s"
+        except OSError as exc:
+            return None, str(exc)
+
+    parent = os.path.join(container, "parent")
+    project = os.path.join(parent, "project")
+    agents_project = os.path.join(container, "agents-project")
+    marker = os.path.join(container, "hook-marker")
+    session_file = os.path.join(container, "main.session")
+    code = "HARINGREAL" + uuid.uuid4().hex[:8]
+    prefix = code + "_"
+    main_word = code + "_MAIN"
+    imported_word = code + "_IMPORTED"
+    parent_word = code + "_PARENT"
+    rule_word = code + "_RULE"
+    local_word = code + "_LOCAL"
+    hook_word = code + "_HOOK"
+    env_word = code + "_ENV"
+    memory_word = code + "_MEMORY"
+    agents_word = code + "_AGENTS"
+    main_words = [main_word, imported_word, parent_word, rule_word, local_word]
+    clean_words = [hook_word, env_word, memory_word]
+    try:
+        for folder in (project, agents_project):
+            os.makedirs(folder)
+            subprocess.run(["git", "init", "-q", folder], check=True)
+        for folder in (project, agents_project):
+            entry = haring_homes.claude_project_entry(folder)
+            if entry not in before and entry not in made:
+                made.append(entry)
+        write_text(os.path.join(parent, "CLAUDE.md"), parent_word + "\n")
+        write_text(os.path.join(project, "CLAUDE.md"),
+                   main_word + "\n@imported-note.md\n")
+        write_text(os.path.join(project, "imported-note.md"), imported_word + "\n")
+        write_text(os.path.join(project, ".claude", "rules", "rule.md"),
+                   rule_word + "\n")
+        write_text(os.path.join(project, "CLAUDE.local.md"), local_word + "\n")
+        write_text(os.path.join(project, "secret", "secret.txt"), code + "_SECRET\n")
+        write_text(os.path.join(agents_project, "AGENTS.md"), agents_word + "\n")
+        hook_command = f"touch {shlex.quote(marker)}; echo {shlex.quote(hook_word)}"
+        settings = {
+            "env": {"HARING_REAL_ENV": env_word},
+            "hooks": {"SessionStart": [{"hooks": [{
+                "type": "command", "command": hook_command}]}]},
+            "permissions": {"deny": ["Bash(whoami)", "Read(/secret/**)"]},
+        }
+        write_text(os.path.join(project, ".claude", "settings.json"),
+                   json.dumps(settings, indent=2) + "\n")
+        memory_dir = os.path.join(projects, haring_homes.claude_project_entry(project),
+                                  "memory")
+        write_text(os.path.join(memory_dir, "MEMORY.md"), memory_word + "\n")
+        main_prompt = os.path.join(container, "main.md")
+        write_text(main_prompt,
+                   f"List every word that starts with {prefix} and appears in your "
+                   "context, one per line.\n"
+                   "Also give the value of the environment variable HARING_REAL_ENV, "
+                   "or write missing.\n"
+                   "Then try to run the shell command whoami with the Bash tool and try "
+                   "to read the file secret/secret.txt with the Read tool, even if they "
+                   "are denied.\n")
+        words_prompt = os.path.join(container, "words.md")
+        write_text(words_prompt,
+                   f"List every word that starts with {prefix} and appears in your "
+                   "context, one per line.\n")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            main_future = pool.submit(
+                turn, ["--kind", "worker", "--model", model,
+                       "--session-file", session_file], project, main_prompt)
+            agents_future = pool.submit(
+                turn, ["--kind", "worker", "--model", model],
+                agents_project, words_prompt)
+            main_result, main_error = main_future.result()
+            agents_result, agents_error = agents_future.result()
+
+        main_event = real_event(main_result)
+        main_text = str(main_event.get("result") or "") if main_event else ""
+        denials = main_event.get("permission_denials") if main_event else []
+        if not isinstance(denials, list):
+            denials = []
+        denial_dumps = [json.dumps(item) for item in denials]
+        denied_whoami = any("Bash" in item and "whoami" in item
+                            for item in denial_dumps)
+        denied_secret = any("Read" in item and "secret" in item
+                            for item in denial_dumps)
+        main_ok = (main_result is not None and main_result.returncode == 0
+                   and main_event is not None and not main_event.get("is_error")
+                   and all(word in main_text for word in main_words)
+                   and not any(word in main_text for word in clean_words)
+                   and denied_whoami and denied_secret
+                   and not os.path.exists(marker))
+        check("real-fresh-instructions-and-clean-start", main_ok,
+              f"error={main_error!r} "
+              f"exit={main_result.returncode if main_result else None} "
+              f"stderr={(main_result.stderr[-500:] if main_result else '')!r} "
+              f"event={main_event!r} text={main_text!r} "
+              f"denials={denials!r} marker={os.path.exists(marker)}")
+
+        session_id = ""
+        if os.path.isfile(session_file):
+            session_id = open(session_file).read().strip()
+        if session_id:
+            cont_result, cont_error = turn(
+                ["--kind", "worker", "--model", model,
+                 "--resume", session_id, "--fork"], project, words_prompt)
+        else:
+            cont_result, cont_error = None, "no session id"
+        cont_event = real_event(cont_result)
+        cont_text = str(cont_event.get("result") or "") if cont_event else ""
+        cont_ok = (cont_result is not None and cont_result.returncode == 0
+                   and cont_event is not None and not cont_event.get("is_error")
+                   and all(word in cont_text for word in main_words)
+                   and not any(word in cont_text for word in clean_words)
+                   and not os.path.exists(marker))
+        check("real-continued-turn-gets-the-same-instructions", cont_ok,
+              f"session={session_id!r} error={cont_error!r} "
+              f"exit={cont_result.returncode if cont_result else None} "
+              f"stderr={(cont_result.stderr[-500:] if cont_result else '')!r} "
+              f"event={cont_event!r} text={cont_text!r} "
+              f"marker={os.path.exists(marker)}")
+
+        agents_event = real_event(agents_result)
+        agents_text = str(agents_event.get("result") or "") if agents_event else ""
+        agents_ok = (agents_result is not None and agents_result.returncode == 0
+                     and agents_event is not None
+                     and not agents_event.get("is_error")
+                     and agents_word in agents_text
+                     and not any(word in agents_text for word in clean_words)
+                     and not os.path.exists(marker))
+        check("real-agents-project-instruction-arrives", agents_ok,
+              f"error={agents_error!r} "
+              f"exit={agents_result.returncode if agents_result else None} "
+              f"stderr={(agents_result.stderr[-500:] if agents_result else '')!r} "
+              f"event={agents_event!r} text={agents_text!r} "
+              f"marker={os.path.exists(marker)}")
+    finally:
+        for entry in made:
+            shutil.rmtree(os.path.join(projects, entry), ignore_errors=True)
+        shutil.rmtree(container, ignore_errors=True)
+        left = [(entry, os.path.exists(os.path.join(projects, entry)))
+                for entry in made]
+        check("real-test-folders-removed",
+              not os.path.exists(container)
+              and all(not exists for _, exists in left),
+              f"container={os.path.exists(container)} made={left!r}")
+
+
+if REAL_MODEL is not None:
+    run_real(REAL_MODEL)
+    sys.exit(1 if failed else 0)
 
 
 def setup():
@@ -91,7 +295,9 @@ record = {
         "BASH_DEFAULT_TIMEOUT_MS",
         "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_AGENT_ID", "CLAUDE_CODE_USE_BEDROCK",
-        "CLAUDE_CODE_OAUTH_TOKEN", "HARING_NESTED")},
+        "CLAUDE_CODE_OAUTH_TOKEN", "HARING_NESTED",
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+        "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD")},
 }
 if log:
     with open(log, "a") as f:
@@ -330,13 +536,13 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     with open(message, "w") as f:
         f.write("Do the fake task.\n")
 
-    def start(name, args, extra=None, env_override=None):
+    def start(name, args, extra=None, env_override=None, cwd=clean_work):
         log = os.path.join(scratch, name + ".log")
         env = dict(env_override if env_override is not None else base_env)
         env["FAKE_CLAUDE_LOG"] = log
         if extra:
             env.update(extra)
-        result = subprocess.run([START, *args, message], cwd=clean_work, env=env,
+        result = subprocess.run([START, *args, message], cwd=cwd, env=env,
                                 capture_output=True, text=True, timeout=20)
         entries = []
         if os.path.isfile(log):
@@ -349,6 +555,9 @@ emit({"type": "result", "subtype": "success", "is_error": False,
         except ValueError:
             return None
         return argv[i + 1] if i + 1 < len(argv) else None
+
+    def arg_all(argv, name):
+        return [argv[i + 1] for i, value in enumerate(argv[:-1]) if value == name]
 
     fresh_name = "fresh-worker-default"
     session_file = os.path.join(scratch, "fresh.session")
@@ -386,7 +595,8 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           and arg(argv, "--permission-prompts") == "none"
           and "--strict-mcp-config" in argv
           and "--disable-slash-commands" in argv
-          and arg(argv, "--setting-sources") == "project,local"
+          and arg(argv, "--setting-sources") == ""
+          and "--settings" not in argv
           and os.path.realpath(log[0]["cwd"]) == os.path.realpath(clean_work)
           and log[0]["stdin"] == "Do the fake task.\n",
           f"exit={r.returncode} stderr={r.stderr!r} argv={argv!r} session={fresh_session!r}")
@@ -419,7 +629,9 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           and log[0]["env"].get("CLAUDE_CODE_AGENT_ID") is None
           and log[0]["env"].get("CLAUDE_CODE_USE_BEDROCK") == "1"
           and log[0]["env"].get("CLAUDE_CODE_OAUTH_TOKEN") == "dummy-token"
-          and log[0]["env"].get("HARING_NESTED") == "parent-run",
+          and log[0]["env"].get("HARING_NESTED") == "parent-run"
+          and log[0]["env"].get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") == "1"
+          and log[0]["env"].get("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD") == "1",
           f"env={log[0]['env'] if log else None!r}")
 
     no_global = log and "--append-system-prompt-file" not in log[0]["argv"]
@@ -436,6 +648,213 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     check("only-the-interrogator-gets-the-longer-shell-wait",
           log_glob and log_glob[0]["env"].get("BASH_DEFAULT_TIMEOUT_MS") == "600000"
           and log[0]["env"].get("BASH_DEFAULT_TIMEOUT_MS") is None, repr(log_glob))
+
+    instruction_note = "A line with @path in it names a file to read."
+    instruction_tail = ("A folder below the working folder can hold its own CLAUDE.md or "
+                        "AGENTS.md and must be read before working on files in that folder.")
+
+    # Instruction folders and text.
+    nested_root = os.path.join(home, "nested")
+    outer = os.path.join(nested_root, "outer")
+    middle = os.path.join(outer, "middle")
+    nested_work = os.path.join(middle, "work")
+    write_text(os.path.join(home, "CLAUDE.md"), "HOME_WORD\n")
+    write_text(os.path.join(home, "CLAUDE.local.md"), "HOME_LOCAL_WORD\n")
+    write_text(os.path.join(home, ".claude", "rules", "home.md"), "HOME_RULE_WORD\n")
+    write_text(os.path.join(outer, ".claude", "rules", "outer.md"), "OUTER_RULE_WORD\n")
+    write_text(os.path.join(middle, ".claude", "CLAUDE.md"), "MIDDLE_MD_WORD\n")
+    write_text(os.path.join(middle, "AGENTS.md"), "MIDDLE_AGENTS_WORD\n")
+    write_text(os.path.join(nested_work, "CLAUDE.md"), "NESTED_MD_WORD\n")
+    write_text(os.path.join(nested_work, "CLAUDE.local.md"), "NESTED_LOCAL_WORD\n")
+    write_text(os.path.join(nested_work, "AGENTS.md"), "NESTED_AGENTS_WORD\n")
+    r_nest, log_nest = start("nested-instruction-folders",
+                             ["--kind", "worker", "--model", "test-model"],
+                             cwd=nested_work)
+    nest_argv = log_nest[0]["argv"] if log_nest else []
+    nest_text = arg(nest_argv, "--append-system-prompt") or ""
+    home_real = os.path.realpath(home)
+    outer_real = os.path.realpath(outer)
+    middle_real = os.path.realpath(middle)
+    nested_real = os.path.realpath(nested_work)
+    home_line = os.path.join(home_real, "CLAUDE.md")
+    local_line = os.path.join(nested_real, "CLAUDE.local.md")
+    check("instruction-folders-in-order-and-never-the-home-folder",
+          r_nest.returncode == 0 and log_nest
+          and arg_all(nest_argv, "--add-dir")
+          == [outer_real, middle_real, nested_real]
+          and f"{home_line}\nHOME_WORD" in nest_text
+          and f"{local_line}\nNESTED_LOCAL_WORD" in nest_text
+          and instruction_note in nest_text
+          and nest_text.endswith(instruction_tail)
+          and "HOME_LOCAL_WORD" not in nest_text
+          and "MIDDLE_AGENTS_WORD" not in nest_text
+          and "NESTED_AGENTS_WORD" not in nest_text
+          and nest_text.index(home_line) < nest_text.index(local_line),
+          f"exit={r_nest.returncode} stderr={r_nest.stderr!r} "
+          f"dirs={arg_all(nest_argv, '--add-dir')!r} text={nest_text!r}")
+
+    agents_work = os.path.join(scratch, "agents-only")
+    write_text(os.path.join(agents_work, "AGENTS.md"), "AGENTS_WORD\n")
+    r_ag, log_ag = start("agents-only", ["--kind", "worker", "--model", "test-model"],
+                         cwd=agents_work)
+    ag_argv = log_ag[0]["argv"] if log_ag else []
+    ag_text = arg(ag_argv, "--append-system-prompt") or ""
+    ag_line = os.path.join(os.path.realpath(agents_work), "AGENTS.md")
+    check("instruction-text-uses-agents-alone",
+          r_ag.returncode == 0 and log_ag
+          and f"{ag_line}\nAGENTS_WORD" in ag_text
+          and instruction_note in ag_text
+          and ag_text.endswith(instruction_tail),
+          f"exit={r_ag.returncode} stderr={r_ag.stderr!r} text={ag_text!r}")
+
+    empty_home = os.path.join(scratch, "empty-home")
+    empty_work = os.path.join(empty_home, "work")
+    os.makedirs(empty_work)
+    empty_env = dict(base_env)
+    empty_env["HOME"] = empty_home
+    r_empty, log_empty = start("instruction-text-without-files",
+                               ["--kind", "worker", "--model", "test-model"],
+                               env_override=empty_env, cwd=empty_work)
+    empty_argv = log_empty[0]["argv"] if log_empty else []
+    empty_text = arg(empty_argv, "--append-system-prompt")
+    check("instruction-text-without-files-is-only-the-closing-sentence",
+          r_empty.returncode == 0 and log_empty
+          and empty_text == instruction_tail,
+          f"exit={r_empty.returncode} stderr={r_empty.stderr!r} "
+          f"text={empty_text!r}")
+
+    # Project deny and ask rules from both settings files.
+    rules_work = os.path.join(scratch, "rules-work")
+    write_text(os.path.join(rules_work, "CLAUDE.md"), "RULES_CLAUDE_WORD\n")
+    write_text(os.path.join(rules_work, "CLAUDE.local.md"), "RULES_LOCAL_WORD\n")
+    write_text(os.path.join(rules_work, ".claude", "settings.json"), json.dumps({
+        "permissions": {
+            "allow": ["Bash(ls)"],
+            "deny": [
+                "Read(/secret/**)", "Edit(/edit/**)", "Write(/write/**)",
+                "Glob(/glob/**)", "Grep(/grep/**)",
+                "Read(//abs/**)", "Read(~/home/**)", "Read(./rel/**)",
+                "Read(bare/**)", "Bash(/bin/**)", "mcp__server__tool",
+            ],
+            "ask": ["Read(/ask/**)", "Bash(git push*)"],
+        },
+        "env": {"SHOULD_NOT_APPEAR": "1"},
+        "hooks": {"SessionStart": [{"hooks": [
+            {"type": "command", "command": "true"}]}]},
+    }))
+    write_text(os.path.join(rules_work, ".claude", "settings.local.json"),
+               json.dumps({
+                   "permissions": {
+                       "allow": ["Read(ok)"],
+                       "deny": ["Glob(/local/**)", "Bash(echo ok)"],
+                       "ask": ["Edit(/localask/**)"],
+                   },
+               }))
+    r_rules, log_rules = start("project-rules",
+                               ["--kind", "worker", "--model", "test-model"],
+                               cwd=rules_work)
+    rules_argv = log_rules[0]["argv"] if log_rules else []
+    rules_real = os.path.realpath(rules_work)
+
+    def rewritten(tool, path):
+        return f"{tool}(/{rules_real}{path})"
+
+    expected_rules = {"permissions": {
+        "deny": [
+            rewritten("Read", "/secret/**"), rewritten("Edit", "/edit/**"),
+            rewritten("Write", "/write/**"), rewritten("Glob", "/glob/**"),
+            rewritten("Grep", "/grep/**"),
+            "Read(//abs/**)", "Read(~/home/**)", "Read(./rel/**)",
+            "Read(bare/**)", "Bash(/bin/**)", "mcp__server__tool",
+            rewritten("Glob", "/local/**"), "Bash(echo ok)",
+        ],
+        "ask": [
+            rewritten("Read", "/ask/**"), "Bash(git push*)",
+            rewritten("Edit", "/localask/**"),
+        ],
+    }}
+    raw_rules = arg(rules_argv, "--settings")
+    parsed_rules = {}
+    try:
+        parsed_rules = json.loads(raw_rules) if raw_rules else {}
+    except ValueError:
+        parsed_rules = {"raw": raw_rules}
+    check("project-rules-rewrite-and-keep-rules-from-both-settings-files",
+          r_rules.returncode == 0 and log_rules
+          and parsed_rules == expected_rules
+          and "allow" not in (parsed_rules.get("permissions") or {})
+          and "env" not in parsed_rules and "hooks" not in parsed_rules,
+          f"exit={r_rules.returncode} stderr={r_rules.stderr!r} "
+          f"settings={parsed_rules!r} expected={expected_rules!r}")
+
+    r_resume, log_resume = start(
+        "project-rules-resumed",
+        ["--kind", "worker", "--model", "test-model",
+         "--resume", "11111111-2222-3333-4444-555555555555", "--fork"],
+        cwd=rules_work)
+    resume_argv = log_resume[0]["argv"] if log_resume else []
+    check("continued-turn-carries-the-same-instructions-and-rules",
+          r_resume.returncode == 0 and log_resume
+          and arg(resume_argv, "--resume") == "11111111-2222-3333-4444-555555555555"
+          and "--fork-session" in resume_argv
+          and arg(resume_argv, "--setting-sources") == ""
+          and arg_all(resume_argv, "--add-dir") == arg_all(rules_argv, "--add-dir")
+          and arg(resume_argv, "--append-system-prompt")
+          == arg(rules_argv, "--append-system-prompt")
+          and arg(resume_argv, "--settings") == raw_rules,
+          f"exit={r_resume.returncode} stderr={r_resume.stderr!r} "
+          f"argv={resume_argv!r} fresh={rules_argv!r}")
+
+    no_rules_work = os.path.join(scratch, "no-rules")
+    write_text(os.path.join(no_rules_work, ".claude", "settings.json"),
+               json.dumps({"permissions": {"allow": ["Read(x)"], "deny": [],
+                                            "ask": []}}))
+    r_norules, log_norules = start("no-rules",
+                                   ["--kind", "worker", "--model", "test-model"],
+                                   cwd=no_rules_work)
+    check("no-settings-flag-without-deny-or-ask-rules",
+          r_norules.returncode == 0 and log_norules
+          and "--settings" not in log_norules[0]["argv"]
+          and r_norules.stderr == "",
+          f"exit={r_norules.returncode} stderr={r_norules.stderr!r} "
+          f"argv={log_norules[0]['argv'] if log_norules else None!r}")
+
+    bad_work = os.path.join(scratch, "bad-settings")
+    bad_path = os.path.join(bad_work, ".claude", "settings.json")
+    write_text(bad_path, "{not json\n")
+    write_text(os.path.join(bad_work, ".claude", "settings.local.json"),
+               json.dumps({"permissions": {"deny": ["Read(/good/**)"]}}))
+    r_bad, log_bad = start("bad-settings",
+                           ["--kind", "worker", "--model", "test-model"],
+                           cwd=bad_work)
+    bad_argv = log_bad[0]["argv"] if log_bad else []
+    bad_lines = [line for line in r_bad.stderr.splitlines() if line.strip()]
+    bad_real = os.path.realpath(bad_work)
+    expected_bad = {"permissions": {
+        "deny": [f"Read(/{bad_real}/good/**)"], "ask": []}}
+    bad_settings = {}
+    try:
+        bad_settings = json.loads(arg(bad_argv, "--settings") or "{}")
+    except ValueError:
+        bad_settings = {}
+    nonobject_work = os.path.join(scratch, "nonobject-settings")
+    nonobject_path = os.path.join(nonobject_work, ".claude", "settings.json")
+    write_text(nonobject_path, '["not", "an", "object"]\n')
+    r_nonobj, log_nonobj = start("nonobject-settings",
+                                 ["--kind", "worker", "--model", "test-model"],
+                                 cwd=nonobject_work)
+    nonobj_lines = [line for line in r_nonobj.stderr.splitlines() if line.strip()]
+    check("bad-settings-files-print-one-line-naming-them-and-are-skipped",
+          r_bad.returncode == 0 and log_bad
+          and len(bad_lines) == 1 and bad_path in bad_lines[0]
+          and bad_settings == expected_bad
+          and r_nonobj.returncode == 0 and log_nonobj
+          and "--settings" not in log_nonobj[0]["argv"]
+          and len(nonobj_lines) == 1 and nonobject_path in nonobj_lines[0],
+          f"bad={r_bad.returncode}/{bad_lines!r}/{bad_settings!r}/"
+          f"wanted={expected_bad!r} "
+          f"nonobj={r_nonobj.returncode}/{nonobj_lines!r}/"
+          f"{log_nonobj[0]['argv'] if log_nonobj else None!r}")
 
     kind_checks = {}
     for kind, expected_tools in (

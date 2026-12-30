@@ -10,10 +10,19 @@ with --session-id and records it in --session-file; a continued turn uses --resu
 --fork-session, and a report retry uses --resume alone. With --tools the kept neutral
 list selects the kind's Claude tool names on every turn. Private paths are refused with
 --disallowedTools rules for the shared antigravity-cli path list. The child environment
-drops the calling Claude session's markers and keeps HARING_NESTED.
+drops the calling Claude session's markers, keeps HARING_NESTED, disables auto memory
+and enables instruction loading for folders passed with --add-dir.
 
-User settings are not read, so the user's hooks and permissions stay out of the run; their
-global CLAUDE.md goes along through --append-system-prompt-file.
+--setting-sources is empty, so the run gets no user or project settings files, hooks,
+settings env, saved memories, MCP servers or skills. It gets the project's instructions
+explicitly: every folder from the workdir up to the home folder or the root, outermost
+first, adds its CLAUDE.md, .claude/CLAUDE.md and .claude/rules through --add-dir. The
+text passed with --append-system-prompt holds each folder's CLAUDE.local.md and its
+AGENTS.md when it has no CLAUDE.md or .claude/CLAUDE.md, or the home folder's CLAUDE.md
+alone. The user's global CLAUDE.md still goes through --append-system-prompt-file. The
+project's deny and ask rules from both settings files go through --settings, with a
+single-slash path in a Read, Edit, Write, Glob or Grep rule rewritten relative to the
+workdir; unreadable or non-object settings files are named on stderr and skipped.
 """
 import json, os, subprocess, sys, threading, uuid
 
@@ -92,6 +101,8 @@ def child_env(kind):
         "CLAUDE_CODE_PARENT_AGENT_ID",
     }
     env = {key: value for key, value in os.environ.items() if key not in drop}
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] = "1"
     if kind == "interrogator":
         env["BASH_DEFAULT_TIMEOUT_MS"] = "600000"
     return env
@@ -104,7 +115,141 @@ def global_instructions():
     return path if os.path.isfile(path) and os.path.getsize(path) else None
 
 
-def command(args, kept, session_id):
+def home_folder():
+    return os.path.realpath(os.path.expanduser("~"))
+
+
+def instruction_folders(workdir):
+    """The workdir and its parents, outermost first, stopping at home when inside it."""
+    workdir = os.path.realpath(workdir)
+    home = home_folder()
+    folders = [workdir]
+    if workdir == home or workdir.startswith(home.rstrip(os.sep) + os.sep):
+        while folders[-1] != home:
+            folders.append(os.path.dirname(folders[-1]))
+    else:
+        while folders[-1] != os.path.dirname(folders[-1]):
+            folders.append(os.path.dirname(folders[-1]))
+    folders.reverse()
+    return folders
+
+
+def folder_has_claude(folder):
+    return (os.path.isfile(os.path.join(folder, "CLAUDE.md"))
+            or os.path.isfile(os.path.join(folder, ".claude", "CLAUDE.md")))
+
+
+def add_dirs(workdir):
+    """Folders to pass with --add-dir, outermost first, never the home folder."""
+    home = home_folder()
+    chosen = []
+    for folder in instruction_folders(workdir):
+        if folder == home:
+            continue
+        if (folder_has_claude(folder)
+                or os.path.isdir(os.path.join(folder, ".claude", "rules"))):
+            chosen.append(folder)
+    return chosen
+
+
+def read_instruction(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            content = f.read()
+    except OSError:
+        return None
+    return content if content.strip() else None
+
+
+def instruction_files(workdir):
+    """Instruction files as (path, content) pairs, outermost folder first."""
+    home = home_folder()
+    files = []
+    for folder in instruction_folders(workdir):
+        if folder == home:
+            candidates = [os.path.join(folder, "CLAUDE.md")]
+        else:
+            candidates = [os.path.join(folder, "CLAUDE.local.md")]
+            if not folder_has_claude(folder):
+                candidates.append(os.path.join(folder, "AGENTS.md"))
+        for path in candidates:
+            if not os.path.isfile(path):
+                continue
+            content = read_instruction(path)
+            if content is not None:
+                files.append((path, content))
+    return files
+
+
+INSTRUCTION_NOTE = "A line with @path in it names a file to read."
+INSTRUCTION_TAIL = ("A folder below the working folder can hold its own CLAUDE.md or "
+                    "AGENTS.md and must be read before working on files in that folder.")
+
+
+def instruction_text(workdir):
+    """The instruction files' text and notes, passed with --append-system-prompt."""
+    files = instruction_files(workdir)
+    parts = []
+    if files:
+        parts.append(INSTRUCTION_NOTE)
+    for path, content in files:
+        parts.append(path)
+        parts.append(content.rstrip("\n"))
+    parts.append(INSTRUCTION_TAIL)
+    return "\n".join(parts)
+
+
+def rewrite_rule(rule, workdir):
+    """Rewrite a single-slash path in a Read, Edit, Write, Glob or Grep rule."""
+    if not isinstance(rule, str):
+        return rule
+    for tool in ("Read", "Edit", "Write", "Glob", "Grep"):
+        prefix = tool + "("
+        if rule.startswith(prefix) and rule.endswith(")"):
+            path = rule[len(prefix):-1]
+            if path.startswith("/") and not path.startswith("//"):
+                return f"{tool}(/{workdir}{path})"
+            return rule
+    return rule
+
+
+def read_settings(path, workdir, deny, ask):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as exc:
+        reason = str(exc).replace("\n", " ")
+        print(f"start: skipping settings file {path}: {reason}", file=sys.stderr)
+        return
+    if not isinstance(data, dict):
+        print(f"start: skipping settings file {path}: not a JSON object",
+              file=sys.stderr)
+        return
+    permissions = data.get("permissions")
+    if not isinstance(permissions, dict):
+        return
+    for key, target in (("deny", deny), ("ask", ask)):
+        values = permissions.get(key)
+        if isinstance(values, list):
+            for rule in values:
+                if isinstance(rule, str):
+                    target.append(rewrite_rule(rule, workdir))
+
+
+def project_rules(workdir):
+    """The project's deny and ask rules from both settings files, or None."""
+    deny = []
+    ask = []
+    for name in ("settings.json", "settings.local.json"):
+        read_settings(os.path.join(workdir, ".claude", name), workdir, deny, ask)
+    if not deny and not ask:
+        return None
+    return {"permissions": {"deny": deny, "ask": ask}}
+
+
+def command(args, kept, session_id, workdir):
     tool_list = tools.claude_tools(args["kind"], kept)
     deny = ",".join(tools.deny_rules())
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose",
@@ -121,10 +266,16 @@ def command(args, kept, session_id):
             "--disallowedTools", deny,
             "--permission-prompts", "none",
             "--strict-mcp-config", "--disable-slash-commands",
-            "--setting-sources", "project,local"]
+            "--setting-sources", ""]
+    for folder in add_dirs(workdir):
+        cmd += ["--add-dir", folder]
     instructions = global_instructions()
     if instructions:
         cmd += ["--append-system-prompt-file", instructions]
+    cmd += ["--append-system-prompt", instruction_text(workdir)]
+    rules = project_rules(workdir)
+    if rules is not None:
+        cmd += ["--settings", json.dumps(rules)]
     return cmd
 
 
@@ -156,7 +307,7 @@ def main():
             sys.exit(1)
     with open(args["message_file"], encoding="utf-8", errors="replace") as f:
         prompt = f.read()
-    cmd = command(args, kept, session_id)
+    cmd = command(args, kept, session_id, workdir)
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
