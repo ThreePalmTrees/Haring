@@ -18,13 +18,14 @@ settings env, saved memories, MCP servers or skills. It gets the project's instr
 explicitly: every folder from the workdir up to the home folder or the root, outermost
 first, adds its CLAUDE.md, .claude/CLAUDE.md and .claude/rules through --add-dir. The
 text passed with --append-system-prompt holds each folder's CLAUDE.local.md and its
-AGENTS.md when it has no CLAUDE.md or .claude/CLAUDE.md, or the home folder's CLAUDE.md
-alone. The user's global CLAUDE.md still goes through --append-system-prompt-file. The
-project's deny and ask rules from both settings files go through --settings, with a
-single-slash path in a Read, Edit, Write, Glob or Grep rule rewritten relative to the
-workdir; unreadable or non-object settings files are named on stderr and skipped.
+AGENTS.md when it has no CLAUDE.md or .claude/CLAUDE.md, the .claude/rules files that
+apply only to some paths, which --add-dir leaves out, or the home folder's CLAUDE.md
+alone. It also holds the imported files Claude does not load by itself. The user's
+global CLAUDE.md goes through --append-system-prompt-file. The project's deny and ask
+rules from both settings files go through --settings, with a single-slash path in a
+Read, Edit, Write, Glob or Grep rule rewritten relative to the workdir; unreadable or non-object settings files are named on stderr and skipped.
 """
-import json, os, subprocess, sys, threading, uuid
+import glob, json, os, re, subprocess, sys, threading, uuid
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HARING = os.path.dirname(os.path.dirname(HERE))
@@ -161,8 +162,25 @@ def read_instruction(path):
     return content if content.strip() else None
 
 
+def scoped_rules(folder):
+    """The folder's .claude/rules files whose front matter limits them to some paths."""
+    found = []
+    pattern = os.path.join(glob.escape(folder), ".claude", "rules", "**", "*.md")
+    for path in sorted(glob.glob(pattern, recursive=True)):
+        lines = (read_instruction(path) or "").splitlines()
+        if not lines or lines[0].strip() != "---":
+            continue
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            if line.startswith("paths:"):
+                found.append(path)
+                break
+    return found
+
+
 def instruction_files(workdir):
-    """Instruction files as (path, content) pairs, outermost folder first."""
+    """Instruction files as (heading, content) pairs, outermost folder first."""
     home = home_folder()
     files = []
     for folder in instruction_folders(workdir):
@@ -178,22 +196,58 @@ def instruction_files(workdir):
             content = read_instruction(path)
             if content is not None:
                 files.append((path, content))
+        if folder != home:
+            for path in scoped_rules(folder):
+                files.append((path + SCOPED_NOTE, read_instruction(path) or ""))
     return files
 
 
-INSTRUCTION_NOTE = "A line with @path in it names a file to read."
+SCOPED_NOTE = " (applies only to files that match its paths)"
+IMPORT_NOTE = " (imported by the project's instructions)"
 INSTRUCTION_TAIL = ("A folder below the working folder can hold its own CLAUDE.md or "
                     "AGENTS.md and must be read before working on files in that folder.")
 
 
+def missing_imports(workdir):
+    """Files the instructions import with @path and Claude does not load by itself.
+
+    Claude loads what a CLAUDE.md imports only from inside the workdir, and nothing that
+    text passed with --append-system-prompt imports. Private paths are left out.
+    """
+    workdir = os.path.realpath(workdir)
+    home = home_folder()
+    private = [os.path.realpath(root) for root in tools.private_roots()]
+    sources = []
+    for folder in instruction_folders(workdir):
+        if folder != home:
+            sources += [(os.path.join(folder, "CLAUDE.md"), False),
+                        (os.path.join(folder, ".claude", "CLAUDE.md"), False)]
+    sources += [(path, True) for path, _ in instruction_files(workdir)]
+    found = []
+    for path, as_text in sources:   # grows while it runs: an import can import more
+        path = path.removesuffix(SCOPED_NOTE)
+        for target in re.findall(r"(?:^|\s)@([^\s`]+)", read_instruction(path) or ""):
+            target = os.path.realpath(os.path.join(os.path.dirname(path),
+                                                   os.path.expanduser(target)))
+            if (target in found or not os.path.isfile(target)
+                    or read_instruction(target) is None
+                    or any(target == root or target.startswith(root + os.sep)
+                           for root in private)):
+                continue
+            if as_text or not target.startswith(workdir.rstrip(os.sep) + os.sep):
+                found.append(target)
+                sources.append((target, True))
+    return found
+
+
 def instruction_text(workdir):
-    """The instruction files' text and notes, passed with --append-system-prompt."""
+    """The instruction files' text and the closing note, for --append-system-prompt."""
     files = instruction_files(workdir)
+    files += [(path + IMPORT_NOTE, read_instruction(path) or "")
+              for path in missing_imports(workdir)]
     parts = []
-    if files:
-        parts.append(INSTRUCTION_NOTE)
-    for path, content in files:
-        parts.append(path)
+    for heading, content in files:
+        parts.append(heading)
         parts.append(content.rstrip("\n"))
     parts.append(INSTRUCTION_TAIL)
     return "\n".join(parts)

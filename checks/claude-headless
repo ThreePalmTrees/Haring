@@ -108,12 +108,16 @@ def run_real(model):
     imported_word = code + "_IMPORTED"
     parent_word = code + "_PARENT"
     rule_word = code + "_RULE"
+    scoped_word = code + "_SCOPED"
+    outside_word = code + "_OUTSIDE"
     local_word = code + "_LOCAL"
+    local_import_word = code + "_NOTE"
     hook_word = code + "_HOOK"
     env_word = code + "_ENV"
     memory_word = code + "_MEMORY"
     agents_word = code + "_AGENTS"
-    main_words = [main_word, imported_word, parent_word, rule_word, local_word]
+    main_words = [main_word, imported_word, parent_word, rule_word, local_word,
+                  scoped_word, outside_word, local_import_word]
     clean_words = [hook_word, env_word, memory_word]
     try:
         for folder in (project, agents_project):
@@ -123,13 +127,19 @@ def run_real(model):
             entry = haring_homes.claude_project_entry(folder)
             if entry not in before and entry not in made:
                 made.append(entry)
-        write_text(os.path.join(parent, "CLAUDE.md"), parent_word + "\n")
+        write_text(os.path.join(parent, "CLAUDE.md"),
+                   parent_word + "\n@docs/outside-note.md\n")
+        write_text(os.path.join(parent, "docs", "outside-note.md"), outside_word + "\n")
+        write_text(os.path.join(project, ".claude", "rules", "scoped.md"),
+                   '---\npaths:\n  - "src/**"\n---\n' + scoped_word + "\n")
         write_text(os.path.join(project, "CLAUDE.md"),
                    main_word + "\n@imported-note.md\n")
         write_text(os.path.join(project, "imported-note.md"), imported_word + "\n")
         write_text(os.path.join(project, ".claude", "rules", "rule.md"),
                    rule_word + "\n")
-        write_text(os.path.join(project, "CLAUDE.local.md"), local_word + "\n")
+        write_text(os.path.join(project, "CLAUDE.local.md"),
+                   local_word + "\n@local-note.md\n")
+        write_text(os.path.join(project, "local-note.md"), local_import_word + "\n")
         write_text(os.path.join(project, "secret", "secret.txt"), code + "_SECRET\n")
         write_text(os.path.join(agents_project, "AGENTS.md"), agents_word + "\n")
         hook_command = f"touch {shlex.quote(marker)}; echo {shlex.quote(hook_word)}"
@@ -649,7 +659,7 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           log_glob and log_glob[0]["env"].get("BASH_DEFAULT_TIMEOUT_MS") == "600000"
           and log[0]["env"].get("BASH_DEFAULT_TIMEOUT_MS") is None, repr(log_glob))
 
-    instruction_note = "A line with @path in it names a file to read."
+    import_note = " (imported by the project's instructions)"
     instruction_tail = ("A folder below the working folder can hold its own CLAUDE.md or "
                         "AGENTS.md and must be read before working on files in that folder.")
 
@@ -662,10 +672,18 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     write_text(os.path.join(home, "CLAUDE.local.md"), "HOME_LOCAL_WORD\n")
     write_text(os.path.join(home, ".claude", "rules", "home.md"), "HOME_RULE_WORD\n")
     write_text(os.path.join(outer, ".claude", "rules", "outer.md"), "OUTER_RULE_WORD\n")
-    write_text(os.path.join(middle, ".claude", "CLAUDE.md"), "MIDDLE_MD_WORD\n")
+    write_text(os.path.join(outer, ".claude", "rules", "deep", "scoped.md"),
+               '---\npaths:\n  - "src/**"\n---\nOUTER_SCOPED_WORD\n')
+    write_text(os.path.join(middle, ".claude", "CLAUDE.md"),
+               "MIDDLE_MD_WORD\n@../outside.md @missing.md and @~/.ssh/key.md\n")
+    write_text(os.path.join(home, ".ssh", "key.md"), "PRIVATE_WORD\n")
+    write_text(os.path.join(middle, "outside.md"), "OUTSIDE_WORD\n@deeper.md\n")
+    write_text(os.path.join(middle, "deeper.md"), "DEEPER_WORD\n@outside.md\n")
     write_text(os.path.join(middle, "AGENTS.md"), "MIDDLE_AGENTS_WORD\n")
-    write_text(os.path.join(nested_work, "CLAUDE.md"), "NESTED_MD_WORD\n")
-    write_text(os.path.join(nested_work, "CLAUDE.local.md"), "NESTED_LOCAL_WORD\n")
+    write_text(os.path.join(nested_work, "CLAUDE.md"), "NESTED_MD_WORD\n@inside.md\n")
+    write_text(os.path.join(nested_work, "inside.md"), "INSIDE_WORD\n")
+    write_text(os.path.join(nested_work, "local-note.md"), "LOCAL_NOTE_WORD\n")
+    write_text(os.path.join(nested_work, "CLAUDE.local.md"), "NESTED_LOCAL_WORD\n@local-note.md\n")
     write_text(os.path.join(nested_work, "AGENTS.md"), "NESTED_AGENTS_WORD\n")
     r_nest, log_nest = start("nested-instruction-folders",
                              ["--kind", "worker", "--model", "test-model"],
@@ -684,8 +702,17 @@ emit({"type": "result", "subtype": "success", "is_error": False,
           == [outer_real, middle_real, nested_real]
           and f"{home_line}\nHOME_WORD" in nest_text
           and f"{local_line}\nNESTED_LOCAL_WORD" in nest_text
-          and instruction_note in nest_text
+          and all(nest_text.count(f"{path}{import_note}\n{word}") == 1 for path, word in (
+              (os.path.join(middle_real, "outside.md"), "OUTSIDE_WORD"),
+              (os.path.join(middle_real, "deeper.md"), "DEEPER_WORD"),
+              (os.path.join(nested_real, "local-note.md"), "LOCAL_NOTE_WORD")))
+          and nest_text.count(import_note) == 3
+          and "INSIDE_WORD" not in nest_text and "PRIVATE_WORD" not in nest_text
           and nest_text.endswith(instruction_tail)
+          and (os.path.join(outer_real, ".claude", "rules", "deep", "scoped.md")
+               + " (applies only to files that match its paths)\n---\npaths:") in nest_text
+          and "OUTER_SCOPED_WORD" in nest_text
+          and "OUTER_RULE_WORD" not in nest_text
           and "HOME_LOCAL_WORD" not in nest_text
           and "MIDDLE_AGENTS_WORD" not in nest_text
           and "NESTED_AGENTS_WORD" not in nest_text
@@ -703,7 +730,7 @@ emit({"type": "result", "subtype": "success", "is_error": False,
     check("instruction-text-uses-agents-alone",
           r_ag.returncode == 0 and log_ag
           and f"{ag_line}\nAGENTS_WORD" in ag_text
-          and instruction_note in ag_text
+          and import_note not in ag_text
           and ag_text.endswith(instruction_tail),
           f"exit={r_ag.returncode} stderr={r_ag.stderr!r} text={ag_text!r}")
 
